@@ -464,17 +464,18 @@ const PAY_BUSY_ = { ok: false, error: 'busy', message: '薪資資料正在被另
 var PAY_LOCK_GEN_ = 0, PAY_IN_LOCK_ = 0;   // 寫鎖編號（見 PAY_RAW_CACHE 說明）
 function payWriteLocked_(kinds, fn) {
   const lock = LockService.getScriptLock();
-  const tmL = payTmT0_();   // 計時（PAY_TIMING）：等寫鎖多久
-  if (!lock.tryLock(30000)) { payTmIo_('lock.wait', tmL, 0); return false; }
-  payTmIo_('lock.wait', tmL, 0);
+  // 計時（PAY_TIMING）：等寫鎖多久。typeof 先查：tests/config-single-save.test.js 只抽這一段出來跑（沒有計時工具＝不計時）
+  const tmL = (typeof payTmT0_ === 'function') ? payTmT0_() : null;
+  if (!lock.tryLock(30000)) { if (tmL != null) payTmIo_('lock.wait', tmL, 0); return false; }
+  if (tmL != null) payTmIo_('lock.wait', tmL, 0);
   const prevLock = PAY_IN_LOCK_;
   PAY_IN_LOCK_ = ++PAY_LOCK_GEN_;   // 這把鎖的編號：鎖內 payRead 讀的那份才給 payReplaceAll 還原用
   try {
     kinds.forEach(payInvalidate);
     fn();
-    const tmF = payTmT0_();
+    const tmF = tmL != null ? payTmT0_() : null;
     SpreadsheetApp.flush();
-    payTmIo_('lock.flush', tmF, 0);
+    if (tmF != null) payTmIo_('lock.flush', tmF, 0);
     return true;
   } finally { PAY_IN_LOCK_ = prevLock; lock.releaseLock(); }
 }
@@ -4908,8 +4909,8 @@ function handlePayrollInputSet(body) {
     payReplaceAll('input', payRead('input').filter(function (r) {
       return String(r.ym) !== ym || payStore(r.store) !== st;
     }).concat(rows));
-  })) { payTmMark_('input.write'); return PAY_BUSY_; }
-  payTmMark_('input.write');   // 寫回 input（含等寫鎖；整張重寫）
+  })) return PAY_BUSY_;
+  payTmMark_('input.write');   // 寫回 input（含等寫鎖；整張重寫；忙碌時這段記在 rest）
   if (lockedNow) return { ok: false, error: 'locked', message: payLockedMsg_(ym, '工時') };
   return { ok: true, ym: ym, store: st, count: rows.length };
 }
@@ -6603,8 +6604,8 @@ function handlePayrollFinalize(body) {
                               reason: String((rmErr && rmErr.message) || rmErr), store: stF }]);
       }
     }
-  })) { payTmMark_('fin.write'); return PAY_BUSY_; }
-  payTmMark_('fin.write');   // 寫鎖內：改 run 狀態（整張重寫）、稽核、成本快照
+  })) return PAY_BUSY_;
+  payTmMark_('fin.write');   // 寫鎖內：改 run 狀態（整張重寫）、稽核、成本快照（忙碌時這段記在 rest）
   if (elecChanged) return { ok: false, error: 'stale_run', list: [], message: '試算後選舉假名單有改過，不能直接鎖定。請重新計算、確認新數字後再鎖定。' };
   if (runChanged) return { ok: false, error: 'stale_run', list: [], message: '試算後資料有改過，不能直接鎖定。請重新計算、確認新數字後再鎖定。' };
   if (!n) return { ok: false, error: 'no_run', message: ym + ' 還沒有月結資料' };
