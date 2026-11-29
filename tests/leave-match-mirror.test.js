@@ -92,6 +92,36 @@ chk('本店有單、沒登記 → 照列 request（兩版相同）；來源店�
 chk('鏡像判斷共用 payIsMirrorRow_（payLeaveMismatch_ 裡沒有直接比 mirror_src）', (() => { const b = P_NEW.slice(P_NEW.indexOf('function payLeaveMismatch_'), P_NEW.indexOf('function payLeaveMismatchLine_'));
   return [/payIsMirrorRow_\(l\)/.test(b), /\bl\.mirror_src\b/.test(b.replace('String(l.mirror_src).trim()', ''))]; })(), [true, false]);
 
+console.log('\n══ 2b) 同一個鍵有多筆鏡像列：每一筆到自己的來源店對（外部審查第一輪擋項）══');
+const ST2 = STORES.concat([]);   // MZTGF 有自己的表 S-MZTGF
+const two = (cfReq, gfReq, order, extra) => ({ store: ST2, master: [{ emp_id: 'Z01', name: '甲員', store: 'HQ' }],
+  SHEETS: { 'S-CF': { requests: cfReq ? [RQ('甲員', '2026-11-05', 'leave', '補休')] : [], leave: [] },
+            'S-MZTGF': { requests: gfReq ? [RQ('甲員', '2026-11-05', 'leave', '補休')] : [], leave: [] },
+            'S-HQ': { requests: [], leave: (order ? [LV('2026-11-05', '甲員', '補休', 'MZTGF'), LV('2026-11-05', '甲員', '補休', 'CF')]
+                                                  : [LV('2026-11-05', '甲員', '補休', 'CF'), LV('2026-11-05', '甲員', '補休', 'MZTGF')]).concat(extra || []) } } });
+const ONE = [['Z01', '2026-11-05', '補休', 'leave']];
+chk('兩個來源（CF、MZTGF）只有 CF 有單：兩種順序都列 1 筆（修前也是 1 筆）', [mm(P_NEW, two(true, false, 0), '2026-11', 'HQ').out, mm(P_NEW, two(true, false, 1), '2026-11', 'HQ').out, mm(P_OLD, two(true, false, 0), '2026-11', 'HQ').out], [ONE, ONE, ONE]);
+chk('兩個來源只有 MZTGF 有單：兩種順序都列 1 筆', [mm(P_NEW, two(false, true, 0), '2026-11', 'HQ').out, mm(P_NEW, two(false, true, 1), '2026-11', 'HQ').out], [ONE, ONE]);
+chk('兩個來源都有單：兩種順序都不列（修前列 1 筆）', [mm(P_NEW, two(true, true, 0), '2026-11', 'HQ').out, mm(P_NEW, two(true, true, 1), '2026-11', 'HQ').out, mm(P_OLD, two(true, true, 0), '2026-11', 'HQ').out], [[], [], ONE]);
+chk('兩個來源都沒單：列 1 筆（同一個鍵只列一筆，修前也是 1 筆）', [mm(P_NEW, two(false, false, 0), '2026-11', 'HQ').out, mm(P_NEW, two(false, false, 1), '2026-11', 'HQ').out, mm(P_OLD, two(false, false, 0), '2026-11', 'HQ').out], [ONE, ONE, ONE]);
+const same2 = (cfReq) => ({ store: ST2, master: [{ emp_id: 'Z01', name: '甲員', store: 'HQ' }],
+  SHEETS: { 'S-CF': { requests: cfReq ? [RQ('甲員', '2026-11-05', 'leave', '補休')] : [], leave: [] },
+            'S-HQ': { requests: [], leave: [LV('2026-11-05', '甲員', '補休', 'CF'), LV('2026-11-05', '甲員', '補休', ' CF ')] } } });
+chk('同一來源同鍵兩列（含前後空白）：有單不列、沒單列 1 筆；來源店只讀一次', [mm(P_NEW, same2(true), '2026-11', 'HQ').out, mm(P_NEW, same2(false), '2026-11', 'HQ').out,
+  mm(P_NEW, same2(true), '2026-11', 'HQ').log.filter((x) => x === 'CF|requests').length], [[], ONE, 1]);
+// 驗收員補的兩個缺口
+const trip = (has) => ({ store: ST2, master: [{ emp_id: 'Z01', name: '甲員', store: 'HQ' }],
+  SHEETS: { 'S-CF': { requests: has ? [RQ('甲員', '2026-11-05', 'trip', '')] : [RQ('甲員', '2026-11-05', 'ot', ''), RQ('甲員', '2026-11-05', 'trip', '', 'pending')], leave: [] },
+            'S-HQ': { requests: [], leave: [LV('2026-11-05', '甲員', '出差', 'CF')] } } });
+chk('來源店的出差單（kind=trip、leave_type 空白）對「出差」鏡像列：不列；來源店只有加班單＋審核中的出差單＝照列', [mm(P_NEW, trip(true), '2026-11', 'HQ').out, mm(P_NEW, trip(false), '2026-11', 'HQ').out],
+  [[], [['Z01', '2026-11-05', '出差', 'leave']]]);
+const blank = { store: ST2, master: [{ emp_id: 'Z01', name: '甲員', store: 'HQ' }],
+  SHEETS: { 'S-CF': { requests: [RQ('甲員', '2026-11-05', 'leave', '補休')], leave: [] },
+            'S-HQ': { requests: [], leave: [LV('2026-11-05', '甲員', '補休', '   '), LV('2026-11-06', '甲員', '補休', '')] } } };
+const rb = mm(P_NEW, blank, '2026-11', 'HQ');
+chk('mirror_src 只有空白／空字串＝不是鏡像列：照本店規則列、不讀來源店，跟修前逐字相同', [rb.out, rb.log.some((x) => !x.startsWith('HQ|')), JSON.stringify(rb.out) === JSON.stringify(mm(P_OLD, blank, '2026-11', 'HQ').out)],
+  [[['Z01', '2026-11-05', '補休', 'leave'], ['Z01', '2026-11-06', '補休', 'leave']], false, true]);
+
 console.log('\n══ 3) 沒有鏡像列：隨機對照基準逐字相同 ══');
 let seed = Number(process.env.LEAVE_MIRROR_SEED || 20261130);
 const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -131,6 +161,19 @@ for (const st of ['HQ', 'MZTHQ']) {
   if (!b.every((x) => a.includes(x))) subset = false;
 }
 chk('對照組（加上鏡像列、六成來源店有單）：抓得到差異、這一版的擋項都在基準裡（只少不多）', [diffN > 0, subset], [true, true]);
+
+// 結果跟鏡像列的順序無關：兩個來源（CF、MZTGF）隨機有無單，總部表的列打亂 20 次，擋項逐字相同
+const W7 = world(600, true);
+W7.SHEETS['S-HQ'].leave.forEach((l, i) => { if (l.mirror_src && i % 2) { l.mirror_src = 'MZTGF'; if (rnd() < 0.5) W7.SHEETS['S-MZTGF'].requests.push(RQ(l['姓名'], l['日期'], String(l['假別']).trim() === '出差' ? 'trip' : 'leave', l['假別'])); } });
+W7.SHEETS['S-HQ'].leave = W7.SHEETS['S-HQ'].leave.concat(W7.SHEETS['S-HQ'].leave.filter((l) => l.mirror_src === 'MZTGF').map((l) => Object.assign({}, l, { mirror_src: 'CF' })));
+const ref7 = JSON.stringify(mm(P_NEW, W7, '2026-11', 'HQ').out);
+let stable = true;
+for (let t = 0; t < 20; t++) {
+  const Wx = JSON.parse(JSON.stringify(W7)), a = Wx.SHEETS['S-HQ'].leave;
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  if (JSON.stringify(mm(P_NEW, Wx, '2026-11', 'HQ').out) !== ref7) stable = false;
+}
+chk('兩個來源混在一起、總部表的列打亂 20 次：擋項逐字相同（跟順序無關）', [stable, JSON.parse(ref7).length > 0], [true, true]);
 
 console.log(`\n${pass} 過、${fail} 失敗`);
 if (fail) process.exit(1);

@@ -5519,7 +5519,7 @@ function payDupXacctGate_(o) {
  *  leave 分頁只有 日期／姓名／假別／時數 四欄、沒有來源欄；寫入的只有值班核定（replaceLeaveRows）與手填，
  *  沒有系統自動產生的列（國定假日、例假不寫 leave），所以不另外排除。
  *  例外：總部鏡像列（payIsMirrorRow_，Mirror.gs 從央廚抄來、多一欄 mirror_src）——正本與假單都在來源店（2026-11-29 修）。
- *    鏡像列改去「來源店（mirror_src）的 requests」找已核准的單：有＝不算對不上；沒有＝照樣列「請假登記有、請假單沒有」（不會兩邊都不查）。
+ *    鏡像列改去「各自的來源店（mirror_src）的 requests」找已核准的單：同一個姓名＋日期＋假別有幾家來源，每一家都要有；任何一家沒有＝照樣列「請假登記有、請假單沒有」（不會兩邊都不查）。
  *    本店沒有鏡像列時不讀任何別店的表，結果與改之前逐字相同。
  *  只看本店薪資主檔上的人（依姓名）；審核中、退回、作廢的單不算。回 [{emp_id, name, date, type, side:'request'|'leave'}]，依日期、姓名、假別。 */
 function payLeaveMismatch_(ym, st) {
@@ -5528,7 +5528,7 @@ function payLeaveMismatch_(ym, st) {
   const byName = {};
   payRead('master').forEach(function (m) { if (payStore(m.store) === st) byName[String(m.name || '').trim()] = String(m.emp_id); });
   const has = function (name) { return Object.prototype.hasOwnProperty.call(byName, name); };
-  const reqs = {}, leaves = {}, info = {}, mirrorOf = {};   // mirrorOf：只有鏡像列登記的 key → 來源店代號
+  const reqs = {}, leaves = {}, info = {}, mirrorOf = {};   // mirrorOf：有鏡像列登記的 key → 這些鏡像列各自的來源店代號（去重）
   const kzF = payKzFrom_();   // 曠職（2026-11-26）：生效日起認定的曠職沒有假單，不算「登記有、單沒有」；開關關＝照舊
   payClockRead(st, 'requests').forEach(function (r) {
     if (String(r.status) !== 'approved' || (r.kind !== 'leave' && r.kind !== 'trip')) return;
@@ -5542,7 +5542,7 @@ function payLeaveMismatch_(ym, st) {
     if (date.slice(0, 7) !== ym || !type || !has(name)) return;
     if (kzF && type === PAY_KZ_NAME && date >= kzF) return;
     const k = name + '|' + date + '|' + type;
-    if (payIsMirrorRow_(l)) { if (!(k in mirrorOf)) mirrorOf[k] = payStore(String(l.mirror_src).trim()); info[k] = info[k] || { name: name, date: date, type: type }; return; }
+    if (payIsMirrorRow_(l)) { const src = payStore(String(l.mirror_src).trim()), ms = (mirrorOf[k] = mirrorOf[k] || []); if (ms.indexOf(src) < 0) ms.push(src); info[k] = info[k] || { name: name, date: date, type: type }; return; }
     leaves[k] = true; info[k] = { name: name, date: date, type: type };
   });
   const srcReqs = {};   // 來源店 → 已核准請假／出差單的 key（用到才讀）
@@ -5561,7 +5561,7 @@ function payLeaveMismatch_(ym, st) {
   const out = [];
   Object.keys(info).forEach(function (k) {
     if (reqs[k] && (leaves[k] || k in mirrorOf)) return;
-    if (!reqs[k] && !leaves[k] && (k in mirrorOf) && srcHas(mirrorOf[k], k)) return;   // 只有鏡像列：來源店有已核准的單
+    if (!reqs[k] && !leaves[k] && (k in mirrorOf) && mirrorOf[k].every(function (src) { return srcHas(src, k); })) return;   // 只有鏡像列：每一筆的來源店都有已核准的單（跟列的順序無關）
     const x = info[k];
     out.push({ emp_id: byName[x.name], name: x.name, date: x.date, type: x.type, side: reqs[k] ? 'request' : 'leave' });
   });

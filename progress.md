@@ -1,0 +1,1 @@
+- 11/30：8a9aa64（請假對帳）commit＋push；run-all 299/299、leave-match-mirror 12/12、假跑 134/134；上線包換綁 8a9aa64／13109d22992f；PR #252 說明更新
