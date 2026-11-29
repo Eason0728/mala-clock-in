@@ -928,7 +928,7 @@ let LOAD_WAITERS=[];
     不然它會把寫入前的舊清單（獎金、工時、主檔、參數、門市表、選舉假名單）蓋回畫面，下一次儲存就把剛存的內容整月取代掉。
     假別設定、假別事件日不在月資料裡，各有自己的版本號（LT_VER／LEV_VER，見 loadLeaveTypes1／loadLeaveEvents1）。 */
 function writeFence(key){ const k=key||(STORE+'|'+ym()); RES_GEN[k]=(RES_GEN[k]||0)+1; }
-let LT_VER=0, LEV_VER=0;   // 假別設定／事件日：每次寫入（送出時、成功時）加一，更早發出的讀取回來時整個丟掉
+let LT_VER=0, LEV_VER=0;   // 假別設定／事件日：每次寫入（送出時、成功時）與每次清空（載入月資料成功，2026-11-30）加一，更早發出的讀取回來時整個丟掉
 async function doCalcAfterLoad(key){
   while(LOAD_INFLIGHT) await new Promise(r=>LOAD_WAITERS.push(r));
   if(STORE+'|'+ym()!==key) return false;
@@ -1181,7 +1181,11 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     clearAttDirty();
     STORE=r.store||STORE; CFGSRC=r.config_src||{};
     ATT_KEY=BONUS_KEY=STORE+'|'+ym();   // 出勤表單、獎金＝這個店月（attForeign／bonusForeign 解除）
-    LT_LIST=[]; LT_ST=''; LEV_LIST=[]; LEV_ST=''; if(cfgShown()){ loadLeaveTypes(); loadLeaveEvents(); }   // ⚠ 切門市必須重載，否則沿用上一家店的設定（只有「2 參數設定」開著才馬上讀；沒開＝標成還沒讀到，進去那頁才讀，見 cfgLeaveLoad，2026-11-30）
+    LT_LIST=[]; LT_ST=''; LEV_LIST=[]; LEV_ST=''; LT_VER++; LEV_VER++; delete ONCE.lt; delete ONCE.lev;   // ⚠ 切門市必須重載，否則沿用上一家店的設定
+    /* 清空＝作廢在這之前發出的所有假別設定／事件日讀取（2026-11-30 外部審查第二輪）：版本加一，回應回來時 loadLeaveTypes1／loadLeaveEvents1 的
+       「ver!==LT_VER／LEV_VER 就丟」（跟寫入柵欄同一道關卡）讓它們不能填入清單、不能設已讀標記；拿掉 ONCE 讓之後的讀取一定另發新的、不會搭上清空前那筆。
+       只有「2 參數設定」開著才馬上讀；沒開＝維持還沒讀到，進那頁才讀（cfgLeaveLoad）。 */
+    if(cfgShown()){ loadLeaveTypes(); loadLeaveEvents(); }
     QUOTA=null; QUOTA_KEY=''; closeQuota();   // 假別額度同理：換店換年度都要重抓（快取 key 是 店|年）
     if(r.stores&&r.stores.length){STORE_LIST=r.stores;STORES_OK=true;renderStoreSel()}
     // 主檔與參數都會隨門市不同 → 切換門市時一併更新（否則會看到別店的員工）

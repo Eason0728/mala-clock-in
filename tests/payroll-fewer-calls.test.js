@@ -2,6 +2,8 @@
  *   一、開頁不預抓 payroll_trend：bootRun 只發 payroll_master_get＋payroll_month；趨勢等 loadDash（儀表板要顯示）才抓，同一個店月抓過就不重抓（vGet），清快取（重算等）後重抓
  *   二、payroll_leave_type_get／payroll_leave_event_get：只在「2 參數設定」開著時讀（載入月資料時那頁沒開＝不讀、標成還沒讀到；進那頁才讀）；沒有暫存（2026-11-30 取代 11-29 的分頁內暫存）。
  *        含外部審查第一輪兩個擋項的最小重現：①同店切月份後存檔第一次就成功、別人的修改保留 ②按下儲存後的編輯不會進這次請求
+ *   二之三、不變式（外部審查第二輪）：每一次清空（載入月資料成功＝切月、切店）都讓在那之前發出的假別設定／事件日讀取作廢——回應到達時不填清單、不設已讀標記；
+ *        只有清空之後發出的讀取能讓清單變成可存檔。清空後進那頁一定另發新讀取（不搭上清空前那筆）
  *   三、payroll_holiday_sync 這次沒有改（它會寫節日表、回應是紅字天數頁節日名稱的唯一來源）：這裡鎖住 boot 仍然呼叫 syncHol、syncHol 仍然送 payroll_holiday_sync
  * 用法：node tests/payroll-fewer-calls.test.js（結束碼 0＝全過） */
 'use strict';
@@ -64,7 +66,7 @@ const count = (log, a) => log.filter((x) => x.a === a).length;
   /* ═════ 二、假別設定／事件日：用到才讀（2026-11-30 取代分頁內暫存） ═════ */
   console.log('══ 二、假別設定／事件日只在「2 參數設定」開著時讀，沒有暫存 ══');
   // 載入月資料成功時那一行（payroll.html 原文；新舊版寫法都認得，方便拿舊版 payroll.html 跑同一份測試看修前行為）
-  const lineM = /LT_LIST=\[\]; LT_ST='';[^\n]*?loadLeaveEvents\(\);(?: \})?/.exec(H);
+  const lineM = /LT_LIST=\[\]; LT_ST='';[\s\S]*?loadLeaveEvents\(\);(?: \})?/.exec(H);
   ok(!!lineM, '找得到 loadMonth 裡清空並重讀假別設定／事件日的那一行');
   ok(!/LCACHE|lcGet|lcSet|LT_BASE|LEV_BASE/.test(H), '沒有分頁內暫存、也沒有存檔前重讀比對（11-29 的 LCACHE、11-30 凌晨的 LT_BASE 都拿掉）');
   ok(/if\(b\.dataset\.p==='cfg'\) cfgLeaveLoad\(\);/.test(H), '切到「2 參數設定」會呼叫 cfgLeaveLoad');
@@ -152,6 +154,95 @@ const count = (log, a) => log.filter((x) => x.a === a).length;
       ok(sc.srvList(srv)[1][sc.f] !== '等待期間改的' && ctx[sc.key][1][sc.f] !== '等待期間改的' && ctx[sc.key][0][sc.f] === '按下前改的', '擋項 2（' + sc.kind + '）：存完重讀，畫面＝後端實際存進去的內容（等待期間的修改沒有被當成已存，畫面上看得到它不見了）', ctx[sc.key]);
     }
   }
+  /* ═════ 二之三、清空作廢在途讀取（外部審查第二輪擋項） ═════ */
+  console.log('══ 二之三、清空之前發出的讀取，回應到了也不能讓清單變成可存檔 ══');
+  // 讀取改成手動放行：發出當下就向假後端取資料（後端在那一刻的內容），放行時才回到頁面
+  const mkD = () => {
+    const t = mk(), orig = t.ctx.post; t.q = [];
+    t.ctx.post = (a, b) => {
+      if (!/_get$/.test(a) || t.auto) return orig(a, b);   // auto＝之後的讀取直接回（存完重讀用）
+      const snap = orig(a, b); let res; const p = new Promise((r) => { res = r; });
+      t.q.push({ a, st: t.ctx.STORE, done: false, go(fail) { this.done = true; snap.then((r) => res(fail ? { ok: false, error: 'timeout', message: '等候逾時' } : r)); } });
+      return p;
+    };
+    t.pend = (a) => t.q.filter((x) => x.a === a && !x.done);
+    t.goAll = (a, fail) => t.pend(a).forEach((x) => x.go(fail));
+    return t;
+  };
+  const KINDS = [
+    { kind: '假別設定', get: 'payroll_leave_type_get', set: 'payroll_leave_type_set', L: 'LT_LIST', ST: 'LT_ST', other: (srv) => { srv.lt.A[0].note = '乙改病假'; }, edit: (c) => { c.LT_LIST[1].note = '甲改事假'; },
+      save: (c) => c.saveLeaveTypes(null), fresh: (c) => c.LT_LIST[0] && c.LT_LIST[0].note === '乙改病假', good: (srv) => srv.lt.A[0].note === '乙改病假' && srv.lt.A[1].note === '甲改事假' },
+    { kind: '事件日', get: 'payroll_leave_event_get', set: 'payroll_leave_event_set', L: 'LEV_LIST', ST: 'LEV_ST', other: (srv) => { srv.lev.A[0].memo = '乙改第一筆'; }, edit: (c) => { c.LEV_LIST[1].memo = '甲改第二筆'; },
+      save: (c) => c.saveLeaveEvents(null), fresh: (c) => c.LEV_LIST[0] && c.LEV_LIST[0].memo === '乙改第一筆', good: (srv) => srv.lev.A[0].memo === '乙改第一筆' && srv.lev.A[1].memo === '甲改第二筆' }];
+  for (const K of KINDS) {
+    { // 最小重現：進頁讀取在途 → 離開 → 乙存好 → 那頁關著時切月份 → 舊回應才到 → 再進頁 → 改別筆存檔
+      const t = mkD(), { ctx, srv, log } = t;
+      ctx.monthLoaded(); ctx.enterCfg(); await settle();
+      const old = t.pend(K.get).length; ctx.leaveCfg();
+      K.other(srv); ctx.monthLoaded(); await settle();
+      t.goAll(K.get); await settle();
+      ok(old === 1 && ctx[K.ST] === '' && ctx[K.L].length === 0, '擋項（' + K.kind + '）：清空前發出的讀取回應到了 → 不填清單、已讀標記維持空白', { st: ctx[K.ST], n: ctx[K.L].length });
+      const n0 = log.filter((x) => x.a === K.get).length; ctx.enterCfg(); await settle();
+      ok(t.pend(K.get).length === 1 && log.filter((x) => x.a === K.get).length === n0 + 1, '擋項（' + K.kind + '）：再進那頁 → 另發一筆新讀取');
+      t.q.forEach((x) => { if (!x.done) x.go(); }); await settle();   // 兩種讀取都放行（另一種在途時存檔會被「讀取中…」擋）
+      t.auto = true; K.edit(ctx); const r = await K.save(ctx); await settle();
+      ok(r === true && K.good(srv), '擋項（' + K.kind + '）：存出去的是新讀取的清單＋甲的修改，乙的修改保留', K.kind === '事件日' ? srv.lev.A : srv.lt.A);
+    }
+    { // 切店版：A 的讀取在途 → 切到 B → 再切回 A（門市又一樣了）→ A 的舊回應才到
+      const t = mkD(), { ctx, srv } = t;
+      ctx.monthLoaded(); ctx.enterCfg(); await settle(); ctx.leaveCfg();
+      K.other(srv); ctx.STORE = 'B'; ctx.monthLoaded(); await settle(); ctx.STORE = 'A'; ctx.monthLoaded(); await settle();
+      t.goAll(K.get); await settle();
+      ok(ctx[K.ST] === '' && ctx[K.L].length === 0, '切店版（' + K.kind + '）：A→B→A 後才到的 A 舊回應不採用（門市相同也擋，靠清空時版本加一）');
+      ctx.enterCfg(); await settle(); t.goAll(K.get); await settle();
+      ok(ctx[K.ST] === 'A' && K.fresh(ctx), '切店版（' + K.kind + '）：再進那頁讀到的是新的（含乙的修改）');
+    }
+    { // 清空兩次：兩次清空之間在那頁開著時又發了一筆，兩筆舊回應都在第二次清空之後才到
+      const t = mkD(), { ctx, srv } = t;
+      ctx.monthLoaded(); ctx.enterCfg(); await settle();          // 第一筆
+      ctx.monthLoaded(); await settle();                          // 那頁開著：清空＋發第二筆
+      ctx.leaveCfg(); K.other(srv); ctx.monthLoaded(); await settle();   // 那頁關著：第二次清空（不發）
+      const n = t.pend(K.get).length; t.goAll(K.get); await settle();
+      ok(n === 2 && ctx[K.ST] === '' && ctx[K.L].length === 0, '清空兩次（' + K.kind + '）：兩次清空前發出的兩筆回應都不採用', { n, st: ctx[K.ST] });
+    }
+    for (const order of ['舊的先到', '舊的後到']) { // 清空後進頁的新讀取 vs 清空前的舊讀取：不論誰先到，畫面都是新的
+      const t = mkD(), { ctx, srv } = t;
+      ctx.monthLoaded(); ctx.enterCfg(); await settle();
+      const oldQ = t.pend(K.get)[0];
+      K.other(srv); ctx.monthLoaded(); await settle();            // 那頁開著：清空＋發新讀取（不搭上舊的）
+      const newQ = t.pend(K.get).filter((x) => x !== oldQ)[0];
+      ok(!!newQ, '新舊兩筆並存（' + K.kind + '，' + order + '）：清空後另發新讀取，不搭上清空前那筆（onceFor 不共用）');
+      if (order === '舊的先到') { oldQ.go(); await settle(); newQ && newQ.go(); } else { newQ && newQ.go(); await settle(); oldQ.go(); }
+      await settle();
+      ok(ctx[K.ST] === 'A' && K.fresh(ctx), '新舊兩筆（' + K.kind + '，' + order + '）：最後畫面是新讀取的內容（舊的不會蓋回來）', ctx[K.L]);
+    }
+    { // 舊回應失敗：不填、不設；之後新讀取照常
+      const t = mkD(), { ctx, srv } = t;
+      ctx.monthLoaded(); ctx.enterCfg(); await settle(); ctx.leaveCfg();
+      K.other(srv); ctx.monthLoaded(); await settle(); t.goAll(K.get, true); await settle();
+      ctx.enterCfg(); await settle(); t.goAll(K.get); await settle();
+      ok(ctx[K.ST] === 'A' && K.fresh(ctx), '舊回應失敗（' + K.kind + '）：沒有填入；之後進頁的新讀取照常');
+    }
+    { // 進頁時剛好搭上在途請求：清空後、舊的還在途時進頁 → 一定另發新的
+      const t = mkD(), { ctx, srv } = t;
+      ctx.monthLoaded(); ctx.enterCfg(); await settle(); ctx.leaveCfg();
+      K.other(srv); ctx.monthLoaded(); await settle();
+      const before = t.pend(K.get).length; ctx.enterCfg(); await settle();
+      ok(before === 1 && t.pend(K.get).length === 2, '進頁時清空前那筆還在途（' + K.kind + '）：另發新讀取（不共用舊的）', { before, after: t.pend(K.get).length });
+      t.goAll(K.get); await settle();
+      ok(ctx[K.ST] === 'A' && K.fresh(ctx), '同上（' + K.kind + '）：畫面是新讀取的內容');
+    }
+    { // 連續快速進出那頁：清空之後只發一筆（清空之後發出的可以共用），回來就填
+      const t = mkD(), { ctx, srv } = t;
+      ctx.monthLoaded(); await settle(); K.other(srv);
+      for (let i = 0; i < 3; i++) { ctx.enterCfg(); ctx.leaveCfg(); }
+      ctx.enterCfg(); await settle();
+      ok(t.pend(K.get).length === 1, '連續快速進出（' + K.kind + '）：清空之後只發一筆', t.pend(K.get).length);
+      t.goAll(K.get); await settle();
+      ok(ctx[K.ST] === 'A' && K.fresh(ctx), '連續快速進出（' + K.kind + '）：回來就填、可存檔');
+    }
+  }
+  ok(/LT_VER\+\+; LEV_VER\+\+; delete ONCE\.lt; delete ONCE\.lev;[\s\S]{0,700}?if\(cfgShown\(\)\)\{ loadLeaveTypes\(\); loadLeaveEvents\(\); \}/.test(fnSrc('loadMonth')), '靜態：清空那一行同時把版本加一、拿掉 ONCE（同寫入柵欄），之後才決定要不要讀');
   /* ═════ 三、payroll_holiday_sync 沒改 ═════ */
   console.log('══ 三、紅字同步維持原樣 ══');
   ok(/if\(!scopeLimited\(\)\) syncHol\(\);/.test(fnSrc('bootRun')), 'bootRun 仍然（非限定門市範圍時）呼叫 syncHol');
