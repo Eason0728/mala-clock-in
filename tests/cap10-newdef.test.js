@@ -402,7 +402,7 @@ console.log('\n════ 09:00 通知匣（Payroll.gs payDayLoadOver_；事�
   const extract = (src, name) => { const i = src.search(new RegExp('\\nfunction ' + name + '\\(')); let j = src.indexOf('{', i), dep = 0, k = j; for (; k < src.length; k++) { if (src[k] === '{') dep++; else if (src[k] === '}') { dep--; if (!dep) break; } } return src.slice(i, k + 1); };
   const sb = { Date, String, Number, Math, JSON, isNaN, isFinite, Object, Array, PAY_DAY_MAX_H: 10, payNum: (v) => Number(v) || 0 };
   vm.createContext(sb);
-  vm.runInContext(['buildLatestApprovedMap', 'normCellDate', 'normCellTs'].map((f) => extract(code, f)).join('\n') + '\n' + extract(pay, 'payDayLoadOver_'), sb);
+  vm.runInContext(['buildLatestApprovedMap', 'normCellDate', 'normCellTs'].map((f) => extract(code, f)).join('\n') + '\n' + extract(pay, 'payIsMirrorRow_') + '\n' + extract(pay, 'payDayLoadOver_'), sb);
   const ap = (emp, name, h, periods, extra) => Object.assign({ date: D, emp_id: emp, name, approved_hours: h, periods: periods || '', entered_at: D + 'T22:00:00+08:00' }, extra || {});
   const lv = (name, type, h, extra) => Object.assign({ '日期': D, '姓名': name, '假別': type, '時數': h }, extra || {});
   const run = (stores) => Array.from(sb.payDayLoadOver_(D, stores)).map((x) => [x.store, x.name, x.hours, x.approved_h, x.leave_h, x.periods]);
