@@ -25,13 +25,13 @@ const settle = async () => { await sleep(15); };
 const noop = () => {};
 
 const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'writeFence', 'doCalcAfterLoad', 'doCalc', 'loadMonth', 'monUnsure', 'elecPending', 'monBlocked', 'dataStop', 'bonusForeign', 'attForeign', 'saveFX',
-  'saveBonus', 'saveMaster', 'saveCfg', 'setMode', 'saveStores', 'saveAtt', 'clearAtt', 'toggleLock', 'syncWrite', 'syncXmap', 'syncHol', 'onceFor', 'lcGet', 'lcSet', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1', 'saveLeaveTypes', 'resetLeaveTypes', 'saveLeaveEvents', 'supDecide', 'bootstrapFromRoster', 'ltSig', 'levSig', 'ltApply', 'levApply'];   // 後四支：存檔前強制重讀（2026-11-30）
+  'saveBonus', 'saveMaster', 'saveCfg', 'setMode', 'saveStores', 'saveAtt', 'clearAtt', 'toggleLock', 'syncWrite', 'syncXmap', 'syncHol', 'onceFor', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1', 'saveLeaveTypes', 'resetLeaveTypes', 'saveLeaveEvents', 'supDecide', 'bootstrapFromRoster', 'cfgShown'];   // cfgShown：假別設定／事件日只在「2 參數設定」開著時讀（2026-11-30）
 
 /* 假後端＋假畫面。hold：這些動作先不回，等 release；failWrites：寫入回 ok:false；holdMonth：月資料讀取先不回（回應內容是「發出當下」的後端）。 */
 function mk(Htxt, opt) {
   opt = opt || {};
   const log = { posts: [], bodies: {}, toasts: [], loads: 0 };
-  const SRV = { hol: [{ d: 'old' }], lt: [{ code: 'a', name: '事假' }], lev: [{ emp_id: 'E1', code: 'c', event_date: '2026-10-01' }], bonus: [{ emp_id: 'A', amount: 100 }, { emp_id: 'B', amount: 200 }], master: [{ emp_id: 'A', base: 1 }, { emp_id: 'B', base: 2 }], cfg: { daily_hours: 8, meal: 5 }, stores: [{ code: 'S', name: 'S店' }, { code: 'T', name: 'T店' }], att: { A: { hours: 8 }, B: { hours: 9 } } };
+  const SRV = { hol: [{ d: 'old' }], lt: [{ code: 'a', name: '事假' }], bonus: [{ emp_id: 'A', amount: 100 }, { emp_id: 'B', amount: 200 }], master: [{ emp_id: 'A', base: 1 }, { emp_id: 'B', base: 2 }], cfg: { daily_hours: 8, meal: 5 }, stores: [{ code: 'S', name: 'S店' }, { code: 'T', name: 'T店' }], att: { A: { hours: 8 }, B: { hours: 9 } } };
   const pending = {}, hold = new Set(opt.hold || []), failActions = new Set(opt.failActions || []);
   const monResp = (S, ym) => ({ ok: true, ym, store: ctx.STORE, inputs: clone(S.att), bonuses: clone(S.bonus), master: clone(S.master), config: clone(S.cfg), stores: clone(S.stores), annual: {}, has_clock: true, holidays: clone(S.hol) });
   const commit = (a, body) => {
@@ -39,7 +39,6 @@ function mk(Htxt, opt) {
     if (a === 'payroll_master_set') SRV.master = clone(body.master);
     if (a === 'payroll_config_set') Object.assign(SRV.cfg, clone(body.config));
     if (a === 'payroll_store_set') SRV.stores = clone(body.stores);
-    if (a === 'payroll_leave_event_set') SRV.lev = clone(body.events);
     if (a === 'payroll_leave_type_set') SRV.lt = (body.types && body.types.length) ? clone(body.types) : [{ code: 'default', name: '預設事假' }];
     if (a === 'payroll_support_decide') delete SRV.att.A;
     if (a === 'payroll_bootstrap') SRV.master.push({ emp_id: 'C', base: 3 });
@@ -47,12 +46,11 @@ function mk(Htxt, opt) {
     if (a === 'payroll_input_set') SRV.att = clone(body.inputs);
   };
   const ctx = { STORE: 'S', _ym: '2026-10', ym: () => ctx._ym, RES_GEN: {}, LOAD_SEQ: 0, LOAD_INFLIGHT: null, LOAD_WAITERS: [], VGEN: 0, DASH_PREFETCH: null, MON_UNSURE: {}, ELEC_PEND: {}, HOLEMP: [], HOLEMP_OTHER: [], ELEC_DAYS: null, ELEC_KEY: '', ELEC_STALE: false,
-    WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, setInterval, clearInterval, XSYNC_MAX_MS: 6 * 3600 * 1000, HOL_SYNCING: null, HOLSYNC: {}, ONCE: {}, LCACHE: { lt: {}, lev: {} }, LC_TTL: 600000,
+    WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, setInterval, clearInterval, XSYNC_MAX_MS: 6 * 3600 * 1000, HOL_SYNCING: null, HOLSYNC: {}, ONCE: {},
     OT_PERIOD: {}, HAS_CLOCK: true, SAME_NAME: [], NOT_IN_PAY: [], ZERO_RATIO: [], LEAVE_MM: [], ANNUAL: {}, SUPA: null, SUP_OPEN: {}, ROSTER_MISS: [], ATT_DIRTY: false, CFGSRC: {}, QUOTA: null, QUOTA_KEY: '', RESULTS: [], STATUS: 'draft', ASOF: null, COST_SNAP: null,
     STORES_OK: true, LOCK_BUSY: false, XSUP_FROM: '2026-11', SYNC_BUSY: false, LT_VER: 0, LEV_VER: 0, LT_IS_DEFAULT: false,
     ATT: clone(SRV.att), BONUS: clone(SRV.bonus), MASTER: clone(SRV.master), CFG: clone(SRV.cfg), STORE_LIST: clone(SRV.stores), CFG_DIRTY: { daily_hours: 8 }, CFG_OBSOLETE: [], CFG_POS: {}, CFG_CARDS: { cfg: { own: 'cfgOwn', scope: 'cfgScope', keys: () => ['daily_hours', 'meal'] } },
-    ATT_KEY: 'S|2026-10', BONUS_KEY: 'S|2026-10', MASTER_ST: 'S', CFG_ST: 'S', LT_LIST: [{ code: 'a', name: '事假' }], LT_ST: 'S', LEV_LIST: [{ emp_id: 'E1', code: 'c', event_date: '2026-10-01' }], LEV_ST: 'S', SAVE_UNSURE_MSG: 'U', ATT_FOREIGN_MSG: 'F', LT_KZ_ON: false,
-    LT_BASE: JSON.stringify(['S', SRV.lt, false, false]), LEV_BASE: JSON.stringify(['S', SRV.lev]),   // 畫面這兩份清單＝開頁時從假後端讀進來的（存檔前強制重讀要比對，2026-11-30）
+    ATT_KEY: 'S|2026-10', BONUS_KEY: 'S|2026-10', MASTER_ST: 'S', CFG_ST: 'S', LT_LIST: [{ code: 'a', name: '事假' }], LT_ST: 'S', LEV_LIST: [{ emp_id: 'E1', code: 'c', event_date: '2026-10-01' }], LEV_ST: 'S', SAVE_UNSURE_MSG: 'U', ATT_FOREIGN_MSG: 'F',
     $: () => ({ disabled: false, style: {}, classList: { add: noop, remove: noop, contains: () => false }, textContent: '', checked: false }), toast: (t) => log.toasts.push(t), alert: noop, confirm: () => true, prompt: () => '原因', supCrossBlock: () => false, scopeLimited: () => false, attSendable: () => true, attBtnIdle: noop, CALC_INPUTS: () => ({}),
     confirmLeaveAtt: () => true, supEmpName: (x) => x, supStoreName: (x) => x, _failMonthN: 0, _failLeaveGet: false, boot: async () => {}, syncStoreGuard: () => true, syncCurStore: () => 'S', renderStaffSync: noop, renderAtt: noop, renderLeaveTypes: noop, renderLeaveEvents: noop, applyScopeUi: noop, renderHol: noop,
     setResults: (l) => { ctx.RESULTS = l; }, setBusy: noop, vClear: noop, elecBtns: noop, renderElec: noop, showLoadError: noop, renderStoreSel: noop, hideLoadError: noop, showClockMode: noop, clearAttDirty: () => { ctx.ATT_DIRTY = false; }, closeQuota: noop, renderEmp: noop,
@@ -67,7 +65,7 @@ function mk(Htxt, opt) {
       if (a === 'payroll_dzy_xmap') return Promise.resolve({ ok: true, rows: [], generated_at: '2026-11-23T00:00:00Z' });
       if (a === 'payroll_holiday_sync') { const resp = { ok: true, holidays: [{ d: 'oldStore' }], changed: ['2026-10'], names: {} }; if (hold.has(a)) { const d = defer(); (pending[a] = pending[a] || []).push({ d }); return d.p.then(() => clone(resp)); } return Promise.resolve(resp); }
       if (a === 'payroll_leave_type_get') { if (ctx._failLeaveGet) return Promise.resolve({ ok: false, error: 'timeout' }); return Promise.resolve({ ok: true, types: clone(SRV.lt) }); }
-      if (a === 'payroll_leave_event_get') return Promise.resolve({ ok: true, events: clone(SRV.lev) });   // 2026-11-30：回後端那份（原本回畫面上的清單，存檔前重讀比對會永遠「被改過」）
+      if (a === 'payroll_leave_event_get') return Promise.resolve({ ok: true, events: clone(ctx.LEV_LIST) });
       if (/_set$/.test(a) || a === 'payroll_support_decide' || a === 'payroll_bootstrap') {
         const done = () => { if (opt.failWrites || failActions.has(a)) return { ok: false, error: 'x', message: 'x' }; commit(a, body); return a === 'payroll_bootstrap' ? { ok: true, added: 1, names: ['新人'] } : { ok: true, count: 1, config: clone(SRV.cfg), names: [], added: 0 }; };
         if (hold.has(a)) { const d = defer(); (pending[a] = pending[a] || []).push({ d }); return d.p.then(done); }
@@ -81,6 +79,7 @@ function mk(Htxt, opt) {
   return { ctx, log, SRV, pending, hold, release };
 }
 const counts = (log, a) => log.posts.filter(x => x === a).length;
+const noLeaveGet = (seq) => { let m = false; return seq.split(',').filter(a => { if (a === 'payroll_month') m = true; return a && !(m && /^payroll_leave_(type|event)_get$/.test(a)); }).join(','); };   // 2026-11-30：月資料讀完後的假別設定／事件日讀取只在「2 參數設定」開著時發（存假別設定、還原預設、存事件日之後的直接重讀照舊）
 
 (async () => {
   /* ═════ A 規則一：讀取在途時，每一種寫入都不送 ═════ */
@@ -275,8 +274,9 @@ const counts = (log, a) => log.posts.filter(x => x === a).length;
     if (!OLD2) { console.log('（找不到 6a60970：略過 F7，這不算通過）'); fail++; }
     else for (const fc of F_CASES) {
       const seqs = [];
-      for (const T of [OLD2, H]) { const t = mk(T, { xmapStale: !!fc.xmap }); fc.setup(t); if (fc.name === '名冊建立') t.ctx.boot = async () => { await t.ctx.loadMonth(); }; await Promise.resolve(fc.act(t)).catch(() => {}); await settle(); seqs.push(t.log.posts.join(',')); }
-      ok(seqs[0] === seqs[1], 'F 正常（重讀成功）' + fc.name + '：請求序列與 6a60970 相同', seqs); }
+      for (const [T, shown] of [[OLD2, null], [H, true], [H, false]]) { const t = mk(T, { xmapStale: !!fc.xmap }); if (shown !== null) t.ctx.cfgShown = () => shown; fc.setup(t); if (fc.name === '名冊建立') t.ctx.boot = async () => { await t.ctx.loadMonth(); }; await Promise.resolve(fc.act(t)).catch(() => {}); await settle(); seqs.push(t.log.posts.join(',')); }
+      ok(seqs[0] === seqs[1], 'F 正常（重讀成功）' + fc.name + '：「2 參數設定」開著時請求序列與 6a60970 相同', seqs);
+      ok(seqs[2] === noLeaveGet(seqs[0]), 'F 正常（重讀成功）' + fc.name + '：那頁沒開時只少了假別設定／事件日兩支讀取（2026-11-30 用到才讀），其餘序列相同', seqs); }
   }
 
   /* ═════ G 規則一擴充：任何讀取「或寫入」在途時，使用者另外按的寫入都不送；同一個操作的後續不受影響 ═════ */
@@ -331,10 +331,9 @@ const counts = (log, a) => log.posts.filter(x => x === a).length;
       ['使用者按重新計算', c => c.doCalc()], ['名冊同步寫入', c => c.syncWrite(null, '標籤', 'S', (rows) => { rows[0].base = 5; return '已處理'; })]];
     for (const [name, run] of scen) {
       const seqs = [];
-      for (const T of [OLD, H]) { const t = mk(T); await Promise.resolve(run(t.ctx)).catch(() => {}); await settle(); seqs.push(t.log.posts.join(',')); }
-      const pre = { '存假別設定': 'payroll_leave_type_get', '存事件日': 'payroll_leave_event_get' }[name];
-      if (pre) ok(seqs[1] === pre + ',' + seqs[0], 'E ' + name + '：與 61362ce 相比只在最前面多一次存檔前強制重讀（' + pre + '，2026-11-30 刻意），其餘序列相同', seqs);
-      else ok(seqs[0] === seqs[1], 'E ' + name + '：請求序列與 61362ce 相同', seqs);
+      for (const [T, shown] of [[OLD, null], [H, true], [H, false]]) { const t = mk(T); if (shown !== null) t.ctx.cfgShown = () => shown; await Promise.resolve(run(t.ctx)).catch(() => {}); await settle(); seqs.push(t.log.posts.join(',')); }
+      ok(seqs[0] === seqs[1], 'E ' + name + '：「2 參數設定」開著時請求序列與 61362ce 相同', seqs);
+      ok(seqs[2] === noLeaveGet(seqs[0]), 'E ' + name + '：那頁沒開時只少了假別設定／事件日兩支讀取（2026-11-30 用到才讀），其餘序列相同', seqs);
     }
     // 對照：解鎖是這一輪刻意多一次重讀
     const u = []; for (const T of [OLD, H]) { const t = mk(T); t.ctx.STATUS = 'final'; await t.ctx.toggleLock(); await settle(); u.push(t.log.posts.filter(a => /finalize|payroll_month/.test(a)).join(',')); }

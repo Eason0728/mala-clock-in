@@ -82,12 +82,11 @@ console.log('══ ⑥ 同一類的其他資料：別店（月）的或沒讀�
   const lm = fnSrc('loadMonth'), iFail = lm.indexOf('if(!r.ok){'), failPart = lm.slice(iFail, lm.indexOf('return false;', iFail));
   ok(!/BONUS_KEY|MASTER_ST|CFG_ST|LT_ST|LEV_ST/.test(failPart), 'loadMonth 讀取失敗那段不改任何資料記號（只有另外讀到門市表時記 STORES_OK）');
   ok(/ATT_KEY=BONUS_KEY=STORE\+'\|'\+ym\(\);/.test(lm) && /MASTER=r\.master;MASTER_ST=STORE;/.test(lm) && /CFG=r\.config;CFG_DIRTY=\{\};CFG_ST=STORE/.test(lm), 'loadMonth 讀取成功：獎金、主檔、參數記成這個店（月）');
-  ok(/LT_LIST=\[\]; LT_ST=''; loadLeaveTypes\(\); LEV_LIST=\[\]; LEV_ST=''; loadLeaveEvents\(\);/.test(lm), '換店重讀假別設定／事件日：先清空並標成還沒讀到（讀失敗不會存空白）');
-  ok(/const st=STORE[,;][\s\S]*ltApply\(st,r\);/.test(fnSrc('loadLeaveTypes1')) && /LT_ST=st;/.test(fnSrc('ltApply')) && /const st=STORE[,;][\s\S]*levApply\(st,r\);/.test(fnSrc('loadLeaveEvents1')) && /LEV_ST=st;/.test(fnSrc('levApply')), '假別設定／事件日讀取成功才記門市（用發出時的門市；2026-11-30 起套用那段搬到 ltApply／levApply）');
+  ok(/LT_LIST=\[\]; LT_ST=''; LEV_LIST=\[\]; LEV_ST=''; if\(cfgShown\(\)\)\{ loadLeaveTypes\(\); loadLeaveEvents\(\); \}/.test(lm), '換店重讀假別設定／事件日：先清空並標成還沒讀到（讀失敗不會存空白）；2026-11-30 起只有「2 參數設定」開著才馬上讀');
+  ok(/const st=STORE[,;][\s\S]*LT_ST=st;/.test(fnSrc('loadLeaveTypes1')) && /const st=STORE[,;][\s\S]*LEV_ST=st;/.test(fnSrc('loadLeaveEvents1')), '假別設定／事件日讀取成功才記門市（用發出時的門市）');
   ok(/MASTER_ST=CFG_ST=mStore;/.test(fnSrc('bootRun')) && /mStore=STORE; \}/.test(fnSrc('bootRun')), '開頁：主檔／參數記成實際讀的那家店');
   // 實跑：每支存檔在「資料是別店（月）的／沒讀到」時不送，對照組照送
-  const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'dataStop', 'bonusForeign', 'saveFX', 'saveBonus', 'saveMaster', 'saveCfg', 'setMode', 'saveLeaveTypes', 'saveLeaveEvents', 'saveStores', 'ltSig', 'levSig', 'ltApply', 'levApply'];
-  const LT0 = [{ name: '事假', code: 'personal' }], LEV0 = [{ emp_id: 'E1', code: 'c', event_date: '2026-10-01' }];   // 假後端的假別設定／事件日＝畫面讀進來的那份（存檔前強制重讀會比對，2026-11-30）
+  const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'dataStop', 'bonusForeign', 'saveFX', 'saveBonus', 'saveMaster', 'saveCfg', 'setMode', 'saveLeaveTypes', 'saveLeaveEvents', 'saveStores'];
   const mk = (over) => {
     const log = { posts: [], toasts: [] };
     const btn = { disabled: false, textContent: '', classList: { add() {}, remove() {} }, checked: false };
@@ -96,8 +95,7 @@ console.log('══ ⑥ 同一類的其他資料：別店（月）的或沒讀�
       BONUS: [{ emp_id: 'E1', amount: 1 }], MASTER: [{ emp_id: 'E1' }], CFG: { daily_hours: 8 }, CFG_DIRTY: { daily_hours: 8 }, CFG_OBSOLETE: [], CFGSRC: {}, CFG_POS: {},
       CFG_CARDS: { cfg: { own: 'x', scope: 'y', keys: () => ['daily_hours'] } }, LT_LIST: [{ name: '事假', code: 'personal' }], LEV_LIST: [{ emp_id: 'E1', code: 'c', event_date: '2026-10-01' }], STORE_LIST: [{ code: 'S' }],
       $: () => btn, toast: (t, bad) => log.toasts.push(t), doCalc: async () => {}, renderEmp() {}, renderCfg() {}, renderStoreSel() {}, loadLeaveTypes: async () => {}, loadLeaveEvents: async () => {},
-      LT_BASE: JSON.stringify(['S', LT0, false, false]), LEV_BASE: JSON.stringify(['S', LEV0]), renderLeaveTypes() {}, renderLeaveEvents() {}, applyScopeUi() {}, LCACHE: { lt: {}, lev: {} },
-      post: async (a) => { log.posts.push(a); if (a === 'payroll_leave_type_get') return { ok: true, types: JSON.parse(JSON.stringify(LT0)) }; if (a === 'payroll_leave_event_get') return { ok: true, events: JSON.parse(JSON.stringify(LEV0)) }; return { ok: true, count: 1, config: {} }; } }, over);
+      post: async (a) => { log.posts.push(a); return { ok: true, count: 1, config: {} }; } }, over);
     vm.createContext(ctx);
     vm.runInContext(FN.map(fnSrc).join('\n'), ctx);
     return { ctx, log, btn };

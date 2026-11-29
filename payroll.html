@@ -1181,7 +1181,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     clearAttDirty();
     STORE=r.store||STORE; CFGSRC=r.config_src||{};
     ATT_KEY=BONUS_KEY=STORE+'|'+ym();   // 出勤表單、獎金＝這個店月（attForeign／bonusForeign 解除）
-    LT_LIST=[]; LT_ST=''; loadLeaveTypes(); LEV_LIST=[]; LEV_ST=''; loadLeaveEvents();   // ⚠ 切門市必須重載，否則沿用上一家店的設定
+    LT_LIST=[]; LT_ST=''; LEV_LIST=[]; LEV_ST=''; if(cfgShown()){ loadLeaveTypes(); loadLeaveEvents(); }   // ⚠ 切門市必須重載，否則沿用上一家店的設定（只有「2 參數設定」開著才馬上讀；沒開＝標成還沒讀到，進去那頁才讀，見 cfgLeaveLoad，2026-11-30）
     QUOTA=null; QUOTA_KEY=''; closeQuota();   // 假別額度同理：換店換年度都要重抓（快取 key 是 店|年）
     if(r.stores&&r.stores.length){STORE_LIST=r.stores;STORES_OK=true;renderStoreSel()}
     // 主檔與參數都會隨門市不同 → 切換門市時一併更新（否則會看到別店的員工）
@@ -2223,38 +2223,26 @@ function onceFor(name,fn){
   const p=fn().finally(()=>{ if(ONCE[name]&&ONCE[name].p===p) delete ONCE[name]; });
   ONCE[name]={k,p}; return p;
 }
-/* 假別設定／事件日的分頁內暫存（2026-11-29，只為少發請求）：這兩支的回應只跟「門市」有關（後端 payroll_leave_type_get／payroll_leave_event_get 不看月份），
-   以前每次載入月資料（切月份、切門市）都重讀。現在每家門市讀一次，同一個分頁裡切回同一家不重讀。
-   保護：① 只放在這個分頁的記憶體（LCACHE），重新整理就全部重抓；② 存的是回應的 JSON 文字，套用時重新 parse＝畫面上編輯清單不會弄髒暫存；
-   ③ 每筆記下當時的 LT_VER／LEV_VER，寫入（存假別設定、還原預設、存事件日）送出時與成功時版本都會加一＝所有門市的暫存一起失效（假別設定可存成集團共用列，會影響每家店）；
-   ④ 超過 LC_TTL（10 分鐘）就當沒有，別人在別處改了最多晚 10 分鐘看到；⑤ 讀取失敗、回應回來時已切店或版本變了的回應不存。 */
-const LCACHE={lt:{},lev:{}}, LC_TTL=10*60*1000;
-function lcGet(kind,st,ver){ const e=LCACHE[kind][st]; if(!e) return null; if(e.v!==ver||Date.now()-e.t>LC_TTL){ delete LCACHE[kind][st]; return null; } return JSON.parse(e.j); }
-function lcSet(kind,st,ver,r){ try{ LCACHE[kind][st]={v:ver,t:Date.now(),j:JSON.stringify(r)}; }catch(e){} }
-/* 存檔前強制重讀（2026-11-30，#250 驗收可改善項）：有了上面的暫存，同一家的假別設定／事件日可能 10 分鐘內都用同一份；兩個分頁或兩位會計同時改同一家時，
-   後端是整店取代，後存的會把先存的蓋掉。所以「儲存假別設定」「儲存事件日」送出前一律不看暫存、向後端重讀一次，跟畫面這份清單讀進來時的內容（LT_BASE／LEV_BASE）比：
-   相同＝照存；不同＝不存，把最新的內容換上畫面（也更新暫存），請使用者重改再存；讀不到＝不存。重讀走 wpost（算寫入的一部分：別的讀取排隊、別的儲存被「存取中…」擋）。
-   「還原成法定預設」本來就是整份換掉，不做這個比對。 */
-let LT_BASE='', LEV_BASE='';   // 畫面這份清單讀進來時的後端內容（含門市）；空字串＝還沒讀到
-function ltSig(st,r){ return JSON.stringify([st,r.types||[],!!r.is_default,!!r.store_specific]); }
-function levSig(st,r){ return JSON.stringify([st,r.events||[]]); }
-function ltApply(st,r){
-  LT_LIST=r.types||[]; LT_IS_DEFAULT=!!r.is_default; LT_ST=st; LT_KZ_ON=r.kz_on===true; LT_BASE=ltSig(st,r);
-  const own=$('ltOwn'); if(own) own.checked=!LT_IS_DEFAULT && !!r.store_specific;
-  renderLeaveTypes();
-  applyScopeUi();   // 有負責門市限制時「只套用到目前門市」強制勾選
+/* 假別設定／事件日改成「用到才讀」（2026-11-30，取代 11-29 的分頁內暫存——外部審查：暫存讓同店切月看到舊設定，存檔會互蓋或被擋）：
+   這兩份清單只有「2 參數設定」那頁會顯示、編輯、儲存。以前每次載入月資料（切月份、切門市）都背景重讀；現在只有那頁開著時才讀，
+   沒開＝清空並標成還沒讀到（LT_ST／LEV_ST＝''，存檔守門照擋），進那頁時（cfgLeaveLoad）再向後端讀。沒有任何暫存：
+   畫面上的清單一定是「這次進那頁之後（或在那頁切月份／門市之後）」讀的，跟改版前一樣新或更新。 */
+function cfgShown(){ const p=$('p-cfg'); return !!(p&&p.classList.contains('on')); }
+function cfgLeaveLoad(){   // 切到「2 參數設定」：這家店的清單還沒讀到就清掉畫面上的舊列再讀（讀取在途時存檔被「讀取中…」擋）
+  if(LT_ST!==STORE){ LT_LIST=[]; renderLeaveTypes(); loadLeaveTypes(); }
+  if(LEV_ST!==STORE){ LEV_LIST=[]; renderLeaveEvents(); loadLeaveEvents(); }
 }
-function levApply(st,r){ LEV_LIST=r.events||[]; LEV_ST=st; LEV_BASE=levSig(st,r); renderLeaveEvents(); }
 function loadLeaveTypes(){ return onceFor('lt',loadLeaveTypes1); }
 async function loadLeaveTypes1(){
   if(WRITING>0) await writeIdle();   // 規則二
   const st=STORE, ver=LT_VER;   // 發出時的門市（回來時已切店＝這份是別店的，LT_ST 不等於 STORE，存檔會擋）
-  const hit=lcGet('lt',st,ver);   // 暫存命中就不發請求（見上方 LCACHE 說明）
-  const r=hit||await post('payroll_leave_type_get');   // post() 會自動帶 admin_key 與 store
+  const r=await post('payroll_leave_type_get');   // post() 會自動帶 admin_key 與 store
   if(!r||!r.ok) return;
   if(STORE!==st||ver!==LT_VER) return;   // 等回應時已切店（或開頁時店碼才定下來）、或這之間有寫入（版本變了＝這份是寫入前發出的）：這份是發出當下那家店的，整個丟掉、不改清單也不改旗標（2026-11-23）
-  if(!hit) lcSet('lt',st,ver,r);
-  ltApply(st,r);
+  LT_LIST=r.types||[]; LT_IS_DEFAULT=!!r.is_default; LT_ST=st; LT_KZ_ON=r.kz_on===true;
+  const own=$('ltOwn'); if(own) own.checked=!LT_IS_DEFAULT && !!r.store_specific;
+  renderLeaveTypes();
+  applyScopeUi();   // 有負責門市限制時「只套用到目前門市」強制勾選
 }
 async function saveLeaveTypes(btn){
   if(loadingStop()) return false;   // 規則一
@@ -2264,14 +2252,6 @@ async function saveLeaveTypes(btn){
     if(bad.length) throw new Error('有假別的名稱或代碼是空的，請補齊再存');
     const names=LT_LIST.map(x=>String(x.name).trim());
     if(new Set(names).size!==names.length) throw new Error('有重複的假別名稱——名稱是 leave 分頁比對的依據，不能重複');
-    { // 存檔前強制重讀（2026-11-30，見 LT_BASE 說明）：不看暫存，後端內容跟畫面讀進來時不同就不存
-      const st=STORE, v0=LT_VER;
-      const cur=await wpost('payroll_leave_type_get');
-      if(STORE!==st||LT_VER!==v0) throw new Error('確認期間門市換了或假別設定剛被改過，這次沒有儲存，請重新操作');
-      if(!cur||!cur.ok) throw new Error('讀不到最新的假別設定，為了不蓋掉別人的修改，這次沒有儲存，請稍後再試');
-      if(ltSig(st,cur)!==LT_BASE){ lcSet('lt',st,LT_VER,cur); ltApply(st,cur);
-        throw new Error('假別設定在你編輯期間已被改過（別的分頁或別人存過），已換成最新的設定；你的修改沒有儲存，請重新修改後再存'); }
-    }
     LT_VER++; delete ONCE.lt;   // 寫入柵欄（送出時）：在途的舊讀取作廢，之後的讀取不再共用它（2026-11-23）
     const r=await wpost('payroll_leave_type_set',
                        {scope_own:$('ltOwn')&&$('ltOwn').checked, types:LT_LIST});
@@ -2328,9 +2308,8 @@ function loadLeaveEvents(){ return onceFor('lev',loadLeaveEvents1); }
 async function loadLeaveEvents1(){
   if(WRITING>0) await writeIdle();   // 規則二
   const st=STORE, ver=LEV_VER;
-  const hit=lcGet('lev',st,ver);   // 暫存規則同假別設定（LCACHE）
-  const r=hit||await post('payroll_leave_event_get');
-  if(r&&r.ok){ if(STORE!==st||ver!==LEV_VER) return;   /* 同假別設定：晚到的舊店回應整個丟掉（2026-11-23） */ if(!hit) lcSet('lev',st,ver,r); levApply(st,r); }
+  const r=await post('payroll_leave_event_get');
+  if(r&&r.ok){ if(STORE!==st||ver!==LEV_VER) return;   /* 同假別設定：晚到的舊店回應整個丟掉（2026-11-23） */ LEV_LIST=r.events||[]; LEV_ST=st; renderLeaveEvents(); }
 }
 async function saveLeaveEvents(btn){
   if(loadingStop()) return false;   // 規則一
@@ -2338,14 +2317,6 @@ async function saveLeaveEvents(btn){
   return saveFX(btn,'儲存事件日',async()=>{
     const bad=LEV_LIST.filter(x=>!x.emp_id||!x.code||!x.event_date);
     if(bad.length) throw new Error('有列的同仁／假別／事件日沒填完，請補齊或移除');
-    { // 存檔前強制重讀（2026-11-30，同假別設定，見 LT_BASE 說明）
-      const st=STORE, v0=LEV_VER;
-      const cur=await wpost('payroll_leave_event_get');
-      if(STORE!==st||LEV_VER!==v0) throw new Error('確認期間門市換了或事件日剛被改過，這次沒有儲存，請重新操作');
-      if(!cur||!cur.ok) throw new Error('讀不到最新的事件日，為了不蓋掉別人的修改，這次沒有儲存，請稍後再試');
-      if(levSig(st,cur)!==LEV_BASE){ lcSet('lev',st,LEV_VER,cur); levApply(st,cur);
-        throw new Error('假別事件日在你編輯期間已被改過（別的分頁或別人存過），已換成最新的內容；你的修改沒有儲存，請重新修改後再存'); }
-    }
     LEV_VER++; delete ONCE.lev;   // 寫入柵欄（送出時，2026-11-23）
     const r=await wpost('payroll_leave_event_set',{events:LEV_LIST});
     if(!r||!r.ok) throw new Error((r&&r.message)||'儲存失敗');
@@ -3136,8 +3107,8 @@ const CFG_OBSOLETE=['shortfall_deduct','sick_ratio'];
 function renderCfg(){
   renderStores();
   // 假別表跟參數一樣依門市覆寫；還沒載入就先抓一次（切門市時 loadMonth 會再抓）
-  if(!LT_LIST.length) loadLeaveTypes(); else renderLeaveTypes();
-  if(!LEV_LIST.length) loadLeaveEvents(); else renderLeaveEvents();
+  if(!LT_LIST.length){ if(cfgShown()) loadLeaveTypes(); } else renderLeaveTypes();   // 沒開「2 參數設定」就不讀（進去那頁才讀，cfgLeaveLoad，2026-11-30）
+  if(!LEV_LIST.length){ if(cfgShown()) loadLeaveEvents(); } else renderLeaveEvents();
   renderCfgScope();
   const srcTag=k=>{const v=CFGSRC[k];return v==='own'?' <span class="tag draft" style="font-size:10px">本店</span>':(v==='global'?'':' <span style="color:var(--muted)">預設</span>')};
   const cfgFld=([k,lb])=>`<div class="fld"><label>${lb}${srcTag(k)}</label>
@@ -3854,6 +3825,7 @@ $('nav').addEventListener('click',ev=>{
   if(b.dataset.p==='dash') loadDash();
   if(b.dataset.p==='group'&&!scopeLimited()) loadGroup();
   if(b.dataset.p==='bonus') renderBonus();
+  if(b.dataset.p==='cfg') cfgLeaveLoad();   // 假別設定／事件日用到才讀（2026-11-30）
 });
 // 預設月份＝開啟當下的月份（台北時區），而非寫死
 (function(){

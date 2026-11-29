@@ -63,11 +63,11 @@ const tick = () => new Promise(r => setImmediate(r));
   {
     const mk = () => {
       const q = [];   // 依序發出的讀取（每個都是 deferred）
-      const ctx = { WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, STORE: '', LT_LIST: ['初值'], LT_ST: '', LT_IS_DEFAULT: false, LEV_LIST: ['初值'], LEV_ST: '', ONCE: {}, LCACHE: { lt: {}, lev: {} }, LC_TTL: 600000, rendered: 0, LT_VER: 0, LEV_VER: 0, LT_BASE: '', LEV_BASE: '', LT_KZ_ON: false,
+      const ctx = { WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, STORE: '', LT_LIST: ['初值'], LT_ST: '', LT_IS_DEFAULT: false, LEV_LIST: ['初值'], LEV_ST: '', ONCE: {}, rendered: 0, LT_VER: 0, LEV_VER: 0,
         $: () => null, renderLeaveTypes() { ctx.rendered++; }, renderLeaveEvents() { ctx.rendered++; }, applyScopeUi() {},
         post: (a) => { const d = defer(); q.push({ a, st: ctx.STORE, d }); return d.p; } };
       vm.createContext(ctx);
-      vm.runInContext(['onceFor', 'lcGet', 'lcSet', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1', 'ltSig', 'levSig', 'ltApply', 'levApply'].map(fnSrc).join('\n') + '\nvar ONCE={};', ctx);
+      vm.runInContext(['onceFor', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1'].map(fnSrc).join('\n') + '\nvar ONCE={};', ctx);
       return { ctx, q };
     };
     for (const [name, call, listKey, stKey, action, mkResp] of [
@@ -111,8 +111,8 @@ const tick = () => new Promise(r => setImmediate(r));
   }
   console.log('── 其他讀取的保護（靜態鎖住）──');
   ok(H.indexOf("if(seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey) return true;") >= 0 && /const seq=\(pre&&preSeq\)\?preSeq:\+\+LOAD_SEQ;/.test(H), 'loadMonth（月資料／出勤 ATT／獎金／主檔／參數／門市表）：回應回來時序號或店月變了就整個不套用');
-  ok(/const st=STORE, ver=LT_VER;[^\n]*\n  const hit=lcGet\('lt',st,ver\);[^\n]*\n  const r=hit\|\|await post\('payroll_leave_type_get'\);[^\n]*\n  if\(!r\|\|!r\.ok\) return;\n  if\(STORE!==st\|\|ver!==LT_VER\) return;/.test(H), 'loadLeaveTypes1：發出時記店、回來時不同就丟');
-  ok(/const hit=lcGet\('lev',st,ver\);[^\n]*\n  const r=hit\|\|await post\('payroll_leave_event_get'\);\n  if\(r&&r\.ok\)\{ if\(STORE!==st\|\|ver!==LEV_VER\) return;/.test(H), 'loadLeaveEvents1：發出時記店、回來時不同就丟');
+  ok(/const st=STORE, ver=LT_VER;[^\n]*\n  const r=await post\('payroll_leave_type_get'\);[^\n]*\n  if\(!r\|\|!r\.ok\) return;\n  if\(STORE!==st\|\|ver!==LT_VER\) return;/.test(H), 'loadLeaveTypes1：發出時記店、回來時不同就丟');
+  ok(/const r=await post\('payroll_leave_event_get'\);\n  if\(r&&r\.ok\)\{ if\(STORE!==st\|\|ver!==LEV_VER\) return;/.test(H), 'loadLeaveEvents1：發出時記店、回來時不同就丟');
   ok(/const usedStore=STORE;/.test(H) && /MASTER_ST=CFG_ST=mStore;/.test(H) && /STORE_LIST=m\.stores;STORES_OK=true/.test(H), 'boot 的主檔／參數：門市下拉在套用前是空的（使用者切不了店），旗標用發出時的店 mStore');
   ok(!/\bloadAtt\(\)/.test(H.replace(/async function loadAtt\(\)/, '')), 'loadAtt 沒有任何呼叫端（死碼；若日後有人接上要補「發出時店月」檢查）');
 
