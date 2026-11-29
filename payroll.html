@@ -2231,6 +2231,20 @@ function onceFor(name,fn){
 const LCACHE={lt:{},lev:{}}, LC_TTL=10*60*1000;
 function lcGet(kind,st,ver){ const e=LCACHE[kind][st]; if(!e) return null; if(e.v!==ver||Date.now()-e.t>LC_TTL){ delete LCACHE[kind][st]; return null; } return JSON.parse(e.j); }
 function lcSet(kind,st,ver,r){ try{ LCACHE[kind][st]={v:ver,t:Date.now(),j:JSON.stringify(r)}; }catch(e){} }
+/* 存檔前強制重讀（2026-11-30，#250 驗收可改善項）：有了上面的暫存，同一家的假別設定／事件日可能 10 分鐘內都用同一份；兩個分頁或兩位會計同時改同一家時，
+   後端是整店取代，後存的會把先存的蓋掉。所以「儲存假別設定」「儲存事件日」送出前一律不看暫存、向後端重讀一次，跟畫面這份清單讀進來時的內容（LT_BASE／LEV_BASE）比：
+   相同＝照存；不同＝不存，把最新的內容換上畫面（也更新暫存），請使用者重改再存；讀不到＝不存。重讀走 wpost（算寫入的一部分：別的讀取排隊、別的儲存被「存取中…」擋）。
+   「還原成法定預設」本來就是整份換掉，不做這個比對。 */
+let LT_BASE='', LEV_BASE='';   // 畫面這份清單讀進來時的後端內容（含門市）；空字串＝還沒讀到
+function ltSig(st,r){ return JSON.stringify([st,r.types||[],!!r.is_default,!!r.store_specific]); }
+function levSig(st,r){ return JSON.stringify([st,r.events||[]]); }
+function ltApply(st,r){
+  LT_LIST=r.types||[]; LT_IS_DEFAULT=!!r.is_default; LT_ST=st; LT_KZ_ON=r.kz_on===true; LT_BASE=ltSig(st,r);
+  const own=$('ltOwn'); if(own) own.checked=!LT_IS_DEFAULT && !!r.store_specific;
+  renderLeaveTypes();
+  applyScopeUi();   // 有負責門市限制時「只套用到目前門市」強制勾選
+}
+function levApply(st,r){ LEV_LIST=r.events||[]; LEV_ST=st; LEV_BASE=levSig(st,r); renderLeaveEvents(); }
 function loadLeaveTypes(){ return onceFor('lt',loadLeaveTypes1); }
 async function loadLeaveTypes1(){
   if(WRITING>0) await writeIdle();   // 規則二
@@ -2240,10 +2254,7 @@ async function loadLeaveTypes1(){
   if(!r||!r.ok) return;
   if(STORE!==st||ver!==LT_VER) return;   // 等回應時已切店（或開頁時店碼才定下來）、或這之間有寫入（版本變了＝這份是寫入前發出的）：這份是發出當下那家店的，整個丟掉、不改清單也不改旗標（2026-11-23）
   if(!hit) lcSet('lt',st,ver,r);
-  LT_LIST=r.types||[]; LT_IS_DEFAULT=!!r.is_default; LT_ST=st; LT_KZ_ON=r.kz_on===true;
-  const own=$('ltOwn'); if(own) own.checked=!LT_IS_DEFAULT && !!r.store_specific;
-  renderLeaveTypes();
-  applyScopeUi();   // 有負責門市限制時「只套用到目前門市」強制勾選
+  ltApply(st,r);
 }
 async function saveLeaveTypes(btn){
   if(loadingStop()) return false;   // 規則一
@@ -2253,6 +2264,14 @@ async function saveLeaveTypes(btn){
     if(bad.length) throw new Error('有假別的名稱或代碼是空的，請補齊再存');
     const names=LT_LIST.map(x=>String(x.name).trim());
     if(new Set(names).size!==names.length) throw new Error('有重複的假別名稱——名稱是 leave 分頁比對的依據，不能重複');
+    { // 存檔前強制重讀（2026-11-30，見 LT_BASE 說明）：不看暫存，後端內容跟畫面讀進來時不同就不存
+      const st=STORE, v0=LT_VER;
+      const cur=await wpost('payroll_leave_type_get');
+      if(STORE!==st||LT_VER!==v0) throw new Error('確認期間門市換了或假別設定剛被改過，這次沒有儲存，請重新操作');
+      if(!cur||!cur.ok) throw new Error('讀不到最新的假別設定，為了不蓋掉別人的修改，這次沒有儲存，請稍後再試');
+      if(ltSig(st,cur)!==LT_BASE){ lcSet('lt',st,LT_VER,cur); ltApply(st,cur);
+        throw new Error('假別設定在你編輯期間已被改過（別的分頁或別人存過），已換成最新的設定；你的修改沒有儲存，請重新修改後再存'); }
+    }
     LT_VER++; delete ONCE.lt;   // 寫入柵欄（送出時）：在途的舊讀取作廢，之後的讀取不再共用它（2026-11-23）
     const r=await wpost('payroll_leave_type_set',
                        {scope_own:$('ltOwn')&&$('ltOwn').checked, types:LT_LIST});
@@ -2311,7 +2330,7 @@ async function loadLeaveEvents1(){
   const st=STORE, ver=LEV_VER;
   const hit=lcGet('lev',st,ver);   // 暫存規則同假別設定（LCACHE）
   const r=hit||await post('payroll_leave_event_get');
-  if(r&&r.ok){ if(STORE!==st||ver!==LEV_VER) return;   /* 同假別設定：晚到的舊店回應整個丟掉（2026-11-23） */ if(!hit) lcSet('lev',st,ver,r); LEV_LIST=r.events||[]; LEV_ST=st; renderLeaveEvents(); }
+  if(r&&r.ok){ if(STORE!==st||ver!==LEV_VER) return;   /* 同假別設定：晚到的舊店回應整個丟掉（2026-11-23） */ if(!hit) lcSet('lev',st,ver,r); levApply(st,r); }
 }
 async function saveLeaveEvents(btn){
   if(loadingStop()) return false;   // 規則一
@@ -2319,6 +2338,14 @@ async function saveLeaveEvents(btn){
   return saveFX(btn,'儲存事件日',async()=>{
     const bad=LEV_LIST.filter(x=>!x.emp_id||!x.code||!x.event_date);
     if(bad.length) throw new Error('有列的同仁／假別／事件日沒填完，請補齊或移除');
+    { // 存檔前強制重讀（2026-11-30，同假別設定，見 LT_BASE 說明）
+      const st=STORE, v0=LEV_VER;
+      const cur=await wpost('payroll_leave_event_get');
+      if(STORE!==st||LEV_VER!==v0) throw new Error('確認期間門市換了或事件日剛被改過，這次沒有儲存，請重新操作');
+      if(!cur||!cur.ok) throw new Error('讀不到最新的事件日，為了不蓋掉別人的修改，這次沒有儲存，請稍後再試');
+      if(levSig(st,cur)!==LEV_BASE){ lcSet('lev',st,LEV_VER,cur); levApply(st,cur);
+        throw new Error('假別事件日在你編輯期間已被改過（別的分頁或別人存過），已換成最新的內容；你的修改沒有儲存，請重新修改後再存'); }
+    }
     LEV_VER++; delete ONCE.lev;   // 寫入柵欄（送出時，2026-11-23）
     const r=await wpost('payroll_leave_event_set',{events:LEV_LIST});
     if(!r||!r.ok) throw new Error((r&&r.message)||'儲存失敗');

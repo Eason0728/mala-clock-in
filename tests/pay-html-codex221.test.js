@@ -63,11 +63,11 @@ const tick = () => new Promise(r => setImmediate(r));
   {
     const mk = () => {
       const q = [];   // 依序發出的讀取（每個都是 deferred）
-      const ctx = { WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, STORE: '', LT_LIST: ['初值'], LT_ST: '', LT_IS_DEFAULT: false, LEV_LIST: ['初值'], LEV_ST: '', ONCE: {}, LCACHE: { lt: {}, lev: {} }, LC_TTL: 600000, rendered: 0, LT_VER: 0, LEV_VER: 0,
+      const ctx = { WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, STORE: '', LT_LIST: ['初值'], LT_ST: '', LT_IS_DEFAULT: false, LEV_LIST: ['初值'], LEV_ST: '', ONCE: {}, LCACHE: { lt: {}, lev: {} }, LC_TTL: 600000, rendered: 0, LT_VER: 0, LEV_VER: 0, LT_BASE: '', LEV_BASE: '', LT_KZ_ON: false,
         $: () => null, renderLeaveTypes() { ctx.rendered++; }, renderLeaveEvents() { ctx.rendered++; }, applyScopeUi() {},
         post: (a) => { const d = defer(); q.push({ a, st: ctx.STORE, d }); return d.p; } };
       vm.createContext(ctx);
-      vm.runInContext(['onceFor', 'lcGet', 'lcSet', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1'].map(fnSrc).join('\n') + '\nvar ONCE={};', ctx);
+      vm.runInContext(['onceFor', 'lcGet', 'lcSet', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1', 'ltSig', 'levSig', 'ltApply', 'levApply'].map(fnSrc).join('\n') + '\nvar ONCE={};', ctx);
       return { ctx, q };
     };
     for (const [name, call, listKey, stKey, action, mkResp] of [

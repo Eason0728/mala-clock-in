@@ -3,6 +3,8 @@
  *   二、payroll_leave_type_get／payroll_leave_event_get：每家門市只讀一次（切回同一家、切月份＝重跑 loadMonth 的那一行都不再發）；
  *        存假別設定、還原預設、存事件日（含失敗）之後暫存失效、再讀會重抓；寫入集團共用列會影響每家店，所以失效是全部門市一起
  *        暫存逾時（LC_TTL）重抓；回應不 ok、或回來時已切店／版本變了＝不存；套用到畫面的清單是另一份拷貝（編輯清單不會弄髒暫存）
+ *   二之二、存檔前強制重讀（2026-11-30）：存假別設定／存事件日送出前一律不看暫存、重讀一次；後端內容跟畫面讀進來時不同（別的分頁或別人存過）＝不存、換上最新內容；
+ *        讀不到＝不存；重讀期間切店或版本變了＝不存；相同＝照存。還原預設不比對
  *   三、payroll_holiday_sync 這次沒有改（它會寫節日表、回應是紅字天數頁節日名稱的唯一來源）：這裡鎖住 boot 仍然呼叫 syncHol、syncHol 仍然送 payroll_holiday_sync
  * 用法：node tests/payroll-fewer-calls.test.js（結束碼 0＝全過） */
 'use strict';
@@ -69,14 +71,14 @@ const count = (log, a) => log.filter((x) => x.a === a).length;
     let now = 1e12;
     const ctx = Object.assign({
       STORE: 'A', WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, ONCE: {}, LCACHE: { lt: {}, lev: {} }, LC_TTL: 600000, LT_VER: 0, LEV_VER: 0,
-      LT_LIST: [], LT_ST: '', LT_IS_DEFAULT: false, LT_KZ_ON: false, LEV_LIST: [], LEV_ST: '', SAVE_UNSURE_MSG: 'U', toasts: [],
+      LT_LIST: [], LT_ST: '', LT_IS_DEFAULT: false, LT_KZ_ON: false, LEV_LIST: [], LEV_ST: '', LT_BASE: '', LEV_BASE: '', SAVE_UNSURE_MSG: 'U', toasts: [], errs: [],
       $: () => null, renderLeaveTypes() {}, renderLeaveEvents() {}, applyScopeUi() {}, toast: (t) => ctx.toasts.push(t), confirm: () => true,
-      loadingStop: () => false, dataStop: () => false, saveFX: async (btn, label, fn) => { try { const r = await fn(); return r !== false; } catch (e) { return false; } },
+      loadingStop: () => false, dataStop: () => false, saveFX: async (btn, label, fn) => { try { const r = await fn(); return r !== false; } catch (e) { ctx.errs.push(e.message); return false; } },
       Date: { now: () => now },
       post: async (a, b) => {
         log.push({ a, st: ctx.STORE });
         if (a === 'payroll_leave_type_get') return ctx._ltFail ? { ok: false } : { ok: true, types: JSON.parse(JSON.stringify(srv.lt[ctx.STORE])), is_default: false, store_specific: true };
-        if (a === 'payroll_leave_event_get') return { ok: true, events: JSON.parse(JSON.stringify(srv.lev[ctx.STORE])) };
+        if (a === 'payroll_leave_event_get') return ctx._levFail ? { ok: false } : { ok: true, events: JSON.parse(JSON.stringify(srv.lev[ctx.STORE])) };
         if (a === 'payroll_leave_type_set') { if (ctx._setFail) return { ok: false, message: 'x' }; srv.lt[ctx.STORE] = (b.types && b.types.length) ? b.types : ['預設']; return { ok: true }; }
         if (a === 'payroll_leave_event_set') { srv.lev[ctx.STORE] = b.events; return { ok: true }; }
         return { ok: true };
@@ -85,7 +87,7 @@ const count = (log, a) => log.filter((x) => x.a === a).length;
     }, over || {});
     ctx.wpost = ctx.post;
     vm.createContext(ctx);
-    vm.runInContext(['onceFor', 'lcGet', 'lcSet', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1', 'saveLeaveTypes', 'resetLeaveTypes', 'saveLeaveEvents', 'writeIdle'].map(fnSrc).join('\n'), ctx);
+    vm.runInContext(['onceFor', 'lcGet', 'lcSet', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1', 'saveLeaveTypes', 'resetLeaveTypes', 'saveLeaveEvents', 'writeIdle', 'ltSig', 'levSig', 'ltApply', 'levApply'].map(fnSrc).join('\n'), ctx);
     // loadMonth 讀成功時的那一行（payroll.html 內原文照跑：切門市／切月份都會走）
     const line = /LT_LIST=\[\]; LT_ST=''; loadLeaveTypes\(\); LEV_LIST=\[\]; LEV_ST=''; loadLeaveEvents\(\);/.exec(H);
     ctx.monthLoaded = () => vm.runInContext(line[0], ctx);
@@ -110,12 +112,14 @@ const count = (log, a) => log.filter((x) => x.a === a).length;
   {
     // 存假別設定 → 暫存全部失效
     const { ctx, log } = mk();
-    ctx.monthLoaded(); await settle(); ctx.STORE = 'B'; ctx.monthLoaded(); await settle(); ctx.STORE = 'A';
+    ctx.monthLoaded(); await settle(); ctx.STORE = 'B'; ctx.monthLoaded(); await settle(); ctx.STORE = 'A'; ctx.monthLoaded(); await settle();   // 切回 A（暫存命中，不發）
     const base = count(log, 'payroll_leave_type_get');
-    ok(base === 2, '前置：A、B 都讀過');
-    ctx.LT_ST = 'A'; ctx.LT_LIST = [{ code: 'x', name: '新假別' }];
+    ok(base === 2 && ctx.LT_ST === 'A', '前置：A、B 都讀過，畫面是 A');
+    ctx.LT_LIST = [{ code: 'x', name: '新假別' }];
+    const n0 = log.length;
     await ctx.saveLeaveTypes(null); await settle();
-    ok(count(log, 'payroll_leave_type_get') === base + 1, '存假別設定：存完那次重讀確實發了請求（不是用暫存）', count(log, 'payroll_leave_type_get'));
+    ok(log.slice(n0).map((x) => x.a).join() === 'payroll_leave_type_get,payroll_leave_type_set,payroll_leave_type_get', '存假別設定：先強制重讀（暫存還新也照發）→ 存 → 存完重讀', log.slice(n0));
+    ok(count(log, 'payroll_leave_type_get') === base + 2, '存假別設定：存前、存完兩次重讀都確實發了請求（不是用暫存）', count(log, 'payroll_leave_type_get'));
     ok(ctx.LT_LIST[0] && ctx.LT_LIST[0].code === 'x', '存完畫面是後端剛存的內容');
     ctx.monthLoaded(); await settle();
     const afterSave = count(log, 'payroll_leave_type_get');
@@ -150,9 +154,9 @@ const count = (log, a) => log.filter((x) => x.a === a).length;
     const t0 = count(log, 'payroll_leave_type_get'), e0 = count(log, 'payroll_leave_event_get');
     ctx.LEV_ST = 'A'; ctx.LEV_LIST = [{ emp_id: 'a9', code: 'c', event_date: '2026-11-01' }];
     await ctx.saveLeaveEvents(null); await settle();
-    ok(count(log, 'payroll_leave_event_get') === e0 + 1 && ctx.LEV_LIST[0].emp_id === 'a9', '存事件日：存完重讀發請求、畫面是剛存的');
+    ok(count(log, 'payroll_leave_event_get') === e0 + 2 && ctx.LEV_LIST[0].emp_id === 'a9', '存事件日：存前強制重讀＋存完重讀各發一次、畫面是剛存的');
     ctx.monthLoaded(); await settle();
-    ok(count(log, 'payroll_leave_event_get') === e0 + 1 && count(log, 'payroll_leave_type_get') === t0, '之後切月份：事件日不重發（重讀的那份已暫存）、假別設定沒被牽連');
+    ok(count(log, 'payroll_leave_event_get') === e0 + 2 && count(log, 'payroll_leave_type_get') === t0, '之後切月份：事件日不重發（重讀的那份已暫存）、假別設定沒被牽連');
     // 存事件日要求「再開會重抓」：存之前的暫存必須被丟掉
     const { ctx: c2, log: l2 } = mk();
     c2.monthLoaded(); await settle();
@@ -162,6 +166,54 @@ const count = (log, a) => log.filter((x) => x.a === a).length;
     // 模擬「存了、但存完的重讀被別的流程擋掉」：直接看版本號有沒有加
     const v0 = c2.LEV_VER; await c2.saveLeaveEvents(null); await settle();
     ok(c2.LEV_VER === v0 + 2, '存事件日：送出時與成功時版本各加一（暫存靠版本號失效）', { v0, v: c2.LEV_VER });
+  }
+  {
+    // 二之二、存檔前強制重讀：別的分頁／別人在暫存期間改過同一家 → 不存、換上最新內容
+    const { ctx, log, srv } = mk();
+    ctx.monthLoaded(); await settle();                                    // A 讀進來（進暫存）
+    srv.lt.A = ['別人剛存的']; srv.lev.A = [{ emp_id: '別人剛存的' }];     // 別的分頁存過（這個分頁的暫存還是舊的、也還沒逾時）
+    ctx.LT_LIST = [{ code: 'mine', name: '我的修改' }];
+    const n0 = log.length;
+    const r1 = await ctx.saveLeaveTypes(null); await settle();
+    ok(r1 === false && count(log.slice(n0), 'payroll_leave_type_set') === 0, '假別設定：後端已被別人改過 → 不送 payroll_leave_type_set', log.slice(n0));
+    ok(ctx.LT_LIST[0] === '別人剛存的' && ctx.LT_ST === 'A' && /已被改過/.test(ctx.errs[0] || ''), '假別設定：畫面換成最新的內容、提示「已被改過…請重新修改後再存」', { lt: ctx.LT_LIST, errs: ctx.errs });
+    ctx.monthLoaded(); await settle();
+    ok(count(log.slice(n0), 'payroll_leave_type_get') === 1 && ctx.LT_LIST[0] === '別人剛存的', '假別設定：衝突時讀到的最新內容也更新了暫存（之後切月份不再發、也不會退回舊的）', log.slice(n0));
+    ctx.LT_LIST = [{ code: 'mine', name: '我的修改' }];
+    const r2 = await ctx.saveLeaveTypes(null); await settle();
+    ok(r2 === true && srv.lt.A[0].code === 'mine', '假別設定：換上最新內容後再改再存 → 這次照存', srv.lt.A);
+    ctx.LEV_LIST = [{ emp_id: 'mine', code: 'c', event_date: '2026-11-03' }];
+    const n1 = log.length;
+    const r3 = await ctx.saveLeaveEvents(null); await settle();
+    ok(r3 === false && count(log.slice(n1), 'payroll_leave_event_set') === 0 && ctx.LEV_LIST[0].emp_id === '別人剛存的' && /已被改過/.test(ctx.errs[ctx.errs.length - 1] || ''), '事件日：後端已被別人改過 → 不送、畫面換成最新、提示', { lev: ctx.LEV_LIST, posts: log.slice(n1) });
+    ctx.LEV_LIST = [{ emp_id: 'mine', code: 'c', event_date: '2026-11-03' }];
+    const r4 = await ctx.saveLeaveEvents(null); await settle();
+    ok(r4 === true && srv.lev.A[0].emp_id === 'mine', '事件日：換上最新後再存 → 照存');
+  }
+  {
+    // 存檔前重讀失敗 → 不存（不退回「沒確認就存」）
+    const { ctx, log } = mk();
+    ctx.monthLoaded(); await settle();
+    ctx._ltFail = true; ctx._levFail = true; const n0 = log.length;
+    ctx.LT_LIST = [{ code: 'mine', name: '我的修改' }]; ctx.LEV_LIST = [{ emp_id: 'mine', code: 'c', event_date: '2026-11-03' }];
+    const r1 = await ctx.saveLeaveTypes(null), r2 = await ctx.saveLeaveEvents(null); await settle();
+    ok(r1 === false && r2 === false && count(log.slice(n0), 'payroll_leave_type_set') === 0 && count(log.slice(n0), 'payroll_leave_event_set') === 0 && ctx.errs.length === 2 && ctx.errs.every((m) => /讀不到最新/.test(m)), '存檔前重讀失敗：兩種都不送、提示「讀不到最新…這次沒有儲存」', { errs: ctx.errs, posts: log.slice(n0) });
+    ok(ctx.LT_LIST[0].code === 'mine' && ctx.LEV_LIST[0].emp_id === 'mine' && ctx.WRITING === 0, '存檔前重讀失敗：畫面上的修改留著（沒有被清掉），寫入計數歸零');
+  }
+  {
+    // 存檔前重讀期間切店 → 不存
+    const { ctx, log } = mk();
+    ctx.monthLoaded(); await settle();
+    const real = ctx.post; ctx.wpost = async (a, b) => { const r = await real(a, b); if (a === 'payroll_leave_type_get') ctx.STORE = 'B'; return r; };
+    ctx.LT_LIST = [{ code: 'mine', name: '我的修改' }];
+    const r = await ctx.saveLeaveTypes(null); await settle();
+    ok(r === false && count(log, 'payroll_leave_type_set') === 0 && /門市換了/.test(ctx.errs[0] || ''), '存檔前重讀期間切到別家店：不送（不會把 A 的修改寫進 B）', { errs: ctx.errs });
+  }
+  {
+    // 重讀是走 wpost（算寫入：別的讀取排隊、別的儲存被擋）
+    ok(/const cur=await wpost\('payroll_leave_type_get'\);/.test(fnSrc('saveLeaveTypes')) && /const cur=await wpost\('payroll_leave_event_get'\);/.test(fnSrc('saveLeaveEvents')), '存檔前重讀走 wpost（不走暫存、不走 loadLeaveTypes1）');
+    ok(fnSrc('saveLeaveTypes').indexOf("wpost('payroll_leave_type_get')") < fnSrc('saveLeaveTypes').indexOf('LT_VER++') && fnSrc('saveLeaveEvents').indexOf("wpost('payroll_leave_event_get')") < fnSrc('saveLeaveEvents').indexOf('LEV_VER++'), '重讀在寫入柵欄（版本加一）之前');
+    ok(!/wpost\('payroll_leave_type_get'\)/.test(fnSrc('resetLeaveTypes')), '還原預設不做比對（本來就是整份換成預設）');
   }
   {
     // 逾時
