@@ -99,14 +99,14 @@ function load({ EMBED, SCOPE, master, perCall, holMode }) {
   // 空名單：boot 停止
   t = load({ EMBED: true, SCOPE: '*', master: { ok: true, scope: [], stores: [], master: [], config: {} } });
   await t.api.boot();
-  ok(t.calls.map(c => c.action).join() === 'payroll_master_get,payroll_month,payroll_trend' && t.syncHolN === 0 && t.mainEl.innerHTML.includes('尚未指派'), '空名單：只有開頁三支平行呼叫，之後停住並顯示說明');
+  ok(t.calls.map(c => c.action).join() === 'payroll_master_get,payroll_month' && t.syncHolN === 0 && t.mainEl.innerHTML.includes('尚未指派'), '空名單：只有開頁兩支平行呼叫（主檔、本月；2026-11-29 起不預抓趨勢），之後停住並顯示說明');
 
-  // 範圍內但記住的門市在範圍外：改選第一家並重載 month／trend
+  // 範圍內但記住的門市在範圍外：改選第一家並重載 month
   t = load({ EMBED: true, SCOPE: '*', master: { ok: true, scope: ['CF', 'MZTJS'], stores: [{ code: 'CF' }, { code: 'MZTJS' }], master: [], config: {} } });
   await t.api.boot();
   const mons = t.calls.filter(c => c.action === 'payroll_month');
   ok(t.get().STORE === 'CF' && mons.length === 2 && mons[0].store === 'SSLGF' && mons[1].store === 'CF', '記住的門市在範圍外：改選 CF 並重載 payroll_month');
-  ok(t.calls.filter(c => c.action === 'payroll_trend').length === 2 && t.toasts.length === 0, '同上：trend 也重載，且沒有錯誤提示');
+  ok(t.calls.filter(c => c.action === 'payroll_trend').length === 0 && t.toasts.length === 0, '同上：開頁不發 payroll_trend（2026-11-29 起儀表板才抓），且沒有錯誤提示');
 
   // master_get 被擋（記住的門市在範圍外）：用 store_get 挑一家再重打
   t = load({ EMBED: true, SCOPE: '*', master: { ok: true, scope: ['CF'], stores: [{ code: 'CF' }], master: [], config: {} },
