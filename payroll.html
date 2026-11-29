@@ -818,13 +818,12 @@ async function bootRun(){
     document.body.insertAdjacentHTML('afterbegin','<div style="padding:24px;margin:16px;border:1px solid #c0392b;border-radius:10px;background:#fff;font-size:16px;line-height:1.7">薪酬管理已搬進集團管理系統：請登入 <a href="https://dzy.mozhuting.com/">https://dzy.mozhuting.com/</a> → 人資部門 → 薪酬計算。<br>沒有看到這一項＝還沒開通權限，請找 Eason。</div>');
     return;
   }
-  // 開頁三支同時發出（2026-10-20：原本依序打要 11～14 秒），回來後仍照原本順序套用：主檔 → 本月 → 儀表板
+  // 開頁兩支同時發出（2026-10-20：原本依序打要 11～14 秒）：主檔、本月。儀表板趨勢（payroll_trend）不再預抓（2026-11-29）：等儀表板要顯示時才抓（loadDash，抓過同一個店月不重抓＝vGet）
   const Q={quiet:true};   // 負責門市有限制時，記住的門市可能已不在範圍內，平行呼叫被擋是預期內的事
   const usedStore=STORE;
   const mP=post('payroll_master_get',{},Q);
   let mStore=usedStore;   // 主檔／參數是用哪家店讀的（MASTER_ST／CFG_ST）
   let monP=post('payroll_month',{ym:ym(),inputs:{}},Q), monSeq=++LOAD_SEQ, monGen=RES_GEN[STORE+'|'+ym()]||0;   // 發出預抓時就記序號（之後使用者先切了店／月，這份就作廢，Codex 第三次 S5）
-  DASH_PREFETCH={key:STORE+'|'+ym(),g:VGEN,p:post('payroll_trend',{ym:ym(),store:STORE,months:12},Q)};   // g＝發出時的快取版本（Codex 第六次 13c）
   let m=await mP;
   if(EMBED&&!m.ok&&m.error==='scope_forbidden'){
     // 記住的門市不在負責範圍 → 後端連主檔都不給（也就拿不到 scope）。先用門市清單（後端已裁切）挑一家再重打
@@ -841,9 +840,8 @@ async function bootRun(){
       if(pick&&pick!==STORE){ STORE=pick; localStorage.setItem('pay_store',STORE); }
     }
   }
-  if(STORE!==usedStore){   // 平行發出的 month／trend 是用舊門市打的 → 改用選定的門市重載
+  if(STORE!==usedStore){   // 平行發出的 month 是用舊門市打的 → 改用選定的門市重載
     monP=post('payroll_month',{ym:ym(),inputs:{}}); monSeq=++LOAD_SEQ; monGen=RES_GEN[STORE+'|'+ym()]||0;
-    DASH_PREFETCH={key:STORE+'|'+ym(),g:VGEN,p:post('payroll_trend',{ym:ym(),store:STORE,months:12})};
   }
   MASTER=m.master; CFG=m.config; CFG_DIRTY={}; MASTER_ST=CFG_ST=mStore;
   if(monSeq===LOAD_SEQ){ HOLEMP=[]; ELEC_DAYS=null; ELEC_KEY=''; }   // 名單跟著 payroll_month 讀（loadMonth）；預抓發出後使用者已切過店月＝那次載入已經設好，不清掉
@@ -930,7 +928,7 @@ let LOAD_WAITERS=[];
     不然它會把寫入前的舊清單（獎金、工時、主檔、參數、門市表、選舉假名單）蓋回畫面，下一次儲存就把剛存的內容整月取代掉。
     假別設定、假別事件日不在月資料裡，各有自己的版本號（LT_VER／LEV_VER，見 loadLeaveTypes1／loadLeaveEvents1）。 */
 function writeFence(key){ const k=key||(STORE+'|'+ym()); RES_GEN[k]=(RES_GEN[k]||0)+1; }
-let LT_VER=0, LEV_VER=0;   // 假別設定／事件日：每次寫入（送出時、成功時）加一，更早發出的讀取回來時整個丟掉
+let LT_VER=0, LEV_VER=0;   // 假別設定／事件日：每次寫入（送出時、成功時）與每次清空（載入月資料成功，2026-11-30）加一，更早發出的讀取回來時整個丟掉
 async function doCalcAfterLoad(key){
   while(LOAD_INFLIGHT) await new Promise(r=>LOAD_WAITERS.push(r));
   if(STORE+'|'+ym()!==key) return false;
@@ -1142,8 +1140,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     setBusy(true);   // 放在 try 裡：它丟例外時 finally 也會清旗標、喚醒排隊的重算
     if(WRITING>0){ await writeIdle(); if(seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey) return true; if(!(pre&&preGen!=null)) g0=RES_GEN[reqKey]||0; }   // 規則二：有寫入在途就先排隊，寫入結束才發讀取（等的期間切了店月＝新的載入接手）
     if(opts&&opts.invalidate==='att') ATT_KEY='';   // 規則三：這次讀取是為了讀回後端剛被改過的內容；讀到之前出勤表單視同沒讀到
-    const pg=VGEN; vClear();
-    if(pre&&preSeq&&DASH_PREFETCH&&DASH_PREFETCH.g===pg) DASH_PREFETCH.g=VGEN;   // 開頁時跟這份月資料一起發出的趨勢預抓＝同一版（中間沒有清過快取才算，Codex 第六次 13c）
+    vClear();
     const r=await (pre||post('payroll_month',{ym:ym(),inputs:{}}));
     if(seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey) return true;
     /* 等回應時這個店月已經套用了一次重算結果（例：存名單後的重算先回來）：這份月資料可能是重算前讀的，不套用、重讀一次（Codex 第六次 13a） */
@@ -1184,7 +1181,11 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     clearAttDirty();
     STORE=r.store||STORE; CFGSRC=r.config_src||{};
     ATT_KEY=BONUS_KEY=STORE+'|'+ym();   // 出勤表單、獎金＝這個店月（attForeign／bonusForeign 解除）
-    LT_LIST=[]; LT_ST=''; loadLeaveTypes(); LEV_LIST=[]; LEV_ST=''; loadLeaveEvents();   // ⚠ 切門市必須重載，否則沿用上一家店的設定
+    LT_LIST=[]; LT_ST=''; LEV_LIST=[]; LEV_ST=''; LT_VER++; LEV_VER++; delete ONCE.lt; delete ONCE.lev;   // ⚠ 切門市必須重載，否則沿用上一家店的設定
+    /* 清空＝作廢在這之前發出的所有假別設定／事件日讀取（2026-11-30 外部審查第二輪）：版本加一，回應回來時 loadLeaveTypes1／loadLeaveEvents1 的
+       「ver!==LT_VER／LEV_VER 就丟」（跟寫入柵欄同一道關卡）讓它們不能填入清單、不能設已讀標記；拿掉 ONCE 讓之後的讀取一定另發新的、不會搭上清空前那筆。
+       只有「2 參數設定」開著才馬上讀；沒開＝維持還沒讀到，進那頁才讀（cfgLeaveLoad）。 */
+    if(cfgShown()){ loadLeaveTypes(); loadLeaveEvents(); }
     QUOTA=null; QUOTA_KEY=''; closeQuota();   // 假別額度同理：換店換年度都要重抓（快取 key 是 店|年）
     if(r.stores&&r.stores.length){STORE_LIST=r.stores;STORES_OK=true;renderStoreSel()}
     // 主檔與參數都會隨門市不同 → 切換門市時一併更新（否則會看到別店的員工）
@@ -1196,7 +1197,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     if(r.config||r.holidays) renderCfg();
     if(r.run){setResults(r.run.results||[],STORE);STATUS=r.run.status||'draft'} else {RESULTS=[];STATUS='draft'}   // 上面已 STORE=r.store：這份結果屬於 STORE
     ELEC_STALE=(!!r.elec_stale||!!ELEC_PEND[reqKey])&&STATUS!=='final'; if(ELEC_STALE) RESULTS=[];   // 這個店月的名單存檔／存後重算還沒確認：一樣不顯示舊數字
-    if(r.elec_recalc&&DASH_PREFETCH&&DASH_PREFETCH.key===reqKey) DASH_PREFETCH=null;   // 開頁預抓的趨勢可能是重算前讀的：丟掉，進儀表板時重抓（Codex 第四次 B3）   // 草稿是舊名單算的：不顯示、不匯出，重算成功才回來（Codex 第三次 B1）
+    // （原本這裡有「後端重算過就丟掉開頁預抓的趨勢」：預抓拿掉後趨勢一律在月資料套用之後才抓，不會比重算舊）
     HOLEMP=Array.isArray(r.hol_emp)?r.hol_emp:[]; HOLEMP_OTHER=Array.isArray(r.hol_emp_other_dates)?r.hol_emp_other_dates:[]; ELEC_DAYS=Array.isArray(r.elec_vote_days)?r.elec_vote_days.map(String):null; ELEC_KEY=STORE+'|'+ym(); renderElec();   // ELEC_DAYS＝本月投票日（後端 PAY_ELEC_VOTE_DAYS，唯一來源）；舊後端沒帶＝null（不顯示說明、不跳確認框）   // 選舉假名單隨門市、月份、鎖定狀態重畫
     ASOF=r.asof||null;
     COST_SNAP=(r.run&&r.run.status==='final'&&r.run.cost_snap)||null;   // 已鎖定月份的成本快照（沒有就即時算＋標記）
@@ -2226,6 +2227,15 @@ function onceFor(name,fn){
   const p=fn().finally(()=>{ if(ONCE[name]&&ONCE[name].p===p) delete ONCE[name]; });
   ONCE[name]={k,p}; return p;
 }
+/* 假別設定／事件日改成「用到才讀」（2026-11-30，取代 11-29 的分頁內暫存——外部審查：暫存讓同店切月看到舊設定，存檔會互蓋或被擋）：
+   這兩份清單只有「2 參數設定」那頁會顯示、編輯、儲存。以前每次載入月資料（切月份、切門市）都背景重讀；現在只有那頁開著時才讀，
+   沒開＝清空並標成還沒讀到（LT_ST／LEV_ST＝''，存檔守門照擋），進那頁時（cfgLeaveLoad）再向後端讀。沒有任何暫存：
+   畫面上的清單一定是「這次進那頁之後（或在那頁切月份／門市之後）」讀的，跟改版前一樣新或更新。 */
+function cfgShown(){ const p=$('p-cfg'); return !!(p&&p.classList.contains('on')); }
+function cfgLeaveLoad(){   // 切到「2 參數設定」：這家店的清單還沒讀到就清掉畫面上的舊列再讀（讀取在途時存檔被「讀取中…」擋）
+  if(LT_ST!==STORE){ LT_LIST=[]; renderLeaveTypes(); loadLeaveTypes(); }
+  if(LEV_ST!==STORE){ LEV_LIST=[]; renderLeaveEvents(); loadLeaveEvents(); }
+}
 function loadLeaveTypes(){ return onceFor('lt',loadLeaveTypes1); }
 async function loadLeaveTypes1(){
   if(WRITING>0) await writeIdle();   // 規則二
@@ -2521,17 +2531,13 @@ async function saveBonus(btn){
 
 /* ═════ 儀表板：人事成本趨勢 ═════ */
 let DASH=[], OT_LOCAL=0;
-let DASH_PREFETCH=null;   // { key:'門市|月份', p: Promise }
 async function loadDash(force){
   const box=$('dashCost'); if(!box) return;
   const c=vGet('dash');
   if(c&&!force){ DASH=c; renderDash(); return; }
   box.innerHTML='<div style="color:var(--muted);padding:14px 2px">載入中…</div>';
-  // 開頁時已先發出的趨勢：門市與月份都沒變才用（loadMonth 可能把 STORE 換成後端回的門市），只用一次
-  const pf=DASH_PREFETCH; DASH_PREFETCH=null;
-  const usePf=!!(pf&&!force&&pf.key===STORE+'|'+ym()&&pf.g===VGEN);   // 預抓發出後清過快取（名單送出、重算）＝版本不符，不採用、重抓（Codex 第六次 13c）
   const g0=VGEN, k0=STORE+'|'+ym();
-  const r=await (usePf?pf.p:post('payroll_trend',{ym:ym(),store:STORE,months:12}));
+  const r=await post('payroll_trend',{ym:ym(),store:STORE,months:12});
   if(k0!==STORE+'|'+ym()) return;   // 已切到別的店月：那邊自己會載入
   if(g0!==VGEN) return loadDash(true);   // 等回應時清過快取（名單送出、重算）：這份可能是舊的，重抓
   if(!r.ok){box.innerHTML='<div class="bad" style="padding:14px 2px">讀取失敗：'+esc(r.error||'')+'</div>';return}
@@ -3105,8 +3111,8 @@ const CFG_OBSOLETE=['shortfall_deduct','sick_ratio'];
 function renderCfg(){
   renderStores();
   // 假別表跟參數一樣依門市覆寫；還沒載入就先抓一次（切門市時 loadMonth 會再抓）
-  if(!LT_LIST.length) loadLeaveTypes(); else renderLeaveTypes();
-  if(!LEV_LIST.length) loadLeaveEvents(); else renderLeaveEvents();
+  if(!LT_LIST.length){ if(cfgShown()) loadLeaveTypes(); } else renderLeaveTypes();   // 沒開「2 參數設定」就不讀（進去那頁才讀，cfgLeaveLoad，2026-11-30）
+  if(!LEV_LIST.length){ if(cfgShown()) loadLeaveEvents(); } else renderLeaveEvents();
   renderCfgScope();
   const srcTag=k=>{const v=CFGSRC[k];return v==='own'?' <span class="tag draft" style="font-size:10px">本店</span>':(v==='global'?'':' <span style="color:var(--muted)">預設</span>')};
   const cfgFld=([k,lb])=>`<div class="fld"><label>${lb}${srcTag(k)}</label>
@@ -3823,6 +3829,7 @@ $('nav').addEventListener('click',ev=>{
   if(b.dataset.p==='dash') loadDash();
   if(b.dataset.p==='group'&&!scopeLimited()) loadGroup();
   if(b.dataset.p==='bonus') renderBonus();
+  if(b.dataset.p==='cfg') cfgLeaveLoad();   // 假別設定／事件日用到才讀（2026-11-30）
 });
 // 預設月份＝開啟當下的月份（台北時區），而非寫死
 (function(){

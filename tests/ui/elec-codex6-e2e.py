@@ -7,7 +7,7 @@
 #   B 13b  鎖定成功、之後重讀失敗：匯出與鎖定鈕先擋、紅字提示；重新載入成功才放行
 #   C 13b  名單存檔途中丟例外：待確認一定解除（序號清理在 finally）
 #   D 13b  直連（?k=）請求一直不回：逾時回 timeout、畫面不卡在載入中
-#   E 13c  開頁的趨勢預抓在存名單（清快取）之後才被取用：版本不符不採用、重抓；沒清過快取照常用預抓（不多打一次）
+#   E 13c→2026-11-29 改：開頁不再預抓趨勢；離開儀表板就不發 payroll_trend，點儀表板才抓；開頁停在儀表板時只打一次
 #   F 10   鎖定逾時：先問唯讀 payroll_status，草稿時不打會自動重算的 payroll_month
 import json, os, shutil, socket, subprocess, sys, time, urllib.request
 
@@ -183,30 +183,25 @@ try:
                     route.continue_()
                 pg.route('**/*', routeE0)
                 pg.goto(BASE + '/payroll.html?k=test-admin', wait_until='networkidle'); pg.wait_for_timeout(1500)
-                ok(bname + ' E 沒清過快取：開頁趨勢只打一次（預抓照常採用）', seenE0.count('payroll_trend') == 1 and pg.evaluate('DASH.length') > 0, (seenE0,))
+                ok(bname + ' E 開頁停在儀表板：趨勢只打一次（月資料套用後才抓）', seenE0.count('payroll_trend') == 1 and pg.evaluate('DASH.length') > 0, (seenE0,))
                 pg.unroute('**/*')
                 hE, seenE = {}, []
                 def routeE(route):
                     a = act(route).get('action'); seenE.append(a)
-                    if a in ('payroll_master_get', 'payroll_trend') and a not in hE: hE[a] = route; return
+                    if a == 'payroll_master_get' and a not in hE: hE[a] = route; return
                     route.continue_()
                 pg.route('**/*', routeE)
                 pg.goto(BASE + '/payroll.html?k=test-admin', wait_until='domcontentloaded')
-                until(lambda: len(hE) == 2)
-                pg.click('button[data-p="run"]')
-                if 'payroll_master_get' in hE: hE['payroll_master_get'].continue_()
+                until(lambda: 'payroll_master_get' in hE)
+                pg.click('button[data-p="run"]')   # 2026-11-29：開頁不預抓趨勢；在儀表板顯示前就離開＝整個開頁過程不會發 payroll_trend
+                hE['payroll_master_get'].continue_()
                 pg.wait_for_timeout(2500)
+                ok(bname + ' E 開頁後離開儀表板：沒有發 payroll_trend', 'payroll_trend' not in seenE, (seenE,))
                 pick_elec(); pg.click('#elecSave')
                 pg.wait_for_function("document.getElementById('msg').textContent.indexOf('已儲存選舉假名單')>=0", timeout=8000)
                 k = len(seenE)
-                if 'payroll_trend' in hE:
-                    r0 = hE['payroll_trend']; j = r0.fetch().json()
-                    for m in (j.get('months') or []): m['__stale'] = 1
-                    r0.fulfill(status=200, content_type='application/json', body=json.dumps(j))
-                pg.wait_for_timeout(500)
                 pg.click('button[data-p="dash"]'); pg.wait_for_timeout(2500)
-                st = pg.evaluate('DASH.some(d=>d.__stale)')
-                ok(bname + ' E 預抓在存名單（清快取）之後才取用：不採用、重抓趨勢（畫面不是舊的那份）', len(hE) == 2 and not st and 'payroll_trend' in seenE[k:] and pg.evaluate('DASH.length') > 0, (list(hE), st, seenE[k:]))
+                ok(bname + ' E 存名單（清快取）後才點儀表板：這時才抓趨勢、畫面有資料', seenE[k:].count('payroll_trend') == 1 and pg.evaluate('DASH.length') > 0, (seenE[k:],))
                 pg.unroute('**/*')
 
             # ── F（待辦 10：鎖定逾時用唯讀 payroll_status）──

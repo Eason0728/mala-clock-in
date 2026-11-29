@@ -25,7 +25,7 @@ const settle = async () => { await sleep(15); };
 const noop = () => {};
 
 const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'writeFence', 'doCalcAfterLoad', 'doCalc', 'loadMonth', 'monUnsure', 'elecPending', 'monBlocked', 'dataStop', 'bonusForeign', 'attForeign', 'saveFX',
-  'saveBonus', 'saveMaster', 'saveCfg', 'setMode', 'saveStores', 'saveAtt', 'clearAtt', 'toggleLock', 'syncWrite', 'syncXmap', 'syncHol', 'onceFor', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1', 'saveLeaveTypes', 'resetLeaveTypes', 'saveLeaveEvents', 'supDecide', 'bootstrapFromRoster'];
+  'saveBonus', 'saveMaster', 'saveCfg', 'setMode', 'saveStores', 'saveAtt', 'clearAtt', 'toggleLock', 'syncWrite', 'syncXmap', 'syncHol', 'onceFor', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1', 'saveLeaveTypes', 'resetLeaveTypes', 'saveLeaveEvents', 'supDecide', 'bootstrapFromRoster', 'cfgShown'];   // cfgShown：假別設定／事件日只在「2 參數設定」開著時讀（2026-11-30）
 
 /* 假後端＋假畫面。hold：這些動作先不回，等 release；failWrites：寫入回 ok:false；holdMonth：月資料讀取先不回（回應內容是「發出當下」的後端）。 */
 function mk(Htxt, opt) {
@@ -79,6 +79,7 @@ function mk(Htxt, opt) {
   return { ctx, log, SRV, pending, hold, release };
 }
 const counts = (log, a) => log.posts.filter(x => x === a).length;
+const noLeaveGet = (seq) => { let m = false; return seq.split(',').filter(a => { if (a === 'payroll_month') m = true; return a && !(m && /^payroll_leave_(type|event)_get$/.test(a)); }).join(','); };   // 2026-11-30：月資料讀完後的假別設定／事件日讀取只在「2 參數設定」開著時發（存假別設定、還原預設、存事件日之後的直接重讀照舊）
 
 (async () => {
   /* ═════ A 規則一：讀取在途時，每一種寫入都不送 ═════ */
@@ -273,8 +274,9 @@ const counts = (log, a) => log.posts.filter(x => x === a).length;
     if (!OLD2) { console.log('（找不到 6a60970：略過 F7，這不算通過）'); fail++; }
     else for (const fc of F_CASES) {
       const seqs = [];
-      for (const T of [OLD2, H]) { const t = mk(T, { xmapStale: !!fc.xmap }); fc.setup(t); if (fc.name === '名冊建立') t.ctx.boot = async () => { await t.ctx.loadMonth(); }; await Promise.resolve(fc.act(t)).catch(() => {}); await settle(); seqs.push(t.log.posts.join(',')); }
-      ok(seqs[0] === seqs[1], 'F 正常（重讀成功）' + fc.name + '：請求序列與 6a60970 相同', seqs); }
+      for (const [T, shown] of [[OLD2, null], [H, true], [H, false]]) { const t = mk(T, { xmapStale: !!fc.xmap }); if (shown !== null) t.ctx.cfgShown = () => shown; fc.setup(t); if (fc.name === '名冊建立') t.ctx.boot = async () => { await t.ctx.loadMonth(); }; await Promise.resolve(fc.act(t)).catch(() => {}); await settle(); seqs.push(t.log.posts.join(',')); }
+      ok(seqs[0] === seqs[1], 'F 正常（重讀成功）' + fc.name + '：「2 參數設定」開著時請求序列與 6a60970 相同', seqs);
+      ok(seqs[2] === noLeaveGet(seqs[0]), 'F 正常（重讀成功）' + fc.name + '：那頁沒開時只少了假別設定／事件日兩支讀取（2026-11-30 用到才讀），其餘序列相同', seqs); }
   }
 
   /* ═════ G 規則一擴充：任何讀取「或寫入」在途時，使用者另外按的寫入都不送；同一個操作的後續不受影響 ═════ */
@@ -329,8 +331,9 @@ const counts = (log, a) => log.posts.filter(x => x === a).length;
       ['使用者按重新計算', c => c.doCalc()], ['名冊同步寫入', c => c.syncWrite(null, '標籤', 'S', (rows) => { rows[0].base = 5; return '已處理'; })]];
     for (const [name, run] of scen) {
       const seqs = [];
-      for (const T of [OLD, H]) { const t = mk(T); await Promise.resolve(run(t.ctx)).catch(() => {}); await settle(); seqs.push(t.log.posts.join(',')); }
-      ok(seqs[0] === seqs[1], 'E ' + name + '：請求序列與 61362ce 相同', seqs);
+      for (const [T, shown] of [[OLD, null], [H, true], [H, false]]) { const t = mk(T); if (shown !== null) t.ctx.cfgShown = () => shown; await Promise.resolve(run(t.ctx)).catch(() => {}); await settle(); seqs.push(t.log.posts.join(',')); }
+      ok(seqs[0] === seqs[1], 'E ' + name + '：「2 參數設定」開著時請求序列與 61362ce 相同', seqs);
+      ok(seqs[2] === noLeaveGet(seqs[0]), 'E ' + name + '：那頁沒開時只少了假別設定／事件日兩支讀取（2026-11-30 用到才讀），其餘序列相同', seqs);
     }
     // 對照：解鎖是這一輪刻意多一次重讀
     const u = []; for (const T of [OLD, H]) { const t = mk(T); t.ctx.STATUS = 'final'; await t.ctx.toggleLock(); await settle(); u.push(t.log.posts.filter(a => /finalize|payroll_month/.test(a)).join(',')); }

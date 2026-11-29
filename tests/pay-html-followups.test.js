@@ -82,7 +82,7 @@ console.log('══ ⑥ 同一類的其他資料：別店（月）的或沒讀�
   const lm = fnSrc('loadMonth'), iFail = lm.indexOf('if(!r.ok){'), failPart = lm.slice(iFail, lm.indexOf('return false;', iFail));
   ok(!/BONUS_KEY|MASTER_ST|CFG_ST|LT_ST|LEV_ST/.test(failPart), 'loadMonth 讀取失敗那段不改任何資料記號（只有另外讀到門市表時記 STORES_OK）');
   ok(/ATT_KEY=BONUS_KEY=STORE\+'\|'\+ym\(\);/.test(lm) && /MASTER=r\.master;MASTER_ST=STORE;/.test(lm) && /CFG=r\.config;CFG_DIRTY=\{\};CFG_ST=STORE/.test(lm), 'loadMonth 讀取成功：獎金、主檔、參數記成這個店（月）');
-  ok(/LT_LIST=\[\]; LT_ST=''; loadLeaveTypes\(\); LEV_LIST=\[\]; LEV_ST=''; loadLeaveEvents\(\);/.test(lm), '換店重讀假別設定／事件日：先清空並標成還沒讀到（讀失敗不會存空白）');
+  ok(/LT_LIST=\[\]; LT_ST=''; LEV_LIST=\[\]; LEV_ST=''; LT_VER\+\+; LEV_VER\+\+; delete ONCE\.lt; delete ONCE\.lev;[\s\S]{0,700}?if\(cfgShown\(\)\)\{ loadLeaveTypes\(\); loadLeaveEvents\(\); \}/.test(lm), '換店重讀假別設定／事件日：先清空並標成還沒讀到（讀失敗不會存空白）；2026-11-30 起只有「2 參數設定」開著才馬上讀');
   ok(/const st=STORE[,;][\s\S]*LT_ST=st;/.test(fnSrc('loadLeaveTypes1')) && /const st=STORE[,;][\s\S]*LEV_ST=st;/.test(fnSrc('loadLeaveEvents1')), '假別設定／事件日讀取成功才記門市（用發出時的門市）');
   ok(/MASTER_ST=CFG_ST=mStore;/.test(fnSrc('bootRun')) && /mStore=STORE; \}/.test(fnSrc('bootRun')), '開頁：主檔／參數記成實際讀的那家店');
   // 實跑：每支存檔在「資料是別店（月）的／沒讀到」時不送，對照組照送
