@@ -73,7 +73,11 @@ eq(core([acct([LV('補休', 1.5, { start: '15:00', end: '16:30' }), LV('特休�
 eq(core([acct([LV('補休', 1.5, { start: '15:00', end: '16:30' }), LV('特休假', 6.504)])]), [['2026-11-16', ['b'], true]], '合計 8.004（不先捨入）→ 擋');
 
 console.log('\n══ 只動鎖月重複單檢查：薪資計算引擎區段一行沒動 ══');
-const P = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
+/* 2026-12-01（出勤資料存檔不凍結疊在 r6 上）：改成釘 r6-D 自己的頭 4561967（同 payroll-timing 對分段計時 PR 的做法）；
+   之後疊上去的 PR 各自清點改動範圍（存檔不凍結＝tests/att-save-no-freeze.test.js §7）。讀不到 4561967（淺層複製）就照舊讀工作樹。 */
+let P;
+try { P = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', '4561967702a870691408c51ff44edea1ed68d9a5:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); }
+catch (e) { P = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8'); }
 const eng = (x) => x.slice(x.indexOf('function payR0'), x.indexOf('/* ═══════════════════ Handlers'));
 let PB = null;
 try { PB = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', 'aeff95d:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { PB = null; }
