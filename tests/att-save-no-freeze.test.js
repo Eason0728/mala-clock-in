@@ -31,8 +31,8 @@ const eq = (got, want, m) => {
 };
 const ok = (c, m, extra) => { if (c) { pass++; console.log('✓ ' + m); } else { fail++; console.log('✗ ' + m + (extra !== undefined ? '\n   ' + JSON.stringify(extra).slice(0, 900) : '')); } };
 
-/* ── 比對基準：分支起點 4c1f1b7（PR 255 頭；含 PR 254 分段計時）的 Payroll.gs，sha1 釘住 ── */
-const BASE_COMMIT = '4c1f1b7', BASE_SHA1 = 'c050d88c6c8e';
+/* ── 比對基準：分支起點 6c3a8bb（PR 254 分段計時頭，替代基準）的 Payroll.gs，sha1 釘住 ── */
+const BASE_COMMIT = '6c3a8bb', BASE_SHA1 = '514dcc46e579';   // 替代基準：PR 254（分段計時）頭；PR 255 沒上線時用這條分支
 const gitShow = (f) => cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_COMMIT + ':' + f], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 let BASE_SRC, BASE_HTML;
 try { BASE_SRC = gitShow('apps-script/Payroll.gs'); BASE_HTML = gitShow('payroll.html'); }
