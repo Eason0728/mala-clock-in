@@ -2,14 +2,14 @@
  * 薪資分段計時（2026-11-29，PAY_TIMING）：只量不改。
  *
  * 不可降的標準：開關沒開時，payroll_month／payroll_calc／payroll_finalize（含鎖定前試算）／payroll_input_set 的回應與寫進試算表的內容，
- * 跟改版前（固定基準 0408b9c＝光復服務中那一版，sha1 釘住）逐位元組相同；開著時只多一個 _timing 欄位（resp）或一行執行紀錄（on），
+ * 跟改版前（固定基準 main 491c23e＝光復服務中 gf@341 那一版 29d9b5ad9c9f，sha1 釘住）逐位元組相同；開著時只多一個 _timing 欄位（resp）或一行執行紀錄（on），
  * 其他逐位元組相同；計時本身出錯不影響薪資動作。
  *
  * 做法：tests/helpers/gs-sandbox.js 的假 Apps Script（真的 doPost、真的 payRead／payReplaceAll／payClockRead／payWriteLocked_，
  * 只有 Google 服務換成記憶體版），一家本店＋一家支援店（另一份打卡試算表），同一串操作（開頁、重算、存工時、鎖定、解鎖、
  * 月中草稿、跨月後開頁重算、鎖定前試算、錯誤路徑、寫鎖忙碌），每一步比回應原文與所有試算表的格子。全部虛構資料。
  *
- *   A 基準    ＝ 0408b9c 的 Payroll.gs
+ *   A 基準    ＝ main 491c23e 的 Payroll.gs（＝光復服務中 gf@341 的 薪資.js）
  *   B 本版關  ＝ 沒設、空白、認不得的值（off／true／1／yes／o n／resp2…）
  *   C 本版 on ＝ 回應與 A 相同；每個請求一行 PAY_TIMING 執行紀錄
  *   D 本版 resp＝ 回應＝A 的原文最後多 ,"_timing":{…}；_timing 只有允許的鍵型
@@ -27,7 +27,7 @@ const eq = (got, want, m) => {
 const ok = (c, m) => eq(!!c, true, m);
 
 /* ── 固定基準 ── */
-const BASE_COMMIT = '0408b9c2232be19cbe375c8079ba208357701bcf', BASE_SHA1 = 'a538cf23ea1d';
+const BASE_COMMIT = '491c23e9c254bca785cc4da8e8d96af02438f905', BASE_SHA1 = '29d9b5ad9c9f';
 let BASE_SRC;
 try { BASE_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_COMMIT + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }); }
 catch (e) { throw new Error('取不到比對基準 ' + BASE_COMMIT.slice(0, 7) + '（淺層複製？請 git fetch --unshallow）：' + String(e.message).split('\n')[0]); }
