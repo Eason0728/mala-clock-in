@@ -37,10 +37,10 @@ const tick = () => new Promise(r => setImmediate(r));
   {
     const mk = (over) => {
       const log = { posts: [], confirms: 0, toasts: [], loads: 0 };
-      const ctx = Object.assign({ WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, STATUS: 'draft', ATT_KEY: 'S|2026-11', STORE: 'S', ym: () => '2026-11', LOAD_INFLIGHT: null, ATT_FOREIGN_MSG: 'F', ATT: {},
+      const ctx = Object.assign({ WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, STATUS: 'draft', ATT_KEY: 'S|2026-11', STORE: 'S', ym: () => '2026-11', LOAD_INFLIGHT: null, ATT_FOREIGN_MSG: 'F', ATT: {}, ATT_FMT: 0, ATT_VER: '',
         confirm: () => { log.confirms++; return true; }, toast: (t) => log.toasts.push(t), post: async (a) => { log.posts.push(a); return { ok: true }; }, loadMonth: async () => { log.loads++; } }, over);
       vm.createContext(ctx);
-      vm.runInContext(['attForeign', 'dataStop', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'clearAtt'].map(fnSrc).join('\n'), ctx);
+      vm.runInContext(['attForeign', 'dataStop', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'clearAtt', 'attFw', 'attClearConfirm'].map(fnSrc).join('\n'), ctx);   // attFw／attClearConfirm：存檔不凍結（2026-12-01），舊後端（ATT_FMT 0）照舊送
       return { ctx, log };
     };
     for (const [lab, over, want] of [
