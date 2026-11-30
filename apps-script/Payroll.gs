@@ -6613,20 +6613,24 @@ function payCompXsup_() {
     if (loaded !== null) return loaded;
     try {
       const stores = payRead('store');
-      loaded = { xmap: payCompXmapRows_(), stores: stores, master: payRead('master'), storeBy: payXsupStoreBy_(stores) };
+      loaded = { xmap: payCompXmapRows_(), stores: stores, master: payRead('master'), storeBy: payXsupStoreBy_(stores), self: null };
+      /* 用「正規化後的打卡表識別」（payCompSheetKey_）自己重做核心裡依賴表識別的兩個判斷（Codex 第二輪擋項：核心對同一份表可能用 LOCAL 與 ID:… 兩種識別，
+         別名代號會繞過 dup_pay／dup_acct；核心＝薪資金額的自動帶入，這次不動，補休帳這邊再過一道）：
+         actByKey＝在職主檔（同核心：active 是 true）在哪份表、哪個編號；ownByKey＝已確認、非 acct_only 的對照列，哪份表的哪個帳號確認給了哪些員工編號。 */
+      const act = {}, own = {};
+      loaded.master.forEach(function (m) {
+        if (String(m.active).toLowerCase() !== 'true') return;
+        const k = payCompSheetKey_(payXsupRowStore_(m.store), loaded);
+        if (k) act[k + '|' + payXsupId_(m.emp_id)] = true;
+      });
+      payXsupPayRows_(loaded.xmap).forEach(function (r) {
+        if (!payXsupConfirmed_(r)) return;
+        const k = (payCompSheetKey_(r.acct_store, loaded) || payXsupCode_(r.acct_store)) + '|' + payXsupId_(r.emp_id);
+        (own[k] = own[k] || {})[String(r.emp_no)] = true;
+      });
+      loaded.actByKey = act; loaded.ownByKey = own;
     } catch (e) { loaded = false; }
     return loaded;
-  }
-  let selfKey = null;
-  /** 打卡表識別（去重用）：預設店留空的 'LOCAL' 換成本系統試算表的 ID，跟明填同一份 ID 的代號視為同一份（Codex 第一輪擋項 3）。換不到就照 'LOCAL'。 */
-  function keyOf(code, storeBy) {
-    const k = payXsupClockKey_(code, storeBy);
-    if (k !== 'LOCAL') return k;
-    if (selfKey === null) {
-      try { const ss = payClockSS(PAY_DEFAULT_STORE, true), sid = ss && typeof ss.getId === 'function' ? String(ss.getId() || '') : ''; selfKey = sid ? 'ID:' + sid : 'LOCAL'; }
-      catch (e) { selfKey = 'LOCAL'; }
-    }
-    return selfKey;
   }
   return {
     /** e＝主檔列、home＝這次算的計薪店、months＝[YYYY-MM…]、hist＝已照姓名讀過的歷任門市代碼
@@ -6639,7 +6643,7 @@ function payCompXsup_() {
       if (!L.xmap.length) return { list: [], err: false };
       const id = String(e.emp_id == null ? '' : e.emp_id).trim(), H = payXsupCode_(home);
       const skip = {};
-      (hist || []).forEach(function (c) { const k = keyOf(c, L.storeBy); if (k) skip[k] = true; });
+      (hist || []).forEach(function (c) { const k = payCompSheetKey_(c, L); if (k) skip[k] = true; });   // 歷任單位（含本店）那幾份表：照姓名讀過，不再當支援
       const by = {}, list = [];
       try {
         ms.forEach(function (ym) {
@@ -6648,9 +6652,11 @@ function payCompXsup_() {
             approvedMap: function () { return {}; }, events: function () { return []; }, tsDate: function () { return ''; }, today: '', days: true });
           const ent = coreBy[ck] && coreBy[ck].byEmp ? coreBy[ck].byEmp[id] : null;
           ((ent && ent.stores) || []).forEach(function (s) {
-            const key = keyOf(s.code, L.storeBy), acct = payXsupId_(s.acct);
-            if (!key || skip[key] || !acct) return;   // 帳號代號空白＝不納入（不然 emp_id 空白的舊單會全算給這位，驗收員 2026-12-01）
+            const key = payCompSheetKey_(s.code, L), acct = payXsupId_(s.acct);
+            if (!key || skip[key] || !acct) return;   // 沒有打卡表／跟歷任單位（含本店）同一份表／帳號代號空白（驗收員 2026-12-01）＝不納入
             const k = key + '|' + acct;
+            if (L.actByKey[k]) return;   // dup_pay（正規化後）：那份表對應的任一計薪店有這個帳號的在職主檔＝時數歸那家，補休帳也歸那家
+            if (Object.keys(L.ownByKey[k] || {}).length > 1) return;   // dup_acct（正規化後）：同一份表的同一帳號確認給兩個員工編號＝兩邊都不算
             if (!by[k]) { by[k] = { code: payXsupCode_(s.code), key: key, acct: acct, months: {} }; list.push(by[k]); }
             by[k].months[ym] = true;
           });
@@ -6659,6 +6665,18 @@ function payCompXsup_() {
       return { list: list, err: false };
     },
   };
+}
+/** 補休帳用到的打卡表識別一律經過這裡（Codex 第二輪：同一份表不可以有兩種識別）：payXsupClockKey_ 的結果，
+ *  預設店留空的 'LOCAL' 換成本系統試算表的 ID（'ID:…'），跟明填同一份 ID 的代號視為同一份。換不到 ID（開不起來）就照 'LOCAL'。
+ *  L＝payCompXsup_ 的 loaded（storeBy、self 快取）。沒有打卡表回 ''。補休帳區段內不准直接比 payXsupClockKey_ 的值（tests/comp-xstore.test.js 掃原始碼守）。 */
+function payCompSheetKey_(code, L) {
+  const k = payXsupClockKey_(code, L.storeBy);
+  if (k !== 'LOCAL') return k;
+  if (L.self === null) {
+    try { const ss = payClockSS(PAY_DEFAULT_STORE, true), sid = ss && typeof ss.getId === 'function' ? String(ss.getId() || '') : ''; L.self = sid ? 'ID:' + sid : 'LOCAL'; }
+    catch (e) { L.self = 'LOCAL'; }
+  }
+  return L.self;
 }
 /** 對照表（只讀、不建表）：分頁不存在＝沒有對照（payRead 會建分頁寫表頭，補休帳是唯讀入口，Codex 第一輪擋項 4；同 payHolEmpRows_ 的寫法）。
  *  讀到一半出錯照樣丟例外（呼叫端當「讀不到」）。 */

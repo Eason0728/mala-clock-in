@@ -366,6 +366,93 @@ const W9n = clone(W1); W9n.DB.xmap[1].emp_id = '';
 W9n.SHEETS['S-LZL'].requests.push(RQ({ emp_id: '', name: '某人', date: '2026-11-09', hours: 9 }), RQ({ emp_id: '', name: '某人', kind: 'leave', leave_type: '補休', date: '2026-11-10', hours: 2 }));
 chk('驗收員：對照表帳號代號空白 → 不納入（emp_id 空白的單不會算給這位）', book(P_NEW, W9n, '2026-11', 'Z10'), [0, 1, -1]);
 
+/* ═══ 10) 外部審查第二輪：同一份打卡表的別名（LOCAL＝預設店留空 vs 明填本系統試算表 ID）——歸屬判斷一律用正規化識別 ═══
+ * 世界：SSLGF 留空（用本系統試算表 S-SELF）；MZTALIAS、MZTALIAS2（mzt 組）、SXLALIAS（sxl 組）都明填 S-SELF＝同一份表。payClockSS 給預設店回 getId＝S-SELF。
+ * 規則：補休帳在核心（paySupportAutoCore_，薪資自動帶入，不動）核可之後，用 payCompSheetKey_ 正規化的識別再過一次：
+ *   跟歷任單位同表＝不算；那份表對應的任一計薪店有這個帳號的在職主檔（dup_pay）＝不算；同一份表同一帳號確認給兩個員工編號（dup_acct）＝不算；同一帳號經兩個別名只算一次。 */
+console.log('\n══ 10) 外部審查第二輪：別名 ══');
+const STA = STORES.concat([{ code: 'MZTALIAS', name: '墨別名', clock_ss_id: 'S-SELF', support_group: 'mzt' }, { code: 'MZTALIAS2', name: '墨別名二', clock_ss_id: 'S-SELF', support_group: 'mzt' },
+  { code: 'SXLALIAS', name: '辛別名', clock_ss_id: 'S-SELF', support_group: 'sxl' }]);
+const SELFQ = `payClockSS = function (st) { return payStore(st) === PAY_DEFAULT_STORE ? { getId: function () { return 'S-SELF'; } } : null; };`;
+function aw(o) {   // 別名世界：Z10（MZTHQ 主檔、總部表 2 小時審核中補休）；A13 在 S-SELF 表有 3 小時已核准加班
+  const W = { DB: { master: [FT({ emp_id: 'Z10', name: '甲員', store: 'MZTHQ' })].concat(o.master || []), run: [], input: [], store: STA, xmap: o.xmap }, SHEETS: {} };
+  W.SHEETS['S-HQ'] = { requests: [RQ({ kind: 'leave', leave_type: '補休', date: '2026-11-03', hours: 2, status: 'pending' })], leave: [], roster: [{ emp_id: 'Z10', name: '甲員' }] };
+  W.SHEETS.LOCAL = W.SHEETS['S-SELF'] = { requests: [RQ({ emp_id: 'A13', name: '己員', date: '2026-11-05', hours: 3 })], leave: [], roster: [{ emp_id: 'A13', name: '己員' }] };
+  return W;
+}
+const abook = (P, W, emp, st) => run(P, W, `(function(){ ${SELFQ} var e = payRead('master').filter(function(m){ return String(m.emp_id) === ${JSON.stringify(emp || 'Z10')}; })[0];
+  var b = payCompMonthBook('2026-11'), c = b.forEmp(e, ${JSON.stringify(st || '')} || e.store), p = payCompPeriodBook('2026-11-01', '2026-11-28').forEmp(e, ${JSON.stringify(st || '')} || e.store);
+  return [c.ot_h, c.used_h, c.balance_h, !!c.incomplete, p.balance_h]; })()`).out;
+const XH = XM({ acct_store: 'MZTHQ', emp_id: 'Z10' });
+const A13act = FT({ emp_id: 'A13', name: '己員', store: 'SSLGF' }), A13off = FT({ emp_id: 'A13', name: '己員', store: 'SSLGF', active: 'false' });
+const XA = (o) => [XH, XM(Object.assign({ acct_store: 'MZTALIAS', emp_id: 'A13' }, o || {}))];
+// (a) 支援帳號那邊是別名＝審查重現：A13 在 SSLGF 有在職主檔 → 時數歸 SSLGF（dup_pay），Z10 維持 −2
+chk('別名(a) 審查重現：支援帳號經別名 MZTALIAS、SSLGF 有 A13 在職主檔 → 兩版都 0/2/−2（期間帳同）',
+  [abook(P_OLD, aw({ master: [A13act], xmap: XA() })), abook(P_NEW, aw({ master: [A13act], xmap: XA() }))], [[0, 2, -2, false, -2], [0, 2, -2, false, -2]]);
+chk('別名(a)：同一設定 A13 主檔已停用 → 時數歸 Z10（核心也帶入薪資）→ 3/2/+1', abook(P_NEW, aw({ master: [A13off], xmap: XA() })), [3, 2, 1, false, 1]);
+chk('別名(a)：同一設定 A13 在職主檔掛另一個別名 MZTALIAS2 → 一樣 dup_pay（0/2/−2）', abook(P_NEW, aw({ master: [FT({ emp_id: 'A13', name: '己員', store: 'MZTALIAS2' })], xmap: XA() })), [0, 2, -2, false, -2]);
+// 在職主檔登記在別名那一側：A13 主檔掛 MZTALIAS（明填 S-SELF），支援帳號列寫 SSLGF（LOCAL）；本店用 HQ（* 組才跟 sxl 同組）
+const WHQ = (o) => { const W = aw(o); W.DB.master[0].store = 'HQ'; return W; };
+const XHQ = (acct) => [XM({ pay_store: 'HQ', acct_store: 'HQ', emp_id: 'Z10' }), XM({ pay_store: 'HQ', acct_store: acct, emp_id: 'A13' })];
+chk('別名：在職主檔掛在別名 MZTALIAS、支援帳號列寫 SSLGF（LOCAL）→ dup_pay，不算（0/2/−2）',
+  abook(P_NEW, WHQ({ master: [FT({ emp_id: 'A13', name: '己員', store: 'MZTALIAS' })], xmap: XHQ('SSLGF') })), [0, 2, -2, false, -2]);
+chk('別名：同上、A13 主檔停用 → 算（3/2/+1）', abook(P_NEW, WHQ({ master: [FT({ emp_id: 'A13', name: '己員', store: 'MZTALIAS', active: 'false' })], xmap: XHQ('SSLGF') })), [3, 2, 1, false, 1]);
+// (b) 主店那邊是別名：主檔 SSLGF（LOCAL）Z20，對照表另有一列把 Z20 寫在 SXLALIAS（同一份表）→ 不是支援（同表＝歷任單位），不重算
+const Wb = { DB: { master: [FT({ emp_id: 'Z20', name: '庚員', store: 'SSLGF' })], run: [], input: [], store: STA,
+  xmap: [XM({ emp_no: 'E20', pay_store: 'SSLGF', acct_store: 'SSLGF', emp_id: 'Z20' }), XM({ emp_no: 'E20', pay_store: 'SSLGF', acct_store: 'SXLALIAS', emp_id: 'Z20' })] }, SHEETS: {} };
+Wb.SHEETS.LOCAL = Wb.SHEETS['S-SELF'] = { requests: [RQ({ emp_id: 'Z20', name: '庚員', date: '2026-11-05', hours: 2 })], leave: [], roster: [{ emp_id: 'Z20', name: '庚員' }] };
+chk('別名(b)：主店帳號又以別名 SXLALIAS 出現 → 同一份表只照姓名算一次（兩版都 2，不是 4）', [abook(P_OLD, Wb, 'Z20'), abook(P_NEW, Wb, 'Z20')], [[2, 0, 2, false, 2], [2, 0, 2, false, 2]]);
+const Wb2 = clone(Wb); Wb2.DB.xmap = [Wb.DB.xmap[1]]; Wb2.SHEETS.LOCAL = Wb2.SHEETS['S-SELF'];
+chk('別名(b)：主店帳號只以別名登記 → 跟基準相同（核心找不到本人、整組不帶入；只會多擋不會放過）', JSON.stringify(abook(P_NEW, Wb2, 'Z20')) === JSON.stringify(abook(P_OLD, Wb2, 'Z20')), true);
+const Wb3 = clone(Wb); Wb3.SHEETS.LOCAL = Wb3.SHEETS['S-SELF'];   // 主店別名＋另有真的支援帳號（SSLHQ 總部表 H5，sxl 同組）→ 支援照算、主店表不重算
+Wb3.DB.xmap.push(XM({ emp_no: 'E20', pay_store: 'SSLGF', acct_store: 'SSLHQ', emp_id: 'H5' }));
+Wb3.SHEETS['S-HQ'] = { requests: [RQ({ emp_id: 'H5', name: '庚員', date: '2026-11-08', hours: 1.5 })], leave: [], roster: [] };
+chk('別名(b)：主店別名＋真的支援帳號 H5 → 2（主店照姓名一次）＋1.5（支援）＝3.5', abook(P_NEW, Wb3, 'Z20'), [3.5, 0, 3.5, false, 3.5]);
+// (c) 兩邊都是別名：主檔 MZTALIAS（S-SELF）Z30，支援帳號寫 MZTALIAS2（也是 S-SELF）→ 同一份表＝不是支援
+const Wc = { DB: { master: [FT({ emp_id: 'Z30', name: '辛員', store: 'MZTALIAS' })], run: [], input: [], store: STA,
+  xmap: [XM({ emp_no: 'E30', pay_store: 'MZTALIAS', acct_store: 'MZTALIAS', emp_id: 'Z30' }), XM({ emp_no: 'E30', pay_store: 'MZTALIAS', acct_store: 'MZTALIAS2', emp_id: 'A31' })] }, SHEETS: {} };
+Wc.SHEETS.LOCAL = Wc.SHEETS['S-SELF'] = { requests: [RQ({ emp_id: 'Z30', name: '辛員', date: '2026-11-05', hours: 2 }), RQ({ emp_id: 'A31', name: '辛員', date: '2026-11-06', hours: 1 })], leave: [], roster: [] };
+chk('別名(c)：主店與支援帳號都是同一份表的別名 → 不是支援，兩版相同（照姓名 2＋1＝3）', [abook(P_OLD, Wc, 'Z30'), abook(P_NEW, Wc, 'Z30')], [[3, 0, 3, false, 3], [3, 0, 3, false, 3]]);
+const Wc2 = clone(Wc); Wc2.DB.xmap[1].acct_store = 'SSLGF'; Wc2.DB.store = STA.map((x) => (x.code === 'SSLGF' ? Object.assign({}, x, { support_group: 'mzt' }) : x)); Wc2.SHEETS.LOCAL = Wc2.SHEETS['S-SELF'];
+chk('別名(c)：主店明填 S-SELF、支援帳號寫 SSLGF（LOCAL，同組）→ 同一份表＝不是支援，兩版相同', JSON.stringify(abook(P_NEW, Wc2, 'Z30')) === JSON.stringify(abook(P_OLD, Wc2, 'Z30')), true);
+// (d) 三個代號同一份表、同一帳號經兩個別名各出現一次 → 只算一次
+const XD = [XH, XM({ acct_store: 'MZTALIAS', emp_id: 'A13' }), XM({ acct_store: 'MZTALIAS2', emp_id: 'A13' })];
+chk('別名(d)：A13 經 MZTALIAS、MZTALIAS2 各出現一次（主檔停用）→ 只算一次 3/2/+1（不是 6）', abook(P_NEW, aw({ master: [A13off], xmap: XD })), [3, 2, 1, false, 1]);
+chk('別名(d)：同上但 SSLGF 有 A13 在職主檔 → 都不算 0/2/−2', abook(P_NEW, aw({ master: [A13act], xmap: XD })), [0, 2, -2, false, -2]);
+chk('別名(d)：A13 經 SSLGF（LOCAL，本店改 HQ 同組）與 MZTALIAS 各一次（主檔停用）→ 只算一次',
+  abook(P_NEW, WHQ({ master: [A13off], xmap: XHQ('SSLGF').concat([XM({ pay_store: 'HQ', acct_store: 'MZTALIAS', emp_id: 'A13' })]) })), [3, 2, 1, false, 1]);
+// dup_acct 經別名：同一份表的 A13 一列確認給 E132（MZTHQ）、另一列（寫 SSLGF）確認給別的員工編號 → 兩邊都不算
+chk('別名 dup_acct：A13 經 MZTALIAS 給 E132、經 SSLGF 給 E900 → 不算（0/2/−2）',
+  abook(P_NEW, aw({ master: [A13off], xmap: XA().concat([XM({ emp_no: 'E900', pay_store: 'SSLGF', acct_store: 'SSLGF', emp_id: 'A13' })]) })), [0, 2, -2, false, -2]);
+// 別名店跟本店不同組：支援帳號寫 SXLALIAS（sxl 組），本店 MZTHQ（mzt）→ 跨品牌不算（核心已擋）
+chk('別名不同組：支援帳號寫 SXLALIAS（sxl）→ 跨品牌不算（0/2/−2）', abook(P_NEW, aw({ master: [A13off], xmap: XA({ acct_store: 'SXLALIAS' }) })), [0, 2, -2, false, -2]);
+// 換不到本系統試算表 ID（payClockSS 開不起來）：照 'LOCAL'＝跟核心同一套（別名不認），不丟例外
+chk('換不到本系統 ID：不丟例外、照核心（A13 停用時經別名算 3/2/+1）',
+  run(P_NEW, aw({ master: [A13off], xmap: XA() }), `(function(){ payClockSS = function () { throw new Error('開不起來'); }; var c = payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'MZTHQ'); return [c.ot_h, c.used_h, c.balance_h]; })()`).out, [3, 2, 1]);
+// 守門：補休帳區段內不直接比未正規化的表識別（payXsupClockKey_ 只准出現在 payCompSheetKey_ 裡）
+(() => {
+  const a = P_NEW.indexOf('function payCompXsup_()'), b = P_NEW.indexOf('/** mini 呼叫用的金鑰');
+  const seg = P_NEW.slice(a, b).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const f = seg.indexOf('function payCompSheetKey_('), fe = seg.indexOf('\n}', f);
+  const hits = seg.split('payXsupClockKey_(').slice(1).map((x, i, arr) => {
+    const pos = seg.split('payXsupClockKey_(').slice(0, i + 1).join('payXsupClockKey_(').length;
+    return pos >= f && pos < fe ? 'in' : 'out';
+  });
+  chk('守門：補休帳區段（payCompXsup_～期間帳）的 payXsupClockKey_ 只出現在 payCompSheetKey_ 裡（其他比較一律經正規化）', f >= 0 ? hits : ['找不到 payCompSheetKey_'], ['in']);
+  chk('守門：補休帳區段不直接比 LOCAL', /['"]LOCAL['"]/.test(seg.slice(0, f) + seg.slice(fe)), false);
+})();
+// 沒有別名時：有支援帳號的人跟上一版（f7e7145，正規化之前）逐位元組相同（這道只在別名時才會咬）
+(() => {
+  let P_R1 = null;
+  try { P_R1 = execFileSync('git', ['show', 'f7e714580efae0051826aab025f24d0bcb3b7761:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { P_R1 = null; }
+  if (!P_R1) { console.log('⚠ 取不到 f7e7145（淺層複製或替代分支），跳過「沒有別名跟上一版相同」'); return; }
+  const W = genWorld(800, 'nosup');
+  W.DB.xmap.forEach((x) => { if (x.state === 'suggested' || x.state === 'rejected') x.state = 'confirmed'; });   // 一部分改成真的支援帳號
+  const o = run(P_R1, W, allBooks), n = run(P_NEW, W, allBooks);
+  chk('沒有別名：有支援帳號的隨機 800 人，跟上一版 f7e7145 逐位元組相同、讀表順序相同', [JSON.stringify(n.out) === JSON.stringify(o.out), JSON.stringify(n.log) === JSON.stringify(o.log)], [true, true]);
+  chk('同一個世界跟基準有差（真的有支援帳號在作用）', JSON.stringify(run(P_OLD, W, allBooks).out) !== JSON.stringify(n.out), true);
+})();
+
 /* ═══ 8) 改動範圍：只動補休帳與鎖月那幾支，薪資計算一行沒碰 ═══ */
 console.log('\n══ 8) 改動範圍 ══');
 const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一個頂層 function／var 為止）
@@ -377,7 +464,7 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
 chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
-  'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payNextYm_']);
+  'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payNextYm_']);
 chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);
 chk('沒有刪掉任何函式', Object.keys(FO).filter((n) => !(n in FN)), []);
 const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));
