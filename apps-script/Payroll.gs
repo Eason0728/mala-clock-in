@@ -4712,6 +4712,42 @@ function handlePayrollHolidayPtOwn(body) {
   return { ok: true, v: 1, from: String(PAY_PT_HOL_MOVE_FROM == null ? '' : PAY_PT_HOL_MOVE_FROM).trim(), units: units };
 }
 
+/* ═════ 出勤資料存檔不凍結（2026-12-01，fix/att-save-no-freeze）═════
+   問題：薪資頁「儲存工時」會把畫面上每個人整列存成手填（hours_manual='1'），之後讀取整列用存的值、不再看打卡，
+         會計只是幫一個人填自訂加薪，全店時數就停在存檔那天。
+   新格式「逐欄手填列」hours_manual='2'：下面 9 個「打卡算得出來」的欄位，格子空白＝沿用打卡歸集、有填＝手填（之後不跟打卡）；
+         其他欄（額外加班、自訂加扣、時薪、宿舍費、全勤／餐費勾選、跨店支援）跟以前一樣照存。
+   只有新版薪資頁送 att_fmt:2、且該人帶 _edit（手改過的欄位清單）才寫新格式；舊版頁面、舊格式列（'1'／空白）、「僅 support」列（'0'）行為一字不變。
+   讀取端（payInputsBase、假別額度、特休已用）只對 '2' 列多看「格子是不是空白」，金額計算引擎不動。 */
+var PAY_ATT_FW_FROM = '2026-11';   // 這個月份起才接受新格式（之前的月份照舊整列存）；填錯（不是 YYYY-MM）一律當 '2026-11'
+var PAY_ATT_PUNCH_COLS = ['hours', 'personal_h', 'sick_h', 'menstrual_h', 'disaster_h', 'annual_h', 'deduct_days', 'work_days', 'holiday_h'];
+function payAttFwOn_(ym) {
+  const f = String(PAY_ATT_FW_FROM == null ? '' : PAY_ATT_FW_FROM).trim();
+  return String(ym) >= (/^\d{4}-\d{2}$/.test(f) ? f : '2026-11');
+}
+/** 逐欄手填列（hours_manual='2'） */
+function payInputFw_(r) { return !!r && String(r.hours_manual == null ? '' : r.hours_manual).trim() === '2'; }
+/** 格子是空白（逐欄手填列裡＝沿用打卡） */
+function payCellBlank_(v) { return v === '' || v == null; }
+/** 逐欄手填列裡「有填」的打卡欄位 → {欄位:true} */
+function payInputFwSet_(r) {
+  const o = {};
+  PAY_ATT_PUNCH_COLS.forEach(function (k) { if (!payCellBlank_(r[k])) o[k] = true; });
+  return o;
+}
+/** 這家店這個月工時列的版本（新版薪資頁存檔時帶回來比，期間有人存過／清除過就不蓋掉）。整列逐格算，沒有列＝'0-811c9dc5'。 */
+function payAttVer_(ym, st) {
+  const cols = PAY_SHEETS.input;
+  let h = 0x811c9dc5, n = 0;
+  payRead('input').forEach(function (r) {
+    if (String(r.ym) !== ym || payStore(r.store) !== st) return;
+    n++;
+    const s = cols.map(function (c) { const v = r[c]; return (v instanceof Date) ? v.toISOString() : String(v == null ? '' : v); }).join('\u0001') + '\u0002';
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  });
+  return n + '-' + (h >>> 0).toString(16);
+}
+
 /** 只歸集不計算——讓管理者先看工時對不對，再按計算 */
 /** 讀 payroll_input 分頁的手動工時覆蓋（某月）→ {emp_id:{hours,extra_ot,...,support:[]}} */
 function paySavedInputs(ym, store) {
@@ -4763,6 +4799,8 @@ function paySavedInputs(ym, store) {
     // 「僅 support」列（hours_manual='0'，只有 payroll_support_decide 會建）：只帶支援欄，本店時數照打卡歸集。
     // 舊列 hours_manual 空白＝整筆手動，物件形狀與改版前完全相同（不多一個欄位）。
     if (String(r.hours_manual == null ? '' : r.hours_manual).trim() === '0') out[String(r.emp_id)]._support_only = true;
+    // 逐欄手填列（'2'）：記下哪幾個打卡欄位有填；空白的由 payInputsBase 換成打卡歸集值。舊列不加這個欄位（物件形狀不變）。
+    else if (payInputFw_(r)) out[String(r.emp_id)]._fw = payInputFwSet_(r);
   });
   return out;
 }
@@ -4777,7 +4815,7 @@ const PAY_PUNCH_ONLY_NUM = ['late_min', 'early_min', 'forget_punch', 'forget_day
  *  cutoffDate（'YYYY-MM-DD'，選填，T15 估算端點用）：透傳給 payCollect，只影響「打卡歸集」
  *  那一半；payroll_input 手動覆蓋本來就沒有日期粒度（管理者存檔當下就是整月一筆），不受影響。
  *  既有唯一呼叫路徑 handlePayrollCalc 不傳第三參數，行為不變。 */
-function payInputsBase(ym, store, cutoffDate) {
+function payInputsBase(ym, store, cutoffDate, opt) {   // opt.punch（2026-12-01，只有新版薪資頁的讀取會帶）：舊格式手填列也附上打卡歸集值 _punch，給畫面比對；沒帶＝回應與改版前相同
   const st = payStore(store);
   const holRow = payHolidayRow(ym, st);
   const holDates = payHolidayDates(holRow);
@@ -4811,6 +4849,16 @@ function payInputsBase(ym, store, cutoffDate) {
     }
     // 整筆手動列（2026-11 起）：標給前端看，存檔時不可以因為「數值全 0」就略過（GPT #2：人工填 0 的會被刪掉、改發打卡工時）
     if (payXsupOn_(ym)) sv._manual = true;
+    /* 逐欄手填列（'2'，2026-12-01）：沒填的打卡欄位換成打卡歸集值（＝沒有這一列時會拿到的值）；有填的才用手填值。
+       _punch＝這 9 欄的打卡歸集值（畫面寫「打卡 X」、算差多少用）；舊格式列只在 opt.punch 時才附（回應形狀不變）。 */
+    const fwSet = sv._fw || null;
+    delete sv._fw;
+    if (fwSet || (opt && opt.punch)) {
+      const pv = {};
+      PAY_ATT_PUNCH_COLS.forEach(function (k) { pv[k] = payNum(col[k]); });
+      if (fwSet) PAY_ATT_PUNCH_COLS.forEach(function (k) { if (!fwSet[k]) sv[k] = pv[k]; });
+      sv._punch = pv;
+    }
     // 國定假日時數：手動工時沒填就沿用打卡歸集出來的值
     //（這個欄位是後加的，先前存過的月份都是空白，不 fallback 會全部變 0）
     if (sv.holiday_h === '' || sv.holiday_h == null) sv.holiday_h = payNum(col.holiday_h);
@@ -4842,6 +4890,12 @@ function payInputsBase(ym, store, cutoffDate) {
       sv.day_h = col.day_h || {}; sv.day_leave = col.day_leave || {};
       if (base[emp]) sv.deduct_days = payNum(col.deduct_days);
     }
+    if (fwSet) {   // 給畫面：_fmt＝2 是逐欄手填列；_hm＝實際採用手填值的欄位（缺勤天數被上面換回打卡值的就不算）
+      sv._fmt = 2;
+      sv._hm = PAY_ATT_PUNCH_COLS.filter(function (k) {
+        return fwSet[k] && !(k === 'deduct_days' && base[emp] && (leaveOnly || payOtDailyOn(ym)));
+      });
+    }
     base[emp] = sv;
   });
   return base;
@@ -4854,9 +4908,11 @@ function handlePayrollInputs(body) {
   const st = payStore(body.store);
   // 月中草稿（2026-11-17）：本月沒鎖定時只算到昨天，跟 payroll_month 同一個範圍
   const CUT = payAsOfCut_(ym, payRead('run').some(function (r) { return String(r.ym) === ym && payStore(r.store) === st && String(r.status) === 'final'; }) ? { status: 'final' } : null);
-  const inputs = CUT ? payInputsBase(ym, st, CUT) : payInputsBase(ym, st);
+  const FW = body.att_fmt === 2;   // 新版薪資頁（2026-12-01）：附打卡歸集值與工時列版本；沒帶＝回應與改版前相同
+  const inputs = FW ? payInputsBase(ym, st, CUT || undefined, { punch: true }) : (CUT ? payInputsBase(ym, st, CUT) : payInputsBase(ym, st));
   const master = payRead('master').filter(function (m) { return payStore(m.store) === st; });
   const res = { ok: true, ym: ym, store: st, inputs: inputs, master: master };
+  if (FW && payAttFwOn_(ym) && payXsupOn_(ym)) { res.att_fmt = 2; res.att_ver = payAttVer_(ym, st); }   // 只有接受逐欄手填的月份才帶（前端看到才用新存法）
   const sa = CUT ? payXsupApply_(ym, st, inputs, false, CUT) : payXsupApply_(ym, st, inputs, false);   // 不產逐日明細（spec §7-10）
   if (sa) res.support_auto = sa;
   return res;
@@ -4893,9 +4949,14 @@ function handlePayrollInputSet(body) {
     catch (e) { colHome = null; }
   }
   payTmMark_('input.own_clock');   // 本店打卡歸集（判斷空白列用）
+  /* 新版薪資頁（2026-12-01）：att_fmt:2＋該人帶 _edit（手改過的打卡欄位清單）→ 寫逐欄手填列（hours_manual='2'，沒改的打卡欄位留空白＝沿用打卡）。
+     沒帶 _edit 的人（新版頁面原樣送回的舊格式列）、舊版頁面整包 → 跟以前一模一樣。att_ver：讀取時的工時列版本，存檔時對不上＝期間有人存過或清除過，不寫。 */
+  const FW = body.att_fmt === 2 && xsup && payAttFwOn_(ym);
+  const verIn = (FW && typeof body.att_ver === 'string') ? body.att_ver : null;
+  const fwEd = {};   // 逐欄手填列：工號 → 有幾個手填的打卡欄位
   const rows = Object.keys(inputs).map(function (emp) {
     const a = inputs[emp] || {};
-    return {
+    const r = {
       ym: ym, emp_id: emp, store: st,
       hours: payNum(a.hours), extra_ot: payNum(a.extra_ot),
       personal_h: payNum(a.personal_h), sick_h: payNum(a.sick_h), menstrual_h: payNum(a.menstrual_h), disaster_h: payNum(a.disaster_h), annual_h: payNum(a.annual_h),
@@ -4911,7 +4972,17 @@ function handlePayrollInputSet(body) {
         return x && (String(x.label || '').trim() || payNum(x.amt));
       }).map(function (x) { return { label: String(x.label || ''), amt: payNum(x.amt) }; })),
     };
+    if (FW && Array.isArray(a._edit)) {
+      const ed = {};
+      a._edit.forEach(function (k) { ed[String(k)] = true; });
+      PAY_ATT_PUNCH_COLS.forEach(function (k) { if (!ed[k]) r[k] = ''; });
+      r.hours_manual = '2';
+      fwEd[emp] = PAY_ATT_PUNCH_COLS.filter(function (k) { return ed[k]; }).length;
+    }
+    return r;
   }).filter(function (r) {
+    // 逐欄手填列：打卡欄位都沒改、其他欄也都空白、沒有手填支援＝跟沒有這一列一樣，不寫（整個人照打卡）
+    if (fwEd[r.emp_id] === 0 && payInputRowBlank_(r) && r.support === '[]') return false;
     if (!colHome || colHome[r.emp_id] || !payInputRowBlank_(r)) return true;
     if (r.support === '[]') return false;
     r.hours_manual = '0';
@@ -4920,17 +4991,22 @@ function handlePayrollInputSet(body) {
   payTmMark_('input.build');   // 組工時列
   payTmCnt_('input.rows', rows.length);
   // 只換「本月＋本店」，其他月份與其他門市原封不動
-  let lockedNow = false;
+  let lockedNow = false, verConflict = false, verOut = '';
   if (!payWriteLocked_(['input', 'run'], function () {
     if (payMonthLocked_(payRead('run'), ym, st)) { lockedNow = true; return; }   // 鎖外查完到拿到寫鎖之間被鎖定
+    if (verIn !== null && payAttVer_(ym, st) !== verIn) { verConflict = true; return; }   // 開頁之後有人存過／清除過（新版頁面才比）
     payReplaceAll('input', payRead('input').filter(function (r) {
       return String(r.ym) !== ym || payStore(r.store) !== st;
     }).concat(rows));
+    if (FW) verOut = payAttVer_(ym, st);   // 寫完重讀（payReplaceAll 已清快取），回給畫面當下一次存檔的版本
   })) return PAY_BUSY_;
   payTmMark_('input.write');   // 寫回 input（含等寫鎖；整張重寫；忙碌時這段記在 rest）
+  if (verConflict) return { ok: false, error: 'att_conflict', message: PAY_ATT_CONFLICT_MSG };
   if (lockedNow) return { ok: false, error: 'locked', message: payLockedMsg_(ym, '工時') };
+  if (FW) return { ok: true, ym: ym, store: st, count: rows.length, att_ver: verOut };
   return { ok: true, ym: ym, store: st, count: rows.length };
 }
+var PAY_ATT_CONFLICT_MSG = '你打開這一頁之後，有人改過這個月的出勤資料（或按了清除），為了不蓋掉別人的修改，這次沒有儲存。請先記下你剛改的數字，重新整理頁面後再改一次。';
 
 /* ═══════════════════ 加班費新算法：班表與逐日資料（2026-11 起）═══════════════════
  * 班表正本＝排班管理（營運系統）發布到光復打卡試算表 sched_pub 的資料（SchedPub.gs schedPubLoad_）。
@@ -6237,7 +6313,9 @@ function handlePayrollMonth(body) {
   /* 月中草稿（2026-11-17）：本月的出勤資料也只算到昨天，跟薪資計算同一個範圍（不然兩頁時數對不起來，
      而且「別家門市核定有沒有變」會拿算到今天的值去比算到昨天的草稿，每次開頁都重算）。已鎖定、其他月份 CUT＝''，照舊。 */
   const CUT = payAsOfCut_(ym, run);
-  const inputs = CUT ? payInputsBase(ym, stM, CUT) : payInputsBase(ym, stM);
+  const FW = body.att_fmt === 2;   // 新版薪資頁（2026-12-01）：舊格式手填列也附打卡歸集值、回應多帶工時列版本；沒帶＝回應與改版前相同
+  const inputs = FW ? payInputsBase(ym, stM, CUT || undefined, { punch: true }) : (CUT ? payInputsBase(ym, stM, CUT) : payInputsBase(ym, stM));
+  const attVer = FW ? payAttVer_(ym, stM) : '';   // 跟上面那份工時同一次讀的工時列
   payTmMark_('month.own_clock');   // 開本店打卡表、讀各分頁、歸集、已存工時
   const sa = CUT ? payXsupApply_(ym, stM, inputs, true, CUT) : payXsupApply_(ym, stM, inputs, true);   // 2026-11 起：顯示用工時帶入 auto 列＋提醒（之前回 null，輸出不變）
   payTmMark_('month.xsup');   // 跨店支援：讀別店打卡表
@@ -6347,6 +6425,7 @@ function handlePayrollMonth(body) {
   { const hg = payHolGapView_(ym, run ? run.results : null); if (hg) resM.hol_sched_gap = hg; }   // 班表排國定假日假、清單沒有的日子：從草稿／鎖定列的 ot_info.hol_gap 彙總，不另讀班表（2026-12 起、有才帶；已鎖定月份照樣帶，同其他提醒）
   if (elecRecalc && !elecStale) resM.elec_recalc = true;   // 這次開頁因名單改過重算了草稿：前端丟掉先前預抓的趨勢（Codex 第四次 B3）
   if (heM && payElecOn_(ym)) { const od = payElecOtherDates_(payHolEmpRows_(), ym, stM); if (od.length) resM.hol_emp_other_dates = od; }   // 直接編表多出的日期（畫面提醒，Codex 複審 S3）
+  if (FW && payAttFwOn_(ym) && payXsupOn_(ym)) { resM.att_fmt = 2; resM.att_ver = attVer; }   // 新版薪資頁才帶（2026-12-01）：後端看得懂逐欄手填；att_ver 存檔時帶回來比
   payTmMark_('month.elec_tail');   // 選舉假名單、其他提示
   payTmCnt_('month.emp', masterM.length);
   return resM;
@@ -6768,6 +6847,7 @@ function payAnnualInfo(ym, store) {
         const m = String(r.ym);
         if (!/^\d{4}-\d{2}$/.test(m)) return;
         if (!qp.ps || (m + '-31') < qp.ps || (m + '-01') >= qp.pe) return;
+        if (payInputFw_(r) && payCellBlank_(r.annual_h)) return;   // 逐欄手填列沒填特休＝沿用 leave 分頁（2026-12-01）
         inputMonths[m] = true;
         used += payAnnualManualShare_(m, r.annual_h, qp, myAnnualLeaves, noPrev);
       });
@@ -8275,7 +8355,11 @@ function payLeaveFlatRows(store, types, nameToEmp, pickEmp, ym) {
     if (!/^\d{4}-\d{2}$/.test(m)) return;
     const emp = String(r.emp_id);
     // 「僅 support」列不蓋本店時數與假別（payInputsBase 也是照打卡歸集），不當成手動月份（2026-11-18；原本會把那個月的 leave 列整批略過）
-    if (!fix || !payInputSupportOnly_(r)) manualMonths[emp + '|' + m] = true;
+    const mk = emp + '|' + m;
+    if (payInputFw_(r)) {   // 逐欄手填列（2026-12-01）：只有「有填」的假別欄由手動作主，空白的照 leave 分頁算（不論 fix）
+      const fs = payInputFwSet_(r);
+      if (manualMonths[mk] !== true) PAY_INPUT_LEAVE_FIELDS.forEach(function (f) { if (fs[f.field]) (manualMonths[mk] = manualMonths[mk] || {})[f.code] = true; });
+    } else if (!fix || !payInputSupportOnly_(r)) manualMonths[mk] = true;
     PAY_INPUT_LEAVE_FIELDS.forEach(function (f) {
       const h = payNum(r[f.field]);
       if (!h) return;
@@ -8290,7 +8374,9 @@ function payLeaveFlatRows(store, types, nameToEmp, pickEmp, ym) {
     const emp = pickEmp ? pickEmp(l['姓名'], d) : nameToEmp[String(l['姓名'] || '').trim()];
     if (!emp) return;
     const code = payLeaveCode(String(l['假別'] || ''), types);
-    if (manualMonths[emp + '|' + String(d).slice(0, 7)] && (!fix || PAY_INPUT_LEAVE_CODE_[code])) return;   // 同月以手動為準，不重複計（手動有欄位的假別）
+    const mm = manualMonths[emp + '|' + String(d).slice(0, 7)];
+    if (mm === true && (!fix || PAY_INPUT_LEAVE_CODE_[code])) return;   // 同月以手動為準，不重複計（手動有欄位的假別）
+    if (mm && mm !== true && mm[code]) return;   // 逐欄手填列：只略過有手填的那幾種假
     out.push({ emp_id: emp, date: d, hours: Number(l['時數']) || 0, code: code });
   });
   return out;
