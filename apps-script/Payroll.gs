@@ -5518,6 +5518,9 @@ function payDupXacctGate_(o) {
  *  vs leave 分頁的假別列，依「姓名＋日期＋假別」兩邊比，只比有沒有（時數不比）。
  *  leave 分頁只有 日期／姓名／假別／時數 四欄、沒有來源欄；寫入的只有值班核定（replaceLeaveRows）與手填，
  *  沒有系統自動產生的列（國定假日、例假不寫 leave），所以不另外排除。
+ *  例外：總部鏡像列（payIsMirrorRow_，Mirror.gs 從央廚抄來、多一欄 mirror_src）——正本與假單都在來源店（2026-11-29 修）。
+ *    鏡像列改去「各自的來源店（mirror_src）的 requests」找已核准的單：同一個姓名＋日期＋假別有幾家來源，每一家都要有；任何一家沒有＝照樣列「請假登記有、請假單沒有」（不會兩邊都不查）。
+ *    本店沒有鏡像列時不讀任何別店的表，結果與改之前逐字相同。
  *  只看本店薪資主檔上的人（依姓名）；審核中、退回、作廢的單不算。回 [{emp_id, name, date, type, side:'request'|'leave'}]，依日期、姓名、假別。 */
 function payLeaveMismatch_(ym, st) {
   st = payStore(st);
@@ -5525,7 +5528,7 @@ function payLeaveMismatch_(ym, st) {
   const byName = {};
   payRead('master').forEach(function (m) { if (payStore(m.store) === st) byName[String(m.name || '').trim()] = String(m.emp_id); });
   const has = function (name) { return Object.prototype.hasOwnProperty.call(byName, name); };
-  const reqs = {}, leaves = {}, info = {};
+  const reqs = {}, leaves = {}, info = {}, mirrorOf = {};   // mirrorOf：有鏡像列登記的 key → 這些鏡像列各自的來源店代號（去重）
   const kzF = payKzFrom_();   // 曠職（2026-11-26）：生效日起認定的曠職沒有假單，不算「登記有、單沒有」；開關關＝照舊
   payClockRead(st, 'requests').forEach(function (r) {
     if (String(r.status) !== 'approved' || (r.kind !== 'leave' && r.kind !== 'trip')) return;
@@ -5538,11 +5541,27 @@ function payLeaveMismatch_(ym, st) {
     const date = normCellDate(l['日期']), name = String(l['姓名'] || '').trim(), type = String(l['假別'] || '').trim();
     if (date.slice(0, 7) !== ym || !type || !has(name)) return;
     if (kzF && type === PAY_KZ_NAME && date >= kzF) return;
-    const k = name + '|' + date + '|' + type; leaves[k] = true; info[k] = { name: name, date: date, type: type };
+    const k = name + '|' + date + '|' + type;
+    if (payIsMirrorRow_(l)) { const src = payStore(String(l.mirror_src).trim()), ms = (mirrorOf[k] = mirrorOf[k] || []); if (ms.indexOf(src) < 0) ms.push(src); info[k] = info[k] || { name: name, date: date, type: type }; return; }
+    leaves[k] = true; info[k] = { name: name, date: date, type: type };
   });
+  const srcReqs = {};   // 來源店 → 已核准請假／出差單的 key（用到才讀）
+  const srcHas = function (src, k) {
+    if (!(src in srcReqs)) {
+      const m = {};
+      payClockRead(src, 'requests').forEach(function (r) {
+        if (String(r.status) !== 'approved' || (r.kind !== 'leave' && r.kind !== 'trip')) return;
+        const date = normCellDate(r.date), type = r.kind === 'trip' ? '出差' : String(r.leave_type || '').trim();
+        if (date.slice(0, 7) === ym && type) m[String(r.name || '').trim() + '|' + date + '|' + type] = true;
+      });
+      srcReqs[src] = m;
+    }
+    return !!srcReqs[src][k];
+  };
   const out = [];
   Object.keys(info).forEach(function (k) {
-    if (reqs[k] && leaves[k]) return;
+    if (reqs[k] && (leaves[k] || k in mirrorOf)) return;
+    if (!reqs[k] && !leaves[k] && (k in mirrorOf) && mirrorOf[k].every(function (src) { return srcHas(src, k); })) return;   // 只有鏡像列：每一筆的來源店都有已核准的單（跟列的順序無關）
     const x = info[k];
     out.push({ emp_id: byName[x.name], name: x.name, date: x.date, type: x.type, side: reqs[k] ? 'request' : 'leave' });
   });
@@ -6514,6 +6533,40 @@ function payAnnualInfo(ym, store) {
 
 /* ═══════════════════ 補休：讀資料（規則本身在引擎區段的 payCompMonthCalc）═══════════════════ */
 
+/** 總部鏡像列：Mirror.gs 從別家打卡表（央廚）抄進本表的列（mirror_src 有值）。正本在來源那家，跨店加總時不算。
+ *  補休帳（payCompUsedRows_）與當日出勤滿 10 小時（payDayLoadOver_）共用這一個判斷。 */
+function payIsMirrorRow_(r) { return !!String((r && r.mirror_src) || '').trim(); }
+/** 補休已用的來源列（月補休帳、期間補休帳共用；2026-11-29 修鏡像列重複計）。
+ *  鏡像列（payIsMirrorRow_）不算：正本在來源那家（央廚），本人歷任單位有那家就會從那裡讀到。
+ *  原本總部同仁的補休會算成「央廚正本＋總部鏡像列（每個指到總部打卡表的歷任代號各讀一次）」好幾份。
+ *  不同打卡表各自的補休（同一天兩家店各請一段）照舊相加；leave 與申請同一天取大的仍在 payCompMonthCalc。
+ *  ⚠ 只排除鏡像列，不做「同一份打卡表只讀一次」：兩個代號指向同一份表時，那份表的加班單與補休會一起算兩次（改版前就這樣，
+ *    正負號不變）；只把補休去重、加班照算兩次，會把真的欠補休的人算成不欠、讓鎖月放過（見 PR 說明）。要修得連加班一起改，另案。
+ *  加班（kind=ot）不經過這裡，照呼叫端原本的讀法。
+ *  回 { take(reqRows, leaveRows), leaves, reqs }：呼叫端照原本的順序逐店讀表後交進來（讀表次數、順序不變）。 */
+function payCompUsedRows_(name, inRange) {
+  const leaves = [], reqs = [];
+  return {
+    leaves: leaves, reqs: reqs,
+    take: function (reqRows, leaveRows) {
+      (reqRows || []).forEach(function (r) {
+        if (String(r.name || '').trim() !== name) return;
+        const d = normCellDate(r.date), h = payNum(r.hours);
+        if (!inRange(d) || !(h > 0)) return;
+        const status = String(r.status);
+        if (String(r.kind) === 'leave' && String(r.leave_type || '').trim() === PAY_COMP_NAME &&
+            (status === 'pending' || status === 'approved')) reqs.push({ date: d, h: h });
+      });
+      (leaveRows || []).forEach(function (l) {
+        if (payIsMirrorRow_(l)) return;
+        if (String(l['姓名'] || '').trim() !== name || String(l['假別'] || '').trim() !== PAY_COMP_NAME) return;
+        const d = normCellDate(l['日期']), h = Number(l['時數']) || 0;
+        if (inRange(d) && h > 0) leaves.push({ date: d, h: h });
+      });
+    },
+  };
+}
+
 /** 一次把補休帳要的表讀好（效能鐵則：逐人迴圈裡不准 payRead／payClockRead）：各店 requests、leave 分頁，用到才讀、讀過快取。
  *  forEmp(e, store)＝{allowed, ym, ot_h, used_h, balance_h}。對人：歷任門市（payEmpStoresMap）＋本店，用姓名對（同 leave 分頁的對法）。 */
 function payCompMonthBook(ym, opt) {
@@ -6557,24 +6610,18 @@ function payCompMonthBook(ym, opt) {
       const name = String(e.name || '').trim();
       const sts = (empStores[String(e.emp_id)] || []).slice();
       if (sts.indexOf(payStore(store)) < 0) sts.push(payStore(store));
-      const ots = [], leaves = [], reqs = [];
+      const ots = [], used = payCompUsedRows_(name, function (d) { return String(d).slice(0, 7) === ym; });
       sts.forEach(function (st) {
-        rowsOf(st, 'requests').forEach(function (r) {
+        const rq = rowsOf(st, 'requests');
+        rq.forEach(function (r) {
           if (String(r.name || '').trim() !== name) return;
           const d = normCellDate(r.date), h = payNum(r.hours);
           if (String(d).slice(0, 7) !== ym || !(h > 0)) return;
-          const status = String(r.status);
-          if (String(r.kind) === 'ot' && status === 'approved') ots.push({ date: d, h: h });
-          else if (String(r.kind) === 'leave' && String(r.leave_type || '').trim() === PAY_COMP_NAME &&
-                   (status === 'pending' || status === 'approved')) reqs.push({ date: d, h: h });
+          if (String(r.kind) === 'ot' && String(r.status) === 'approved') ots.push({ date: d, h: h });
         });
-        rowsOf(st, 'leave').forEach(function (l) {
-          if (String(l['姓名'] || '').trim() !== name || String(l['假別'] || '').trim() !== PAY_COMP_NAME) return;
-          const d = normCellDate(l['日期']), h = Number(l['時數']) || 0;
-          if (String(d).slice(0, 7) === ym && h > 0) leaves.push({ date: d, h: h });
-        });
+        used.take(rq, rowsOf(st, 'leave'));   // 補休已用：鏡像列不算（payCompUsedRows_）
       });
-      const c = payCompMonthCalc(ots, leaves, reqs, otKinds(e, store, ots));
+      const c = payCompMonthCalc(ots, used.leaves, used.reqs, otKinds(e, store, ots));
       c.allowed = payIsFt(e); c.ym = ym;
       if (curErr) errBy[String(e.emp_id).trim()] = true;
       return c;
@@ -6681,24 +6728,18 @@ function payCompPeriodBook(from, to) {
       const name = String(e.name || '').trim();
       const sts = (empStores[String(e.emp_id)] || []).slice();
       if (sts.indexOf(payStore(store)) < 0) sts.push(payStore(store));
-      const ots = [], leaves = [], reqs = [];
+      const ots = [], used = payCompUsedRows_(name, inRange);
       sts.forEach(function (st) {
-        rowsOf(st, 'requests').forEach(function (r) {
+        const rq = rowsOf(st, 'requests');
+        rq.forEach(function (r) {
           if (String(r.name || '').trim() !== name) return;
           const d = normCellDate(r.date), h = payNum(r.hours);
           if (!inRange(d) || !(h > 0)) return;
-          const status = String(r.status);
-          if (String(r.kind) === 'ot' && status === 'approved') ots.push({ date: d, h: h });
-          else if (String(r.kind) === 'leave' && String(r.leave_type || '').trim() === PAY_COMP_NAME &&
-                   (status === 'pending' || status === 'approved')) reqs.push({ date: d, h: h });
+          if (String(r.kind) === 'ot' && String(r.status) === 'approved') ots.push({ date: d, h: h });
         });
-        rowsOf(st, 'leave').forEach(function (l) {
-          if (String(l['姓名'] || '').trim() !== name || String(l['假別'] || '').trim() !== PAY_COMP_NAME) return;
-          const d = normCellDate(l['日期']), h = Number(l['時數']) || 0;
-          if (inRange(d) && h > 0) leaves.push({ date: d, h: h });
-        });
+        used.take(rq, rowsOf(st, 'leave'));   // 補休已用：同月補休帳（payCompUsedRows_）
       });
-      const c = payCompMonthCalc(ots, leaves, reqs, otKinds(e, store, ots));
+      const c = payCompMonthCalc(ots, used.leaves, used.reqs, otKinds(e, store, ots));
       c.allowed = payIsFt(e); c.from = from; c.to = to;
       return c;
     },
@@ -6801,7 +6842,7 @@ function payDayLoadOver_(date, stores) {
   const nmOf = function (v) { return String(v == null ? '' : v).replace(/\s/g, ''); };
   const r2 = function (x) { return Math.round(x * 100) / 100; };
   stores.forEach(function (s, si) {
-    const own = (s.approved || []).filter(function (r) { return !String(r.mirror_src || '').trim(); });
+    const own = (s.approved || []).filter(function (r) { return !payIsMirrorRow_(r); });
     const day = buildLatestApprovedMap(own)[date] || {};
     Object.keys(day).forEach(function (emp) {
       const r = day[emp], nm = nmOf(r.name || emp);
@@ -6811,7 +6852,7 @@ function payDayLoadOver_(date, stores) {
   });
   stores.forEach(function (s) {
     (s.leave || []).forEach(function (l) {
-      if (String(l.mirror_src || '').trim() || normCellDate(l['日期']) !== date) return;
+      if (payIsMirrorRow_(l) || normCellDate(l['日期']) !== date) return;
       const t = String(l['假別'] || '').trim(), h = Number(l['時數']);
       if (!t || t === '出差' || l['時數'] === '' || l['時數'] == null || !isFinite(h) || h <= 0) return;   // 出差時數已在核定時數裡
       const nm = nmOf(l['姓名']);

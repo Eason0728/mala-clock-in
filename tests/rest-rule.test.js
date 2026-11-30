@@ -175,7 +175,7 @@ ok('每日超時檢查：各店前一天當日出勤滿 10 小時的人（2026-1
   const pay = fs.readFileSync(ROOT + '/apps-script/Payroll.gs', 'utf8');
   const sb = { Date, String, Number, Math, JSON, isNaN, PAY_DAY_MAX_H: 10 };
   vm.createContext(sb);
-  vm.runInContext(['buildLatestApprovedMap', 'normCellDate', 'normCellTs'].map(f => extract(code, f)).join('\n') + '\n' + extract(pay, 'payRestOverList_') + '\n' + extract(pay, 'payDayLoadOver_'), sb);
+  vm.runInContext(['buildLatestApprovedMap', 'normCellDate', 'normCellTs'].map(f => extract(code, f)).join('\n') + '\n' + extract(pay, 'payRestOverList_') + '\n' + extract(pay, 'payIsMirrorRow_') + '\n' + extract(pay, 'payDayLoadOver_'), sb);
   const A = {
     CF: [{ date: '2026-11-01', emp_id: 'CF03', name: '張 三', approved_hours: 11, periods: '07:00-18:00', entered_at: '2026-11-01T20:00:00+08:00' },
          { date: '2026-11-01', emp_id: 'CF04', name: '李四', approved_hours: 12, periods: '07:00-19:00', entered_at: '2026-11-01T20:00:00+08:00' },
