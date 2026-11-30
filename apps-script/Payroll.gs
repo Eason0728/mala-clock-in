@@ -2986,7 +2986,12 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
       if (dedup && payStore(r.store) !== stA) return;
       const m = String(r.ym);
       if (!/^\d{4}-\d{2}$/.test(m) || m.slice(0, 4) !== year || m >= ym) return;
-      if (dedup && !payInputSupportOnly_(r)) manualM[m] = true;
+      if (dedup && !payInputSupportOnly_(r)) {
+        if (payInputFw_(r)) {   // 逐欄手填列（2026-12-01）：只有「有填」的假別欄由手動作主，空白的照 leave 分頁算
+          const fs = payInputFwSet_(r);
+          if (manualM[m] !== true) Object.keys(legacyCol).forEach(function (c) { if (fs[legacyCol[c]]) (manualM[m] = manualM[m] || {})[c] = true; });
+        } else manualM[m] = true;
+      }
       capped.forEach(function (t) {
         const col = legacyCol[t.code];
         if (col) acc[t.code] = (acc[t.code] || 0) + payLeaveQuotaDays_(t.code, r[col], dayH);
@@ -3003,7 +3008,7 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
         const code = payLeaveCode(String(l['假別'] || ''), ltypes);
         if (!code) return;
         // 同月以手動為準、不重複計——只限手動工時有欄位的假別（事／病／生理／特休／天災）；家庭照顧、住院傷病等沒有欄位的照 leave 列算（Eason 2026-11-18 選 A）
-        if (dedup && st2 === stA && manualM[d.slice(0, 7)] && legacyCol[code]) return;
+        if (dedup && st2 === stA && legacyCol[code] && (manualM[d.slice(0, 7)] === true || (manualM[d.slice(0, 7)] && manualM[d.slice(0, 7)][code]))) return;
         if (code === 'menstrual' && payMensDayOn_(ym)) {
           if (!mensSeen[d]) acc[code] = (acc[code] || 0) + 1;
           mensSeen[d] = true;
