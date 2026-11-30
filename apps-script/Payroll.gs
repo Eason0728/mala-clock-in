@@ -6903,15 +6903,24 @@ function payCompSheetKey_(code, L) {
   return L.self;
 }
 /** 對照表（只讀、不建表）：分頁不存在＝沒有對照（payRead 會建分頁寫表頭，補休帳是唯讀入口，Codex 第一輪擋項 4；同 payHolEmpRows_ 的寫法）。
- *  讀到一半出錯照樣丟例外（呼叫端當「讀不到」）。 */
+ *  同一請求只讀一次（Codex 第四輪：選舉假存檔一個請求建兩份月帳，各讀一次＝多一個失敗點）：讀到的結果（含「分頁不存在」的空陣列）存進請求內快取，
+ *  用獨立的鍵 PAY_COMP_XMAP_KEY_（不是 'xmap'：薪資引擎經 payRead('xmap') 的既有路徑、PAY_RAW_CACHE 都不受影響；補休帳只讀不改列內容，共用也不會互相污染）。
+ *  讀到一半出錯照樣丟例外（呼叫端當「讀不到」），不快取（下一次照常重讀）。 */
+var PAY_COMP_XMAP_KEY_ = '__comp_xmap_ro';
 function payCompXmapRows_() {
   if (PAY_READ_CACHE.xmap) return PAY_READ_CACHE.xmap;   // 同一請求別處讀過（例：鎖月前的重算）＝不再讀
+  if (PAY_READ_CACHE[PAY_COMP_XMAP_KEY_]) return PAY_READ_CACHE[PAY_COMP_XMAP_KEY_];   // 補休帳自己讀過
   const ss = getSS();
-  if (!ss || typeof ss.getSheetByName !== 'function') return payRead('xmap') || [];   // 只有測試替身會走這裡
-  const sh = ss.getSheetByName(PAY_SHEET_NAME.xmap);
-  if (!sh) return [];
-  if (typeof sh.getDataRange !== 'function') return payRead('xmap') || [];   // 只有測試替身會走這裡（假分頁物件，資料在替身的 payRead）
-  return readSheetAsObjects(sh).rows.map(stripRowIndex);   // 直接讀這一張（payRead 會再經 paySheet 開一次本系統試算表；Codex 第三輪：少開一次）
+  let rows;
+  if (!ss || typeof ss.getSheetByName !== 'function') rows = payRead('xmap') || [];   // 只有測試替身會走這裡
+  else {
+    const sh = ss.getSheetByName(PAY_SHEET_NAME.xmap);
+    if (!sh) rows = [];
+    else if (typeof sh.getDataRange !== 'function') rows = payRead('xmap') || [];   // 只有測試替身會走這裡（假分頁物件，資料在替身的 payRead）
+    else rows = readSheetAsObjects(sh).rows.map(stripRowIndex);   // 直接讀這一張（payRead 會再經 paySheet 開一次本系統試算表；Codex 第三輪：少開一次）
+  }
+  PAY_READ_CACHE[PAY_COMP_XMAP_KEY_] = rows;
+  return rows;
 }
 /** 支援帳號那段的讀表與加總（月帳、期間帳共用）。list＝payCompXsup_().accts 的 list；rowsOf(code, sheet) 讀表；
  *  bad(code, sheet)＝這張分頁讀不到或不存在；inRange(d)；mOk(a, d)＝這天這個帳號算不算這位；byName＝payCompXsupBy_ 的快取。

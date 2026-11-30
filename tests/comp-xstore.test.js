@@ -482,6 +482,48 @@ const Wn4 = clone(W1); Wn4.DB.xmap = [W1.DB.xmap[0], W1.DB.xmap[2]];   // 對照
 });
 chk('第三輪 有支援帳號（六張犁、跟預設店無關）：照算、不叫 payClockSS（預設店）', [spyRun(W1, 'MZTHQ').out.ss, book(P_NEW, W1, '2026-11', 'Z10')], [0, [16.25, 5.75, 10.5]]);
 
+/* ═══ 12) 外部審查第四輪：同一請求內 payroll_xmap 只讀一次（選舉假存檔一個請求建兩份月帳）═══ */
+console.log('\n══ 12) 同一請求只讀一次對照表 ══');
+/* 假的本系統試算表：payroll_xmap 分頁有 getDataRange（走 payCompXmapRows_ 直接讀那一張的路），每讀一次記一次；__XFAIL＝第幾次起丟例外 */
+const XSS = (rowsVar) => `globalThis.__XN = 0;
+  getSS = function () { return { getSheetByName: function (n) {
+    if (n !== PAY_SHEET_NAME.xmap) return null;
+    if (globalThis.__XMISSING) return null;
+    return { getDataRange: function () { return { getValues: function () {
+      globalThis.__XN++; if (globalThis.__XFAIL && globalThis.__XN >= globalThis.__XFAIL) throw new Error('第 ' + globalThis.__XN + ' 次讀對照表失敗');
+      var cols = ['emp_no', 'pay_store', 'acct_store', 'emp_id', 'state', 'not_support', 'acct_only'];
+      return [cols].concat((${rowsVar} || []).map(function (r) { return cols.map(function (c) { return r[c] == null ? '' : r[c]; }); }));
+    } }; } }; } }; };`;
+const HE = `payWriteLocked_ = function (k, fn) { fn(); return true; }; payReplaceAll = function () {}; payAppend = function () {};
+  payElecVoteDaysOf_ = function () { return ['2026-11-28']; }; PAY_ELEC_VOTE_DAYS = ['2026-11-28'];`;
+const W12 = (xmap) => { const W = clone(W1); W.SHEETS['S-HQ'] = { requests: [RQ({ kind: 'leave', leave_type: '補休', date: '2026-11-03', hours: 2, status: 'pending' })], leave: [], roster: [] };
+  W.SHEETS['S-LZL'] = { requests: [], leave: [], roster: [] }; W.DB.xmap = xmap; W.DB.hol_emp = []; W.DB.run = []; return W; };
+const he = (P, W, fail, missing) => run(P, W, `(function(){ ${XSS('globalThis.__W.DB.xmap')} globalThis.__XFAIL = ${fail || 0}; globalThis.__XMISSING = ${!!missing}; ${HE}
+  var r = handlePayrollHolEmpSet({ admin_key: 'ADM', ym: '2026-11', store: 'MZTHQ', date: '2026-11-28', emp_ids: ['Z10'] });
+  return { r: r, n: globalThis.__XN }; })()`).out;
+// 兩份月帳在同一請求：只讀一次
+const two = run(P_NEW, W12([]), `(function(){ ${XSS('globalThis.__W.DB.xmap')} var e = payRead('master')[0];
+  payCompMonthBook('2026-11').forEmp(e, 'MZTHQ'); payCompMonthBook('2026-11').forEmp(e, 'MZTHQ'); payCompPeriodBook('2026-11-01', '2026-11-28').forEmp(e, 'MZTHQ'); return globalThis.__XN; })()`).out;
+chk('第四輪：同一請求兩份月帳＋一份期間帳，payroll_xmap 只讀 1 次', two, 1);
+// 審查重現：選舉假存檔，第 2 次讀對照表會丟例外 → 這一版不再讀第 2 次 → 回應跟基準相同（ok、count 1、沒有警告）
+const b12 = he(P_OLD, W12([]), 2), n12 = he(P_NEW, W12([]), 2);
+chk('第四輪重現：選舉假存檔、第 2 次讀對照表會失敗 → 這一版只讀 1 次、回應跟基準逐位元組相同（沒有 warn_check_failed）',
+  [n12.n, JSON.stringify(n12.r) === JSON.stringify(b12.r), 'warn_check_failed' in n12.r, n12.r.ok, n12.r.count], [1, true, false, true, 1]);
+// 第一次讀就失敗：跟第四輪相同（讀不到＝warn_check_failed；不快取，第二份月帳會再試一次）
+const f12 = he(P_NEW, W12([]), 1);
+chk('第四輪：第一次讀就失敗 → warn_check_failed（同第四輪）；失敗不快取，第二份月帳再試一次（共讀 2 次）', [f12.r.ok, f12.r.warn_check_failed, f12.n], [true, true, 2]);
+// 分頁不存在＝沒有對照，也快取（不會每份月帳各問一次）；回應跟基準相同
+const m12n = he(P_NEW, W12([]), 0, true), m12o = he(P_OLD, W12([]), 0, true);
+chk('第四輪：對照表分頁不存在 → 當沒有對照、回應跟基準相同', JSON.stringify(m12n.r) === JSON.stringify(m12o.r), true);
+// 有支援帳號時：兩份月帳都用同一份對照（只讀 1 次）、結果照算
+const W12s = W12([XM({ acct_store: 'MZTHQ', emp_id: 'Z10' }), XM({ acct_store: 'MZTLZL', emp_id: 'LZ13' })]);
+W12s.SHEETS['S-LZL'] = { requests: [LZ({ date: '2026-11-05', hours: 3 })], leave: [], roster: [] };
+chk('第四輪：有支援帳號 → 兩份月帳各算 3/2/+1、對照表只讀 1 次', run(P_NEW, W12s, `(function(){ ${XSS('globalThis.__W.DB.xmap')} var e = payRead('master')[0];
+  var a = payCompMonthBook('2026-11').forEmp(e, 'MZTHQ'), b = payCompMonthBook('2026-11').forEmp(e, 'MZTHQ'); return [a.balance_h, b.balance_h, globalThis.__XN]; })()`).out, [1, 1, 1]);
+// 引擎讀對照表的既有路徑不受影響：payRead('xmap') 不吃補休帳的快取鍵
+chk('第四輪：補休帳的快取用獨立的鍵，payRead(\'xmap\') 照舊讀自己的', run(P_NEW, W12s, `(function(){ ${XSS('globalThis.__W.DB.xmap')} payCompXmapRows_();
+  return [Object.keys(PAY_READ_CACHE).indexOf('xmap') < 0, PAY_COMP_XMAP_KEY_ in PAY_READ_CACHE, PAY_COMP_XMAP_KEY_ !== 'xmap']; })()`).out, [true, true, true]);
+
 /* ═══ 8) 改動範圍：只動補休帳與鎖月那幾支，薪資計算一行沒碰 ═══ */
 console.log('\n══ 8) 改動範圍 ══');
 const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一個頂層 function／var 為止）
