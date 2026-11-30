@@ -6252,6 +6252,11 @@ function handlePayrollFinalize(body) {
   if (lock && ym >= PAY_COMP_MONTHLY_FROM) {
     const bkF = payCompMonthBook(ym);
     const neg = payCompNegatives(ym, stF, bkF);
+    /* 支援店帳號那段沒讀全（2026-12-01，payCompXsup_）：讀不到的單不當 0（當 0 會把欠補休的人放過、或把有加班的人誤擋）→ 不鎖、請再按一次。
+       只看這次檢查到的同仁裡有支援店帳號、而且那段讀不到的；沒有支援店帳號的店這段永遠是空的（跟改版前一樣）。 */
+    const xErr = typeof bkF.xErrIds === 'function' ? bkF.xErrIds() : [];
+    if (xErr.length) return { ok: false, error: 'recheck_failed', list: [],
+      message: '有 ' + xErr.length + ' 位同仁在支援店帳號的加班單或補休沒讀到，補休帳檢查沒做完，這次沒有鎖定，請再按一次' };
     if (neg.length) return { ok: false, error: 'comp_negative', list: neg,
       message: '補休帳是負的，不能鎖定（請補核准加班申請，或把多請的補休改成其他假別）：\n' + neg.map(payCompNegLine).join('\n') };
     /* 選舉假名單上的正職，補休帳讀表失敗（讀不到那家店的申請／請假表、日別查詢出錯）→ 選舉日的加班可能被當成可抵、變負的帳看不到 → 不鎖（Codex 第三次 S2）。
@@ -6543,12 +6548,29 @@ function payIsMirrorRow_(r) { return !!String((r && r.mirror_src) || '').trim();
  *  ⚠ 只排除鏡像列，不做「同一份打卡表只讀一次」：兩個代號指向同一份表時，那份表的加班單與補休會一起算兩次（改版前就這樣，
  *    正負號不變）；只把補休去重、加班照算兩次，會把真的欠補休的人算成不欠、讓鎖月放過（見 PR 說明）。要修得連加班一起改，另案。
  *  加班（kind=ot）不經過這裡，照呼叫端原本的讀法。
- *  回 { take(reqRows, leaveRows), leaves, reqs }：呼叫端照原本的順序逐店讀表後交進來（讀表次數、順序不變）。 */
+ *  回 { take(reqRows, leaveRows, by?), leaves, reqs }：呼叫端照原本的順序逐店讀表後交進來（讀表次數、順序不變）。
+ *  by（2026-12-01，支援店帳號用，見 payCompXsup_）＝{ req(r, d), leave(l, d) }：改用帳號認人（不比姓名）；沒給＝照原本比姓名，一行沒動。 */
 function payCompUsedRows_(name, inRange) {
   const leaves = [], reqs = [];
+  function takeBy(reqRows, leaveRows, by) {
+    (reqRows || []).forEach(function (r) {
+      const d = normCellDate(r.date), h = payNum(r.hours);
+      if (!inRange(d) || !(h > 0) || !by.req(r, d)) return;
+      const status = String(r.status);
+      if (String(r.kind) === 'leave' && String(r.leave_type || '').trim() === PAY_COMP_NAME &&
+          (status === 'pending' || status === 'approved')) reqs.push({ date: d, h: h });
+    });
+    (leaveRows || []).forEach(function (l) {
+      if (payIsMirrorRow_(l)) return;
+      if (String(l['假別'] || '').trim() !== PAY_COMP_NAME) return;
+      const d = normCellDate(l['日期']), h = Number(l['時數']) || 0;
+      if (inRange(d) && h > 0 && by.leave(l, d)) leaves.push({ date: d, h: h });
+    });
+  }
   return {
     leaves: leaves, reqs: reqs,
-    take: function (reqRows, leaveRows) {
+    take: function (reqRows, leaveRows, by) {
+      if (by) return takeBy(reqRows, leaveRows, by);
       (reqRows || []).forEach(function (r) {
         if (String(r.name || '').trim() !== name) return;
         const d = normCellDate(r.date), h = payNum(r.hours);
@@ -6567,6 +6589,88 @@ function payCompUsedRows_(name, inRange) {
   };
 }
 
+/* 補休帳：同一個人在支援店帳號的加班單與補休（2026-12-01 主管定案 A）
+ * 以前補休帳只讀「歷任單位」（payEmpStoresMap）的打卡表、照姓名認人；加班單開在支援店帳號的人（例：主檔在總部、加班都在六張犁帳號）
+ * 會被算成只有補休、沒有加班，鎖月 comp_negative 擋住。
+ * 誰的單算給誰＝跟跨店支援自動帶入（paySupportAutoCore_）同一個判斷：那個帳號的核定時數帶進哪位主檔的薪資，它的加班單與補休就算進那位的補休帳。
+ *   ·對照表同一員工編號、計薪店＝這家、已確認、非 acct_only、非 not_support、同組（跨品牌不算）；同一個帳號確認給兩個人（dup_acct）兩邊都不算；
+ *   ·那家店自己也有這個帳號的在職主檔（dup_pay）＝時數歸那家發、補休帳也歸那家（那位主檔本來就讀自己的表），這邊不算；
+ *   ·跟本店共用打卡表的帳號（HQ／MZTHQ／SSLHQ 共用總部表）不是支援；同一份打卡表的同一帳號只算一次。
+ *   直接呼叫 paySupportAutoCore_（核定表、打卡紀錄給空的＝只拿「哪些帳號算給誰」，不多讀核定），認人口徑只有一份。
+ * 不重讀：帳號所在的打卡表已經在這個人的歷任單位裡（照姓名讀過）＝跳過，那份表維持改版前的算法。
+ * 加班與補休對稱：同一個帳號的已核准加班單、審核中／已核准補休單、leave 分頁補休一起算（只加不扣會把真的欠補休的人放過）。
+ * 認人用帳號代號：requests 比 emp_id；leave 分頁沒有 emp_id，用那家店自己的打卡名冊把姓名對回帳號（名冊同名兩列以上不猜，見 payCompXsupBy_；不拿主檔姓名去別家比）。
+ * 讀不到（對照表、那家店的申請／請假／名冊分頁）不當 0：回 err，呼叫端把這個人的帳標 incomplete，鎖月改回 recheck_failed。
+ * months 都在 PAY_XSUP_FROM（2026-11）之前、或這位是計時（沒有補休帳）＝一張表都不多讀、什麼都不回，跟改版前相同。 */
+function payCompXsup_() {
+  let loaded = null;   // { xmap, stores, master, storeBy } 或 false（讀不到）
+  const coreBy = {};
+  function load() {
+    if (loaded !== null) return loaded;
+    try {
+      const stores = payRead('store');
+      loaded = { xmap: payRead('xmap') || [], stores: stores, master: payRead('master'), storeBy: payXsupStoreBy_(stores) };
+    } catch (e) { loaded = false; }
+    return loaded;
+  }
+  return {
+    /** e＝主檔列、home＝這次算的計薪店、months＝[YYYY-MM…]、hist＝已照姓名讀過的歷任門市代碼
+     *  → { list:[{code, acct, months:{ym:true}}], err:bool } */
+    accts: function (e, home, months, hist) {
+      const ms = (months || []).filter(function (m) { return payXsupOn_(m); });
+      if (!ms.length || !payIsFt(e)) return { list: [], err: false };   // 計時沒有補休帳（allowed:false，畫面不顯示、鎖月不查）：不多讀
+      const L = load();
+      if (!L) return { list: [], err: true };
+      if (!L.xmap.length) return { list: [], err: false };
+      const id = String(e.emp_id == null ? '' : e.emp_id).trim(), H = payXsupCode_(home);
+      const skip = {};
+      (hist || []).forEach(function (c) { const k = payXsupClockKey_(c, L.storeBy); if (k) skip[k] = true; });
+      const by = {}, list = [];
+      try {
+        ms.forEach(function (ym) {
+          const ck = ym + '|' + H;
+          if (!(ck in coreBy)) coreBy[ck] = paySupportAutoCore_(ym, H, { xmap: L.xmap, stores: L.stores, master: L.master,
+            approvedMap: function () { return {}; }, events: function () { return []; }, tsDate: function () { return ''; }, today: '', days: true });
+          const ent = coreBy[ck] && coreBy[ck].byEmp ? coreBy[ck].byEmp[id] : null;
+          ((ent && ent.stores) || []).forEach(function (s) {
+            const key = payXsupClockKey_(s.code, L.storeBy);
+            if (!key || skip[key]) return;
+            const k = key + '|' + payXsupId_(s.acct);
+            if (!by[k]) { by[k] = { code: payXsupCode_(s.code), acct: payXsupId_(s.acct), months: {} }; list.push(by[k]); }
+            by[k].months[ym] = true;
+          });
+        });
+      } catch (err) { return { list: [], err: true }; }
+      return { list: list, err: false };
+    },
+  };
+}
+/** 'YYYY-MM' 的下一個月（期間補休帳列月份用） */
+function payNextYm_(ym) {
+  const y = Number(String(ym).slice(0, 4)), m = Number(String(ym).slice(5, 7));
+  return m >= 12 ? (y + 1) + '-01' : y + '-' + (m < 9 ? '0' : '') + (m + 1);
+}
+/** 一個支援帳號在某店的列：交給 payCompUsedRows_.take 的 by（帳號認人）。mOk(d)：月帳＝一律 true；期間帳＝那天的月份這個帳號算不算這位。
+ *  leave 分頁沒有 emp_id：用那家店的打卡名冊把姓名對回帳號，只認「名冊上這個姓名只有一列、而且就是這個帳號」。
+ *  名冊同名兩列以上＝分不出是誰 → 這列不算（不猜；payLeavePicker_ 遇到同名會照在職／最後一列猜，猜錯就吃到同名同事的補休）。
+ *  申請單（requests）有 emp_id，一律照帳號算，不受同名影響；leave 列通常是核准申請時寫的、同一天取大，所以不會因此少算自己的。
+ *  roster()＝那家店打卡名冊（有補休 leave 列才讀；每次用到都呼叫，讀不到由呼叫端記）；byName＝同一請求內各店共用的「姓名 → 帳號」快取。 */
+function payCompXsupBy_(a, mOk, roster, byName) {
+  return {
+    req: function (r, d) { return payXsupId_(r.emp_id) === a.acct && mOk(d); },
+    leave: function (l, d) {
+      if (!mOk(d)) return false;
+      const ro = roster();
+      if (!(a.code in byName)) {
+        const m = {};
+        (ro || []).forEach(function (r) { const n = String((r && r.name) || '').trim(); if (n) (m[n] = m[n] || []).push(payXsupId_(r.emp_id)); });
+        byName[a.code] = m;
+      }
+      const hit = byName[a.code][String(l['姓名'] || '').trim()] || [];
+      return hit.length === 1 && hit[0] === a.acct;
+    },
+  };
+}
 /** 一次把補休帳要的表讀好（效能鐵則：逐人迴圈裡不准 payRead／payClockRead）：各店 requests、leave 分頁，用到才讀、讀過快取。
  *  forEmp(e, store)＝{allowed, ym, ot_h, used_h, balance_h}。對人：歷任門市（payEmpStoresMap）＋本店，用姓名對（同 leave 分頁的對法）。 */
 function payCompMonthBook(ym, opt) {
@@ -6602,9 +6706,12 @@ function payCompMonthBook(ym, opt) {
       return out;
     } catch (err) { kindErrN++; curErr = true; return null; }
   }
+  const XS = payCompXsup_(), xErrBy = {}, byName = {};   // 支援店帳號（2026-12-01，payCompXsup_）
   return {
     kindErr: function () { return kindErrN > 0; },   // 有人的班表日別查不到（照舊全算）→ 存名單的補休提醒算「沒檢查成」
     empErr: function (id) { return !!errBy[String(id == null ? '' : id).trim()]; },   // 這位同仁的帳讀表失敗／日別查詢出錯（班表缺格不算：鎖定另有 sched_missing）
+    /** 支援店帳號那段沒讀全（對照表、那家店的申請／請假／名冊讀不到）的同仁工號（鎖月：有就不鎖，回 recheck_failed） */
+    xErrIds: function () { return Object.keys(xErrBy); },
     forEmp: function (e, store) {
       curErr = false;
       const name = String(e.name || '').trim();
@@ -6621,8 +6728,24 @@ function payCompMonthBook(ym, opt) {
         });
         used.take(rq, rowsOf(st, 'leave'));   // 補休已用：鏡像列不算（payCompUsedRows_）
       });
+      /* 支援店帳號（payCompXsup_）：對照表同一員工編號、時數算給這家的其他帳號，加班單與補休一起算進來；沒有這種帳號＝這段什麼都不做（不多讀任何打卡表） */
+      const xs = XS.accts(e, payStore(store), [ym], sts);
+      let xErr = xs.err;
+      xs.list.forEach(function (a) {
+        const fail = function (sheet) { if (readFail[a.code + '|' + sheet]) xErr = true; };
+        const rq = rowsOf(a.code, 'requests'); fail('requests');
+        rq.forEach(function (r) {
+          if (payXsupId_(r.emp_id) !== a.acct) return;
+          const d = normCellDate(r.date), h = payNum(r.hours);
+          if (String(d).slice(0, 7) !== ym || !(h > 0)) return;
+          if (String(r.kind) === 'ot' && String(r.status) === 'approved') ots.push({ date: d, h: h });
+        });
+        const lv = rowsOf(a.code, 'leave'); fail('leave');
+        used.take(rq, lv, payCompXsupBy_(a, function () { return true; }, function () { const ro = rowsOf(a.code, 'roster'); fail('roster'); return ro; }, byName));
+      });
       const c = payCompMonthCalc(ots, used.leaves, used.reqs, otKinds(e, store, ots));
       c.allowed = payIsFt(e); c.ym = ym;
+      if (xErr) { c.incomplete = true; curErr = true; xErrBy[String(e.emp_id).trim()] = true; if (xs.err) kindErrN++; }   // 只有讀不到時才多這一欄（其他人回應形狀不變）
       if (curErr) errBy[String(e.emp_id).trim()] = true;
       return c;
     },
@@ -6692,13 +6815,16 @@ function payCompCheckAll_(ym) {
  * 唯讀、只給提醒用，不影響薪資計算；月補休帳那支一行沒動。墨竹亭也算（Eason 2026-11-14：墨竹亭現在開放補休）。 */
 function payCompPeriodBook(from, to) {
   const empStores = payEmpStoresMap();
-  const cache = {};
+  const cache = {}, readFail = {};
   function rowsOf(st, sheet) {
     const k = st + '|' + sheet;
-    if (!(k in cache)) { try { cache[k] = payClockRead(st, sheet); } catch (e) { cache[k] = []; } }
+    if (!(k in cache)) { try { cache[k] = payClockRead(st, sheet); } catch (e) { cache[k] = []; readFail[k] = true; } }   // readFail 只給支援店帳號那段用（歷任單位照舊吞掉）
     return cache[k];
   }
   const inRange = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d)) && d >= from && d <= to; };
+  const months = [];   // 期間涵蓋的月份（支援店帳號逐月認：那天的月份這個帳號有沒有算給這位）
+  for (let m = String(from).slice(0, 7); m <= String(to).slice(0, 7) && months.length < 3; m = payNextYm_(m)) months.push(m);
+  const XS = payCompXsup_(), byName = {};
   let sIdx = null; const holBy = {}; let elecRows = null;
   /** 加班單日期的班表日別：逐月查（期間跨月）；某個月查不到就那個月照舊全算（同月補休帳） */
   function otKinds(e, store, ots) {
@@ -6739,8 +6865,25 @@ function payCompPeriodBook(from, to) {
         });
         used.take(rq, rowsOf(st, 'leave'));   // 補休已用：同月補休帳（payCompUsedRows_）
       });
+      /* 支援店帳號：同月補休帳（payCompXsup_），只是逐月認帳號（那天所在的月份，這個帳號的時數算給這位才算） */
+      const xs = XS.accts(e, payStore(store), months, sts);
+      let xErr = xs.err;
+      xs.list.forEach(function (a) {
+        const fail = function (sheet) { if (readFail[a.code + '|' + sheet]) xErr = true; };
+        const mOk = function (d) { return !!a.months[String(d).slice(0, 7)]; };
+        const rq = rowsOf(a.code, 'requests'); fail('requests');
+        rq.forEach(function (r) {
+          if (payXsupId_(r.emp_id) !== a.acct) return;
+          const d = normCellDate(r.date), h = payNum(r.hours);
+          if (!inRange(d) || !(h > 0) || !mOk(d)) return;
+          if (String(r.kind) === 'ot' && String(r.status) === 'approved') ots.push({ date: d, h: h });
+        });
+        const lv = rowsOf(a.code, 'leave'); fail('leave');
+        used.take(rq, lv, payCompXsupBy_(a, mOk, function () { const ro = rowsOf(a.code, 'roster'); fail('roster'); return ro; }, byName));
+      });
       const c = payCompMonthCalc(ots, used.leaves, used.reqs, otKinds(e, store, ots));
       c.allowed = payIsFt(e); c.from = from; c.to = to;
+      if (xErr) c.incomplete = true;   // 只有讀不到時才多這一欄
       return c;
     },
   };
@@ -6767,7 +6910,8 @@ function handlePayrollCompPeriod(body) {
     master.forEach(function (e) {
       if (String(e.active).toLowerCase() !== 'true' || payStore(e.store) !== st || !payIsFt(e)) return;
       const c = book.forEmp(e, st);
-      if (c.ot_h > 0 || c.used_h > 0) list.push({ emp_id: String(e.emp_id), name: String(e.name), ot_h: c.ot_h, used_h: c.used_h, balance_h: c.balance_h });
+      if (c.ot_h > 0 || c.used_h > 0 || c.incomplete) list.push(Object.assign({ emp_id: String(e.emp_id), name: String(e.name), ot_h: c.ot_h, used_h: c.used_h, balance_h: c.balance_h },
+        c.incomplete ? { incomplete: true } : {}));   // incomplete：支援店帳號那段讀不到（2026-12-01；只有這時才帶）
     });
     if (list.length) stores.push({ store: st, name: String(s.name || s.code), list: list });
   });
