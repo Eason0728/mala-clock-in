@@ -24,10 +24,13 @@ const eq = (got, want, m) => {
 };
 const ok = (c, m) => eq(!!c, true, m);
 
-const BASE_REF = process.env.PAY_BS_BASE || 'de2f01a', BASE_SHA1 = '23e5c5413d9e';
+const NEW_SRC = H.R('apps-script/Payroll.gs');
+/* 兩種底版：疊在補休帳支援店帳號 PR（de2f01a，有 PAY_CLOCK_MISSING）上，或只疊在分段計時版（6c3a8bb）上（替代分支 perf/pay-read-batch-shadow-timing） */
+const ON_COMPX = /PAY_CLOCK_MISSING/.test(NEW_SRC);
+const BASE_REF = process.env.PAY_BS_BASE || (ON_COMPX ? 'de2f01a' : '6c3a8bb'), BASE_SHA1 = ON_COMPX ? '23e5c5413d9e' : '514dcc46e579';
 const BASE_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_REF + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
 if (!process.env.PAY_BS_BASE && crypto.createHash('sha1').update(BASE_SRC).digest('hex').slice(0, 12) !== BASE_SHA1) throw new Error('基準內容不對');
-const NEW_SRC = H.R('apps-script/Payroll.gs');
+console.log('基準＝' + BASE_REF + '（' + BASE_SHA1 + '）');
 ok(/function payBsFinish_\(/.test(NEW_SRC) && /function paySelfSS_\(/.test(NEW_SRC), '本版有雙讀比對與只開一次');
 
 /* ── 世界（同 payroll-timing 的設定：本店 SSLGF＝本系統表、支援店 SSLHQ＝另一份打卡表） ── */
@@ -414,8 +417,8 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
   const FO = fnMap(BASE_SRC), FN = fnMap(NEW_SRC);
   const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
   eq(changed, ['handlePayrollShadowExport', 'payAppend', 'payBsA1_', 'payBsCell_', 'payBsClone_', 'payBsCmp_', 'payBsDirty_', 'payBsEq_', 'payBsFinish_', 'payBsGrid_', 'payBsKey_', 'payBsMode_', 'payBsOn_', 'payBsSnap_', 'payBsTy_',
-    'payClockRead', 'payClockSS', 'payCompXmapRows_', 'payCostSnapRows_', 'payHolEmpRows_', 'payHolSyncMini_', 'payOtMonthSync_', 'payRead', 'payReadNoCreate_', 'payReplaceAll', 'paySelfSS_', 'paySheet',
-    'payTmBegin_', 'payTmEnd_', 'payTmHook_', 'payTmSkip_', 'payTmUnhook_', 'pnlEstimateSheetsReady_'], '六 有改或新增的頂層函式只有這幾支');
+    'payClockRead', 'payClockSS'].concat(ON_COMPX ? ['payCompXmapRows_'] : []).concat(['payCostSnapRows_', 'payHolEmpRows_', 'payHolSyncMini_', 'payOtMonthSync_', 'payRead', 'payReadNoCreate_', 'payReplaceAll', 'paySelfSS_', 'paySheet',
+    'payTmBegin_', 'payTmEnd_', 'payTmHook_', 'payTmSkip_', 'payTmUnhook_', 'pnlEstimateSheetsReady_']).sort(), '六 有改或新增的頂層函式只有這幾支');
   eq(Object.keys(FO).filter((n) => !(n in FN)), [], '六 沒有刪掉任何函式');
   const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));
   eq(eng(NEW_SRC) === eng(BASE_SRC) && eng(NEW_SRC).length > 1000, true, '六 薪資計算引擎區段（payR0～Handlers）逐位元組相同');
@@ -428,8 +431,8 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
   const fixClockSS = (t) => t.replace("    ss = getSS();（真的開那一次記在 open.self）\n    const tmO = payTmT0_();   // 計時（PAY_TIMING）：開打卡試算表（已開過＝幾乎 0 毫秒，鍵照舊留著）\n",
                                        "    const tmO = payTmT0_();   // 計時（PAY_TIMING）：開打卡試算表\n    ss = getSS();\n");
   const strip2 = (n) => (n === 'paySheet' ? fixPaySheet(strip(FN[n])) : n === 'payClockSS' ? fixClockSS(strip(FN[n])) : strip(FN[n]));
-  eq(['handlePayrollShadowExport', 'payAppend', 'payClockRead', 'payClockSS', 'payCompXmapRows_', 'payCostSnapRows_', 'payHolEmpRows_', 'payHolSyncMini_', 'payOtMonthSync_', 'payRead', 'payReadNoCreate_',
-      'payReplaceAll', 'paySheet', 'payTmBegin_', 'payTmEnd_', 'pnlEstimateSheetsReady_'].filter((n) => strip2(n) !== FO[n]), [], '六 既有函式拿掉新加的計時／雙讀那幾行、getSS 換回後跟基準逐字相同');
+  eq(['handlePayrollShadowExport', 'payAppend', 'payClockRead', 'payClockSS'].concat(ON_COMPX ? ['payCompXmapRows_'] : []).concat(['payCostSnapRows_', 'payHolEmpRows_', 'payHolSyncMini_', 'payOtMonthSync_', 'payRead', 'payReadNoCreate_',
+      'payReplaceAll', 'paySheet', 'payTmBegin_', 'payTmEnd_', 'pnlEstimateSheetsReady_']).filter((n) => strip2(n) !== FO[n]), [], '六 既有函式拿掉新加的計時／雙讀那幾行、getSS 換回後跟基準逐字相同');
 }
 
 console.log('\n' + (fail ? '❌' : '✅') + ' 雙讀比對第一包：' + pass + ' 過、' + fail + ' 失敗');
