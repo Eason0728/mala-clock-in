@@ -5508,6 +5508,7 @@ function payDupXacctCore_(accts, opt) {
     for (let j = i + 1; j < items.length && items[j].date === items[i].date; j++) {
       const x = items[i], y = items[j];
       if (!payDupOverlap_(x.r, y.r)) continue;
+      if (payDupUntimedFit_(x, y, items)) continue;   // 同帳號同一天兩張都沒填時段、時數合計 ≤ 8：不算重疊（主管 2026-12-01）
       const same = T(x.A.key) === T(y.A.key);
       const cats = same ? [x.kind === y.kind ? 'b' : 'c'] : (x.kind === y.kind ? ['a'] : ['a', 'c']);
       let pay;
@@ -5523,6 +5524,27 @@ function payDupXacctCore_(accts, opt) {
     }
   }
   return out;
+}
+/** 同一個帳號、同一天兩張已核准單都沒填時段時，改看時數合計有沒有超過一天 8 小時（主管 2026-12-01 定案「可以」）：
+ *  不超過＝放行（例：出差 7＋補休 1、特休 4＋事假 4）；超過＝照舊擋（例：出差 8＋補休 1）。兩張都有時段的照原本比時段（不經這裡）。
+ *  只影響這支重複單檢查（鎖月擋不擋、薪資頁提醒），不改任何薪資金額。
+ *  規則沒講到的一律維持現行（回 false＝照舊當重疊）：
+ *   ·任一張填了時段（含只填開始或只填結束）；·這個帳號這一天的單不是剛好兩張（三張以上）；·任一張時數空白、0 或不是數字；
+ *   ·兩張不是同一個帳號（跨帳號照原規則）；·同一種（兩張出差，或同一種假別兩張）；·任一張不是已核准（第二階段核准當下也看審核中的單時）。
+ *  x、y＝payDupXacctCore_ 的 items 元素 {A, r, kind, date, st}；items＝全部（數同帳號同一天有幾張）。 */
+function payDupUntimedFit_(x, y, items) {
+  const T = function (v) { return String(v == null ? '' : v).trim(); };
+  if (T(x.A.key) !== T(y.A.key) || x.date !== y.date) return false;
+  if (x.st !== 'approved' || y.st !== 'approved') return false;
+  if (T(x.r.start) || T(x.r.end) || T(y.r.start) || T(y.r.end)) return false;
+  const tx = x.kind === 'trip' ? '出差' : T(x.r.leave_type), ty = y.kind === 'trip' ? '出差' : T(y.r.leave_type);
+  if (!tx || !ty || tx === ty) return false;
+  const hx = Number(x.r.hours), hy = Number(y.r.hours);
+  if (!(isFinite(hx) && hx > 0 && isFinite(hy) && hy > 0)) return false;
+  let n = 0;
+  (items || []).forEach(function (i) { if (T(i.A.key) === T(x.A.key) && i.date === x.date) n++; });
+  if (n !== 2) return false;
+  return Math.round((hx + hy) * 100) / 100 <= 8;
 }
 /** 'HH:MM'（容忍 Sheets 轉成 Date、'9:00'）；不合法回 ''（同 Requests.gs reqHm_） */
 function payDupHm_(v) {
