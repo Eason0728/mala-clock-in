@@ -169,12 +169,12 @@ function page(status, reply) {
     writeFence() {}, WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, ym: () => '2026-10', STORE: 'SSLGF', ATT_KEY: 'SSLGF|2026-10', BONUS_KEY: 'SSLGF|2026-10', LOAD_INFLIGHT: null, ATT_FOREIGN_MSG: '（表單不是這個月的）', MON_UNSURE_MSG: '（匯出那句）', SAVE_UNSURE_MSG: '（資料不是這個月的）', XSUP_FROM: '2026-11', STATUS: status, RESULTS: [1], ATT_DIRTY: true, CFG: {},
     BONUS: [{ emp_id: 'E01', bonus_type: 'sales', label: '業績', amount: 5000 }],
     MASTER: [{ emp_id: 'E01', name: '測試甲' }, { emp_id: 'P01', name: '測試丙' }], ATT: { E01: { hours: 100, support: [] }, P01: { hours: 5, support: [] } },
-    supCrossBlock: () => false, scopeLimited: () => false,
+    supCrossBlock: () => false, scopeLimited: () => false, ATT_FMT: 0, ATT_VER: '',   // 存檔不凍結（2026-12-01）：假後端是舊格式（不回 att_fmt）＝舊存法
     doCalc: async () => { log.calc++; }, loadMonth: async () => { log.reload++; },
     post: async (action, body) => { log.posts.push(action); return reply(action, body); },
   };
   vm.createContext(ctx);
-  vm.runInContext('const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x};\n' + ['attSendable', 'attForeign', 'bonusForeign', 'dataStop', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'doCalcAfterLoad', 'attBtnIdle', 'saveFX', 'saveAtt', 'clearAtt', 'saveBonus'].map(fnSrc).join('\n')
+  vm.runInContext('const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x};\n' + ['attSendable', 'attForeign', 'bonusForeign', 'dataStop', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'doCalcAfterLoad', 'attBtnIdle', 'saveFX', 'saveAtt', 'clearAtt', 'saveBonus', 'attFw', 'attClearConfirm'].map(fnSrc).join('\n')
     + '\nthis.saveAtt=saveAtt;this.clearAtt=clearAtt;this.saveBonus=saveBonus;', ctx);
   return ctx;
 }
