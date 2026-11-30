@@ -418,6 +418,7 @@ console.log('\n── §6 假別額度與特休 ──');
   // 12 月的「本月之前已用」（payLeaveUsedBefore）讀 11 月工時列：直接看函式結果
   const usedBefore = (m) => { m.run(RESET); return m.run('JSON.stringify((payLeaveUsedBefore("2026-12", "SSLGF", payLeaveTypes("SSLGF"), payConfig("SSLGF"), payRead("master").filter(function (e) { return e.store === "SSLGF"; }))||{}).E2||null)'); };
   const ubF = usedBefore(mkWorld(NEW_SRC, { input: FW })), ubN = usedBefore(mkWorld(NEW_SRC)), ubO = usedBefore(mkWorld(NEW_SRC, { input: OLDF }));
+  eq(ubF, ubN, '12 月的「本月之前已用」（讀 11 月工時列）：逐欄手填列＝沒有工時列時');
   ok(ubO !== ubN, '對照：舊格式列（病假 0）時 12 月的「本月之前已用」不含 11/12 病假（改版前就是這樣）', [ubO, ubN]);
   // 同一列有填事假、沒填病假：事假由手動作主，病假仍照 leave 分頁（只略過有手填的那一種）
   const FW3 = [Object.assign({}, FW[1], { personal_h: 4 })];
