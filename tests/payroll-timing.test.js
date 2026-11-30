@@ -440,8 +440,10 @@ function replaceCase(src, props) {
 /* ── H 改動清點（2026-11-30 補）：跟基準比，被拿掉的行只有 5 行（都換成等價寫法），加的行除了計時工具區段，
    每一行都只是「呼叫計時函式／存計時起點」；任何人在這個 PR 裡夾帶別的改動，這項就紅。 ── */
 {
-  // 基準 commit 對工作樹（＝這次要上的 Payroll.gs）
-  const d = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'diff', '-U0', '--no-color', BASE_COMMIT, '--', 'apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  // 基準 commit 對分段計時 PR 的頭 6c3a8bb（2026-12-01 改，同補休帳 PR 的做法：之後疊在上面的 PR 會多別的行，各自用自己的測試清點改動範圍——
+  //   出勤資料存檔不凍結＝tests/att-save-no-freeze.test.js §7（只准動那 13 支、引擎區段只准 payLeaveUsedBefore 兩處）；這裡只釘「分段計時這個 PR 本身」夾帶了什麼）
+  const TIMING_HEAD = '6c3a8bbe85da6d6c45cad15564488f99e177648d';
+  const d = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'diff', '-U0', '--no-color', BASE_COMMIT, TIMING_HEAD, '--', 'apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const lines = d.split('\n');
   const removed = lines.filter((l) => /^-/.test(l) && !/^---/.test(l)).map((l) => l.slice(1).trim());
   const added = lines.filter((l) => /^\+/.test(l) && !/^\+\+\+/.test(l)).map((l) => l.slice(1));
