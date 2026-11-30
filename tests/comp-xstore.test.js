@@ -463,17 +463,26 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 };
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
-chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
+/* 2026-12-01 疊上「出勤資料存檔不凍結」（fix/att-save-no-freeze）：多改了工時存讀那幾支＋假別額度、特休讀工時列的地方。
+   那些改動只在新格式列（hours_manual='2'）或新版頁面（att_fmt:2）才有作用，舊資料逐位元組相同由 tests/att-save-no-freeze.test.js §3 守。 */
+const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
+  'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs'];
+chk('有改或新增的頂層函式只有這幾支', changed.filter((n) => ATT_FW_FNS.indexOf(n) < 0), ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
   'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payNextYm_']);
 chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);
 chk('沒有刪掉任何函式', Object.keys(FO).filter((n) => !(n in FN)), []);
 const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));
-chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）逐位元組相同', eng(P_NEW) === eng(P_OLD), true);
+/* 存檔不凍結（2026-12-01）在這個區段裡只改了 payLeaveUsedBefore 讀工時列的兩處（逐欄手填列逐假別判斷）；拿掉那兩處、換回原句後要跟基準逐位元組相同 */
+const unFw = (s) => s.replace(/      if \(dedup && !payInputSupportOnly_\(r\)\) \{\n        if \(payInputFw_\(r\)\) \{[^\n]*\n[^\n]*\n[^\n]*\n        \} else manualM\[m\] = true;\n      \}\n/, '      if (dedup && !payInputSupportOnly_(r)) manualM[m] = true;\n')
+  .replace(/        if \(dedup && st2 === stA && legacyCol\[code\] && \(manualM\[d\.slice\(0, 7\)\] === true \|\| \(manualM\[d\.slice\(0, 7\)\] && manualM\[d\.slice\(0, 7\)\]\[code\]\)\)\) return;/,
+    '        if (dedup && st2 === stA && manualM[d.slice(0, 7)] && legacyCol[code]) return;');
+chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）逐位元組相同（存檔不凍結在 payLeaveUsedBefore 的兩處換回原句後）', unFw(eng(P_NEW)) === eng(P_OLD), true);
+chk('存檔不凍結在引擎區段只動了 payLeaveUsedBefore（其他函式逐位元組相同）', Object.keys(fnMap(eng(P_NEW))).filter((n) => fnMap(eng(P_NEW))[n] !== fnMap(eng(P_OLD))[n]), eng(P_NEW) === eng(P_OLD) ? [] : ['payLeaveUsedBefore']);
 const fin = (s) => fnMap(s).handlePayrollFinalize;
 chk('鎖月只多「支援店帳號讀不到 → recheck_failed」一段（拿掉那段後跟基準相同）',
   fin(P_NEW).replace(/\n    \/\* 支援店帳號那段沒讀全[\s\S]*?請再按一次' };/, '') === fin(P_OLD), true);
 ['handlePayrollCalc', 'handlePayrollMonth', 'handlePayrollInputs', 'payInputsBase', 'payCollect', 'payLockStale_'].forEach((n) =>
-  chk(n + ' 沒有改、也沒有呼叫補休帳', [FO[n] === FN[n], /payCompMonthBook|payCompXsup_|payCompUsedRows_/.test(FN[n] || '')], [true, false]));
+  chk(n + ' 沒有改（存檔不凍結改的除外）、也沒有呼叫補休帳', [FO[n] === FN[n] || ATT_FW_FNS.indexOf(n) >= 0, /payCompMonthBook|payCompXsup_|payCompUsedRows_/.test(FN[n] || '')], [true, false]));
 
 console.log(`\n${pass} 過、${fail} 失敗`);
 if (fail) process.exit(1);
