@@ -4974,7 +4974,12 @@ function handlePayrollInputSet(body) {
   /* 新版薪資頁（2026-12-01）：att_fmt:2＋該人帶 _edit（手改過的打卡欄位清單）→ 寫逐欄手填列（hours_manual='2'，沒改的打卡欄位留空白＝沿用打卡）。
      沒帶 _edit 的人（新版頁面原樣送回的舊格式列）、舊版頁面整包 → 跟以前一模一樣。att_ver：讀取時的工時列版本，存檔時對不上＝期間有人存過或清除過，不寫。 */
   const FW = body.att_fmt === 2 && xsup && payAttFwOn_(ym);
-  const verIn = (FW && typeof body.att_ver === 'string') ? body.att_ver : null;
+  /* 驗收 B／C（2026-12-01）：新版頁面（att_fmt:2）的存檔一律要帶合法的版本（payAttVer_ 的格式「列數-十六進位」），沒帶／格式不對 → 一格不寫
+     （不然送 att_fmt:2 卻不帶版本就繞過同時存檔的檢查）；有帶 _edit 卻不是陣列 → 整包拒絕、一格不寫（不可以退回整列手填把那個人凍結）。
+     沒有 att_fmt 的舊版頁面不受影響（照舊不比版本）。提示沿用版本不符那一句（請重新整理後再改），不另加畫面字句。 */
+  const verIn = body.att_fmt === 2 ? body.att_ver : null;
+  if (body.att_fmt === 2 && !(typeof verIn === 'string' && /^\d+-[0-9a-f]{1,8}$/.test(verIn))) return { ok: false, error: 'att_ver_bad', message: PAY_ATT_CONFLICT_MSG };
+  if (body.att_fmt === 2 && Object.keys(inputs).some(function (emp) { const a = inputs[emp]; return a && a._edit !== undefined && !Array.isArray(a._edit); })) return { ok: false, error: 'bad_edit', message: PAY_ATT_CONFLICT_MSG };
   const fwEd = {};   // 逐欄手填列：工號 → 有幾個手填的打卡欄位
   const rows = Object.keys(inputs).map(function (emp) {
     const a = inputs[emp] || {};

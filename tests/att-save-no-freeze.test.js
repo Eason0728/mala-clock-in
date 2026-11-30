@@ -394,6 +394,41 @@ console.log('\n── §5 同時存檔 ──');
   // 舊版頁面（沒帶 att_ver）照舊不比
   const sF = post(m, { action: 'payroll_input_set', ym: '2026-11', store: 'SSLGF', inputs: IN_OLD });
   ok(sF.ok && sF.att_ver === undefined, '舊版頁面存檔：不比版本、回應形狀跟以前一樣');
+  // 驗收 B：att_fmt:2 一律要帶合法版本（沒帶、數字、空字串、格式不對都擋，一格不寫）
+  const okBody = { ym: '2026-11', store: 'SSLGF', inputs: { E3: { custom_add_label: '丙', custom_add_amt: 7, _edit: [] } }, att_fmt: 2 };
+  const b0 = snap(m);
+  const bad = [undefined, 12, '', '1-xyz', 'abc', null].map((v) => { const b = Object.assign({ action: 'payroll_input_set' }, okBody); if (v !== undefined) b.att_ver = v; return post(m, b).error; });
+  eq([bad, snap(m) === b0], [['att_ver_bad', 'att_ver_bad', 'att_ver_bad', 'att_ver_bad', 'att_ver_bad', 'att_ver_bad'], true], '驗收 B：att_fmt:2 沒帶版本／數字／空字串／格式不對 → att_ver_bad，試算表一格沒動');
+  // 驗收 C：_edit 不是陣列 → 整包拒絕、一格不寫（不可以退回整列手填凍結那個人）
+  const v2 = post(m, { action: 'payroll_month', ym: '2026-11', store: 'SSLGF', inputs: {}, att_fmt: 2 }).att_ver;
+  const c0 = snap(m);
+  const ce = ['hours', { hours: 1 }, 1, null, true].map((e) => post(m, { action: 'payroll_input_set', ym: '2026-11', store: 'SSLGF', att_fmt: 2, att_ver: v2,
+    inputs: { E1: { hours: 100, custom_add_amt: 5, _edit: e }, E2: { custom_add_amt: 9, _edit: [] } } }).error);
+  eq([ce, snap(m) === c0], [['bad_edit', 'bad_edit', 'bad_edit', 'bad_edit', 'bad_edit'], true], '驗收 C：_edit 是字串／物件／數字／null／true → bad_edit，試算表一格沒動（同一包裡正常的人也不寫）');
+  const cOk = post(m, { action: 'payroll_input_set', ym: '2026-11', store: 'SSLGF', att_fmt: 2, att_ver: v2, inputs: { E2: { custom_add_amt: 9, _edit: [] } } });
+  ok(cOk.ok, '對照：同一個版本、_edit 是陣列 → 照常存', cOk);
+}
+
+/* ════════ §7 改動範圍（驗收 A）：跟本分支的比對基準比，Payroll.gs 只動了存檔不凍結那幾支；引擎區段只動 payLeaveUsedBefore 兩處 ════════ */
+console.log('\n── §7 改動範圍 ──');
+{
+  const fnMap = (src) => { const o = {}, re = /^function ([A-Za-z0-9_$]+)\s*\(/gm; let mm; const idx = [];
+    while ((mm = re.exec(src))) idx.push([mm[1], mm.index]);
+    idx.forEach(([nm, i], k) => { o[nm] = src.slice(i, k + 1 < idx.length ? idx[k + 1][1] : src.length).replace(/\n\/\*[\s\S]*$/, ''); });
+    return o; };
+  const FO = fnMap(BASE_SRC), FN = fnMap(NEW_SRC);
+  const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
+    'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs'];
+  eq(Object.keys(FN).filter((nm) => FO[nm] !== FN[nm]).filter((nm) => ATT_FW_FNS.indexOf(nm) < 0), [], '§7 有改或新增的頂層函式只有存檔不凍結那 13 支（其他一個字沒動）');
+  eq(Object.keys(FO).filter((nm) => !(nm in FN)), [], '§7 沒有刪掉任何函式');
+  const eng = (x) => x.slice(x.indexOf('function payR0'), x.indexOf('/* ═══════════════════ Handlers'));
+  const unFw = (x) => x.replace(/      if \(dedup && !payInputSupportOnly_\(r\)\) \{\n        if \(payInputFw_\(r\)\) \{[^\n]*\n[^\n]*\n[^\n]*\n        \} else manualM\[m\] = true;\n      \}\n/, '      if (dedup && !payInputSupportOnly_(r)) manualM[m] = true;\n')
+    .replace(/        if \(dedup && st2 === stA && legacyCol\[code\] && \(manualM\[d\.slice\(0, 7\)\] === true \|\| \(manualM\[d\.slice\(0, 7\)\] && manualM\[d\.slice\(0, 7\)\]\[code\]\)\)\) return;/,
+      '        if (dedup && st2 === stA && manualM[d.slice(0, 7)] && legacyCol[code]) return;');
+  ok(eng(NEW_SRC) !== eng(BASE_SRC) && unFw(eng(NEW_SRC)) === eng(BASE_SRC), '§7 薪資計算引擎區段（payR0～Handlers）：換回 payLeaveUsedBefore 兩處原句後跟基準逐位元組相同（其他引擎改動都會讓這項紅）');
+  // 頂層（函式以外）只多了存檔不凍結的常數／var
+  const top = (x) => x.split('\n').filter((l) => /^(var|const|let) /.test(l));
+  eq(top(NEW_SRC).filter((l) => top(BASE_SRC).indexOf(l) < 0).map((l) => l.split('=')[0].trim()), ['var PAY_ATT_FW_FROM', 'var PAY_ATT_PUNCH_COLS', 'var PAY_ATT_CONFLICT_MSG'], '§7 頂層只多三個存檔不凍結的常數');
 }
 
 /* ════════ §6 假別額度、特休已用（逐欄手填列沒填的假別照 leave 分頁） ════════ */
