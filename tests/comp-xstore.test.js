@@ -249,7 +249,8 @@ function genWorld(n, xmapMode) {
   for (let i = 0; i < n; i++) {
     const id = 'R' + i, name = '員' + i, home = pick(UNIQ).code;
     W.DB.master.push(FT({ emp_id: id, name: rnd() < 0.05 ? ' ' + name + ' ' : name, store: home, is_full_time: rnd() < 0.85 ? 'true' : 'false', active: rnd() < 0.95 ? 'true' : 'false' }));
-    const others = rnd() < 0.3 ? [pick(UNIQ).code] : [];
+    const hk0 = (UNIQ.find((s) => s.code === home) || {}).clock_ss_id || 'LOCAL';
+    const others = rnd() < 0.3 ? [pick(UNIQ.filter((s) => s.code === 'NOCLK' || (s.clock_ss_id || 'LOCAL') !== hk0)).code] : [];   // 跟本店同一份表的歷任單位另見第 13 段
     others.forEach((c) => W.DB[rnd() < 0.5 ? 'run' : 'input'].push({ ym: '2026-10', emp_id: id, store: c }));
     const sts = [home].concat(others);
     // 對照表：xmapMode 'none'＝空；'nosup'＝有列但沒有一列會算成支援（只有本店帳號、未確認、acct_only、計薪店別家、跨品牌、not_support、帳號在歷任單位裡）
@@ -524,6 +525,58 @@ chk('第四輪：有支援帳號 → 兩份月帳各算 3/2/+1、對照表只讀
 chk('第四輪：補休帳的快取用獨立的鍵，payRead(\'xmap\') 照舊讀自己的', run(P_NEW, W12s, `(function(){ ${XSS('globalThis.__W.DB.xmap')} payCompXmapRows_();
   return [Object.keys(PAY_READ_CACHE).indexOf('xmap') < 0, PAY_COMP_XMAP_KEY_ in PAY_READ_CACHE, PAY_COMP_XMAP_KEY_ !== 'xmap']; })()`).out, [true, true, true]);
 
+/* ═══ 13) 主管 12/1 定案：歷任單位共用同一張打卡表 → 只讀一次、只計算薪資主檔那一家（HQ-02 的形狀）═══ */
+console.log('\n══ 13) 歷任單位共用打卡表只讀一次 ══');
+// HQ-02 形狀（去識別化：丙員 Y02）：主檔 HQ、11 月工時列還掛 MZTHQ（兩個都指總部表）；總部表上：加班 3（11/02 平日）＋2（11/05 平日）、補休 4.25（11/10）
+const W13 = (homeStore, otherStore) => ({ DB: { master: [FT({ emp_id: 'Y02', name: '丙員', store: homeStore })], run: [], input: [{ ym: '2026-11', emp_id: 'Y02', store: otherStore }], store: STORES, xmap: [] },
+  SHEETS: { 'S-HQ': { requests: [RQ({ emp_id: 'Y02', name: '丙員', date: '2026-11-02', hours: 3 }), RQ({ emp_id: 'Y02', name: '丙員', date: '2026-11-05', hours: 2 }),
+    RQ({ emp_id: 'Y02', name: '丙員', kind: 'leave', leave_type: '補休', date: '2026-11-10', hours: 4.25 })], leave: [LV('2026-11-10', '丙員', '補休', 4.25)], roster: [] } } });
+// 手算：只讀一次＝加班 5、補休 4.25、剩 +0.75；基準讀兩次＝10／8.5／+1.5（同號放大）
+chk('共用打卡表 [HQ 主檔, MZTHQ 工時列]：基準 10/8.5/+1.5（讀兩次）→ 這一版 5/4.25/+0.75（只讀一次）',
+  [book(P_OLD, W13('HQ', 'MZTHQ'), '2026-11', 'Y02'), book(P_NEW, W13('HQ', 'MZTHQ'), '2026-11', 'Y02')], [[10, 8.5, 1.5], [5, 4.25, 0.75]]);
+const r13 = run(P_NEW, W13('HQ', 'MZTHQ'), `payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'HQ')`);
+chk('只讀一次、留薪資主檔那一家（HQ）的代號讀總部表', r13.log.filter((x) => /requests/.test(x)), ['HQ|requests']);
+const r13b = run(P_NEW, W13('MZTHQ', 'HQ'), `payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'MZTHQ')`);
+chk('主檔在 MZTHQ、工時列掛 HQ → 留 MZTHQ 讀一次', [r13b.out.balance_h, r13b.log.filter((x) => /requests/.test(x))], [0.75, ['MZTHQ|requests']]);
+// 非主檔那一家：主檔在 HQ 時，MZTHQ 的補休帳／鎖月名單不列她（只看本店主檔）；HQ 那邊照算
+const W13n = W13('HQ', 'MZTHQ'); W13n.SHEETS['S-HQ'].requests.push(RQ({ emp_id: 'Y02', name: '丙員', kind: 'leave', leave_type: '補休', date: '2026-11-20', hours: 3 }));   // 讓她變負（5 − 7.25）
+chk('非主檔那一家：主檔在 HQ、欠 2.25 → 只出現在 HQ 的 comp_negative，MZTHQ 不列', [neg(P_NEW, W13n, '2026-11', 'HQ'), neg(P_NEW, W13n, '2026-11', 'MZTHQ')], [[['Y02', -2.25]], []]);
+// SSLHQ 同理（三個總部代號共用總部表）
+chk('SSLHQ 同理：主檔 SSLHQ、工時列 HQ → 5/4.25/+0.75', book(P_NEW, W13('SSLHQ', 'HQ'), '2026-11', 'Y02'), [5, 4.25, 0.75]);
+const W13c = W13('HQ', 'MZTHQ'); W13c.DB.run = [{ ym: '2026-10', emp_id: 'Y02', store: 'SSLHQ' }];
+chk('三個總部代號都在歷任單位 → 仍只讀一次（留 HQ）', [book(P_NEW, W13c, '2026-11', 'Y02'), run(P_NEW, W13c, `payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'HQ')`).log.filter((x) => /requests/.test(x))], [[5, 4.25, 0.75], ['HQ|requests']]);
+// 不同表的歷任單位照讀（CF＋HQ）、期間帳同一套
+const W13d = W13('HQ', 'CF'); W13d.SHEETS['S-CF'] = { requests: [RQ({ emp_id: 'C1', name: '丙員', date: '2026-11-06', hours: 1 })], leave: [], roster: [] };
+chk('不同表的歷任單位（HQ＋CF）照讀兩份：加班 5＋1', book(P_NEW, W13d, '2026-11', 'Y02'), [6, 4.25, 1.75]);
+chk('期間帳同一套：共用打卡表只讀一次 5/4.25/+0.75', pbook(P_NEW, W13('HQ', 'MZTHQ'), '2026-11-01', '2026-11-28', 'Y02').slice(0, 3), [5, 4.25, 0.75]);
+// 主檔單位不在清單裡（例：forEmp 傳別的店）→ 留第一個
+chk('payHistDedup_：主檔單位不在那一組就留第一個；沒有打卡表的代號原樣留著；0–1 個原樣回傳', run(P_NEW, W13('HQ', 'MZTHQ'), `(function(){ var L = payHistKeyCtx_();
+  return [payHistDedup_(['MZTHQ', 'SSLHQ', 'CF'], 'MZTGF', L), payHistDedup_(['NOCLK', 'MZTHQ', 'HQ', 'NOCLK2'], 'HQ', L), payHistDedup_(['HQ'], 'MZTHQ', L), payHistDedup_([], 'HQ', L)]; })()`).out,
+  [['MZTHQ', 'CF'], ['NOCLK', 'HQ', 'NOCLK2'], ['HQ'], []]);
+// 沒有共用打卡表的人：門市表都不讀（歷任單位 1 個時不建識別）
+(() => {   // 歷任單位只有一個：這段去重不讀門市表、不解析識別——跟去重之前的 r5（798bd55）逐位元組相同、讀薪資分頁的順序相同
+  let P_R5 = null; try { P_R5 = execFileSync('git', ['show', '798bd5502f727a19cd174f7d3fab2d98d9f9a2f9:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { P_R5 = null; }
+  if (!P_R5) { console.log('⚠ 取不到 798bd55，跳過「歷任單位只有一個跟 r5 相同」'); return; }
+  const W = W13('HQ', 'HQ'), q = `payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'HQ')`, n = run(P_NEW, W, q), o = run(P_R5, W, q);
+  chk('歷任單位只有一個：跟去重之前（r5）逐位元組相同、讀薪資分頁與打卡表的順序相同', [JSON.stringify(n.out) === JSON.stringify(o.out), JSON.stringify(n.pr) === JSON.stringify(o.pr), JSON.stringify(n.log) === JSON.stringify(o.log)], [true, true, true]);
+})();
+(() => {   // 沒有「兩個代號同一張表」的人：隨機 1500 人（含支援帳號）跟去重之前的 r5 逐位元組相同、讀表順序相同
+  let P_R5 = null; try { P_R5 = execFileSync('git', ['show', '798bd5502f727a19cd174f7d3fab2d98d9f9a2f9:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { P_R5 = null; }
+  if (!P_R5) { console.log('⚠ 取不到 798bd55，跳過'); return; }
+  const Wq = genWorld(1500, 'nosup'); Wq.DB.xmap.forEach((x) => { if (x.state === 'suggested') x.state = 'confirmed'; });
+  const o = run(P_R5, Wq, allBooks), n = run(P_NEW, Wq, allBooks);
+  chk('沒有共用打卡表的歷任單位：隨機 1500 人（含支援帳號）跟 r5 逐位元組相同、讀表順序相同', [JSON.stringify(n.out) === JSON.stringify(o.out), JSON.stringify(n.log) === JSON.stringify(o.log)], [true, true]);
+})();
+// 隨機：歷任單位故意含同一份表的代號 → 變的只有那些人，而且變成「讀一次」
+(() => {
+  const Wr = genWorld(600, 'none');
+  const dupIds = {};
+  Wr.DB.master.forEach((m, i) => { if (i % 4 === 0 && ['HQ', 'MZTHQ', 'SSLHQ'].indexOf(m.store) >= 0) { const o = ['HQ', 'MZTHQ', 'SSLHQ'].filter((c) => c !== m.store)[i % 2]; Wr.DB.input.push({ ym: '2026-10', emp_id: m.emp_id, store: o }); dupIds[m.emp_id] = true; } });
+  const o = run(P_OLD, Wr, allBooks).out, n = run(P_NEW, Wr, allBooks).out;
+  const diff = o.slice(0, 600).filter((x, i) => JSON.stringify(x) !== JSON.stringify(n[i])).map((x) => x[0]);
+  chk('隨機 600 人、四分之一總部同仁歷任單位多一個總部代號：有變的人全是那些人（' + Object.keys(dupIds).length + ' 人中 ' + diff.length + ' 人有變）', [diff.length > 0, diff.every((id) => dupIds[id])], [true, true]);
+})();
+
 /* ═══ 8) 改動範圍：只動補休帳與鎖月那幾支，薪資計算一行沒碰 ═══ */
 console.log('\n══ 8) 改動範圍 ══');
 const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一個頂層 function／var 為止）
@@ -535,7 +588,7 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
 chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
-  'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payNextYm_']);
+  'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payNextYm_']);
 chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);
 chk('沒有刪掉任何函式', Object.keys(FO).filter((n) => !(n in FN)), []);
 const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));
