@@ -6682,6 +6682,30 @@ function payCompXsup_() {
     },
   };
 }
+/** 歷任單位依實際打卡表去重（2026-12-01 主管定案：同一張打卡表對到多個計薪代號時「只計算薪資主檔那一家」）。
+ *  例：歷任單位 [MZTHQ, HQ]、兩個代號共用總部打卡表 → 只讀一次（原本加班單、補休都算兩份）。
+ *  同一份表留 homeCode（＝這位同仁薪資主檔所在的單位）；homeCode 不在那一組就留第一個。沒有打卡表的代號原樣留著（讀起來本來就是空的）。
+ *  順序＝每份表第一次出現的位置。清單只有 0–1 個代號＝原樣回傳，不讀門市表、不解析識別（跟改版前逐位元組相同）。
+ *  識別同 payCompSheetKey_（LOCAL 換成本系統 ID；拿不到就照 LOCAL＝不跨 LOCAL／明填 ID 合併，等同改版前）。L＝{storeBy, self} 快取（payHistKeyCtx_）。 */
+function payHistDedup_(sts, homeCode, L) {
+  if (!sts || sts.length < 2) return sts;
+  const H = payStore(homeCode), keyOf = {}, firstAt = {}, has = {};
+  sts.forEach(function (c, i) {
+    const k = payCompSheetKey_(c, L) || ('NONE:' + c);
+    keyOf[c] = k;
+    if (!(k in firstAt)) firstAt[k] = i;
+    if (c === H) has[k] = true;
+  });
+  const out = [];
+  sts.forEach(function (c, i) {
+    const k = keyOf[c];
+    if (firstAt[k] !== i) return;
+    out.push(has[k] ? H : c);
+  });
+  return out;
+}
+/** payHistDedup_ 用的識別快取（同一請求內共用門市表）；要用到才建 */
+function payHistKeyCtx_() { return { storeBy: payXsupStoreBy_(payRead('store')), self: null, selfBad: false }; }
 /** 補休帳用到的打卡表識別一律經過這裡（Codex 第二輪：同一份表不可以有兩種識別）：payXsupClockKey_ 的結果，
  *  預設店留空的 'LOCAL' 換成本系統試算表的 ID（'ID:…'），跟明填同一份 ID 的代號視為同一份。
  *  本系統 ID 直接取 CONFIG（spreadsheetId()，不開任何表、不經 payClockSS，分段計時的開表計數不變；Codex 第三輪）；
@@ -6806,6 +6830,7 @@ function payCompMonthBook(ym, opt) {
   }
   let kindThrew = false;   // 目前這位同仁的日別查詢丟過例外（支援帳號的人要標讀不全用）
   const XS = payCompXsup_(), xErrBy = {}, byName = {};   // 支援店帳號（2026-12-01，payCompXsup_）
+  let HK = null;   // 歷任單位去重用的識別快取（有人歷任單位兩個以上才建）
   return {
     kindErr: function () { return kindErrN > 0; },   // 有人的班表日別查不到（照舊全算）→ 存名單的補休提醒算「沒檢查成」
     empErr: function (id) { return !!errBy[String(id == null ? '' : id).trim()]; },   // 這位同仁的帳讀表失敗／日別查詢出錯（班表缺格不算：鎖定另有 sched_missing）
@@ -6814,8 +6839,9 @@ function payCompMonthBook(ym, opt) {
     forEmp: function (e, store) {
       curErr = false;
       const name = String(e.name || '').trim();
-      const sts = (empStores[String(e.emp_id)] || []).slice();
+      let sts = (empStores[String(e.emp_id)] || []).slice();
       if (sts.indexOf(payStore(store)) < 0) sts.push(payStore(store));
+      if (sts.length > 1) sts = payHistDedup_(sts, payStore(e.store), HK || (HK = payHistKeyCtx_()));   // 同一張打卡表只讀一次（留薪資主檔那一家）
       const ots = [], used = payCompUsedRows_(name, function (d) { return String(d).slice(0, 7) === ym; });
       sts.forEach(function (st) {
         const rq = rowsOf(st, 'requests');
@@ -6920,6 +6946,7 @@ function payCompPeriodBook(from, to) {
   const months = [];   // 期間涵蓋的月份（支援店帳號逐月認：那天的月份這個帳號有沒有算給這位）
   for (let m = String(from).slice(0, 7); m <= String(to).slice(0, 7) && months.length < 3; m = payNextYm_(m)) months.push(m);
   const XS = payCompXsup_(), byName = {};
+  let HK = null;   // 歷任單位去重用的識別快取（同月帳）
   let sIdx = null; const holBy = {}; let elecRows = null;
   /** 加班單日期的班表日別：逐月查（期間跨月）；某個月查不到就那個月照舊全算（同月補休帳） */
   function otKinds(e, store, ots) {
@@ -6948,8 +6975,9 @@ function payCompPeriodBook(from, to) {
   return {
     forEmp: function (e, store) {
       const name = String(e.name || '').trim();
-      const sts = (empStores[String(e.emp_id)] || []).slice();
+      let sts = (empStores[String(e.emp_id)] || []).slice();
       if (sts.indexOf(payStore(store)) < 0) sts.push(payStore(store));
+      if (sts.length > 1) sts = payHistDedup_(sts, payStore(e.store), HK || (HK = payHistKeyCtx_()));   // 同月帳：同一張打卡表只讀一次
       const ots = [], used = payCompUsedRows_(name, inRange);
       sts.forEach(function (st) {
         const rq = rowsOf(st, 'requests');
