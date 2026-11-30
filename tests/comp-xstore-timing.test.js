@@ -17,7 +17,7 @@ const eq = (got, want, m) => {
   const g = JSON.stringify(got), w = JSON.stringify(want);
   if (g === w) { pass++; console.log('✓ ' + m); } else { fail++; console.log('✗ ' + m + '\n   實際 ' + String(g).slice(0, 900) + '\n   應為 ' + String(w).slice(0, 900)); }
 };
-const BASE = process.env.COMP_XSTORE_TIMING_BASE || '6c3a8bb';
+const BASE = process.env.COMP_XSTORE_TIMING_BASE || '491c23e';   // 替代基準分支（沒有分段計時）
 const BASE_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
 const NEW_SRC = H.R('apps-script/Payroll.gs');
 const HAS_TM = /function payTmWrap_\(/.test(BASE_SRC);
