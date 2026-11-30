@@ -308,6 +308,13 @@ function payTmWrap_(handlers) {
 /* G2（2026-12-01）：同一個請求內薪資試算表只開一次（以前每讀／寫一張表就 openById 一次，一次開頁 10–18 次）。
    Apps Script 每次請求全域變數重來，不會跨請求；開到的是同一份試算表，寫入一律經 SpreadsheetApp.flush()，跟用哪個物件無關。 */
 var PAY_SELF_SS_ = null;
+function paySelfResetWrap_(handlers) {
+  Object.keys(handlers).forEach(function (k) {
+    const inner = handlers[k];
+    if (typeof inner !== 'function') return;
+    handlers[k] = function (body) { PAY_SELF_SS_ = null; return inner(body); };
+  });
+}
 function paySelfSS_() {
   if (!PAY_SELF_SS_) { const tmS = payTmT0_(); PAY_SELF_SS_ = getSS(); payTmIo_('open.self', tmS, 0); }   // 計時只記真的開的那一次
   return PAY_SELF_SS_;
@@ -373,7 +380,7 @@ function payHolEmpRows_() {
   if (PAY_ELEC_PIN_) return PAY_ELEC_PIN_;
   if (PAY_READ_CACHE.hol_emp) return PAY_READ_CACHE.hol_emp;
   try {
-    const ss = paySelfSS_();
+    const ss = getSS();
     if (ss && typeof ss.getSheetByName === 'function' && !ss.getSheetByName(PAY_SHEET_NAME.hol_emp)) { PAY_READ_CACHE.hol_emp = []; return PAY_READ_CACHE.hol_emp; }   // 空結果也進請求內快取
   } catch (e) { /* 讀不到試算表物件（測試替身）時交給 payRead */ }
   return payRead('hol_emp') || [];
@@ -6579,7 +6586,7 @@ function handlePayrollStatus(body) {
  *  以前預查丟例外會被吞掉、落回 payRead → paySheet，分頁不存在時就建分頁＋寫表頭（Codex 複審 SHOULD-FIX 2，2026-11-22）。
  *  不讀也不寫請求內快取（PAY_READ_CACHE／PAY_RAW_CACHE）；payRead／paySheet 給其他路徑的行為不變。 */
 function payReadNoCreate_(kind) {
-  const sh = paySelfSS_().getSheetByName(PAY_SHEET_NAME[kind]);
+  const sh = getSS().getSheetByName(PAY_SHEET_NAME[kind]);
   if (!sh) return [];
   return readSheetAsObjects(sh).rows.map(stripRowIndex);
 }
@@ -8724,6 +8731,7 @@ const PAYROLL_HANDLERS = {
   pnlLaborEstimate:        handlePnlLaborEstimate_,
 };
 payScopeWrap_(PAYROLL_HANDLERS);
+paySelfResetWrap_(PAYROLL_HANDLERS);   // G2（2026-12-01）：每個動作開始時忘掉上一個請求開過的薪資試算表（正式環境每次執行本來就重來；測試在同一個環境連續呼叫也一樣）
 payTmWrap_(PAYROLL_HANDLERS);   // 分段計時（PAY_TIMING，2026-11-29）：只包 payroll_month／calc／finalize／input_set；沒開＝直接呼叫原 handler
 
 // ---------- 損益系統唯讀端點（T14，mala-pnl-auto#15） ----------
@@ -9597,7 +9605,7 @@ function handlePayrollShadowExport(body) {
   const names = Object.keys(wl);
   const raw = {};
   try {
-    const ss = paySelfSS_();
+    const ss = getSS();
     /* 第一輪：只查分頁與列數、欄數（getLastRow／getLastColumn），一格都不取值。任何一張超過上限就立刻停（Codex 217 r1 擋項三）。 */
     const shs = {};
     for (let i = 0; i < names.length; i++) {

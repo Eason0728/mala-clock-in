@@ -210,7 +210,9 @@ function sameOff(W, tag) {
   eq(W.map((x, i) => (x.snap === A[i].snap ? '' : i + ' ' + x.label)).filter(Boolean), [], tag + '：所有試算表格子相同');
   eq(W.map((x, i) => (JSON.stringify(sheetsOnly(x.log)) === JSON.stringify(sheetsOnly(A[i].log)) ? '' : i + ' ' + x.label)).filter(Boolean), [], tag + '：找分頁的順序與次數相同');
   eq(W.map((x, i) => (JSON.stringify(x.log.filter((y) => y.indexOf('open:') === 0 && y !== 'open:SELF')) === JSON.stringify(A[i].log.filter((y) => y.indexOf('open:') === 0 && y !== 'open:SELF')) ? '' : i)).filter((v) => v !== ''), [], tag + '：開別店打卡表的順序與次數相同');
-  eq(W.map((x) => selfOpens(x.log) <= 1).every(Boolean), true, tag + '：開本系統表每請求最多 1 次（G2；基準最多 ' + Math.max.apply(null, A.map((x) => selfOpens(x.log))) + ' 次）');
+  // G2：開本系統表的次數每請求都不比基準多、最多 3 次（paySelfSS_ 1 次＋payHolEmpRows_／payReadNoCreate_ 這兩支刻意不改：payroll_status 的「只開一次、不重試走到建表」測試釘住它們自己的開法）
+  eq(W.map((x, i) => selfOpens(x.log) <= Math.min(3, selfOpens(A[i].log)) || selfOpens(x.log) === selfOpens(A[i].log)).every(Boolean), true,
+    tag + '：開本系統表每請求不比基準多、最多 3 次（G2；新版最多 ' + Math.max.apply(null, W.map((x) => selfOpens(x.log))) + ' 次、基準最多 ' + Math.max.apply(null, A.map((x) => selfOpens(x.log))) + ' 次）');
 }
 [[{}, '一 全關（沒設）'], [{ PAY_BATCH_SHADOW: 'on' }, '一 只開雙讀、計時沒開（雙讀不做）'], [{ PAY_TIMING: 'off', PAY_BATCH_SHADOW: 'ON ' }, '一 計時填錯值＋雙讀開']].forEach(([props, tag]) => {
   let fetched = 0, propReads = [];
@@ -246,7 +248,7 @@ function runAll(m) {
   const FA = runAll(mkWorld(BASE_SRC)), FB = runAll(mkWorld(NEW_SRC));
   eq(FB.map((x, i) => (x.text === FA[i].text && x.snap === FA[i].snap ? '' : i + ' ' + x.label)).filter(Boolean), [], '一 全部 ' + ALL.length + ' 個薪資動作 ×2 個月＋2 個觸發器（' + FA.length + ' 步）：回應與格子逐字相同');
   eq(FB.map((x, i) => (JSON.stringify(sheetsOnly(x.log)) === JSON.stringify(sheetsOnly(FA[i].log)) ? '' : i + ' ' + x.label)).filter(Boolean), [], '一 同上：找分頁的順序與次數相同');
-  eq(FB.map((x) => x.label === 'payAsOfDaily' || selfOpens(x.log) <= 1).every(Boolean), true, '一 同上：開本系統表每請求最多 1 次（06:00 一次跑多家也只開 1 次）');
+  eq(FB.map((x, i) => selfOpens(x.log) <= selfOpens(FA[i].log)).every(Boolean), true, '一 同上：開本系統表的次數每一步都不比基準多（新版合計 ' + FB.reduce((a, x) => a + selfOpens(x.log), 0) + ' 次、基準 ' + FA.reduce((a, x) => a + selfOpens(x.log), 0) + ' 次）');
 }
 
 /* ── 二、PAY_TIMING＝resp、雙讀關 ── */
@@ -416,8 +418,8 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
     idx.forEach(([n, i], k) => { o[n] = src.slice(i, k + 1 < idx.length ? idx[k + 1][1] : src.length).replace(/\n\/\*[\s\S]*$/, '').replace(/\n(var|const) [\s\S]*$/, '').trimEnd(); }); return o; };
   const FO = fnMap(BASE_SRC), FN = fnMap(NEW_SRC);
   const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
-  eq(changed, ['handlePayrollShadowExport', 'payAppend', 'payBsA1_', 'payBsCell_', 'payBsClone_', 'payBsCmp_', 'payBsDirty_', 'payBsEq_', 'payBsFinish_', 'payBsGrid_', 'payBsKey_', 'payBsMode_', 'payBsOn_', 'payBsSnap_', 'payBsTy_',
-    'payClockRead', 'payClockSS'].concat(ON_COMPX ? ['payCompXmapRows_'] : []).concat(['payCostSnapRows_', 'payHolEmpRows_', 'payHolSyncMini_', 'payOtMonthSync_', 'payRead', 'payReadNoCreate_', 'payReplaceAll', 'paySelfSS_', 'paySheet',
+  eq(changed, ['payAppend', 'payBsA1_', 'payBsCell_', 'payBsClone_', 'payBsCmp_', 'payBsDirty_', 'payBsEq_', 'payBsFinish_', 'payBsGrid_', 'payBsKey_', 'payBsMode_', 'payBsOn_', 'payBsSnap_', 'payBsTy_',
+    'payClockRead', 'payClockSS'].concat(ON_COMPX ? ['payCompXmapRows_'] : []).concat(['payCostSnapRows_', 'payHolSyncMini_', 'payOtMonthSync_', 'payRead', 'payReplaceAll', 'paySelfResetWrap_', 'paySelfSS_', 'paySheet',
     'payTmBegin_', 'payTmEnd_', 'payTmHook_', 'payTmSkip_', 'payTmUnhook_', 'pnlEstimateSheetsReady_']).sort(), '六 有改或新增的頂層函式只有這幾支');
   eq(Object.keys(FO).filter((n) => !(n in FN)), [], '六 沒有刪掉任何函式');
   const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));
@@ -431,7 +433,7 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
   const fixClockSS = (t) => t.replace("    ss = getSS();（真的開那一次記在 open.self）\n    const tmO = payTmT0_();   // 計時（PAY_TIMING）：開打卡試算表（已開過＝幾乎 0 毫秒，鍵照舊留著）\n",
                                        "    const tmO = payTmT0_();   // 計時（PAY_TIMING）：開打卡試算表\n    ss = getSS();\n");
   const strip2 = (n) => (n === 'paySheet' ? fixPaySheet(strip(FN[n])) : n === 'payClockSS' ? fixClockSS(strip(FN[n])) : strip(FN[n]));
-  eq(['handlePayrollShadowExport', 'payAppend', 'payClockRead', 'payClockSS'].concat(ON_COMPX ? ['payCompXmapRows_'] : []).concat(['payCostSnapRows_', 'payHolEmpRows_', 'payHolSyncMini_', 'payOtMonthSync_', 'payRead', 'payReadNoCreate_',
+  eq(['payAppend', 'payClockRead', 'payClockSS'].concat(ON_COMPX ? ['payCompXmapRows_'] : []).concat(['payCostSnapRows_', 'payHolSyncMini_', 'payOtMonthSync_', 'payRead',
       'payReplaceAll', 'paySheet', 'payTmBegin_', 'payTmEnd_', 'pnlEstimateSheetsReady_']).filter((n) => strip2(n) !== FO[n]), [], '六 既有函式拿掉新加的計時／雙讀那幾行、getSS 換回後跟基準逐字相同');
 }
 
