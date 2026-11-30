@@ -2813,6 +2813,7 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
   const empStores = payEmpStoresMap();
   const stA = payStore(store);
   const dupNames = payLeaveDupNames_(stA);
+  let HK_ = null; const HKB = function () { return HK_ || (HK_ = payHistKeyCtx_()); };   // 歷任單位去重的識別快取（有人兩個以上才建）
 
   const leaveCache = {};
   function leavesOf(st) {
@@ -2849,7 +2850,7 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
     });
     // ② leave 分頁（歷任門市）
     const mensSeen = {};   // 生理假一天算一次（PAY_MENSTRUAL_DAY_FROM 起）：同一天幾列（含兩家店都記）只算 1，時數空白也算 1
-    (empStores[emp] || [stA]).forEach(function (st2) {
+    payHistDedup_(empStores[emp] || [stA], payStore(e.store), HKB).forEach(function (st2) {   // 同一張打卡表只讀一次（2026-12-01 主管：只算薪資主檔那一家）
       leavesOf(st2).forEach(function (l) {
         if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return;
         const d = normCellDate(l['日期']);
@@ -2883,7 +2884,7 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
       const lo = ev ? payDateAddDays_(ev, -(payNum(marT.window_before) || 10)) : payDateAddDays_(firstOfMonth, -(payNum(marT.window_max) || 365));
       const hi = ev ? payDateAddDays_(ev, payNum(marT.window_max) || 365) : firstOfMonth;
       let prior = 0;
-      (empStores[emp] || [stA]).forEach(function (st2) {
+      payHistDedup_(empStores[emp] || [stA], payStore(e.store), HKB).forEach(function (st2) {   // 同上
         leavesOf(st2).forEach(function (l) {
           if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return;
           const d = normCellDate(l['日期']);
@@ -6442,6 +6443,7 @@ function payAnnualInfo(ym, store) {
   const dupNames = payLeaveDupNames_(stA);
   /** 依門市讀 leave（跨店調動要把歷任門市的特休都算進已用）；同一次請求快取 */
   const empStores = payEmpStoresMap();   // 一次算完，避免逐人重掃
+  let HK_ = null; const HKB = function () { return HK_ || (HK_ = payHistKeyCtx_()); };   // 歷任單位去重的識別快取（有人兩個以上才建）
   const leaveCache = {};
   function leavesOf(st) {
     if (leaveCache[st]) return leaveCache[st];
@@ -6487,7 +6489,7 @@ function payAnnualInfo(ym, store) {
     const ratio = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym);
     // 這個人在 leave 分頁的特休逐日紀錄（歷任門市）：每人掃一次，usedIn 兩個年度共用
     const myAnnualLeaves = [];
-    (empStores[String(e.emp_id)] || [stA]).forEach(function (st2) {
+    payHistDedup_(empStores[String(e.emp_id)] || [stA], payStore(e.store), HKB).forEach(function (st2) {   // 同一張打卡表只讀一次（2026-12-01 主管：只算薪資主檔那一家）
       leavesOf(st2).forEach(function (l) {
         if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return;
         if (String(l['假別'] || '').indexOf('特') === -1) return;
@@ -6689,6 +6691,7 @@ function payCompXsup_() {
  *  識別同 payCompSheetKey_（LOCAL 換成本系統 ID；拿不到就照 LOCAL＝不跨 LOCAL／明填 ID 合併，等同改版前）。L＝{storeBy, self} 快取（payHistKeyCtx_）。 */
 function payHistDedup_(sts, homeCode, L) {
   if (!sts || sts.length < 2) return sts;
+  if (typeof L === 'function') L = L();   // 呼叫端可以傳「要用到才建」的函式（只有兩個以上才建）
   const H = payStore(homeCode), keyOf = {}, firstAt = {}, has = {};
   sts.forEach(function (c, i) {
     const k = payCompSheetKey_(c, L) || ('NONE:' + c);
