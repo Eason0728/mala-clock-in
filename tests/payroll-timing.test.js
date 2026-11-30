@@ -342,5 +342,140 @@ let D;
   eq(others.map((a) => m.run('PAYROLL_HANDLERS.' + a + '.toString().indexOf("payTmBegin_") >= 0')), others.map(() => false), '其他動作沒有被包');
 }
 
+/* ── F 其他入口（2026-11-30 搬主線時補）：計時也插在共用讀寫工具（paySheet／payRead／payReplaceAll／payAppend／payWriteLocked_／
+   payClockSS／payClockRead／paySchedIndex_／payLockStale_）裡，其他動作與 06:00／09:00 觸發器也會走到。
+   全部 PAYROLL_HANDLERS 動作（10 月、11 月各一次）＋ payAsOfDaily ＋ payRestOverDaily：開關關、on、resp 都跟基準逐字相同
+   （四支被包的動作在 resp 時去掉最後的 _timing 再比；其他動作不准有 _timing）。先跑完上面那串操作，表裡才有草稿、鎖定、手填可讀。 ── */
+const ALL_ACTIONS = JSON.parse(mkWorld(BASE_SRC).run('JSON.stringify(Object.keys(PAYROLL_HANDLERS).sort())'));
+const TRIGGERS = ['payAsOfDaily', 'payRestOverDaily'];
+function runAll(m) {
+  run(m);
+  const out = [];
+  ALL_ACTIONS.forEach((a) => ['2026-10', '2026-11'].forEach((ym) => {
+    const text = post(m, { action: a, admin_key: K, ym, store: 'SSLGF', inputs: {} });
+    out.push({ label: a + ' ' + ym, action: a, text, snap: snap(m) });
+  }));
+  TRIGGERS.forEach((fn) => {
+    m.run(RESET);
+    let text;
+    try { const r = m.sb[fn](); text = r === undefined ? 'undefined' : JSON.stringify(r); } catch (e) { text = 'threw ' + String(e && e.message); }
+    out.push({ label: fn, action: fn, text, snap: snap(m) });
+  });
+  return out;
+}
+const FA = runAll(mkWorld(BASE_SRC));
+{
+  const okN = FA.filter((x) => { try { return JSON.parse(x.text).ok === true; } catch (e) { return false; } }).length;
+  console.log('  （參考）F 基準：' + ALL_ACTIONS.length + ' 個動作 × 2 個月＋' + TRIGGERS.length + ' 個觸發器＝' + FA.length + ' 步，其中回 ok:true 的 ' + okN + ' 步');
+  ok(ALL_ACTIONS.length >= 50 && okN >= 40, 'F 基準：動作數 ' + ALL_ACTIONS.length + '、成功步數 ' + okN + '（有真的走到讀寫）');
+  // 基準自己再跑一次要一模一樣（確認這組比對是可重現的，不會因為時間、亂數假綠或假紅）
+  const FA2 = runAll(mkWorld(BASE_SRC));
+  eq(FA2.map((x, i) => (x.text === FA[i].text && x.snap === FA[i].snap ? '' : i + ' ' + x.label)).filter(Boolean), [], 'F 基準跑兩次逐字相同（比對可重現）');
+}
+function sameAll(W, tag, resp) {
+  const bad = [];
+  W.forEach((x, i) => {
+    const a = FA[i];
+    let text = x.text;
+    const mm = /,"_timing":(\{.*\})\}$/.exec(text);
+    if (mm) {
+      if (!resp || TM_ACTIONS.indexOf(x.action) < 0) { bad.push(i + ' 多了 _timing ' + x.label); return; }
+      text = text.slice(0, mm.index) + '}';
+    }
+    if (text !== a.text) bad.push(i + ' 回應 ' + x.label);
+    if (x.snap !== a.snap) bad.push(i + ' 試算表 ' + x.label);
+  });
+  eq(bad, [], tag + '：' + W.length + ' 步（全部動作＋觸發器）的回應與試算表跟基準逐字相同');
+}
+[[{}, 'F 關（沒設）'], [{ PAY_TIMING: 'yes' }, 'F 關（yes）'], [{ PAY_TIMING: 'on' }, 'F on'], [{ PAY_TIMING: 'resp' }, 'F resp']].forEach(([props, tag]) => {
+  const m = mkWorld(NEW_SRC, props);
+  const W = runAll(m);
+  sameAll(W, tag, props.PAY_TIMING === 'resp');
+  const lines = m.logs.filter((l) => /^PAY_TIMING /.test(l)).length;
+  const want = props.PAY_TIMING === 'on' || props.PAY_TIMING === 'resp' ? (STEPS.filter((s) => s[0][0] !== '@').length + 2 * TM_ACTIONS.length) : 0;
+  eq(lines, want, tag + '：計時紀錄 ' + want + ' 行（只有四支被包的動作會寫；觸發器、其他動作不寫）');
+  eq(m.run('PAY_TM_ === null'), true, tag + '：做完 PAY_TM_ 是 null');
+});
+
+/* ── G payReplaceAll 回傳值（2026-11-30 補）：計時版把 paySafePut_ 的回傳先存進變數、記完寫入再 return。
+   回傳的 undo 必須跟基準一樣能把整張寫回原樣；payReplaceMany_ 後一張失敗時要靠它把前一張退回。開關關與開都驗。 ── */
+function replaceCase(src, props) {
+  const m = mkWorld(src, props);
+  run(m);   // 讓 run／item 有內容
+  m.run(RESET + ' payRead("bonus"); payRead("holiday");');   // 先把分頁建好（paySheet 遇到沒有的分頁會建）
+  m.run(RESET);
+  // 寫回原樣＝每張表去掉最後的空白列後相同（undo 用空字串蓋掉多出來的列，格線列數不會縮回去）
+  const tsnap = () => JSON.stringify(JSON.parse(snap(m)), (k, v) => (Array.isArray(v) && v.length && Array.isArray(v[0]) ? (function (a) { a = a.slice(); while (a.length && a[a.length - 1].every((c) => c === '' || c == null)) a.pop(); return a; })(v) : v));
+  const before = tsnap();
+  const r = {};
+  r.type = m.run('(function () { globalThis.__U = payReplaceAll("bonus", [{ ym: "2026-11", store: "SSLGF", emp_id: "E1", bonus_type: "x", label: "測試", amount: 1 }]); return typeof globalThis.__U; })()');
+  r.changed = tsnap() !== before;
+  m.run('if (typeof globalThis.__U === "function") globalThis.__U();');
+  r.undone = tsnap() === before;
+  // 空表（h＝0 的路徑）：回空函式
+  r.emptyType = m.run('(function () { var sh = getSS().insertSheet("__empty"); return typeof paySafePut_(sh, 1, 3, 0, [], [], "x", null); })()');
+  // payReplaceMany_：第二張寫入時丟例外 → 第一張要退回原樣、錯誤往外丟
+  m.run(RESET);
+  const b2 = tsnap();
+  r.many = m.run('(function () { var orig = paySafePut_, n = 0; paySafePut_ = function () { if (++n === 2) throw new Error("假的第二張寫入失敗"); return orig.apply(null, arguments); };' +
+    ' try { payReplaceMany_([["bonus", [{ ym: "2026-11", store: "SSLGF", emp_id: "E2", bonus_type: "y", label: "測試", amount: 2 }]], ["holiday", []]]); return "沒丟"; }' +
+    ' catch (e) { return "丟了：" + String(e.message).slice(0, 20); } finally { paySafePut_ = orig; } })()');
+  r.manyBack = tsnap() === b2;
+  return r;
+}
+{
+  const want = replaceCase(BASE_SRC, {});
+  eq([want.type, want.changed, want.undone, want.emptyType, want.manyBack], ['function', true, true, 'function', true], 'G 基準：payReplaceAll 回 undo、寫入有改、undo 寫回原樣；空表回函式；payReplaceMany_ 第二張失敗時第一張退回');
+  [[{}, '關'], [{ PAY_TIMING: 'on' }, 'on'], [{ PAY_TIMING: 'resp' }, 'resp']].forEach(([props, tag]) => {
+    eq(replaceCase(NEW_SRC, props), want, 'G ' + tag + '：payReplaceAll 回傳值與 undo、payReplaceMany_ 退回，跟基準相同');
+  });
+  // 計時開著、而且正在計時（PAY_TM_ 有值）時，payReplaceAll 照樣回 undo、而且記下 write.<表>
+  const m = mkWorld(NEW_SRC, { PAY_TIMING: 'on' });
+  run(m);
+  m.run(RESET);
+  const g = JSON.parse(m.run('(function () { var fr = payTmBegin_("payroll_calc", { store: "SSLGF" }); var u = payReplaceAll("bonus", []); var io = fr.io["write.bonus"]; payTmEnd_(fr, { ok: true }, false); return JSON.stringify({ t: typeof u, n: io && io.n, rows: io && io.rows, nul: PAY_TM_ === null }); })()'));
+  eq(g, { t: 'function', n: 1, rows: 0, nul: true }, 'G 計時中：payReplaceAll 回 undo、記一筆 write.bonus、收尾後 PAY_TM_ 回 null');
+}
+
+/* ── H 改動清點（2026-11-30 補）：跟基準比，被拿掉的行只有 5 行（都換成等價寫法），加的行除了計時工具區段，
+   每一行都只是「呼叫計時函式／存計時起點」；任何人在這個 PR 裡夾帶別的改動，這項就紅。 ── */
+{
+  // 基準 commit 對工作樹（＝這次要上的 Payroll.gs）
+  const d = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'diff', '-U0', '--no-color', BASE_COMMIT, '--', 'apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const lines = d.split('\n');
+  const removed = lines.filter((l) => /^-/.test(l) && !/^---/.test(l)).map((l) => l.slice(1).trim());
+  const added = lines.filter((l) => /^\+/.test(l) && !/^\+\+\+/.test(l)).map((l) => l.slice(1));
+  eq(removed.length, 5, 'H 被拿掉的行＝5 行');
+  // 計時工具區段（從標題註解到「分頁工具」之前）整塊另外看過（上面「程式本身」那組），這裡先排除
+  const s0 = added.findIndex((l) => l.indexOf('/* ═══════════════════ 分段計時') === 0);
+  const s1 = added.findIndex((l, i) => i > s0 && l.indexOf('function payTmWrap_(') === 0);
+  let k = s1; while (k < added.length && added[k] !== '}') k++;
+  const rest = added.slice(0, s0).concat(added.slice(k + 1)).map((l) => l.replace(/\/\/.*$/, '').trim()).filter(Boolean);
+  const PURE = [
+    /^payTm(Mark|Cnt)_\('[a-z0-9_.]+'(, [A-Za-z0-9_.]+)?\);$/,
+    /^const tm[A-Z] = payTmT0_\(\);$/,
+    /^const tmL = \(typeof payTmT0_ === 'function'\) \? payTmT0_\(\) : null;$/,
+    /^const tmF = tmL != null \? payTmT0_\(\) : null;$/,
+    /^(if \(tm[A-Z] != null\) )?payTmIo_\('[a-z.]+'( \+ [^;]+)?, tm[A-Z], (0|rows\.length)\);$/,
+    /^payTmWrap_\(PAYROLL_HANDLERS\);$/,
+  ];
+  const REWRITE = [   // 被拿掉那 5 行的等價寫法（逐字列出）
+    'const shR = paySheet(kind), tmR = payTmT0_();',
+    'const got = readSheetAsObjects(shR);',
+    'const undoW = paySafePut_(sh, 1, nc, h, values, before, PAY_SHEET_NAME[kind] || kind, inv);',
+    'return undoW;',
+    "if (!lock.tryLock(30000)) { if (tmL != null) payTmIo_('lock.wait', tmL, 0); return false; }",
+    "const resM = { ok: true, ym: ym, store: stM, has_clock: payHasClock(stM), inputs: inputs, run: run, annual: (payTmMark_('month.checks'), payAnnualInfo(ym, stM)),",
+    "master: (payTmMark_('month.annual'), masterM), roster_mismatch: rosterMiss.length ? rosterMiss : undefined, same_name: sameName.length ? sameName : undefined,",
+  ];
+  const odd = rest.filter((l) => !PURE.some((re) => re.test(l)) && REWRITE.indexOf(l) < 0);
+  eq(odd, [], 'H 加的行（計時工具區段以外）全部是計時呼叫或那 5 行的等價寫法（共 ' + rest.length + ' 行）');
+  // 那 5 行的等價寫法：把計時呼叫拿掉之後，跟原文一樣
+  const strip = (s) => s.replace(/\(payTmMark_\('[a-z0-9_.]+'\), /g, '(').replace(/annual: \(payAnnualInfo\(ym, stM\)\)/, 'annual: payAnnualInfo(ym, stM)').replace(/master: \(masterM\)/, 'master: masterM')
+    .replace(/\/\/.*$/, '').trim();
+  eq([strip(REWRITE[5]), strip(REWRITE[6])], [removed[3].replace(/\/\/.*$/, '').trim(), removed[4].replace(/\/\/.*$/, '').trim()], 'H payroll_month 回應物件：拿掉計時記號＝原文（值與求值順序不變）');
+  eq(removed.slice(0, 3).map((l) => l.replace(/\/\/.*$/, '').trim()), ['const got = readSheetAsObjects(paySheet(kind));', 'return paySafePut_(sh, 1, nc, h, values, before, PAY_SHEET_NAME[kind] || kind, inv);', 'if (!lock.tryLock(30000)) return false;'], 'H 被拿掉的另外 3 行就是 payRead／payReplaceAll／payWriteLocked_ 那三行');
+}
+
 console.log('\n' + (fail ? '❌' : '✅') + ' 薪資分段計時：' + pass + ' 過、' + fail + ' 失敗');
 process.exit(fail ? 1 : 0);
