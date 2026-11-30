@@ -49,6 +49,7 @@ function ctx(P, W) {
       globalThis.__LOG.push(c + '|' + sheet);
       if (!id) return [];
       if ((globalThis.__W.FAIL || []).indexOf(id + '|' + sheet) >= 0) throw new Error('門市 ' + c + ' 的打卡試算表開不起來');
+      if ((globalThis.__W.MISSING || []).indexOf(id + '|' + sheet) >= 0) { if (typeof PAY_CLOCK_MISSING !== 'undefined') PAY_CLOCK_MISSING[c + '|' + sheet] = true; return []; }   // 試算表開得起來、分頁不存在（同正式 payClockRead；基準版沒有這張表）
       return (((globalThis.__W.SHEETS[id] || {})[sheet]) || []).slice();
     };
     payRead = function (kind) {
@@ -304,6 +305,67 @@ const allBooks = `(function(){ var out = [];
   chk('對照組（未確認改成已確認）：抓得到差異，而且變的人都是有支援帳號的人', [diffIds.length > 0, diffIds.every((id) => sup[id])], [true, true]);
 })();
 
+/* ═══ 9) 外部審查第一輪（2026-12-01）四個擋項＋可見性＋驗收員發現 ═══ */
+console.log('\n══ 9) 外部審查第一輪 ══');
+// 擋項 1：同一天本店 2 小時審核中申請（還沒進 leave）＋支援店 2 小時 leave（沒有申請）＋支援帳號加班 3
+const W9a = clone(W1);
+W9a.SHEETS['S-HQ'] = { requests: [RQ({ kind: 'leave', leave_type: '補休', date: '2026-11-03', hours: 2, status: 'pending' })], leave: [], roster: [{ emp_id: 'Z10', name: '甲員' }] };
+W9a.SHEETS['S-LZL'] = { requests: [LZ({ date: '2026-11-04', hours: 3 })], leave: [LV('2026-11-03', '甲員', '補休', 2)], roster: [{ emp_id: 'LZ13', name: '甲員' }] };
+// 手算：兩份打卡表各自取大：總部 11/03 申請 2；六張犁 11/03 leave 2 → 4；加班 3 → −1
+chk('擋項1：本店申請 2＋支援店 leave 2 同一天＝補休 4、餘額 −1（月帳／期間帳）', [book(P_NEW, W9a, '2026-11', 'Z10'), pbook(P_NEW, W9a, '2026-11-01', '2026-11-28', 'Z10').slice(0, 3)], [[3, 4, -1], [3, 4, -1]]);
+chk('擋項1：鎖月 comp_negative', finComp(P_NEW, W9a, '2026-11', 'MZTHQ')[0], 'comp_negative');
+const W9b = clone(W9a);   // 同一份表（支援店）裡申請 2＋leave 2 同一天仍只算一次
+W9b.SHEETS['S-LZL'].requests.push(LZ({ kind: 'leave', leave_type: '補休', date: '2026-11-03', hours: 2 }));
+chk('擋項1：同一份表內申請與 leave 同天照舊取大（六張犁 2，不是 4）→ 補休 2＋2＝4', book(P_NEW, W9b, '2026-11', 'Z10'), [3, 4, -1]);
+// 鏡像列：總部 leave 有六張犁那筆補休的鏡像（mirror_src＝MZTLZL）→ 不算；六張犁正本照算一次
+const W9c = clone(W9b); W9c.SHEETS['S-HQ'] = { requests: [], leave: [LV('2026-11-03', '甲員', '補休', 2, 'MZTLZL')], roster: [] };
+chk('擋項1×鏡像列：總部的鏡像列不算、六張犁正本算一次 → 補休 2（不是 4）', book(P_NEW, W9c, '2026-11', 'Z10'), [3, 2, 1]);
+// 加班跨店同一天：休息日本店 2＋支援店 3 → 同日合計只算前 2（跟薪資同一套，合併是對的）
+const W9d = clone(W1); W9d.SHEETS['S-HQ'] = { requests: [RQ({ date: '2026-11-07', hours: 2 })], leave: [], roster: [] };
+W9d.SHEETS['S-LZL'] = { requests: [LZ({ date: '2026-11-07', hours: 3 })], leave: [], roster: [] }; W9d.SCHED = { Z10: { '2026-11-07': { t: 'H' } } };
+chk('加班跨店同一天休息日：2＋3 合計只算前 2', book(P_NEW, W9d, '2026-11', 'Z10'), [2, 0, 2]);
+// 擋項 2：支援店分頁不存在
+const W9e = clone(W1); W9e.MISSING = ['S-LZL|leave'];
+const f9e = bookFull(P_NEW, W9e, '2026-11', 'Z10').out;
+chk('擋項2：支援店 leave 分頁不存在 → incomplete、xErrIds、鎖月 recheck_failed', [f9e.c.incomplete, f9e.xErr, finComp(P_NEW, W9e, '2026-11', 'MZTHQ')[0]], [true, ['Z10'], 'recheck_failed']);
+const W9f = clone(W1); W9f.MISSING = ['S-LZL|roster'];
+chk('擋項2：名冊分頁不存在（有補休 leave 列要對）→ incomplete', bookFull(P_NEW, W9f, '2026-11', 'Z10').out.c.incomplete, true);
+const W9g = clone(W1); W9g.MISSING = ['S-LZL|requests'];
+chk('擋項2：申請分頁不存在 → incomplete（期間帳也標）', [bookFull(P_NEW, W9g, '2026-11', 'Z10').out.c.incomplete, pbook(P_NEW, W9g, '2026-11-01', '2026-11-28', 'Z10')[3]], [true, true]);
+const W9h = clone(W1); W9h.SHEETS['S-LZL'].leave = [];
+chk('擋項2：分頁在、只是沒有列 → 不標（照算）', 'incomplete' in bookFull(P_NEW, W9h, '2026-11', 'Z10').out.c, false);
+const W9i = clone(W1); W9i.MISSING = ['S-HQ|leave']; W9i.DB.xmap = [];
+const q9i = `(function(){ var b = payCompMonthBook('2026-11'); return [b.forEmp(payRead('master')[0], 'MZTHQ'), b.empErr('Z10')]; })()`;
+chk('擋項2：歷任單位（舊路）分頁不存在 → 跟基準逐位元組相同（不標）', JSON.stringify(run(P_NEW, W9i, q9i).out) === JSON.stringify(run(P_OLD, W9i, q9i).out), true);
+// 擋項 3：預設店留空（LOCAL）＋另一個同組代號明填同一份試算表 ID
+const ST3 = STORES.concat([{ code: 'SSLX', name: '小辛辣另一代號', clock_ss_id: 'S-SELF', support_group: 'sxl' }]);
+const W9j = { DB: { master: [FT({ emp_id: 'Z20', name: '戊員', store: 'SSLGF' })], run: [], input: [], store: ST3,
+  xmap: [XM({ emp_no: 'E20', pay_store: 'SSLGF', acct_store: 'SSLGF', emp_id: 'Z20' }), XM({ emp_no: 'E20', pay_store: 'SSLGF', acct_store: 'SSLX', emp_id: 'A13' })] }, SHEETS: {} };
+W9j.SHEETS.LOCAL = W9j.SHEETS['S-SELF'] = { requests: [RQ({ emp_id: 'A13', name: '戊員', date: '2026-11-05', hours: 2 })], leave: [], roster: [] };
+const q9j = `(function(){ payClockSS = function (st) { return payStore(st) === PAY_DEFAULT_STORE ? { getId: function () { return 'S-SELF'; } } : null; };
+  var c = payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'SSLGF'); return [c.ot_h, c.used_h, c.balance_h]; })()`;
+chk('擋項3：LOCAL 與明填同一份 ID：同一張加班單只算一次（基準 2、這一版 2，不是 4）', [run(P_OLD, W9j, q9j).out, run(P_NEW, W9j, q9j).out], [[2, 0, 2], [2, 0, 2]]);
+// 擋項 4：薪資試算表沒有 payroll_xmap 分頁 → 不讀、不建（payRead('xmap') 會建分頁寫表頭）
+const q9k = `(function(){ getSS = function () { return { getSheetByName: function (n) { return n === PAY_SHEET_NAME.xmap ? null : {}; } }; };
+  var r = handlePayrollCompPeriod({ svcKey: 'SVC', from: '2026-11-01', to: '2026-11-28' }); return r.ok; })()`;
+const r9k = run(P_NEW, W1, q9k);
+chk('擋項4：沒有 xmap 分頁 → payroll_comp_period 照回 ok、完全沒有 payRead(\'xmap\')（不建表）、Z10 照舊只算歷任單位', [r9k.out, r9k.pr.indexOf('xmap') >= 0], [true, false]);
+chk('擋項4：沒有 xmap 分頁時跟基準逐位元組相同', JSON.stringify(run(P_NEW, W1, q9k.replace('return r.ok;', 'return r;')).out) === JSON.stringify(run(P_OLD, W1, q9k.replace('return r.ok;', 'return r;')).out), true);
+// 可見性：payroll_comp_check 帶 incomplete；日別查詢丟例外（有支援帳號）→ incomplete
+const r9l = run(P_NEW, W5, `handlePayrollCompCheck({ admin_key: 'ADM', ym: '2026-11' }).stores.filter(function (s) { return s.store === 'MZTHQ'; })`).out;
+chk('可見性：payroll_comp_check 讀不全的店多帶 incomplete:[工號]', r9l.map((x) => x.incomplete), [['Z10']]);
+const thr = `paySchedMonth_ = function () { throw new Error('班表讀不到'); };`;
+chk('可見性：有支援帳號、日別查詢丟例外 → 月帳／期間帳都標 incomplete', [
+  run(P_NEW, W1, `(function(){ ${thr} return !!payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'MZTHQ').incomplete; })()`).out,
+  run(P_NEW, W1, `(function(){ ${thr} return !!payCompPeriodBook('2026-11-01', '2026-11-28').forEmp(payRead('master')[0], 'MZTHQ').incomplete; })()`).out], [true, true]);
+const W9m = clone(W1); W9m.DB.xmap = []; W9m.SHEETS['S-HQ'].requests.push(RQ({ date: '2026-11-05', hours: 2 }));
+const q9m = `(function(){ ${thr} return payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'MZTHQ'); })()`;
+chk('可見性：沒有支援帳號的人日別丟例外 → 跟基準逐位元組相同（不標）', JSON.stringify(run(P_NEW, W9m, q9m).out) === JSON.stringify(run(P_OLD, W9m, q9m).out), true);
+// 驗收員：對照表已確認但 emp_id 空白 → 不納入
+const W9n = clone(W1); W9n.DB.xmap[1].emp_id = '';
+W9n.SHEETS['S-LZL'].requests.push(RQ({ emp_id: '', name: '某人', date: '2026-11-09', hours: 9 }), RQ({ emp_id: '', name: '某人', kind: 'leave', leave_type: '補休', date: '2026-11-10', hours: 2 }));
+chk('驗收員：對照表帳號代號空白 → 不納入（emp_id 空白的單不會算給這位）', book(P_NEW, W9n, '2026-11', 'Z10'), [0, 1, -1]);
+
 /* ═══ 8) 改動範圍：只動補休帳與鎖月那幾支，薪資計算一行沒碰 ═══ */
 console.log('\n══ 8) 改動範圍 ══');
 const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一個頂層 function／var 為止）
@@ -314,7 +376,9 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 };
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
-chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payCompMonthBook', 'payCompPeriodBook', 'payCompUsedRows_', 'payCompXsupBy_', 'payCompXsup_', 'payNextYm_']);
+chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
+  'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payNextYm_']);
+chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);
 chk('沒有刪掉任何函式', Object.keys(FO).filter((n) => !(n in FN)), []);
 const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));
 chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）逐位元組相同', eng(P_NEW) === eng(P_OLD), true);

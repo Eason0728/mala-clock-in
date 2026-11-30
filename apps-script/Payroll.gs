@@ -580,6 +580,7 @@ function payClockSS(store, soft) {
 /** 讀某門市打卡試算表的某張分頁（請求內快取）。
  *  ⚠ payCollect、payAnnualInfo、payroll_punch 都會讀同幾張表，不快取就是重複全表讀取。 */
 var PAY_CLOCK_CACHE = {};
+var PAY_CLOCK_MISSING = {};   // 試算表開得起來、但這張分頁不存在的「門市|分頁」（2026-12-01 補休帳支援店帳號用：缺頁≠空頁；回傳值照舊是 []）
 function payClockRead(store, sheetName) {
   const key = payStore(store) + '|' + sheetName;
   if (PAY_CLOCK_CACHE[key]) return PAY_CLOCK_CACHE[key];
@@ -588,6 +589,7 @@ function payClockRead(store, sheetName) {
   const tmC = payTmT0_();   // 計時（PAY_TIMING）：開檔另記 open.*，這裡算找分頁＋讀格子
   const sh = ss ? ss.getSheetByName(sheetName) : null;
   if (sh) rows = readSheetAsObjects(sh).rows.map(stripRowIndex);
+  else if (ss) PAY_CLOCK_MISSING[key] = true;
   // events.ts 有人手貼成「2026-07-15 09:00:00」時 Sheets 會轉成 Date：先正規化，忘刷卡統計與總表才切得到日期（2026-11-04 仿試算表測試；Code.gs 每條路徑都這樣做）
   if (sheetName === 'events') rows.forEach(function (r) { r.ts = normCellTs(r.ts); });
   if (tmC != null) payTmIo_('clock.' + payTmSide_(store) + '.' + String(sheetName).toLowerCase().replace(/[^a-z0-9_]/g, ''), tmC, rows.length);
@@ -595,6 +597,8 @@ function payClockRead(store, sheetName) {
   return rows;
 }
 
+/** 這張分頁是不是「試算表開得起來但分頁不存在」（要先 payClockRead 過）。舊路徑不看它，行為不變。 */
+function payClockMissing_(store, sheetName) { return !!PAY_CLOCK_MISSING[payStore(store) + '|' + sheetName]; }
 /** 啟用中的門市清單；門市表是空的就回一個預設店（單店期間） */
 function payStoreList() {
   const rows = payRead('store').filter(function (s) { return String(s.active).toLowerCase() !== 'false'; });
@@ -6813,13 +6817,24 @@ function payCompXsup_() {
     if (loaded !== null) return loaded;
     try {
       const stores = payRead('store');
-      loaded = { xmap: payRead('xmap') || [], stores: stores, master: payRead('master'), storeBy: payXsupStoreBy_(stores) };
+      loaded = { xmap: payCompXmapRows_(), stores: stores, master: payRead('master'), storeBy: payXsupStoreBy_(stores) };
     } catch (e) { loaded = false; }
     return loaded;
   }
+  let selfKey = null;
+  /** 打卡表識別（去重用）：預設店留空的 'LOCAL' 換成本系統試算表的 ID，跟明填同一份 ID 的代號視為同一份（Codex 第一輪擋項 3）。換不到就照 'LOCAL'。 */
+  function keyOf(code, storeBy) {
+    const k = payXsupClockKey_(code, storeBy);
+    if (k !== 'LOCAL') return k;
+    if (selfKey === null) {
+      try { const ss = payClockSS(PAY_DEFAULT_STORE, true), sid = ss && typeof ss.getId === 'function' ? String(ss.getId() || '') : ''; selfKey = sid ? 'ID:' + sid : 'LOCAL'; }
+      catch (e) { selfKey = 'LOCAL'; }
+    }
+    return selfKey;
+  }
   return {
     /** e＝主檔列、home＝這次算的計薪店、months＝[YYYY-MM…]、hist＝已照姓名讀過的歷任門市代碼
-     *  → { list:[{code, acct, months:{ym:true}}], err:bool } */
+     *  → { list:[{code, key, acct, months:{ym:true}}], err:bool }（key＝實際那份打卡表） */
     accts: function (e, home, months, hist) {
       const ms = (months || []).filter(function (m) { return payXsupOn_(m); });
       if (!ms.length || !payIsFt(e)) return { list: [], err: false };   // 計時沒有補休帳（allowed:false，畫面不顯示、鎖月不查）：不多讀
@@ -6828,7 +6843,7 @@ function payCompXsup_() {
       if (!L.xmap.length) return { list: [], err: false };
       const id = String(e.emp_id == null ? '' : e.emp_id).trim(), H = payXsupCode_(home);
       const skip = {};
-      (hist || []).forEach(function (c) { const k = payXsupClockKey_(c, L.storeBy); if (k) skip[k] = true; });
+      (hist || []).forEach(function (c) { const k = keyOf(c, L.storeBy); if (k) skip[k] = true; });
       const by = {}, list = [];
       try {
         ms.forEach(function (ym) {
@@ -6837,10 +6852,10 @@ function payCompXsup_() {
             approvedMap: function () { return {}; }, events: function () { return []; }, tsDate: function () { return ''; }, today: '', days: true });
           const ent = coreBy[ck] && coreBy[ck].byEmp ? coreBy[ck].byEmp[id] : null;
           ((ent && ent.stores) || []).forEach(function (s) {
-            const key = payXsupClockKey_(s.code, L.storeBy);
-            if (!key || skip[key]) return;
-            const k = key + '|' + payXsupId_(s.acct);
-            if (!by[k]) { by[k] = { code: payXsupCode_(s.code), acct: payXsupId_(s.acct), months: {} }; list.push(by[k]); }
+            const key = keyOf(s.code, L.storeBy), acct = payXsupId_(s.acct);
+            if (!key || skip[key] || !acct) return;   // 帳號代號空白＝不納入（不然 emp_id 空白的舊單會全算給這位，驗收員 2026-12-01）
+            const k = key + '|' + acct;
+            if (!by[k]) { by[k] = { code: payXsupCode_(s.code), key: key, acct: acct, months: {} }; list.push(by[k]); }
             by[k].months[ym] = true;
           });
         });
@@ -6848,6 +6863,39 @@ function payCompXsup_() {
       return { list: list, err: false };
     },
   };
+}
+/** 對照表（只讀、不建表）：分頁不存在＝沒有對照（payRead 會建分頁寫表頭，補休帳是唯讀入口，Codex 第一輪擋項 4；同 payHolEmpRows_ 的寫法）。
+ *  讀到一半出錯照樣丟例外（呼叫端當「讀不到」）。 */
+function payCompXmapRows_() {
+  if (PAY_READ_CACHE.xmap) return PAY_READ_CACHE.xmap;
+  const ss = getSS();
+  if (ss && typeof ss.getSheetByName === 'function' && !ss.getSheetByName(PAY_SHEET_NAME.xmap)) return [];
+  return payRead('xmap') || [];
+}
+/** 支援帳號那段的讀表與加總（月帳、期間帳共用）。list＝payCompXsup_().accts 的 list；rowsOf(code, sheet) 讀表；
+ *  bad(code, sheet)＝這張分頁讀不到或不存在；inRange(d)；mOk(a, d)＝這天這個帳號算不算這位；byName＝payCompXsupBy_ 的快取。
+ *  補休「同一天申請與 leave 取大」只在同一份打卡表內做，不同打卡表（含本店那邊）各自取大後相加（Codex 第一輪擋項 1）。
+ *  加班照日期交回呼叫端，跟本店的加班同一天先合計再看日別（休息日同日合計只算前 2 小時，同 payOtDailySum）。
+ *  回 { ots:[{date,h}], used_h, err } */
+function payCompXsupRows_(list, rowsOf, bad, inRange, mOk, byName) {
+  const ots = [], groups = {};
+  let err = false;
+  list.forEach(function (a) {
+    const fail = function (sheet) { if (bad(a.code, sheet)) err = true; };
+    const rq = rowsOf(a.code, 'requests'); fail('requests');
+    rq.forEach(function (r) {
+      if (payXsupId_(r.emp_id) !== a.acct) return;
+      const d = normCellDate(r.date), h = payNum(r.hours);
+      if (!inRange(d) || !(h > 0) || !mOk(a, d)) return;
+      if (String(r.kind) === 'ot' && String(r.status) === 'approved') ots.push({ date: d, h: h });
+    });
+    const lv = rowsOf(a.code, 'leave'); fail('leave');
+    const g = groups[a.key] = groups[a.key] || payCompUsedRows_('', inRange);
+    g.take(rq, lv, payCompXsupBy_(a, function (d) { return mOk(a, d); }, function () { const ro = rowsOf(a.code, 'roster'); fail('roster'); return ro; }, byName));
+  });
+  let used = 0;
+  Object.keys(groups).forEach(function (k) { used = payR2(used + payCompMonthCalc([], groups[k].leaves, groups[k].reqs, null).used_h); });
+  return { ots: ots, used_h: used, err: err };
 }
 /** 'YYYY-MM' 的下一個月（期間補休帳列月份用） */
 function payNextYm_(ym) {
@@ -6908,8 +6956,9 @@ function payCompMonthBook(ym, opt) {
         if (!cells[d]) kindErrN++;   // 加班那天班表缺格：日別是猜的（存名單的補休提醒算「沒檢查成」，Codex 複審 S2）
       });
       return out;
-    } catch (err) { kindErrN++; curErr = true; return null; }
+    } catch (err) { kindErrN++; curErr = true; kindThrew = true; return null; }
   }
+  let kindThrew = false;   // 目前這位同仁的日別查詢丟過例外（支援帳號的人要標讀不全用）
   const XS = payCompXsup_(), xErrBy = {}, byName = {};   // 支援店帳號（2026-12-01，payCompXsup_）
   return {
     kindErr: function () { return kindErrN > 0; },   // 有人的班表日別查不到（照舊全算）→ 存名單的補休提醒算「沒檢查成」
@@ -6934,22 +6983,16 @@ function payCompMonthBook(ym, opt) {
       });
       /* 支援店帳號（payCompXsup_）：對照表同一員工編號、時數算給這家的其他帳號，加班單與補休一起算進來；沒有這種帳號＝這段什麼都不做（不多讀任何打卡表） */
       const xs = XS.accts(e, payStore(store), [ym], sts);
-      let xErr = xs.err;
-      xs.list.forEach(function (a) {
-        const fail = function (sheet) { if (readFail[a.code + '|' + sheet]) xErr = true; };
-        const rq = rowsOf(a.code, 'requests'); fail('requests');
-        rq.forEach(function (r) {
-          if (payXsupId_(r.emp_id) !== a.acct) return;
-          const d = normCellDate(r.date), h = payNum(r.hours);
-          if (String(d).slice(0, 7) !== ym || !(h > 0)) return;
-          if (String(r.kind) === 'ot' && String(r.status) === 'approved') ots.push({ date: d, h: h });
-        });
-        const lv = rowsOf(a.code, 'leave'); fail('leave');
-        used.take(rq, lv, payCompXsupBy_(a, function () { return true; }, function () { const ro = rowsOf(a.code, 'roster'); fail('roster'); return ro; }, byName));
-      });
-      const c = payCompMonthCalc(ots, used.leaves, used.reqs, otKinds(e, store, ots));
+      const xr = payCompXsupRows_(xs.list, rowsOf, function (c, sh) { return !!readFail[c + '|' + sh] || payClockMissing_(c, sh); },
+        function (d) { return String(d).slice(0, 7) === ym; }, function () { return true; }, byName);
+      let xErr = xs.err || xr.err;
+      const allOts = xr.ots.length ? ots.concat(xr.ots) : ots;
+      kindThrew = false;
+      const c = payCompMonthCalc(allOts, used.leaves, used.reqs, otKinds(e, store, allOts));
+      if (xs.list.length && kindThrew) xErr = true;   // 有支援帳號的人日別查詢丟例外：加班可能全算 → 也標讀不全（Codex 可見性）
+      if (xr.used_h) { c.used_h = payR2(c.used_h + xr.used_h); c.balance_h = payR2(c.ot_h - c.used_h); }   // 支援店那幾份表各自取大後加上（沒有支援帳號＝不動）
       c.allowed = payIsFt(e); c.ym = ym;
-      if (xErr) { c.incomplete = true; curErr = true; xErrBy[String(e.emp_id).trim()] = true; if (xs.err) kindErrN++; }   // 只有讀不到時才多這一欄（其他人回應形狀不變）
+      if (xErr) { c.incomplete = true; curErr = true; xErrBy[String(e.emp_id).trim()] = true; if (xs.err || xr.err) kindErrN++; }   // 只有讀不到時才多這一欄（其他人回應形狀不變）
       if (curErr) errBy[String(e.emp_id).trim()] = true;
       return c;
     },
@@ -7006,9 +7049,11 @@ function handlePayrollCompCheck(body) {
 function payCompCheckAll_(ym) {
   const book = payCompMonthBook(ym);
   const out = [];
+  const seenX = {};
   payStoreList().forEach(function (s) {
     const list = payCompNegatives(ym, s.code, book);
-    if (list.length) out.push({ store: payStore(s.code), name: String(s.name || s.code), list: list });
+    const xe = book.xErrIds().filter(function (id) { if (seenX[id]) return false; seenX[id] = true; return true; });   // 這家店檢查到、支援店帳號那段讀不全的人（2026-12-01；沒有就不帶這欄）
+    if (list.length || xe.length) out.push(Object.assign({ store: payStore(s.code), name: String(s.name || s.code), list: list }, xe.length ? { incomplete: xe } : {}));
   });
   return out;
 }
@@ -7049,10 +7094,11 @@ function payCompPeriodBook(from, to) {
           const d = String(x.date);
           if (d.slice(0, 7) === ym) out[d] = payOtKindOf(cells[d] || null, hol.indexOf(d) >= 0);
         });
-      } catch (err) { /* 這個月查不到：這個月的加班照舊全算 */ }
+      } catch (err) { kindThrew = true; /* 這個月查不到：這個月的加班照舊全算（有支援帳號的人另標讀不全） */ }
     });
     return out;
   }
+  let kindThrew = false;
   return {
     forEmp: function (e, store) {
       const name = String(e.name || '').trim();
@@ -7071,21 +7117,14 @@ function payCompPeriodBook(from, to) {
       });
       /* 支援店帳號：同月補休帳（payCompXsup_），只是逐月認帳號（那天所在的月份，這個帳號的時數算給這位才算） */
       const xs = XS.accts(e, payStore(store), months, sts);
-      let xErr = xs.err;
-      xs.list.forEach(function (a) {
-        const fail = function (sheet) { if (readFail[a.code + '|' + sheet]) xErr = true; };
-        const mOk = function (d) { return !!a.months[String(d).slice(0, 7)]; };
-        const rq = rowsOf(a.code, 'requests'); fail('requests');
-        rq.forEach(function (r) {
-          if (payXsupId_(r.emp_id) !== a.acct) return;
-          const d = normCellDate(r.date), h = payNum(r.hours);
-          if (!inRange(d) || !(h > 0) || !mOk(d)) return;
-          if (String(r.kind) === 'ot' && String(r.status) === 'approved') ots.push({ date: d, h: h });
-        });
-        const lv = rowsOf(a.code, 'leave'); fail('leave');
-        used.take(rq, lv, payCompXsupBy_(a, mOk, function () { const ro = rowsOf(a.code, 'roster'); fail('roster'); return ro; }, byName));
-      });
-      const c = payCompMonthCalc(ots, used.leaves, used.reqs, otKinds(e, store, ots));
+      const xr = payCompXsupRows_(xs.list, rowsOf, function (c, sh) { return !!readFail[c + '|' + sh] || payClockMissing_(c, sh); },
+        inRange, function (a, d) { return !!a.months[String(d).slice(0, 7)]; }, byName);
+      let xErr = xs.err || xr.err;
+      const allOts = xr.ots.length ? ots.concat(xr.ots) : ots;
+      kindThrew = false;
+      const c = payCompMonthCalc(allOts, used.leaves, used.reqs, otKinds(e, store, allOts));
+      if (xs.list.length && kindThrew) xErr = true;
+      if (xr.used_h) { c.used_h = payR2(c.used_h + xr.used_h); c.balance_h = payR2(c.ot_h - c.used_h); }
       c.allowed = payIsFt(e); c.from = from; c.to = to;
       if (xErr) c.incomplete = true;   // 只有讀不到時才多這一欄
       return c;
