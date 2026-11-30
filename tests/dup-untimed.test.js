@@ -18,7 +18,8 @@ const s = load({ data: {}, clock: {} });
 let rid = 0;
 const R = (o) => Object.assign({ id: 'q' + (++rid), kind: 'leave', status: 'approved', date: '2026-11-16', leave_type: '補休', start: '', end: '', hours: 1, voided_at: '', mirror_src: '' }, o);
 const acct = (rows, o) => Object.assign({ key: 'ID:S-HQ|HQ-10', store: 'MZTHQ', store_name: '墨竹亭品牌辦公室', acct: 'HQ-10', role: 'home', rows }, o || {});
-const core = (accts, opt) => J(s.call('payDupXacctCore_', J(accts), J(opt || { ym: '2026-11' }))).map((x) => [x.date, x.cats, x.pay]);
+// 列一律先經 payDupRow_（跟正式 payDupXacctStore_ 一樣從申請分頁整理；原始時段欄真的空白才有 nospan）
+const core = (accts, opt) => J(s.call('payDupXacctCore_', J(accts.map((A) => Object.assign({}, A, { rows: A.rows.map((r) => J(s.call('payDupRow_', J(r)))) }))), J(opt || { ym: '2026-11' }))).map((x) => [x.date, x.cats, x.pay]);
 const TRIP = (h, o) => R(Object.assign({ kind: 'trip', leave_type: '出差', hours: h }, o || {}));
 const LV = (t, h, o) => R(Object.assign({ leave_type: t, hours: h }, o || {}));
 
@@ -42,6 +43,11 @@ eq(core([acct([TRIP(4), TRIP(4)])]), [['2026-11-16', ['b'], true]], '兩張出�
 eq(core([acct([TRIP(7)]), acct([LV('補休', 1)], { key: 'ID:S-LZL|MZTLZL13', store: 'MZTLZL', acct: 'MZTLZL13', role: 'pay' })]), [['2026-11-16', ['a', 'c'], false]], '跨帳號（一邊出差一邊補休、補休不在計薪那家）→ 照原規則（只提醒、不受影響）');
 eq(core([acct([TRIP(7), LV('補休', 1, { status: 'pending' })])], { ym: '2026-11', statuses: ['approved', 'pending'] }), [['2026-11-16', ['c'], true]], '第二階段（含審核中）有一張不是已核准 → 照擋');
 eq(core([acct([TRIP(7), LV('補休', 1), LV('事假', 1, { date: '2026-11-17' })])]), [], '另一天的單不算進「同一天幾張」→ 11/16 仍是兩張、放行');
+console.log('\n══ 外部審查第五輪：不捨入、無效時間不算「沒填」 ══');
+eq(core([acct([TRIP(7), LV('補休', 1.004)])]), [['2026-11-16', ['c'], true]], '出差 7＋補休 1.004（合計 8.004 > 8）→ 照擋（不先捨入）');
+eq(core([acct([TRIP(7), LV('補休', 1, { start: '25:00' })])]), [['2026-11-16', ['c'], true]], '補休開始欄填無效時間 25:00（正規化後是空的）→ 不算「沒填時段」、照擋');
+eq(core([acct([TRIP(7), LV('補休', 1, { start: '  ', end: '' })])]), [], '開始欄只有空白字元＝真的沒填 → 放行');
+eq(J(s.call('payDupXacctCore_', J([acct([TRIP(7), LV('補休', 1)])]), J({ ym: '2026-11' }))).length, 1, '沒經 payDupRow_ 的列（沒有 nospan，例：營運系統共用案例檔）→ 照舊擋');
 
 console.log('\n══ 只動鎖月重複單檢查：薪資計算引擎區段一行沒動 ══');
 const P = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
@@ -50,8 +56,10 @@ let PB = null;
 try { PB = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', 'aeff95d:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { PB = null; }
 if (PB) {
   eq(eng(P) === eng(PB), true, '引擎區段（payR0～Handlers）跟 r6-A＋B（aeff95d）逐位元組相同');
-  const strip = (x) => x.replace(/\n      if \(payDupUntimedFit_\(x, y, items\)\) continue;[^\n]*/, '').replace(/\/\*\* 同一個帳號、同一天兩張已核准單都沒填時段時[\s\S]*?\n}\n/, '');
-  eq(strip(P) === PB, true, '整份 Payroll.gs 拿掉這兩處（呼叫一行＋payDupUntimedFit_）後跟 aeff95d 逐位元組相同');
+  const strip = (x) => x.replace(/\n      if \(payDupUntimedFit_\(x, y, items\)\) continue;[^\n]*/, '').replace(/\/\*\* 同一個帳號、同一天兩張已核准單都沒填時段時[\s\S]*?\n}\n/, '').replace(/, mirror_src: S\(r\.mirror_src\),\n           nospan: [^\n]*/, ', mirror_src: S(r.mirror_src) };');
+  const fnOf = (src, n) => { const a = src.indexOf('function ' + n + '('); if (a < 0) return null; const b = src.indexOf('\nfunction ', a + 10); return src.slice(a, b < 0 ? src.length : b).replace(/\n\/\*\*[\s\S]*$/, ''); };
+  eq([strip(fnOf(P, 'payDupXacctCore_')) === fnOf(PB, 'payDupXacctCore_'), strip(fnOf(P, 'payDupRow_')) === fnOf(PB, 'payDupRow_'), !!fnOf(P, 'payDupUntimedFit_'), fnOf(PB, 'payDupUntimedFit_')],
+    [true, true, true, null], '重複單檢查只多 payDupUntimedFit_ 一支＋payDupXacctCore_ 一行呼叫＋payDupRow_ 一個欄位（拿掉後跟基準逐位元組相同）');
 } else console.log('⚠ 取不到 aeff95d（淺層複製？），略過基準比對');
 
 console.log(`\n${pass} 過、${fail} 失敗`);
