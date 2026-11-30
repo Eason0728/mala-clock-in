@@ -160,7 +160,7 @@ chk('鏡像判斷只有一個：payIsMirrorRow_ 在補休帳與當日出勤滿 1
    (P_NEW.slice(P_NEW.indexOf('function payDayLoadOver_'), P_NEW.indexOf('function payYesterday_')).match(/payIsMirrorRow_/g) || []).length,
    /mirror_src/.test(P_NEW.slice(P_NEW.indexOf('function payDayLoadOver_'), P_NEW.indexOf('function payYesterday_'))),
    (P_NEW.slice(P_NEW.indexOf('function payCompMonthBook'), P_NEW.indexOf('/** 台北今天')) + P_NEW.slice(P_NEW.indexOf('function payCompPeriodBook'), P_NEW.indexOf('/** mini 呼叫用的金鑰'))).match(/used\.take\(/g).length,
-   /rowsOf\(st, 'leave'\)\.forEach/.test(P_NEW.slice(P_NEW.indexOf('function payCompMonthBook'), P_NEW.indexOf('/** mini 呼叫用的金鑰')))], [true, 2, false, 2, false]);
+   /rowsOf\(st, 'leave'\)\.forEach/.test(P_NEW.slice(P_NEW.indexOf('function payCompMonthBook'), P_NEW.indexOf('/** mini 呼叫用的金鑰')))], [true, 2, false, 4, false]);   // used.take 4 處＝月帳／期間帳各「歷任單位」＋「支援店帳號」（2026-12-01 comp-xstore），leave 列全經 payCompUsedRows_
 
 /* ═══ 3) 沒有鏡像列：隨機對照兩版逐位元組相同 ═══ */
 console.log('\n══ 3) 沒有鏡像列（含三個總部代號共用總部表）：隨機對照基準逐位元組相同 ══');
