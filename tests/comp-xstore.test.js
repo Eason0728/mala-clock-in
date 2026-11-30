@@ -592,6 +592,23 @@ if (/payHistDedup_\(empStores/.test(P_NEW)) {
   chk('r6-B 不同表的歷任單位（HQ＋CF）照讀兩份：跟基準相同', [ann(P_OLD, W14('CF')) === ann(P_NEW, W14('CF')), ub(P_OLD, W14('CF')) === ub(P_NEW, W14('CF'))], [true, true]);
 } else console.log('（這一版沒有 r6-B，略過）');
 
+/* ═══ 15) 外部審查第五輪 A／B：打卡表 ID 原字串只差尾端空白——不合併（留下的那個可能開不起來，歷任單位讀不到是靜默當空）═══ */
+console.log('\n══ 15) 第五輪 A／B：打卡表 ID 尾端空白 ══');
+{
+  const ST15 = STORES.map((x) => (x.code === 'MZTHQ' ? Object.assign({}, x, { clock_ss_id: 'S-HQ ' }) : x));   // MZTHQ 多一個尾端空白；開表照原字串 → 開不起來
+  const W15 = { DB: { master: [FT({ emp_id: 'Z10', name: '甲員', store: 'MZTHQ', hire_date: '2024-01-15' })], run: [], input: [{ ym: '2026-11', emp_id: 'Z10', store: 'HQ' }], store: ST15, xmap: [], leave_type: [], config: [] },
+    SHEETS: { 'S-HQ': { requests: [RQ({ kind: 'leave', leave_type: '補休', date: '2026-11-10', hours: 2 })], leave: [LV('2026-11-10', '甲員', '補休', 2), LV('2026-10-02', '甲員', '病假', 4)], roster: [] } },
+    FAIL: ['S-HQ |requests', 'S-HQ |leave', 'S-HQ |roster'] };
+  // 手算：只有 HQ（"S-HQ"）讀得到：補休 2、加班 0 → −2；病假 10/02 4 小時＝0.5 天
+  chk('第五輪 A 重現：MZTHQ "S-HQ "（開不起來）＋HQ "S-HQ" → 兩版都 −2（不合併，照讀 HQ）、仍在負數名單',
+    [book(P_OLD, W15, '2026-11', 'Z10'), book(P_NEW, W15, '2026-11', 'Z10'), neg(P_NEW, W15, '2026-11', 'MZTHQ')], [[0, 2, -2], [0, 2, -2], [['Z10', -2]]]);
+  const ub15 = (P) => run(P, W15, `(function(){ var t = payLeaveTypes('MZTHQ'); var u = payLeaveUsedBefore('2026-11', 'MZTHQ', t, payConfig('MZTHQ'), payRead('master'))['Z10'] || {}; return u.sick ? u.sick.used_before_days : null; })()`).out;
+  chk('第五輪 B 重現：年度病假已用兩版都 0.5 天（不會變 0）', [ub15(P_OLD), ub15(P_NEW)], [0.5, 0.5]);
+  const ST15b = STORES.map((x) => (x.code === 'MZTHQ' ? Object.assign({}, x, { clock_ss_id: 'S-HQ' }) : x));
+  chk('原字串完全相同（"S-HQ" × 2）照樣合併、只讀一次', run(P_NEW, Object.assign({}, W15, { DB: Object.assign({}, W15.DB, { store: ST15b }), FAIL: [] }),
+    `payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'MZTHQ')`).log.filter((x) => /requests/.test(x)), ['MZTHQ|requests']);
+}
+
 /* ═══ 8) 改動範圍：只動補休帳與鎖月那幾支，薪資計算一行沒碰 ═══ */
 console.log('\n══ 8) 改動範圍 ══');
 const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一個頂層 function／var 為止）
@@ -603,7 +620,7 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
 chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
-  'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payNextYm_'].concat(
+  'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payHistRawKey_', 'payNextYm_'].concat(
   /payHistDedup_\(empStores/.test(FN.payAnnualInfo || '') ? ['payAnnualInfo', 'payLeaveUsedBefore'] : []).concat(   // r6-B（可拿掉）：特休已用、年度已用也去重
   FN.payDupUntimedFit_ ? ['payDupUntimedFit_', 'payDupXacctCore_'] : []).sort());   // r6-D（可拿掉）：鎖月重複單兩張都沒時段看時數合計（tests/dup-untimed.test.js）
 chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);

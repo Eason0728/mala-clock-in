@@ -6710,13 +6710,15 @@ function payCompXsup_() {
  *  例：歷任單位 [MZTHQ, HQ]、兩個代號共用總部打卡表 → 只讀一次（原本加班單、補休都算兩份）。
  *  同一份表留 homeCode（＝這位同仁薪資主檔所在的單位）；homeCode 不在那一組就留第一個。沒有打卡表的代號原樣留著（讀起來本來就是空的）。
  *  順序＝每份表第一次出現的位置。清單只有 0–1 個代號＝原樣回傳，不讀門市表、不解析識別（跟改版前逐位元組相同）。
- *  識別同 payCompSheetKey_（LOCAL 換成本系統 ID；拿不到就照 LOCAL＝不跨 LOCAL／明填 ID 合併，等同改版前）。L＝{storeBy, self} 快取（payHistKeyCtx_）。 */
+ *  合併的依據＝「實際拿去開表的字串」（payHistRawKey_：門市設定 clock_ss_id 原字串，不去空白；預設店留空＝本系統試算表 ID）完全相同，
+ *  也就是兩個代號開的是同一次 openById、讀到的一定是同一份（外部審查第五輪 A／B：去空白後相同、原字串不同時，留下的那個可能開不起來，
+ *  歷任單位讀不到又是靜默當空 → 少算）。字串不同就不合併，照改版前兩個都讀。L＝{self} 快取（payHistKeyCtx_）。 */
 function payHistDedup_(sts, homeCode, L) {
   if (!sts || sts.length < 2) return sts;
   if (typeof L === 'function') L = L();   // 呼叫端可以傳「要用到才建」的函式（只有兩個以上才建）
   const H = payStore(homeCode), keyOf = {}, firstAt = {}, has = {};
   sts.forEach(function (c, i) {
-    const k = payCompSheetKey_(c, L) || ('NONE:' + c);
+    const k = payHistRawKey_(c, L) || ('NONE:' + c);
     keyOf[c] = k;
     if (!(k in firstAt)) firstAt[k] = i;
     if (c === H) has[k] = true;
@@ -6730,7 +6732,21 @@ function payHistDedup_(sts, homeCode, L) {
   return out;
 }
 /** payHistDedup_ 用的識別快取（同一請求內共用門市表）；要用到才建 */
-function payHistKeyCtx_() { return { storeBy: payXsupStoreBy_(payRead('store')), self: null, selfBad: false }; }
+function payHistKeyCtx_() { return { storeBy: payXsupStoreBy_(payRead('store')), self: null, selfBad: false, rawSelf: null }; }
+/** 歷任單位讀打卡表時「實際拿去開表的字串」（同 payClockSS：門市表 clock_ss_id 原字串；預設店留空＝getSS() 開的 spreadsheetId()）。
+ *  沒有打卡表回 ''。預設店拿不到本系統 ID 時回 'DEFAULT:'＋代碼（不跟任何明填 ID 合併）。 */
+function payHistRawKey_(code, L) {
+  const c = payStore(code), row = payStoreRow(c);
+  const raw = row ? String(row.clock_ss_id || '') : '';
+  if (raw) return 'RAW:' + raw;
+  if (c !== PAY_DEFAULT_STORE) return '';
+  if (L.rawSelf === null) {
+    let sid = '';
+    try { sid = typeof spreadsheetId === 'function' ? String(spreadsheetId() || '') : ''; } catch (e) { sid = ''; }
+    L.rawSelf = sid ? 'RAW:' + sid : 'DEFAULT:' + c;
+  }
+  return L.rawSelf;
+}
 /** 補休帳用到的打卡表識別一律經過這裡（Codex 第二輪：同一份表不可以有兩種識別）：payXsupClockKey_ 的結果，
  *  預設店留空的 'LOCAL' 換成本系統試算表的 ID（'ID:…'），跟明填同一份 ID 的代號視為同一份。
  *  本系統 ID 直接取 CONFIG（spreadsheetId()，不開任何表、不經 payClockSS，分段計時的開表計數不變；Codex 第三輪）；
