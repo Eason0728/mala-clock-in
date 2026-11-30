@@ -94,6 +94,8 @@ function mkWorld(src, props, tweak) {
     sh.values.push(cols.slice());
     DB[kind].forEach((r) => sh.values.push(cols.map((c) => (r[c] === undefined ? '' : r[c]))));
   });
+  // 支援店補一張只有表頭的 requests（2026-12-01：正式打卡表都有這張；缺頁會被補休帳的支援店帳號那段當讀不到）。基準與新版同一個世界
+  if (m.peers.PEER_HQ && !m.peers.PEER_HQ.getSheetByName('requests')) m.peers.PEER_HQ.insertSheet('requests').values.push(['id', 'created_at', 'emp_id', 'name', 'kind', 'date', 'leave_type', 'hours', 'status']);
   m.logs = logs;
   if (tweak) tweak(m);
   return m;
