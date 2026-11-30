@@ -609,6 +609,20 @@ console.log('\n══ 15) 第五輪 A／B：打卡表 ID 尾端空白 ══');
     `payCompMonthBook('2026-11').forEmp(payRead('master')[0], 'MZTHQ')`).log.filter((x) => /requests/.test(x)), ['MZTHQ|requests']);
 }
 
+/* ═══ 16) 外部審查第五輪：支援帳號的單 status 是 approved 但 voided_at 有值 → 不算 ═══ */
+console.log('\n══ 16) 第五輪：作廢標記 ══');
+{
+  const W16 = clone(W1);
+  W16.SHEETS['S-HQ'] = { requests: [RQ({ kind: 'leave', leave_type: '補休', date: '2026-11-03', hours: 2, status: 'pending' })], leave: [], roster: [] };
+  W16.SHEETS['S-LZL'] = { requests: [LZ({ date: '2026-11-04', hours: 3, voided_at: '2026-11-20T10:00:00+08:00' })], leave: [], roster: [] };
+  chk('第五輪重現：支援帳號唯一的加班單 approved＋voided_at → 不算（0/2/−2，不是 +1）、鎖月 comp_negative',
+    [book(P_NEW, W16, '2026-11', 'Z10'), finComp(P_NEW, W16, '2026-11', 'MZTHQ')[0]], [[0, 2, -2], 'comp_negative']);
+  const W16b = clone(W16); W16b.SHEETS['S-LZL'].requests = [LZ({ date: '2026-11-04', hours: 3 }), LZ({ kind: 'leave', leave_type: '補休', date: '2026-11-05', hours: 1, voided_at: '2026-11-20T10:00:00+08:00' })];
+  chk('支援帳號的補休單 approved＋voided_at → 不算（3/2/+1）', book(P_NEW, W16b, '2026-11', 'Z10'), [3, 2, 1]);
+  const W16c = clone(W16); W16c.SHEETS['S-LZL'].requests = [LZ({ date: '2026-11-04', hours: 3, voided_at: '' })];
+  chk('voided_at 空白 → 照算（3/2/+1）', book(P_NEW, W16c, '2026-11', 'Z10'), [3, 2, 1]);
+}
+
 /* ═══ 8) 改動範圍：只動補休帳與鎖月那幾支，薪資計算一行沒碰 ═══ */
 console.log('\n══ 8) 改動範圍 ══');
 const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一個頂層 function／var 為止）
@@ -620,7 +634,7 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
 chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
-  'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payHistRawKey_', 'payNextYm_'].concat(
+  'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payHistRawKey_', 'payNextYm_', 'payReqVoided_'].concat(
   /payHistDedup_\(empStores/.test(FN.payAnnualInfo || '') ? ['payAnnualInfo', 'payLeaveUsedBefore'] : []).concat(   // r6-B（可拿掉）：特休已用、年度已用也去重
   FN.payDupUntimedFit_ ? ['payDupUntimedFit_', 'payDupXacctCore_'].concat(/nospan:/.test(FN.payDupRow_ || '') ? ['payDupRow_'] : []) : []).sort());   // r6-D（可拿掉）：鎖月重複單兩張都沒時段看時數合計（tests/dup-untimed.test.js）
 chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);
