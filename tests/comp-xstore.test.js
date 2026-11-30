@@ -490,17 +490,22 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
   idx.forEach(([n, i], k) => { o[n] = src.slice(i, k + 1 < idx.length ? idx[k + 1][1] : src.length).replace(/\n\/\*[\s\S]*$/, ''); });
   return o;
 };
-const FO = fnMap(P_OLD), FN = fnMap(P_NEW);
+/* 疊在本 PR 上面的 PR（2026-12-01 雙讀比對 perf/pay-read-batch-shadow：G1 補記、G2 只開一次、PAY_BATCH_SHADOW）有自己的改動清點
+   （tests/pay-read-batch-shadow.test.js）；這一節只清點補休帳支援店帳號這個 PR 本身＝基準 → de2f01a。工作樹沒有那些改動時照舊比工作樹。 */
+const P_INV = /function paySelfSS_\(/.test(P_NEW)
+  ? execFileSync('git', ['show', 'de2f01a7:apps-script/Payroll.gs'.replace('de2f01a7', process.env.COMP_XSTORE_INV_REF || 'de2f01a')], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 })
+  : P_NEW;
+const FO = fnMap(P_OLD), FN = fnMap(P_INV);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
 chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
   'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payNextYm_']);
 chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);
 chk('沒有刪掉任何函式', Object.keys(FO).filter((n) => !(n in FN)), []);
 const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));
-chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）逐位元組相同', eng(P_NEW) === eng(P_OLD), true);
+chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）逐位元組相同', eng(P_NEW) === eng(P_OLD) && eng(P_INV) === eng(P_OLD), true);
 const fin = (s) => fnMap(s).handlePayrollFinalize;
 chk('鎖月只多「支援店帳號讀不到 → recheck_failed」一段（拿掉那段後跟基準相同）',
-  fin(P_NEW).replace(/\n    \/\* 支援店帳號那段沒讀全[\s\S]*?請再按一次' };/, '') === fin(P_OLD), true);
+  fin(P_INV).replace(/\n    \/\* 支援店帳號那段沒讀全[\s\S]*?請再按一次' };/, '') === fin(P_OLD), true);
 ['handlePayrollCalc', 'handlePayrollMonth', 'handlePayrollInputs', 'payInputsBase', 'payCollect', 'payLockStale_'].forEach((n) =>
   chk(n + ' 沒有改、也沒有呼叫補休帳', [FO[n] === FN[n], /payCompMonthBook|payCompXsup_|payCompUsedRows_/.test(FN[n] || '')], [true, false]));
 

@@ -83,7 +83,11 @@ function mkWorld(src, xmap) {
   });
   return m;
 }
-const RESET = 'PAY_READ_CACHE = {}; PAY_RAW_CACHE = {}; PAY_SS_CACHE = {}; PAY_CLOCK_CACHE = {}; EMPID_TEXT_DONE_ = {}; REQ_PEER_MEMO_ = {}; LIFF_STEPS_ = null;';
+const RESET = 'PAY_READ_CACHE = {}; PAY_RAW_CACHE = {}; PAY_SS_CACHE = {}; PAY_CLOCK_CACHE = {}; EMPID_TEXT_DONE_ = {}; REQ_PEER_MEMO_ = {}; LIFF_STEPS_ = null; PAY_SELF_SS_ = null;';
+/* 疊在本 PR 上面的雙讀比對 PR（2026-12-01）有兩個預期差異，這裡先拿掉再比（各自另有測試）：
+   G1＝_timing.io 多 rso.<分頁> 鍵；G2＝同一請求只開一次本系統試算表（open:SELF、io open.self 的次數變少）。工作樹沒有那些改動時兩者都不動。 */
+const STACKED = /function paySelfSS_\(/.test(NEW_SRC);
+const dropSelfOpen = (log) => (STACKED ? log.filter((x) => x !== 'open:SELF') : log);
 function snap(m) {
   const one = (bk) => { const o = {}; Object.keys(bk.sh).sort().forEach((k) => { o[k] = bk.sh[k].values; }); return o; };
   const out = { SELF: one(m.self) };
@@ -95,7 +99,7 @@ function norm(text) {
   let j; try { j = JSON.parse(text); } catch (e) { return text; }
   if (j && j._timing) {
     const t = j._timing, io = {};
-    Object.keys(t.io || {}).sort().forEach((k) => { io[k] = { n: t.io[k].n, rows: t.io[k].rows }; });
+    Object.keys(t.io || {}).sort().forEach((k) => { if (STACKED && (/^rso\./.test(k) || k === 'open.self')) return; io[k] = { n: t.io[k].n, rows: t.io[k].rows }; });
     j._timing = { v: t.v, action: t.action, res: t.res, seg: Object.keys(t.seg || {}).sort(), io: io, cnt: t.cnt };
   }
   return JSON.stringify(j);
@@ -125,7 +129,7 @@ function run(m) {
     m.run(RESET);
     const n0 = m.LOG.length;
     const text = m.sb.doPost({ postData: { contents: JSON.stringify(Object.assign({ admin_key: K }, body)) } }).text;
-    out.push({ label, action: body.action, text: norm(text), raw: text, snap: snap(m), log: m.LOG.slice(n0) });
+    out.push({ label, action: body.action, text: norm(text), raw: text, snap: snap(m), log: dropSelfOpen(m.LOG.slice(n0)) });
   });
   return out;
 }
@@ -144,7 +148,7 @@ VARIANTS.forEach(([nm, xm]) => {
   const xtra = (a, b) => { const bl = b.log.slice(), out = []; a.log.forEach((x) => { const i = bl.indexOf(x); if (i >= 0) bl.splice(i, 1); else out.push('少了 ' + x); }); return out.concat(bl).sort().join(' '); };
   const inOrder = (a, b) => JSON.stringify(b.log.filter((x) => x !== 'sheet:SELF:payroll_xmap')) === JSON.stringify(a.log) ||
     JSON.stringify(b.log.slice(0, a.log.length)) === JSON.stringify(a.log);   // 拿掉那一次讀對照表後順序相同（或對照表那次接在最後）
-  eq(timed.map(([a, b]) => xtra(a, b)).filter((x) => x && x !== 'open:SELF sheet:SELF:payroll_xmap'), [], nm + '：四支動作的開表、找分頁跟基準相同；最多只多「開本系統表讀 payroll_xmap」一次（同一請求沒讀過對照表時，打卡表一張都不多開）');
+  eq(timed.map(([a, b]) => xtra(a, b)).filter((x) => x && x !== (STACKED ? 'sheet:SELF:payroll_xmap' : 'open:SELF sheet:SELF:payroll_xmap')), [], nm + '：四支動作的開表、找分頁跟基準相同；最多只多「開本系統表讀 payroll_xmap」一次（同一請求沒讀過對照表時，打卡表一張都不多開）');
   eq(timed.filter(([a, b]) => !inOrder(a, b)).map(([a]) => a.label), [], nm + '：四支動作其餘開表、找分頁的順序跟基準相同');
   if (HAS_TM) eq(timed.filter(([a]) => /_timing/.test(a.raw)).length >= 8, true, nm + '：基準真的有帶 _timing（比對不是空轉）');
   const un = A.map((x, i) => [x, B[i]]).filter(([a]) => UNTIMED.indexOf(a.action) >= 0);
@@ -154,7 +158,8 @@ VARIANTS.forEach(([nm, xm]) => {
     a.log.forEach((x) => { const i = bl.indexOf(x); if (i >= 0) bl.splice(i, 1); else out.push('少了 ' + x); });
     return a.label + '：' + out.concat(bl).sort().join(' ');
   });
-  eq(extra, ['補休明細（假別額度＋補休帳）：open:SELF sheet:SELF:payroll_xmap', '補休檢查（唯讀）：open:SELF sheet:SELF:payroll_xmap', '補休明細（另一家 SSLHQ）：open:SELF sheet:SELF:payroll_xmap'],
+  const OX = STACKED ? 'sheet:SELF:payroll_xmap' : 'open:SELF sheet:SELF:payroll_xmap';
+  eq(extra, ['補休明細（假別額度＋補休帳）：' + OX, '補休檢查（唯讀）：' + OX, '補休明細（另一家 SSLHQ）：' + OX],
     nm + '：補休明細、補休檢查只多「開本系統表讀 payroll_xmap」一次，打卡表一張都不多開');
 });
 

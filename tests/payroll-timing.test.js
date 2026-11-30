@@ -100,7 +100,7 @@ function mkWorld(src, props, tweak) {
   if (tweak) tweak(m);
   return m;
 }
-const RESET = 'PAY_READ_CACHE = {}; PAY_RAW_CACHE = {}; PAY_SS_CACHE = {}; PAY_CLOCK_CACHE = {}; EMPID_TEXT_DONE_ = {}; REQ_PEER_MEMO_ = {}; LIFF_STEPS_ = null;';
+const RESET = 'PAY_READ_CACHE = {}; PAY_RAW_CACHE = {}; PAY_SS_CACHE = {}; PAY_CLOCK_CACHE = {}; EMPID_TEXT_DONE_ = {}; REQ_PEER_MEMO_ = {}; LIFF_STEPS_ = null; PAY_SELF_SS_ = null;';   // PAY_SELF_SS_：每個請求重開（正式環境每次執行全域變數本來就重來）
 const post = (m, body) => { m.run(RESET); return m.sb.doPost({ postData: { contents: JSON.stringify(body) } }).text; };
 function snap(m) {
   const one = (bk) => { const o = {}; Object.keys(bk.sh).sort().forEach((k) => { o[k] = bk.sh[k].values; }); return o; };
