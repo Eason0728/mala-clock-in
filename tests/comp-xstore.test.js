@@ -17,7 +17,7 @@ const fs = require('fs'), vm = require('vm'), path = require('path'), { execFile
 const ROOT = path.join(__dirname, '..');
 const C = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
 const P_NEW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
-const BASE = process.env.COMP_XSTORE_BASE || '6c3a8bb';
+const BASE = process.env.COMP_XSTORE_BASE || '491c23e';   // 替代基準分支（分段計時 PR 254 沒上線時）：服務中 29d9b5ad9c9f
 const P_OLD = execFileSync('git', ['show', BASE + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
 
 let pass = 0, fail = 0;
@@ -77,10 +77,10 @@ const neg = (P, W, ym, st) => run(P, W, `payCompNegatives(${JSON.stringify(ym)},
 /* 鎖月（handlePayrollFinalize）只走到補休帳那段：重算比對、逐日加班、跨帳號重複先關掉（那幾段有自己的測試）；回 error 或 'passed_comp'（過了補休帳那段） */
 // 用複本跑：鎖月後面的步驟會改到 run 列
 const finComp = (P, W, ym, st) => run(P, JSON.parse(JSON.stringify(W)), `(function(){ payLockRecheckOn = function(){ return false; }; payOtDailyOn = function(){ return false; }; payDupXacctOn_ = function(){ return false; };
-  var marks = []; payTmMark_ = function (k) { marks.push(k); };   // 分段計時的記號：走到 'fin.comp'＝補休帳那段過了（後面的步驟在這個假環境會丟例外，不管）
+  var called = 0, orig = payCompMonthBook; payCompMonthBook = function (a, b) { called++; return orig(a, b); };   // 走到補休帳那段才會叫它
   var r; try { r = handlePayrollFinalize({ admin_key: 'ADM', ym: ${JSON.stringify(ym)}, store: ${JSON.stringify(st)}, lock: true }); } catch (e) { r = { error: 'threw:' + e.message }; }
-  if (marks.indexOf('fin.comp') >= 0) return 'passed_comp';
-  return [r && r.error, r && r.message, marks.join(',')]; })()`).out;
+  if (r && (r.error === 'comp_negative' || r.error === 'recheck_failed')) return [r.error, r.message];
+  return called ? 'passed_comp' : ['not_reached', r && r.error]; })()`).out;   // 叫過補休帳、又沒被它擋＝過了（後面的步驟在這個假環境會丟例外，不管）
 
 const FT = (o) => Object.assign({ is_full_time: 'true', active: 'true', store: 'SSLGF', hire_date: '2026-10-01', leave_date: '' }, o);
 let rid = 0;
