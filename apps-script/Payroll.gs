@@ -2843,10 +2843,11 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
         if (col) acc[t.code] = (acc[t.code] || 0) + payLeaveQuotaDays_(t.code, r[col], dayH);
       });
     });
-    // ② leave 分頁（歷任門市）
+    // ② leave 分頁（歷任門市）；總部鏡像列（payIsMirrorRow_）不算——正本在來源那家（2026-11-30，同補休帳 PR #252、特休 payAnnualInfo）
     const mensSeen = {};   // 生理假一天算一次（PAY_MENSTRUAL_DAY_FROM 起）：同一天幾列（含兩家店都記）只算 1，時數空白也算 1
     (empStores[emp] || [stA]).forEach(function (st2) {
       leavesOf(st2).forEach(function (l) {
+        if (payIsMirrorRow_(l)) return;
         if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return;
         const d = normCellDate(l['日期']);
         if (!d || d.slice(0, 4) !== year || d >= firstOfMonth) return;
@@ -2881,6 +2882,7 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
       let prior = 0;
       (empStores[emp] || [stA]).forEach(function (st2) {
         leavesOf(st2).forEach(function (l) {
+          if (payIsMirrorRow_(l)) return;   // 同上 ②
           if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return;
           const d = normCellDate(l['日期']);
           if (!d || d >= firstOfMonth || d < lo || d > hi || !payLeaveDateMine_(e, d, dupNames)) return;
@@ -6478,8 +6480,10 @@ function payAnnualInfo(ym, store) {
     const ratio = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym);
     // 這個人在 leave 分頁的特休逐日紀錄（歷任門市）：每人掃一次，usedIn 兩個年度共用
     const myAnnualLeaves = [];
+    // 總部鏡像列（payIsMirrorRow_）不算：正本在來源那家，歷任單位有那家就從那裡讀到；原本會再加「指到總部打卡表的歷任代號數」份（2026-11-30，同補休帳 PR #252）
     (empStores[String(e.emp_id)] || [stA]).forEach(function (st2) {
       leavesOf(st2).forEach(function (l) {
+        if (payIsMirrorRow_(l)) return;
         if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return;
         if (String(l['假別'] || '').indexOf('特') === -1) return;
         const d = normCellDate(l['日期']);
@@ -6534,7 +6538,8 @@ function payAnnualInfo(ym, store) {
 /* ═══════════════════ 補休：讀資料（規則本身在引擎區段的 payCompMonthCalc）═══════════════════ */
 
 /** 總部鏡像列：Mirror.gs 從別家打卡表（央廚）抄進本表的列（mirror_src 有值）。正本在來源那家，跨店加總時不算。
- *  補休帳（payCompUsedRows_）與當日出勤滿 10 小時（payDayLoadOver_）共用這一個判斷。 */
+ *  補休帳（payCompUsedRows_）、當日出勤滿 10 小時（payDayLoadOver_）、特休已用（payAnnualInfo）、年度上限已用（payLeaveUsedBefore，含婚假）共用這一個判斷。
+ *  ⚠ 歷任單位沒有來源那家時，正本不在讀的範圍＝那幾筆讀不到（補休、特休、上限都一樣；見 PR #252 說明的殘餘風險）。 */
 function payIsMirrorRow_(r) { return !!String((r && r.mirror_src) || '').trim(); }
 /** 補休已用的來源列（月補休帳、期間補休帳共用；2026-11-29 修鏡像列重複計）。
  *  鏡像列（payIsMirrorRow_）不算：正本在來源那家（央廚），本人歷任單位有那家就會從那裡讀到。
