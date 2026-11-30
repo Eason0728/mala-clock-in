@@ -6586,6 +6586,7 @@ function payCompUsedRows_(name, inRange) {
     (reqRows || []).forEach(function (r) {
       const d = normCellDate(r.date), h = payNum(r.hours);
       if (!inRange(d) || !(h > 0) || !by.req(r, d)) return;
+      if (payReqVoided_(r)) return;   // 有作廢標記（voided_at）的單不算，狀態欄寫什麼都一樣（外部審查第五輪；同 payDupXacctCore_）
       const status = String(r.status);
       if (String(r.kind) === 'leave' && String(r.leave_type || '').trim() === PAY_COMP_NAME &&
           (status === 'pending' || status === 'approved')) reqs.push({ date: d, h: h });
@@ -6800,7 +6801,7 @@ function payCompXsupRows_(list, rowsOf, bad, inRange, mOk, byName) {
       if (payXsupId_(r.emp_id) !== a.acct) return;
       const d = normCellDate(r.date), h = payNum(r.hours);
       if (!inRange(d) || !(h > 0) || !mOk(a, d)) return;
-      if (String(r.kind) === 'ot' && String(r.status) === 'approved') ots.push({ date: d, h: h });
+      if (String(r.kind) === 'ot' && String(r.status) === 'approved' && !payReqVoided_(r)) ots.push({ date: d, h: h });   // 有作廢標記的不算（外部審查第五輪）
     });
     const lv = rowsOf(a.code, 'leave'); fail('leave');
     const g = groups[a.key] = groups[a.key] || payCompUsedRows_('', inRange);
@@ -6810,6 +6811,8 @@ function payCompXsupRows_(list, rowsOf, bad, inRange, mOk, byName) {
   Object.keys(groups).forEach(function (k) { used = payR2(used + payCompMonthCalc([], groups[k].leaves, groups[k].reqs, null).used_h); });
   return { ots: ots, used_h: used, err: err };
 }
+/** 申請單有沒有作廢標記（voided_at 有值；Sheets 可能轉成 Date）。支援帳號那段用（同 payDupXacctCore_ 的判斷）；歷任單位舊路不看（改版前就這樣，另案）。 */
+function payReqVoided_(r) { const v = r && r.voided_at; return !(v === null || v === undefined || String(v).trim() === ''); }
 /** 'YYYY-MM' 的下一個月（期間補休帳列月份用） */
 function payNextYm_(ym) {
   const y = Number(String(ym).slice(0, 4)), m = Number(String(ym).slice(5, 7));
