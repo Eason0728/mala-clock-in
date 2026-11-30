@@ -5372,7 +5372,7 @@ function payDupXacctCore_(accts, opt) {
  *  不超過＝放行（例：出差 7＋補休 1、特休 4＋事假 4）；超過＝照舊擋（例：出差 8＋補休 1）。兩張都有時段的照原本比時段（不經這裡）。
  *  只影響這支重複單檢查（鎖月擋不擋、薪資頁提醒），不改任何薪資金額。
  *  規則沒講到的一律維持現行（回 false＝照舊當重疊）：
- *   ·任一張填了時段（含只填開始或只填結束）；·這個帳號這一天的單不是剛好兩張（三張以上）；·任一張時數空白、0 或不是數字；
+ *   ·任一張填了時段（含只填開始或只填結束，也含填了但無效的時間——看原始欄位，payDupRow_ 的 nospan）；·這個帳號這一天的單不是剛好兩張（三張以上）；·任一張時數空白、0 或不是數字；
  *   ·兩張不是同一個帳號（跨帳號照原規則）；·同一種（兩張出差，或同一種假別兩張）；·任一張不是已核准（第二階段核准當下也看審核中的單時）。
  *  x、y＝payDupXacctCore_ 的 items 元素 {A, r, kind, date, st}；items＝全部（數同帳號同一天有幾張）。 */
 function payDupUntimedFit_(x, y, items) {
@@ -5380,6 +5380,7 @@ function payDupUntimedFit_(x, y, items) {
   if (T(x.A.key) !== T(y.A.key) || x.date !== y.date) return false;
   if (x.st !== 'approved' || y.st !== 'approved') return false;
   if (T(x.r.start) || T(x.r.end) || T(y.r.start) || T(y.r.end)) return false;
+  if (x.r.nospan !== true || y.r.nospan !== true) return false;   // 原始欄位真的空白才算「沒填時段」（payDupRow_；填了無效時間如 25:00 照舊擋）
   const tx = x.kind === 'trip' ? '出差' : T(x.r.leave_type), ty = y.kind === 'trip' ? '出差' : T(y.r.leave_type);
   if (!tx || !ty || tx === ty) return false;
   const hx = Number(x.r.hours), hy = Number(y.r.hours);
@@ -5387,7 +5388,7 @@ function payDupUntimedFit_(x, y, items) {
   let n = 0;
   (items || []).forEach(function (i) { if (T(i.A.key) === T(x.A.key) && i.date === x.date) n++; });
   if (n !== 2) return false;
-  return Math.round((hx + hy) * 100) / 100 <= 8;
+  return hx + hy <= 8 + 1e-9;   // 不先捨入：任何超過 8 的都擋（例 7＋1.004）；1e-9 只吸收浮點誤差（外部審查第五輪）
 }
 /** 'HH:MM'（容忍 Sheets 轉成 Date、'9:00'）；不合法回 ''（同 Requests.gs reqHm_） */
 function payDupHm_(v) {
@@ -5403,7 +5404,8 @@ function payDupRow_(r) {
   const S = function (v) { return String(v == null ? '' : v).trim(); };
   return { id: S(r.id), emp_id: S(r.emp_id), kind: S(r.kind), status: S(r.status), date: normCellDate(r.date), leave_type: S(r.leave_type),
            start: payDupHm_(r.start), end: payDupHm_(r.end), hours: payNum(r.hours),
-           voided_at: (r.voided_at === null || r.voided_at === undefined || r.voided_at === '') ? '' : S(normCellTs(r.voided_at)), mirror_src: S(r.mirror_src) };
+           voided_at: (r.voided_at === null || r.voided_at === undefined || r.voided_at === '') ? '' : S(normCellTs(r.voided_at)), mirror_src: S(r.mirror_src),
+           nospan: S(r.start) === '' && S(r.end) === '' };   // 原始開始／結束欄都真的空白（填了但無效的不算；payDupUntimedFit_ 用，外部審查第五輪）
 }
 function payDupMd_(d) { return (+String(d).slice(5, 7)) + '/' + (+String(d).slice(8, 10)); }
 function payDupSpan_(s) { return (s.start && s.end ? s.start + '–' + s.end + ' ' : '整天 ') + payR2(payNum(s.hours)) + ' 小時'; }
