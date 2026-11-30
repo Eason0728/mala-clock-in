@@ -577,6 +577,21 @@ chk('payHistDedup_：主檔單位不在那一組就留第一個；沒有打卡�
   chk('隨機 600 人、四分之一總部同仁歷任單位多一個總部代號：有變的人全是那些人（' + Object.keys(dupIds).length + ' 人中 ' + diff.length + ' 人有變）', [diff.length > 0, diff.every((id) => dupIds[id])], [true, true]);
 })();
 
+/* ═══ 14) r6-B（可拿掉）：特休已用（payAnnualInfo）、年度請假已用（payLeaveUsedBefore）——歷任單位共用打卡表只讀一次 ═══ */
+console.log('\n══ 14) r6-B 特休已用、年度已用 ══');
+if (/payHistDedup_\(empStores/.test(P_NEW)) {
+  const W14 = (other) => ({ DB: { master: [FT({ emp_id: 'Y02', name: '丙員', store: 'HQ', hire_date: '2024-01-15' })], run: [], input: other ? [{ ym: '2026-10', emp_id: 'Y02', store: other }] : [], store: STORES, xmap: [],
+      leave_type: [], config: [] },
+    SHEETS: { 'S-HQ': { requests: [], leave: [LV('2026-03-02', '丙員', '特休假', 8), LV('2026-11-03', '丙員', '特休假', 8), LV('2026-04-07', '丙員', '病假', 8), LV('2026-05-07', '丙員', '病假', 4)], roster: [] } } });
+  const ann = (P, W) => run(P, W, `(function(){ var a = payAnnualInfo('2026-11', 'HQ')['Y02']; return a ? a.used_h : null; })()`).out;
+  const ub = (P, W) => run(P, W, `(function(){ var t = payLeaveTypes('HQ'); var u = payLeaveUsedBefore('2026-11', 'HQ', t, payConfig('HQ'), payRead('master'))['Y02'] || {}; return u.sick ? u.sick.used_before_days : null; })()`).out;
+  // 手算：週年期 2026-01-15～2027-01-14 的特休 3/2 8＋11/3 8＝16 小時；病假 4/7 8＋5/7 4＝12 小時＝1.5 天。基準歷任 [HQ, MZTHQ] 讀兩次＝32／3 天
+  chk('r6-B 特休已用：歷任 [HQ, MZTHQ] 共用總部表 → 基準 32 小時（兩份）、這一版 16', [ann(P_OLD, W14('MZTHQ')), ann(P_NEW, W14('MZTHQ'))], [32, 16]);
+  chk('r6-B 年度病假已用（11 月以前）：基準 3 天、這一版 1.5 天', [ub(P_OLD, W14('MZTHQ')), ub(P_NEW, W14('MZTHQ'))], [3, 1.5]);
+  chk('r6-B 歷任單位只有一個：特休已用、年度已用跟基準相同', [ann(P_OLD, W14(null)) === ann(P_NEW, W14(null)), ub(P_OLD, W14(null)) === ub(P_NEW, W14(null))], [true, true]);
+  chk('r6-B 不同表的歷任單位（HQ＋CF）照讀兩份：跟基準相同', [ann(P_OLD, W14('CF')) === ann(P_NEW, W14('CF')), ub(P_OLD, W14('CF')) === ub(P_NEW, W14('CF'))], [true, true]);
+} else console.log('（這一版沒有 r6-B，略過）');
+
 /* ═══ 8) 改動範圍：只動補休帳與鎖月那幾支，薪資計算一行沒碰 ═══ */
 console.log('\n══ 8) 改動範圍 ══');
 const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一個頂層 function／var 為止）
@@ -588,11 +603,15 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
 chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
-  'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payNextYm_']);
+  'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payNextYm_'].concat(
+  /payHistDedup_\(empStores/.test(FN.payAnnualInfo || '') ? ['payAnnualInfo', 'payLeaveUsedBefore'] : []).sort());   // r6-B（可拿掉）：特休已用、年度已用也去重
 chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);
 chk('沒有刪掉任何函式', Object.keys(FO).filter((n) => !(n in FN)), []);
 const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));
-chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）逐位元組相同', eng(P_NEW) === eng(P_OLD), true);
+/* r6-B 只在引擎區段的 payLeaveUsedBefore 改兩處讀 leave 的迴圈（歷任單位去重）＋一行快取宣告：把這三處還原後，引擎區段跟基準逐位元組相同 */
+const engB = (x) => eng(x).replace(/payHistDedup_\((empStores\[emp\] \|\| \[stA\]), payStore\(e\.store\), HKB\)\.forEach\(function \(st2\) \{   \/\/ [^\n]*/g, '($1).forEach(function (st2) {')
+  .replace(/\n  let HK_ = null; const HKB = function \(\) \{ return HK_ \|\| \(HK_ = payHistKeyCtx_\(\)\); \};[^\n]*/g, '');
+chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）跟基準逐位元組相同（r6-B 的三處還原後）', engB(P_NEW) === eng(P_OLD), true);
 const fin = (s) => fnMap(s).handlePayrollFinalize;
 chk('鎖月只多「支援店帳號讀不到 → recheck_failed」一段（拿掉那段後跟基準相同）',
   fin(P_NEW).replace(/\n    \/\* 支援店帳號那段沒讀全[\s\S]*?請再按一次' };/, '') === fin(P_OLD), true);
