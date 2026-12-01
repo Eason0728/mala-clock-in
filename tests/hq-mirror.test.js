@@ -347,12 +347,12 @@ console.log('\n══ 七、Date 物件／失敗不寫／鎖／設定／觸發�
   const { w } = fresh();
   w.call('setupMirrorTrigger');
   w.call('setupMirrorTrigger');
-  chk('觸發器冪等：只有一支 mirrorFromSources、每天 04:00', JSON.stringify(w.triggers()), JSON.stringify([{ fn: 'mirrorFromSources', every: '1day', hour: 4 }]));
+  chk('觸發器冪等：mirrorFromSources 每天 04、12、18 點各一支（2026-12-01 改 3 次）', JSON.stringify(w.triggers()), JSON.stringify([4, 12, 18].map(h => ({ fn: 'mirrorFromSources', every: '1day', hour: h }))));
   w.call('handleSetupTriggers', { admin_key: 'RIGHT' });
-  chk('setup_triggers 不會動到鏡像觸發器', w.triggers().filter(t => t.fn === 'mirrorFromSources').length, 1);
+  chk('setup_triggers 不會動到鏡像觸發器', w.triggers().filter(t => t.fn === 'mirrorFromSources').length, 3);
   chk('mirror_setup_trigger 要管理金鑰', w.call('handleMirrorSetupTrigger', { admin_key: 'x' }).error, 'unauthorized');
   chk('mirrorFromSources() 時間觸發器入口會寫入', [w.call('mirrorFromSources').ok, w.stats.writes > 0], [true, true]);
-  chk('MIRROR_HANDLERS 有兩個 action', Object.keys(vm.runInContext('MIRROR_HANDLERS', w.sb)).sort(), ['mirror_run', 'mirror_setup_trigger']);
+  chk('MIRROR_HANDLERS 有三個 action（2026-12-01 加 mirror_kick）', Object.keys(vm.runInContext('MIRROR_HANDLERS', w.sb)).sort(), ['mirror_kick', 'mirror_run', 'mirror_setup_trigger']);
 }
 
 /* ═════ 八、最重要：改線前後薪資讀到的工時完全相同 ═════ */
