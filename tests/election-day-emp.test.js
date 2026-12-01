@@ -419,8 +419,9 @@ console.log('\n══ e5) 計時跨店支援整條鏈（主算、損益估算；
     const l5 = lockOf(w5, { cost_snapshot: oldSnap });
     const s5 = (w5.DB.cost_snapshot || [])[0] || {}, d5 = JSON.parse(s5.detail_json || 'null') || {};
     const hx5 = ((c5.results[0].ot_info.xclaim || [])[0] || {}).hx;
-    chk('  #210 r5 舊前端（正式版頁面）鎖 2026-11 → 鎖得下去、快照是後端產生的：有門市代碼、有加成、sup_code 正確', [l5.ok, d5.sup.map((x) => [x.code, x.otAdd > 0, x.amount]), d5.sup_code, JSON.parse(s5.support_json)],
-      [true, [['SSLHQ', true, 16 * 200 + hx5 * 200]], { SSLHQ: 16 * 200 + hx5 * 200 }, { '支援店': 16 * 200 + hx5 * 200 }]);
+    // 2026-12-01 定案：2026-11 起請款＝時數×固定費率（E1 原單位 SSLGF＝250）、不加成、手填金額不採用 → 下面 #210 這幾項的請款金額改成新規則（流程本身不變）
+    chk('  #210 r5 舊前端（正式版頁面）鎖 2026-11 → 鎖得下去、快照是後端產生的：有門市代碼、2026-11 起沒有加成（16H×250）、sup_code 正確', [l5.ok, d5.sup.map((x) => [x.code, x.otAdd > 0, x.amount]), d5.sup_code, JSON.parse(s5.support_json), hx5 > 0],
+      [true, [['SSLHQ', false, 16 * 250]], { SSLHQ: 16 * 250 }, { '支援店': 16 * 250 }, true]);
     // 兩個分頁：乙把指定金額 1,600 改成 2,600、存檔重算；甲沒重新載入就鎖（請款指紋一樣）→ 存下的是 2,600
     const w6 = mk({});
     const inp = (amt) => [{ ym: '2026-11', emp_id: 'E1', store: 'SSLGF', hours: 0, extra_ot: 0, deduct_days: 0, support: JSON.stringify([{ code: 'SSLHQ', store: '支援店', hours: 16, rate: 200, amount: amt, keep: true, auto_h: 16 }]), hours_manual: '' }];
@@ -430,7 +431,7 @@ console.log('\n══ e5) 計時跨店支援整條鏈（主算、損益估算；
     w6.DB.input = inp(2600); calcW(w6);   // 乙存檔＋重算
     const l6 = lockOf(w6, { xclaim_fp: fp6, cost_snapshot: snapA });
     const d6 = JSON.parse(((w6.DB.cost_snapshot || [])[0] || {}).detail_json || 'null') || {};
-    chk('  #210 r5 只改指定金額、用舊畫面鎖 → 存下的是新金額 2,600（後端產生），不是畫面送的 1,600', [l6.ok, d6.sup.map((x) => [x.amount, x.fixed]), d6.sup_code], [true, [[2600, true]], { SSLHQ: 2600 }]);
+    chk('  #210 r5 只改指定金額、用舊畫面鎖 → 存下的是後端產生的（2026-11 起手填不採用＝16H×250），不是畫面送的 1,600', [l6.ok, d6.sup.map((x) => [x.amount, x.fixed]), d6.sup_code], [true, [[4000, false]], { SSLHQ: 4000 }]);
     // r6（Codex 第三次）：草稿有、重算名單沒有的人（主檔改停用、離職日空白、不重算直接鎖）→ 照草稿定案，請款也要在
     const supItem = (w) => { const r = w.DB.item.filter((i) => String(i.emp_id) === 'E1' && String(i.item_type) === 'earning'); return r.length; };
     const snapOf = (w) => JSON.parse(((w.DB.cost_snapshot || [])[0] || {}).detail_json || 'null') || {};
@@ -439,12 +440,12 @@ console.log('\n══ e5) 計時跨店支援整條鏈（主算、損益估算；
     const recalcIds = w7.F('handlePayrollCalc')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', dry_run: true, inputs: {} }).results.map((r) => r.emp_id);
     const l7 = lockOf(w7, { cost_snapshot: { total: 1, support: {}, detail: { v: 1, co_auto: {}, emp: [], sup: [] } } });
     const d7 = snapOf(w7);
-    chk('  #210 r6 (1) 手填指定 2,600、主檔停用後不重算直接鎖：重算名單沒有 E1、照草稿定案、快照有這筆 2,600、sup_code SSLHQ 2,600', [recalcIds.indexOf('E1') < 0, l7.ok, w7.DB.run.find((r) => r.emp_id === 'E1').status, d7.sup.map((x) => [x.emp_id, x.amount, x.code]), d7.sup_code], [true, true, 'final', [['E1', 2600, 'SSLHQ']], { SSLHQ: 2600 }]);
+    chk('  #210 r6 (1) 手填指定 2,600、主檔停用後不重算直接鎖：重算名單沒有 E1、照草稿定案、快照有這筆（手填不採用＝4,000）、sup_code SSLHQ 4,000', [recalcIds.indexOf('E1') < 0, l7.ok, w7.DB.run.find((r) => r.emp_id === 'E1').status, d7.sup.map((x) => [x.emp_id, x.amount, x.code]), d7.sup_code], [true, true, 'final', [['E1', 4000, 'SSLHQ']], { SSLHQ: 4000 }]);
     const w8 = mk({}); const c8 = calcW(w8); deact(w8);
     const draftOi = JSON.parse(w8.DB.run.find((r) => r.emp_id === 'E1').ot_info || '{}');
     const l8 = lockOf(w8, { cost_snapshot: { total: 1, support: {}, detail: { v: 1, co_auto: {}, emp: [], sup: [] } } });
     const d8 = snapOf(w8), hx8 = ((draftOi.xclaim || [])[0] || {}).hx;
-    chk('  #210 r6 (2) 自動帶入、草稿有 xr／xclaim（hx ' + hx8 + '）、停用後直接鎖：快照加成照草稿請款摘要', [l8.ok, !!draftOi.xr, d8.sup.map((x) => [x.code, x.otAdd, x.amount]), d8.sup_code], [true, true, [['SSLHQ', hx8 * 200, 16 * 200 + hx8 * 200]], { SSLHQ: 16 * 200 + hx8 * 200 }]);
+    chk('  #210 r6 (2) 自動帶入、草稿有 xr／xclaim（hx ' + hx8 + '）、停用後直接鎖：快照加成照草稿請款摘要', [l8.ok, !!draftOi.xr, d8.sup.map((x) => [x.code, x.otAdd, x.amount]), d8.sup_code], [true, true, [['SSLHQ', 0, 16 * 250]], { SSLHQ: 16 * 250 }]);   // 2026-11 起草稿請款摘要本來就沒有加成
     const w9 = mk({}); w9.sb.__AP = { SSLHQ: {} }; calcW(w9); deact(w9);
     const snapIn = { total: 1, support: {}, detail: { v: 1, co_auto: {}, emp: [], sup: [] } };
     const l9 = lockOf(w9, { cost_snapshot: snapIn });
@@ -470,30 +471,30 @@ console.log('\n══ e5) 計時跨店支援整條鏈（主算、損益估算；
     const fpOld = 'x';
     const l1 = lockOf(w1, { xclaim_fp: fpOld, cost_snapshot: snapIn() });
     const r1 = runE1(w1), x1 = JSON.parse(draft1.ot_info).xsup;
-    chk('  #210 r7-1 自動帶入＋停用後直接鎖：鎖得下去、薪資列照草稿定案（實付同草稿）、快照＝草稿存的請款（含加成）', [l1.ok, r1.status, r1.net === draft1.net, snapOf(w1).sup, x1[0].otAdd > 0], [true, 'final', true, x1, true]);
+    chk('  #210 r7-1 自動帶入＋停用後直接鎖：鎖得下去、薪資列照草稿定案（實付同草稿）、快照＝草稿存的請款（2026-11 起沒有加成、16H×250）', [l1.ok, r1.status, r1.net === draft1.net, snapOf(w1).sup, x1[0].otAdd, x1[0].amount], [true, 'final', true, x1, 0, 4000]);
     // 2. Codex 擋項 2：手填指定 2,600 → 停用 → 清除本月手動工時（刪掉已存支援列）→ 直接鎖 → 薪資 2,600、快照與 sup_code 也 2,600
     const w2 = mk({}); w2.sb.__AP = { SSLHQ: {} }; w2.DB.input = inp(2600); calcW(w2); deact(w2); w2.DB.input = [];
     const l2 = lockOf(w2, { cost_snapshot: snapIn() });
     const supPay2 = w2.DB.item.filter((i) => i.emp_id === 'E1' && /支援/.test(String(i.item_label))).reduce((t, i) => t + Number(i.amount), 0);
-    chk('  #210 r7-2 手填 2,600、停用、清除手動工時後直接鎖：薪資的支援加項＝2,600、快照與 sup_code 也 2,600', [l2.ok, supPay2, snapOf(w2).sup.map((x) => x.amount), snapOf(w2).sup_code], [true, 2600, [2600], { SSLHQ: 2600 }]);
+    chk('  #210 r7-2 手填 2,600、停用、清除手動工時後直接鎖：薪資的支援加項照舊＝2,600（給同仁照原算法）、請款快照與 sup_code＝16H×250＝4,000（手填不採用）', [l2.ok, supPay2, snapOf(w2).sup.map((x) => x.amount), snapOf(w2).sup_code], [true, 2600, [4000], { SSLHQ: 4000 }]);
     // 3. 上一輪的例子（手填指定 2,600、停用後不重算直接鎖）
     const w3 = mk({}); w3.DB.input = inp(2600); calcW(w3); deact(w3);
     const l3 = lockOf(w3, { cost_snapshot: snapIn() });
-    chk('  #210 r7-3 手填指定 2,600、停用後不重算直接鎖：快照 2,600', [l3.ok, snapOf(w3).sup_code], [true, { SSLHQ: 2600 }]);
+    chk('  #210 r7-3 手填指定 2,600、停用後不重算直接鎖：快照 4,000（手填不採用）', [l3.ok, snapOf(w3).sup_code], [true, { SSLHQ: 4000 }]);
     // 4. 改了支援列：有重算 → 用新的；沒重算、這位同仁仍在重算名單 → 擋（既有句子）
     const w4 = mk({}); w4.DB.input = inp(1600); calcW(w4); w4.DB.input = inp(2600); calcW(w4);
-    chk('  #210 r7-4a 改指定金額後有重算 → 鎖得下去、快照用新的 2,600', [lockOf(w4, { cost_snapshot: snapIn() }).ok, snapOf(w4).sup_code], [true, { SSLHQ: 2600 }]);
+    chk('  #210 r7-4a 改指定金額後有重算 → 鎖得下去、快照 4,000（手填不採用）', [lockOf(w4, { cost_snapshot: snapIn() }).ok, snapOf(w4).sup_code], [true, { SSLHQ: 4000 }]);
     const w5 = mk({}); w5.DB.input = inp(1600); calcW(w5); w5.DB.input = inp(2600);
     const l5 = lockOf(w5, { cost_snapshot: snapIn() });
     chk('  #210 r7-4b 改指定金額後沒重算（仍在重算名單）→ stale_run、沒鎖、既有句子（計時的支援指定金額也進實付，所以是列名單那句）', [l5.ok, l5.error, runE1(w5).status, /^試算後資料有改過/.test(l5.message)], [false, 'stale_run', 'draft', true]);
     const wF = mk({ patch: (m) => { m[0].is_full_time = 'true'; m[0].base = 34000; m[0].wage = 0; } }); wF.DB.input = inp(1600); calcW(wF); wF.DB.input = inp(2600);
     const lF = lockOf(wF, { cost_snapshot: snapIn() });
-    chk('  #210 r7-4c 正職改指定金額後沒重算（實付不變、只有請款變）→ stale_run、既有句子（草稿存的 xsup 跟重算不同）', [lF.ok, lF.error, (lF.list || []).length, lF.message], [false, 'stale_run', 0, '試算後資料有改過，不能直接鎖定。請重新計算、確認新數字後再鎖定。']);
+    chk('  #210 r7-4c 正職改指定金額後沒重算：2026-11 起手填不採用 → 實付、請款都沒變 → 鎖得下去（不再 stale_run）', [lF.ok, lF.error, (lF.list || []).length, lF.message], [true, undefined, 0, undefined]);
     // 舊草稿退路：上線前的草稿沒有 xsup、這個人不在重算名單 → 用已存檔支援列補算、稽核記一筆
     const w6 = mk({}); w6.DB.input = inp(2600); calcW(w6); deact(w6);
     w6.DB.run.forEach((r) => { const o = JSON.parse(r.ot_info || '{}'); delete o.xsup; r.ot_info = JSON.stringify(o); });
     const l6 = lockOf(w6, { cost_snapshot: snapIn() });
-    chk('  #210 r7 舊草稿退路：補算 2,600、稽核 xclaim_snap_legacy 一筆', [l6.ok, snapOf(w6).sup_code, (w6.DB.audit || []).filter((x) => x.action === 'xclaim_snap_legacy').length], [true, { SSLHQ: 2600 }, 1]);
+    chk('  #210 r7 舊草稿退路：補算 4,000（16H×250）、稽核 xclaim_snap_legacy 一筆', [l6.ok, snapOf(w6).sup_code, (w6.DB.audit || []).filter((x) => x.action === 'xclaim_snap_legacy').length], [true, { SSLHQ: 4000 }, 1]);
     // r8 擋項 1：新版草稿請款為空也有記號（xsup: []）→ 照草稿（空就是空），不走舊草稿退路
     const wE = mk({}); wE.sb.__AP = { SSLHQ: {} }; calcW(wE);
     const oiE = JSON.parse(runE1(wE).ot_info || '{}');
@@ -509,7 +510,7 @@ console.log('\n══ e5) 計時跨店支援整條鏈（主算、損益估算；
       const l = lockOf(wN, { cost_snapshot: snapIn() });
       return [l.ok, 'xsup' in JSON.parse(wM.DB.run[0].ot_info || '{}'), snapOf(wN).sup_code, (wN.DB.audit || []).filter((x) => x.action === 'xclaim_snap_legacy').map((x) => /^共 1 位/.test(x.reason) && /工號：E1/.test(x.reason) && /不含休息日／例假／國定假日／選舉日的加成/.test(x.reason) && /請重算或人工核對/.test(x.reason))];
     };
-    chk('  #210 r8-3 正式版算的舊草稿（沒有 xsup）＋停用後鎖：走退路補算 2,600、稽核點名 E1（甲君）、寫明請核對', !!mainSrc && oldDraft(false), [true, false, { SSLHQ: 2600 }, [true]]);
+    chk('  #210 r8-3 正式版算的舊草稿（沒有 xsup）＋停用後鎖：走退路補算 4,000（16H×250）、稽核點名 E1（甲君）、寫明請核對', !!mainSrc && oldDraft(false), [true, false, { SSLHQ: 4000 }, [true]]);
     chk('  #210 r8-3／r10 同上但已清除手動工時：薪資照草稿定案、請款補不回來（0）、稽核點名「補不回來」', !!mainSrc && (() => { const r = oldDraft(true); return r.slice(0, 3); })(), [true, false, null]);
     { const wM = mk({ gs: mainSrc }); wM.sb.__AP = { SSLHQ: {} }; wM.DB.input = inp(2600); calcW(wM);
       const wN = mk({}); wN.sb.__AP = { SSLHQ: {} }; wN.DB.run = JSON.parse(JSON.stringify(wM.DB.run)); wN.DB.item = JSON.parse(JSON.stringify(wM.DB.item)); deact(wN); wN.DB.input = [];
@@ -540,7 +541,7 @@ console.log('\n══ e5) 計時跨店支援整條鏈（主算、損益估算；
       return [c0.results[0].net === c1.results[0].net, l.ok, l.error || ''];
     };
     chk('  #210 r9-1 Codex 例子：指定 2,600、只改績效上限（薪資不變）→ 鎖得下去', capCase([{ code: 'SSLHQ', store: '支援店', hours: 8, rate: 200, amount: 2600, keep: true }]), [true, true, '']);
-    chk('  #210 r9-2 同例但按時數計價：請款金額真的變了 → 擋（既有句子）', capCase([{ code: 'SSLHQ', store: '支援店', hours: 8, rate: 200, amount: '', keep: true }]), [true, false, 'stale_run']);
+    chk('  #210 r9-2 同例但按時數計價：2026-11 起費率只看原單位，改績效上限不影響請款 → 鎖得下去', capCase([{ code: 'SSLHQ', store: '支援店', hours: 8, rate: 200, amount: '', keep: true }]), [true, true, '']);
     const wH = mk(ftP); wH.sb.__AP = { SSLHQ: {} }; wH.DB.input = inp2(rowsA); calcW(wH); wH.DB.input = inp2([rowsA[0], Object.assign({}, rowsA[1], { hours: 6 })]);
     const lH = lockOf(wH, { cost_snapshot: snapIn() });
     chk('  #210 r8-2c 改了某筆時數沒重算 → 仍被擋（既有句子）', [lH.ok, lH.error, /^試算後資料有改過/.test(lH.message)], [false, 'stale_run', true]);

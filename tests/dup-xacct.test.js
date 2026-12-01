@@ -87,9 +87,12 @@ function scene(pay, over) {
   };
   return { data, clock };
 }
+/* 跨店請款 2026-11 起改固定費率（2026-12-01 定案）：本版的請款兩支換回基準那份，這支只比重複出差／請假那段（請款另由 sup-flat-rate.test.js 驗；這支本來就沒驗請款） */
+let LEGACY_CLAIM = null;
 function env(sc, opt) {
   opt = opt || {};
   const s = load({ data: J(sc.data), clock: {}, today: '2026-12-02', payrollSrc: opt.src });
+  if (!opt.src && LEGACY_CLAIM) require('./helpers/claim-legacy.js').useLegacyClaim(s, LEGACY_CLAIM);
   s.__CK = J(sc.clock); s.__READS = [];
   vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)};
     payClockRead = function (store, sheet) {
@@ -121,6 +124,7 @@ function loadBase() {
   return src;
 }
 const OLDSRC = loadBase();
+LEGACY_CLAIM = OLDSRC;
 console.log('\n══ ③-1 設計案例 1：DZY010 11/5 兩個帳號各一張整天出差（計薪門市是 HQ 或 MZTHQ 都要擋）══');
 for (const pay of ['HQ', 'MZTHQ']) {
   const s = env(scene(pay));
