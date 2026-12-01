@@ -84,3 +84,4 @@ dzy
 - 中途發現：既有 payslip-unit-title 測試單獨抽出 Excel 匯出函式，另包的 `surplusOut` 會 ReferenceError → 改成直接寫判斷。
 - 變異測試（確認比對有效）：①payDirApply_ 偷加 1 元 → 8 項紅 ②payroll_month 永遠帶 dir_warn → 13 項紅 ③拿掉「只看三個總部計薪單位」→ 10 項以上紅。
 - dzy：`node test/payroll-xmap.test.mjs` 54 passed；`test/` 101 個檔全過。
+- 2026-12-01 23:20 最後一次全套 `node tests/run-all.js`（分支頭 64e4b06）：309/310 過；唯一紅的是 hol-sched-gap「跟 473c6cb 回應逐字相同」（6d760db 原樣也紅，每月 1–5 號已知日期問題）。director-exempt 88 過、0 失敗。
