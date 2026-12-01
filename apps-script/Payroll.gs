@@ -6232,7 +6232,7 @@ function handlePayrollCalc(body) {
     const DIRL = payDirList_();
     if (DIRL && DIRL.length) {
       const dm = payDirMatch_(DIRL, masterAll);
-      results.forEach(function (r) { if (dm.byKey[st + '|' + String(r.emp_id).trim()]) payDirApply_(r); });
+      results.forEach(function (r) { payDirApply_(r, dm.row[st + '|' + String(r.emp_id).trim()]); });
     }
   }
 
@@ -8096,7 +8096,7 @@ function handlePayrollXmapSet(body) {
   if (!wrote) return PAY_BUSY_;
   if (staleSnap) return { ok: false, error: 'stale_snapshot', message: '對照快照比現有的舊，沒有寫入' };
   const res = { ok: true, count: clean.length, dropped: dropped, synced_at: synced };
-  if (Array.isArray(body.directors)) res.directors = payDirSave_(body.directors, synced, L, body.operator);   // 總監名單（2026-12-01 總監排班第一包）：沒帶＝回應與改版前相同、名單不動
+  if (Array.isArray(body.directors)) { const dr = payDirSave_(body.directors, synced, L, body.operator); if (dr) res.directors = dr; }   // 總監名單（2026-12-01 總監排班第一包）：沒帶＝回應與改版前相同、名單不動
   return res;
 }
 /** 打卡對照讀取：回 rows＋synced_at（最新一筆）。有 scope 時只回 pay_store 在負責門市的列（trim 另守一次）。 */
@@ -8138,27 +8138,32 @@ function payDirList_() {
   } catch (e) { return null; }
 }
 /** 存名單（payroll_xmap_set 帶 directors 時）。L＝負責門市（null＝全部）：負責範圍不含任何總部計薪單位 → 不存。
- *  回 {saved:n} 或 {skipped:'scope'|'future'|'stale'|'too_big'}；skipped 時名單維持原樣。
+ *  回 {saved:n} 或 {skipped:'scope'|'bad_synced_at'|'future'|'too_many'|'stale'|'too_big'}；skipped 時名單維持原樣。
+ *  回 null＝從來沒有名單、這次也是空的：不寫、呼叫端回應不帶 directors（跟改版前逐位元組相同）。已有名單再收到空名單＝清空（寫入＋稽核）。
  *  ·synced_at 比「現在＋10 分鐘」還晚 → 拒收（不然之後每次正常同步都會被當成舊快照）；已存的若是這種未來時間，不拿來擋（下一次正常同步可以蓋掉）。
  *  ·內容（工號、姓名、職稱、單位）有變才寫一筆稽核 dir_list_set（筆數變化、新增／移除／改了哪些工號；不記姓名）；內容沒變的例行同步只更新屬性、不寫稽核。 */
 function payDirSave_(list, synced, L, operator) {
-  if (L && !PAY_DIR_STORES_.some(function (c) { return L.indexOf(c) >= 0; })) return { skipped: 'scope' };
-  const nowMs = Date.now(), tNew = Date.parse(String(synced || ''));
-  if (!isNaN(tNew) && tNew > nowMs + 10 * 60000) return { skipped: 'future', message: '名單的同步時間比現在晚超過 10 分鐘，沒有寫入' };
+  const props = PropertiesService.getScriptProperties();
+  const raw = props.getProperty(PAY_DIR_PROP_);
   const s = function (v, max) { return String(v == null ? '' : v).trim().slice(0, max); };
   const rows = [], seen = Object.create(null);   // 用工號／姓名當鍵的物件一律沒有原型（工號或姓名剛好是 constructor、__proto__ 也不會出錯）
   list.forEach(function (d) {
-    if (!d || typeof d !== 'object' || rows.length >= PAY_DIR_MAX_) return;
+    if (!d || typeof d !== 'object') return;
     const r = { emp_no: s(d.emp_no, 20), name: s(d.name, 40), title: s(d.title, 20), unit: s(d.unit, 20) };
     if (!r.emp_no || !r.name || r.title === 'rdd' || seen[r.emp_no]) return;   // 廚藝總監不算（主管 2026-12-01「廚藝總監不用」；管理系統端也已排除）
     seen[r.emp_no] = true;
     rows.push(r);
   });
-  const props = PropertiesService.getScriptProperties();
+  if (raw == null && !rows.length) return null;   // 從來沒有名單、這次也是空的＝什麼都不做、回應不多欄位（跟改版前逐位元組相同；Codex 第一輪擋項 2）
+  if (L && !PAY_DIR_STORES_.some(function (c) { return L.indexOf(c) >= 0; })) return { skipped: 'scope' };
+  const nowMs = Date.now(), tNew = Date.parse(String(synced || ''));
+  if (isNaN(tNew)) return { skipped: 'bad_synced_at', message: '名單的同步時間看不懂，沒有寫入' };   // 看不懂的時間不能拿來比先後（Codex 殘餘 b）
+  if (tNew > nowMs + 10 * 60000) return { skipped: 'future', message: '名單的同步時間比現在晚超過 10 分鐘，沒有寫入' };
+  if (rows.length > PAY_DIR_MAX_) return { skipped: 'too_many', message: '名單超過 ' + PAY_DIR_MAX_ + ' 筆，整份沒有寫入' };   // 不存前 N 筆當完整名單
   let old = null;
-  try { old = JSON.parse(props.getProperty(PAY_DIR_PROP_) || 'null'); } catch (e) { old = null; }
+  try { old = JSON.parse(raw || 'null'); } catch (e) { old = null; }
   const tOld = old ? Date.parse(String(old.synced_at || '')) : NaN;
-  if (!isNaN(tOld) && tOld <= nowMs + 10 * 60000 && !isNaN(tNew) && tNew < tOld) return { skipped: 'stale' };   // 舊快照不蓋新快照（同打卡對照）；已存的是未來時間＝不算
+  if (!isNaN(tOld) && tOld <= nowMs + 10 * 60000 && tNew < tOld) return { skipped: 'stale' };   // 舊快照不蓋新快照（同打卡對照）；已存的是未來時間＝不算
   const txt = JSON.stringify({ synced_at: String(synced || ''), rows: rows });
   if (txt.length > 8500) return { skipped: 'too_big' };   // 屬性單格上限約 9KB
   props.setProperty(PAY_DIR_PROP_, txt);
@@ -8179,19 +8184,24 @@ function payDirSave_(list, synced, L, operator) {
   }
   return { saved: rows.length };
 }
-/** 認人（純函式）：rows＝名單、master＝薪資主檔全部列。
- *  回 { byKey:{'<計薪單位>|<主檔工號>': 管理系統工號}, warn:[{name, kind:'dup'|'dup_dir'|'loose'|'none', n}] }
+/** 認人（純函式）：rows＝名單、master＝薪資主檔全部列。判斷以「主檔列」為單位：
+ *  名單姓名在三個總部計薪單位的主檔（在職、停用都算）只對到一列，而且那一列的「計薪單位＋工號」在主檔裡只有它一列，才算認出那一列。
+ *  同一計薪單位內同一個工號有兩列以上（含停用列）＝不認（那個工號拿去查正職、查班表都可能是別人，Codex 第一輪擋項 1）。
+ *  回 { byKey:{'<計薪單位>|<主檔工號>': 管理系統工號}, row:{同一個鍵: {emp_no, ft, active}}（ft／active＝認出的那一列本身是不是正職、在職）,
+ *       warn:[{name, kind:'dup'|'dup_dir'|'loose'|'none', n}] }
  *  kind：dup＝三個總部單位裡同名 n 列；dup_dir＝兩位以上總監對到同一列；loose＝去掉全形半形、中間空白後才對得到（寫法不同，不認）；none＝主檔沒有這個人。 */
 function payDirMatch_(rows, master) {
-  const out = { byKey: Object.create(null), warn: [] };
+  const out = { byKey: Object.create(null), row: Object.create(null), warn: [] };
   if (!Array.isArray(rows) || !rows.length) return out;
-  const byName = Object.create(null), loose = Object.create(null);   // 姓名當鍵：沒有原型（主檔姓名是 constructor、toString、__proto__ 也不會拿到內建屬性）
+  const byName = Object.create(null), loose = Object.create(null), idN = Object.create(null);   // 姓名、工號當鍵：沒有原型（主檔姓名是 constructor、toString、__proto__ 也不會拿到內建屬性）
   (master || []).forEach(function (m) {
     const st = payStore(m && m.store);
     if (PAY_DIR_STORES_.indexOf(st) < 0) return;
+    const k = st + '|' + String(m.emp_id).trim();
+    idN[k] = (idN[k] || 0) + 1;
     const n = String((m && m.name) || '').trim();
     if (!n) return;
-    (byName[n] = byName[n] || []).push(st + '|' + String(m.emp_id).trim());
+    (byName[n] = byName[n] || []).push({ k: k, m: m });
     loose[payKzNm_(n)] = true;
   });
   const hit = Object.create(null);
@@ -8200,21 +8210,25 @@ function payDirMatch_(rows, master) {
     const n = String(d.name || '').trim();
     if (!n) return;
     const list = byName[n] || [];
-    if (list.length === 1) (hit[list[0]] = hit[list[0]] || []).push(d);
+    if (list.length === 1) { const k = list[0].k; (hit[k] = hit[k] || { m: list[0].m, d: [] }).d.push(d); }
     else out.warn.push({ name: n, kind: list.length ? 'dup' : (loose[payKzNm_(n)] ? 'loose' : 'none'), n: list.length });
   });
   Object.keys(hit).forEach(function (k) {
-    if (hit[k].length === 1) out.byKey[k] = String(hit[k][0].emp_no || '');
-    else hit[k].forEach(function (d) { out.warn.push({ name: String(d.name || '').trim(), kind: 'dup_dir', n: hit[k].length }); });
+    const h = hit[k];
+    if (h.d.length > 1) { h.d.forEach(function (d) { out.warn.push({ name: String(d.name || '').trim(), kind: 'dup_dir', n: h.d.length }); }); return; }
+    if (idN[k] !== 1) return;   // 同一計薪單位同一工號不只一列：不認、照舊（不提醒，避免多一句會計看得到的新字）
+    out.byKey[k] = String(h.d[0].emp_no || '');
+    out.row[k] = { emp_no: out.byKey[k], ft: payIsFt(h.m), active: String(h.m.active).toLowerCase() === 'true' };
   });
   return out;
 }
-/** 對一位認出來的總監改提醒與顯示（只動 ot_info 的 no_show／absent_alert／absent_streak／dir_exempt）。沒有逐日資料的列不動。 */
-function payDirApply_(r) {
+/** 對一位認出來的正職總監改提醒與顯示（只動 ot_info 的 no_show／absent_alert／absent_streak／dir_exempt）。h＝payDirMatch_ 的 row[鍵]（同一列主檔）。
+ *  計時、沒有逐日資料的列完全不動（Codex 第一輪殘餘 a：計時照舊）。 */
+function payDirApply_(r, h) {
   const o = r && r.ot_info;
-  if (!o || o.ot_h === undefined) return false;
+  if (!o || o.ot_h === undefined || !h || !h.ft || r.is_full_time !== true) return false;
   o.no_show = []; o.absent_alert = false; o.absent_streak = 0;
-  if (r.is_full_time === true && !(payNum(r.total_hours) > 0) && !(payNum(r.support_hours) > 0)) o.dir_exempt = true;
+  if (!(payNum(r.total_hours) > 0) && !(payNum(r.support_hours) > 0)) o.dir_exempt = true;
   return true;
 }
 /** payroll_month 用：逐日算法的月份（免打卡只在這些月份生效）、三個總部計薪單位、有名單、有對不到唯一一位的 → 回 warn；否則 null（回應不帶）。
@@ -8229,14 +8243,14 @@ function payDirWarnView_(st, ym) {
 /** 鎖月「班表查不到」（handlePayrollFinalize）：名單認出的正職總監不檢查班表（2026-12-02 主管「都照推薦」第 1 題甲：
  *  「名單上的總監鎖月時不檢查班表。只放寬擋項，不換班表來源」）。只從 miss 拿掉那幾位，班表來源、paySchedMonth_、任何計算都不動。
  *  放寬性規則，認不準一律照舊擋：名單沒有／讀不到／空的、不是三個總部計薪單位、payDirMatch_ 沒認出（同名、寫法不同、主檔沒有、廚藝總監），
- *  以及計時（計時照時數計薪，班表日別會影響加成，保守起見只放寬正職）。認人用 payDirMatch_ 同一套、同一份主檔。 */
+ *  以及計時（計時照時數計薪，班表日別會影響加成，保守起見只放寬正職）、同一計薪單位同一工號不只一列。認人與放寬共用 payDirMatch_ 同一份「主檔列」結果。 */
 function payDirSchedSkip_(ym, st, miss) {
   if (!miss || !miss.length || !payOtDailyOn(ym) || PAY_DIR_STORES_.indexOf(payStore(st)) < 0) return miss;
   const rows = payDirList_();
   if (!rows || !rows.length) return miss;
-  const master = payRead('master'), dm = payDirMatch_(rows, master), ft = Object.create(null);
-  master.forEach(function (m) { if (payStore(m && m.store) === payStore(st) && payIsFt(m)) ft[String(m.emp_id).trim()] = true; });
-  return miss.filter(function (x) { const id = String(x.emp_id).trim(); return !(dm.byKey[payStore(st) + '|' + id] && ft[id]); });
+  const dm = payDirMatch_(rows, payRead('master'));
+  /* 拿掉的每一項都要對得上同一筆主檔列：工號在本計薪單位只有一列（payDirMatch_ 已保證）、那一列就是認出的總監、正職、在職 */
+  return miss.filter(function (x) { const h = dm.row[payStore(st) + '|' + String(x.emp_id).trim()]; return !(h && h.ft && h.active); });
 }
 /** 差異逐筆決定（spec §7-4）：{store, ym, emp_id, code, choice:'auto'|'keep', auto_h}。
  *  只改該員那一列 payroll_input 的 support 欄，不碰本店時數（不借道整份「儲存工時」，不會把歸集值凍結成手動列）。

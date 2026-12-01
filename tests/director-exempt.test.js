@@ -153,13 +153,17 @@ console.log('══ ① 純函式 ══');
   eq([L({}), L({ PAY_DIR_LIST: '' }), L({ PAY_DIR_LIST: '{壞' }), L({ PAY_DIR_LIST: '{"rows":"x"}' }), L({ PAY_DIR_LIST: 'null' }), L({ PAY_DIR_LIST: '{"rows":[]}' })],
     [null, null, null, null, null, []], '讀名單：沒同步過、空字串、壞 JSON、rows 不是陣列 → null；空陣列照回');
   // payDirApply_
-  const A = (r) => { const o = J(r); s.call('payDirApply_', o); return o; };
+  const FT = { emp_no: 'X', ft: true, active: true };
+  const A = (r, h) => { const o = J(r); s.call('payDirApply_', o, h === undefined ? FT : h); return o; };
   eq(A({ is_full_time: true, total_hours: 0, support_hours: 0, ot_info: { ot_h: 0, no_show: ['2026-12-01'], absent_alert: true, absent_streak: 5 } }).ot_info,
     { ot_h: 0, no_show: [], absent_alert: false, absent_streak: 0, dir_exempt: true }, '正職、0 小時 → 不列有排班沒來、標免打卡');
   eq(A({ is_full_time: true, total_hours: 16, support_hours: 0, ot_info: { ot_h: 0, no_show: ['2026-12-03'], absent_alert: false, absent_streak: 1 } }).ot_info,
     { ot_h: 0, no_show: [], absent_alert: false, absent_streak: 0 }, '正職、有 16 小時 → 不列有排班沒來，但「超時／不足」照實顯示（不標免打卡）');
   eq(A({ is_full_time: true, total_hours: 0, support_hours: 4, ot_info: { ot_h: 0, no_show: [] } }).ot_info.dir_exempt, undefined, '本店 0 小時但有支援時數 → 不標免打卡');
-  eq(A({ is_full_time: false, total_hours: 0, support_hours: 0, ot_info: { ot_h: 0, no_show: ['2026-12-01'] } }).ot_info, { ot_h: 0, no_show: [], absent_alert: false, absent_streak: 0 }, '計時 → 不標免打卡（計時本來就照時數）');
+  eq([A({ is_full_time: false, total_hours: 0, support_hours: 0, ot_info: { ot_h: 0, no_show: ['2026-12-01'], absent_alert: true } }, { emp_no: 'X', ft: false, active: true }).ot_info,
+      A({ is_full_time: false, total_hours: 0, ot_info: { ot_h: 0, no_show: ['2026-12-01'] } }).ot_info,
+      A({ is_full_time: true, total_hours: 0, ot_info: { ot_h: 0, no_show: ['2026-12-01'] } }, null).ot_info],
+    [{ ot_h: 0, no_show: ['2026-12-01'], absent_alert: true }, { ot_h: 0, no_show: ['2026-12-01'] }, { ot_h: 0, no_show: ['2026-12-01'] }], '計時（主檔列是計時、或結果列是計時）、沒認出（沒有主檔列）→ 完全不動（Codex 殘餘 a：計時照舊）');
   eq([A({ is_full_time: true, total_hours: 0 }).ot_info, A({ is_full_time: true, total_hours: 0, ot_info: { xsup: [] } }).ot_info], [undefined, { xsup: [] }], '沒有逐日資料（沒有 ot_info／只有請款 xsup）→ 不動');
 }
 
@@ -186,7 +190,9 @@ function sameAll(st, ym, props, label) {
     ['解鎖', (s) => s.post('handlePayrollFinalize', { ym, store: st, lock: false, reason: '測試', operator: '測試' })],
     ['打卡對照讀取', (s) => s.post('handlePayrollXmapGet', {})],
     ['打卡對照寫入（沒帶名單）', (s) => s.post('handlePayrollXmapSet', { rows: [{ emp_no: 'DZY003', pay_store: 'MZTHQ', acct_store: 'HQ', emp_id: 'HQ-30', state: 'confirmed' }], synced_at: '2026-12-01T10:00:00.000Z' })],
-  ];
+  ].concat(props && props.PAY_DIR_LIST != null ? [] : [   // 正常路徑：平台回 directors: []（從來沒有名單時要零寫入，Codex 擋項 2）
+    ['打卡對照寫入（帶空名單）', (s) => s.post('handlePayrollXmapSet', { rows: [{ emp_no: 'DZY003', pay_store: 'MZTHQ', acct_store: 'HQ', emp_id: 'HQ-31', state: 'confirmed' }], synced_at: '2026-12-01T11:00:00.000Z', directors: [] })],
+  ]);
   const diff = [], info = [];
   for (const [nm, f] of steps) {
     const ra = f(a), rb = f(b);
@@ -286,7 +292,8 @@ for (const [nm, o] of SIX) {
   eq([ra.ok, rb.ok, JSON.stringify(money(db)) === JSON.stringify(money(da)), JSON.stringify(db.earn) === JSON.stringify(da.earn), JSON.stringify(db.ded) === JSON.stringify(da.ded)],
     [true, true, true, true, true], `${nm}：總監甲 應發 ${da.gross}／扣款 ${da.deduction}／實付 ${da.net}，每個薪資項目跟改版前相同`);
   eq(JSON.stringify(strip(rb)) === JSON.stringify(strip(ra)) && JSON.stringify(b.__DATA.item) === JSON.stringify(a.__DATA.item), true, `${nm}：全店每個人（拿掉顯示欄位）、薪資明細逐字相同`);
-  eq(db.ot_info.no_show, [], `${nm}：總監甲不列有排班沒來`);
+  if (nm.indexOf('計時') === 0) eq([db.ot_info.no_show.length > 0, JSON.stringify(db) === JSON.stringify(da)], [true, true], `${nm}：計時照舊（有排班沒來照列，整列跟改版前逐字相同）`);
+  else eq(db.ot_info.no_show, [], `${nm}：總監甲不列有排班沒來`);
   if (nm.indexOf('計時') === 0) eq([db.is_full_time, db.ot_info.dir_exempt], [false, undefined], '計時：不標免打卡');
   if (nm.indexOf('有加班') === 0) eq([db.earn.some((x) => /ot|overtime/.test(x.item_key) && x.amount > 0), db.ot_info.dir_exempt], [true, undefined], '有加班：前提（真的有加班費）、有時數不標免打卡');
   if (nm.indexOf('有請假') === 0) eq([db.ded.some((x) => /_leave$/.test(x.item_key) && x.amount > 0), db.ot_info.dir_exempt], [true, true], '有請假：前提（真的有事假扣款）、0 上班時數照樣標免打卡（請假另有扣款列）');
@@ -325,7 +332,7 @@ console.log('\n══ ④ 打卡對照寫入帶名單 ══');
   const r6 = s2.post('handlePayrollXmapSet', { rows: [], synced_at: '2026-12-03T10:00:00.000Z', scope: ['MZTHQ'], directors: DIRS().slice(0, 1) });
   eq([r6.ok, r6.directors], [true, { saved: 1 }], '負責範圍含 MZTHQ：可以存');
   const r7 = s2.post('handlePayrollXmapSet', { rows: [], synced_at: '2026-12-04T10:00:00.000Z', directors: Array.from({ length: 300 }, (_, i) => ({ emp_no: 'DZY' + (1000 + i), name: '假名' + i + 'x'.repeat(30), title: 'hm', unit: 'dzy-hq' })) });
-  eq([r7.ok, JSON.parse(s2.__PROPS.PAY_DIR_LIST).rows.length <= 100], [true, true], '名單很長：最多存 100 筆／太大就不存（屬性上限）');
+  eq([r7.ok, r7.directors, JSON.parse(s2.__PROPS.PAY_DIR_LIST).rows.length], [true, { skipped: 'too_many', message: '名單超過 100 筆，整份沒有寫入' }, 1], '名單超過 100 筆：整份不存、名單維持上一次（不把前 100 筆當完整名單）');
   // 稽核：內容有變才寫一筆 dir_list_set；內容沒變的例行同步不寫
   {
     const t = env(sc, NOW);
@@ -353,6 +360,24 @@ console.log('\n══ ④ 打卡對照寫入帶名單 ══');
     const t3 = env(sc, Object.assign({ props: { PAY_DIR_LIST: JSON.stringify({ synced_at: '2030-01-01T00:00:00.000Z', rows: DIRS() }) } }, NOW));
     const r3 = t3.post('handlePayrollXmapSet', { rows: [], synced_at: '2026-12-04T23:00:00.000Z', directors: DIRS().slice(0, 2) });
     eq([r3.directors, JSON.parse(t3.__PROPS.PAY_DIR_LIST).rows.length, JSON.parse(t3.__PROPS.PAY_DIR_LIST).synced_at], [{ saved: 2 }, 2, '2026-12-04T23:00:00.000Z'], '已存的是未來時間（2030）：下一次正常同步照樣蓋掉');
+  }
+  // 看不懂的同步時間：拒收、名單不動（Codex 殘餘 b）
+  {
+    const t = env(sc, Object.assign({ props: { PAY_DIR_LIST: PROP(DIRS()) } }, NOW));
+    const before = t.__PROPS.PAY_DIR_LIST;
+    const r = t.post('handlePayrollXmapSet', { rows: [], synced_at: '不是時間', directors: [] });
+    eq([r.directors, t.__PROPS.PAY_DIR_LIST === before, t.__DATA.audit.length], [{ skipped: 'bad_synced_at', message: '名單的同步時間看不懂，沒有寫入' }, true, 0], '同步時間看不懂：回 bad_synced_at、名單與稽核都不動');
+  }
+  // 第一次同步就是空名單：零寫入、回應不多欄位（Codex 擋項 2）；已有名單再收到空名單＝清空（寫入＋稽核）
+  {
+    const XS = { rows: XR, synced_at: '2026-12-01T10:00:00.000Z', operator: '會計甲', directors: [] };
+    const a = env(sc, Object.assign({ src: OLDP }, NOW)), b = env(sc, NOW);
+    const ra = a.post('handlePayrollXmapSet', XS), rb = b.post('handlePayrollXmapSet', XS);
+    eq([JSON.stringify(rb) === JSON.stringify(ra), 'directors' in rb, b.__PSET, b.__DATA.audit.length, JSON.stringify(b.__DATA.xmap) === JSON.stringify(a.__DATA.xmap)], [true, false, 0, 0, true],
+      '從來沒有名單、平台回 directors: []：回應、屬性、稽核、對照跟 6d760db 逐位元組相同（沒有 directors 欄、零寫入）');
+    const c = env(sc, Object.assign({ props: { PAY_DIR_LIST: PROP(DIRS().slice(0, 2)) } }, NOW));
+    const rc = c.post('handlePayrollXmapSet', XS);
+    eq([rc.directors, JSON.parse(c.__PROPS.PAY_DIR_LIST).rows, c.__DATA.audit.map((x) => x.reason)], [{ saved: 0 }, [], ['總監名單 2→0 筆、移除 2（DZY003、DZY058）']], '已有名單再收到空名單＝清空：寫入、寫一筆稽核');
   }
 }
 
@@ -403,6 +428,29 @@ console.log('\n══ ⑥ 鎖月「班表查不到」：名單認出的正職總
     const b = env(sc, { realSched: true, props: DIRP, unappr: U }), C = baseSkip(sc, ['D01', 'D02', 'HQ-13'], { unappr: U });
     const B = lockAll(b), CC = lockAll(C);
     eq([B.r.error, (B.r.list || []).map((x) => x.name), JSON.stringify(B) === JSON.stringify(CC)], ['unapproved', ['總監戊'], true], '④總監戊有打卡沒核定：班表檢查略過，但「有打卡沒核定」照擋（跟改版前只拿掉班表擋項相同）');
+  }
+  // Codex 第一輪擋項 1：同一計薪單位工號重複（總監甲的停用列 D01＋在職計時同仁乙也被改成 D01）→ 不認、照舊擋；顯示也不動
+  {
+    const base = scene();
+    const m1 = base.data.master.map((x) => x.emp_id === 'D01' ? Object.assign({}, x, { active: 'false', leave_date: '' }) : x)
+      .concat([ptEmp({ emp_id: 'D01', name: '計時乙', store: 'MZTHQ' })]);
+    const sc = scene({ master: m1, pubPeople: PUB0.concat([{ id: 'N01', name: '同仁乙' }]) });
+    const a = env(sc, { src: OLDP, realSched: true, props: DIRP }), b = env(sc, { realSched: true, props: DIRP });
+    const A = lockAll(a), B = lockAll(b);
+    eq([A.r.error, ids(A.r)], ['sched_missing', ['D02', 'HQ-13', 'D01']], '前提（改版前）：計時乙（工號 D01）缺班表被擋');
+    eq([B.r.error, ids(B.r), ((B.r.list || []).find((x) => x.emp_id === 'D01') || {}).name], ['sched_missing', ['D01'], '計時乙'], '擋項 1：計時乙照舊擋（工號 D01 在 MZTHQ 有兩列，不認）；總監戊、丁照樣放寬');
+    eq(J(b.call('payDirMatch_', DIRS(), m1)).byKey['MZTHQ|D01'], undefined, '認人：工號在同一計薪單位不只一列 → 不認那一列');
+    const ca = calc(env(sc, { src: OLDP, props: DIRP }), '2026-12'), cb = calc(env(sc, { props: DIRP }), '2026-12');
+    eq(JSON.stringify(byId(cb, 'D01')) === JSON.stringify(byId(ca, 'D01')), true, '擋項 1：計時乙的薪資列（含有排班沒來）跟改版前逐字相同');
+    // 正職版本：在職正職同仁也被改成 D01 → 同樣照舊擋
+    const m2 = base.data.master.map((x) => x.emp_id === 'D01' ? Object.assign({}, x, { active: 'false', leave_date: '' }) : x)
+      .concat([ftEmp({ emp_id: 'D01', name: '正職乙', store: 'MZTHQ' })]);
+    const B2 = lockAll(env(scene({ master: m2, pubPeople: PUB0.concat([{ id: 'N01', name: '同仁乙' }]) }), { realSched: true, props: DIRP }));
+    eq([B2.r.error, ids(B2.r)], ['sched_missing', ['D01']], '擋項 1：在職正職同仁沿用總監的停用工號 → 照舊擋');
+    // 總監自己的列停用（不在本月計薪名單）、工號唯一：清單本來就沒有他，不影響
+    const m3 = base.data.master.map((x) => x.emp_id === 'D01' ? Object.assign({}, x, { active: 'false', leave_date: '' }) : x);
+    const h3 = J(b.call('payDirMatch_', DIRS(), m3)).row['MZTHQ|D01'];
+    eq([h3.ft, h3.active, J(b.call('payDirSchedSkip_', '2026-12', 'MZTHQ', [{ emp_id: 'D01' }]))], [true, false, [{ emp_id: 'D01' }]], '停用的總監列：認得出但不是在職 → 放寬時不算（只有在職才拿掉）');
   }
   // 已知行為（主管 12/02 定案：選乙，全部放行）：正職總監整月沒有班表、又有核定時數（平日、週六、週日各一天）→ 照樣不檢查班表、鎖得下去。
   // 引擎對「班表查不到」的日子一律當上班日算（payOtDailySum：kind 空白＝W），所以週六、週日的 8 小時照平日算、沒有例假出勤提醒。

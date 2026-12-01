@@ -7,11 +7,11 @@
  *   這段是刻意改的：改完重新算 sha1 更新下面的值（node -e 印法見 tests/director-exempt.test.js 第 ② 段註解），並在 commit 說明為什麼改。 */
 'use strict';
 const crypto = require('crypto');
-const SECTION_SHA1 = '89ced4270c773690';   // 2026-12-02 第五輪：payDirSave_ 加稽核、拒收未來時間；前一版 44eea08c8d8a4140＝第四輪 payDirSchedSkip_、622e05c36a466f70＝第二輪
+const SECTION_SHA1 = '20074d4bc6093152';   // 2026-12-02 第六輪（Codex 第一輪）：認人以主檔列為單位、計時照舊、空名單第一次零寫入、看不懂的時間與超過上限拒收；前版 89ced4270c773690（第五輪）、44eea08c8d8a4140（第四輪）、622e05c36a466f70（第二輪）
 const SECTION_RE = /\n\n\/\* ═+ 總監免打卡（2026-12-01 總監排班第一包[\s\S]*?\nfunction payDirWarnView_\(st, ym\) \{[\s\S]*?\n  return w\.length \? w : null;\n\}\n\/\*\* 鎖月「班表查不到」[\s\S]*?\nfunction payDirSchedSkip_\(ym, st, miss\) \{[\s\S]*?\n  return miss\.filter\([^\n]*\n\}/;
 const RULES = [
   ['handlePayrollXmapSet 帶名單時存',
-    /\n  const res = \{ ok: true, count: clean\.length, dropped: dropped, synced_at: synced \};\n  if \(Array\.isArray\(body\.directors\)\) res\.directors = payDirSave_\([^\n]*\n  return res;\n\}/,
+    /\n  const res = \{ ok: true, count: clean\.length, dropped: dropped, synced_at: synced \};\n  if \(Array\.isArray\(body\.directors\)\) \{ const dr = payDirSave_\([^\n]*\n  return res;\n\}/,
     '\n  return { ok: true, count: clean.length, dropped: dropped, synced_at: synced };\n}'],
   ['總監免打卡函式區段（payDirList_～payDirSchedSkip_）', SECTION_RE, ''],
   ['handlePayrollCalc 總監免打卡那段',
