@@ -199,5 +199,24 @@ chk('CF 正職 F01：光復 4H×250', xs('CF', 'F01'), [['MZTGF', 4, 250, 1000, 
   chk('已存的手填 2H 填 8,888：草稿請款＝2×250＝500、不是 fixed', g.filter((x) => x.code === 'MZTRG').map((x) => [x.amount, x.fixed]), [[500, false]]);
 }
 
+/* ═════ 4. 畫面：跨店支援明細的「支援薪資」欄 2026-11 起鎖住（主管 12/1 定案乙）═════ */
+console.log('── 4. 支援薪資欄鎖住');
+{
+  const i0 = HTML.indexOf('function renderSup(){'), i1 = HTML.indexOf('\n}\n', i0) + 3;
+  const supAmtInputs = (ymv) => {
+    const sb = { out: {} };
+    vm.createContext(sb);
+    vm.runInContext('const SUP_CLAIM_FROM=' + JSON.stringify(vm.runInContext('SUP_CLAIM_FROM', F11)) + ';const ym=()=>' + JSON.stringify(ymv) + ';'
+      + 'const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x};const r2=v=>Math.round(v*100)/100;const esc=v=>String(v);const jsa=v=>JSON.stringify(String(v));'
+      + 'const renderSupWarn=()=>{};const supCrossList=()=>[];const supIsAuto=s=>!!s.auto;const storeOptions=()=>"";const supStoreName=c=>c;const SUP_OPEN={};const supDaysHtml=()=>"";'
+      + 'const MASTER=[{emp_id:"G01",name:"甲",active:"true"}];const ATT={G01:{support:[{code:"MZTJS",store:"金山",hours:3,rate:200,amount:""},{code:"MZTMC",store:"美村",hours:2,rate:200,amount:500},{code:"CF",store:"央廚",hours:1,rate:200,amount:"",auto:true}]}};'
+      + 'const $=id=>(out[id]=out[id]||{});' + HTML.slice(i0, i1) + 'renderSup();', sb);
+    return (sb.out.supList.innerHTML.match(/<input type="number" value="[^"]*" placeholder="自動"[^>]*>/g) || []).map((t) => / disabled/.test(t));
+  };
+  chk('2026-11：兩筆手填列的支援薪資欄都鎖住（disabled）', supAmtInputs('2026-11'), [true, true]);
+  chk('2026-12：一樣鎖住', supAmtInputs('2026-12'), [true, true]);
+  chk('2026-10：照舊可以填', supAmtInputs('2026-10'), [false, false]);
+}
+
 console.log(`\n${pass} 過、${fail} 失敗`);
 if (fail) process.exit(1);

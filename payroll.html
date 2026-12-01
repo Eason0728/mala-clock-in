@@ -357,7 +357,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card" id="costCard" style="display:none">
     <h2>人事成本分類（對應損益表）</h2>
-    <p class="hint">依損益表科目彙總本月人事成本，每一列都是可直接認列的實際金額。<b>薪資費用／正職</b>＝底薪 −（請假扣款＋不足倒扣）；正職的勞健保自付與宿舍代扣<b>另列為小計前的兩列減項</b>。<b>薪資費用／PT</b>＝計時同仁領到的全部（時薪＋跨店支援＋津貼），且已扣掉計時的請假／不足、勞健保自付與宿舍。<b>各列相加＝薪資費用小計＝全體實付總額</b>（對不上就是漏算或重複算）。勞健保自付額計入下方<b>保險成本</b>（公司代扣後要繳出去），宿舍代扣列為<b>租金收入</b>。正職才依項目分科目。獎金三類不分正職計時，一律獨立科目。公司負擔（勞健保、負責人、團險）另計於下方，兩者相加＝人事總成本。<br><b>跨店支援請款</b>是另一件事：向支援門市收款＝支援時數×支援同仁時薪（2026-11 起；正職＝月工資÷240、計時＝當月實際時薪；之前月份＝支援門市費率），<b>不影響</b>上方薪資費用。</p>
+    <p class="hint">依損益表科目彙總本月人事成本，每一列都是可直接認列的實際金額。<b>薪資費用／正職</b>＝底薪 −（請假扣款＋不足倒扣）；正職的勞健保自付與宿舍代扣<b>另列為小計前的兩列減項</b>。<b>薪資費用／PT</b>＝計時同仁領到的全部（時薪＋跨店支援＋津貼），且已扣掉計時的請假／不足、勞健保自付與宿舍。<b>各列相加＝薪資費用小計＝全體實付總額</b>（對不上就是漏算或重複算）。勞健保自付額計入下方<b>保險成本</b>（公司代扣後要繳出去），宿舍代扣列為<b>租金收入</b>。正職才依項目分科目。獎金三類不分正職計時，一律獨立科目。公司負擔（勞健保、負責人、團險）另計於下方，兩者相加＝人事總成本。<br><b>跨店支援請款</b>是另一件事：向支援門市收款＝支援時數×每小時費率（2026-11 起看同仁原單位：總部 300、其他 250，不分加班；之前月份＝支援門市費率），<b>不影響</b>上方薪資費用。</p>
     <div class="scroll"><table id="costTbl"></table></div>
     <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <button class="btn ghost" onclick="costAudit()">🧮 對帳檢查</button>
@@ -433,7 +433,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
     <h2>跨店支援明細</h2>
     <p class="hint">
       到別家門市上的班填在這裡。<b>支援時數不計入本店工時</b>，所以不會影響基本工時與加班的判斷。<br>
-      支援薪資留空＝自動用「支援時數 × 支援費率」；有特殊協議就直接填金額覆蓋。<br>
+      支援薪資留空＝自動用「支援時數 × 支援費率」；有特殊協議就直接填金額覆蓋（2026-11 起這欄鎖住、不能填）。<br>
       <b>2026-11 起</b>：同組門市（小辛辣↔小辛辣、墨竹亭↔墨竹亭；央廚、總部跟誰都同組）主管核定過的時數會<b>自動帶入</b>，標「打卡帶入」、不能改，點「逐日」看每天明細；
       跨品牌（例：小辛辣同仁去墨竹亭）不算支援，由打卡那家店的薪資主檔發薪。
     </p>
@@ -2801,7 +2801,7 @@ function renderSup(){
         onchange="ATT[${jsa(e.emp_id)}].support[${i}].hours=n(this.value);renderAtt()"></td>
       <td><input type="number" value="${esc(s.rate??'')}"
         onchange="ATT[${jsa(e.emp_id)}].support[${i}].rate=n(this.value)"></td>
-      <td><input type="number" value="${esc(s.amount??'')}" placeholder="自動"
+      <td><input type="number" value="${esc(s.amount??'')}" placeholder="自動"${ym()>=SUP_CLAIM_FROM?' disabled':''}
         onchange="ATT[${jsa(e.emp_id)}].support[${i}].amount=this.value"></td>
       <td><button class="btn ghost" style="padding:4px 10px;font-size:12px"
         onclick="ATT[${jsa(e.emp_id)}].support.splice(${i},1);markAttDirty();renderAtt()">移除</button></td></tr>`;
