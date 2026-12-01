@@ -425,7 +425,19 @@ console.log('\n══ 14) 本店 leave 有支援店補休的鏡像列（mirror_s
 console.log('\n══ 13) 改動範圍：把這次加的幾處拿掉，Payroll.gs 跟 6535bf5 逐位元組相同 ══');
 {
   const strip = require('./helpers/comp-ot-strip');
-  const r = strip(SRC_NEW);
+  /* 2026-12-01（出勤資料存檔不凍結疊在補休抵加班頭 65b7258 上）：工作樹的 Payroll.gs 多了存檔不凍結的改動，
+     「拿掉補休抵加班那幾處＝6535bf5」改對補休抵加班自己的頭 65b7258（sha1 d4df0f40fde4）清點；
+     存檔不凍結相對 65b7258 的改動範圍另由 tests/att-save-no-freeze.test.js §7 守（兩段接起來＝工作樹相對 6535bf5 的全部改動）。
+     沒指定 COMP_OT_SRC、讀不到 65b7258（淺層複製）就照舊讀工作樹。 */
+  let SRC_HEAD = SRC_NEW;
+  if (!process.env.COMP_OT_SRC) {
+    try {
+      const s = cp.execFileSync('git', ['-C', ROOT, 'show', '65b72588646c3f35eaea74fd2f79b194e254ed80:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
+      if (require('crypto').createHash('sha1').update(s).digest('hex').slice(0, 12) !== 'd4df0f40fde4') throw new Error('補休抵加班頭內容不對');
+      SRC_HEAD = s;
+    } catch (e) { SRC_HEAD = SRC_NEW; }
+  }
+  const r = strip(SRC_HEAD);
   eq(r.missing, [], '每一處都找得到（' + r.n + ' 處）');
   eq(r.src === SRC_OLD, true, '拿掉後跟 6535bf5 逐位元組相同');
 }
