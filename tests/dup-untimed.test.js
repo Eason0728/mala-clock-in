@@ -78,7 +78,10 @@ const eng = (x) => x.slice(x.indexOf('function payR0'), x.indexOf('/* ═══�
 let PB = null;
 try { PB = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', 'aeff95d:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { PB = null; }
 if (PB) {
-  eq(eng(P) === eng(PB), true, '引擎區段（payR0～Handlers）跟 r6-A＋B（aeff95d）逐位元組相同');
+  // 疊在上面的「補休抵加班算進支援店帳號補休」（feat/comp-ot-xstore）加的幾處先拿掉再比（範圍由 tests/comp-ot-xstore.test.js 第 13 段守）；那幾處全不在＝原樣比
+  const XOT = require('./helpers/comp-ot-strip')(P), P0 = XOT.missing.length === XOT.n ? P : XOT.src;
+  eq(XOT.missing.length === 0 || XOT.missing.length === XOT.n, true, '補休抵加班那幾處：要嘛全部都在、要嘛全部都不在');
+  eq(eng(P0) === eng(PB), true, '引擎區段（payR0～Handlers）跟 r6-A＋B（aeff95d）逐位元組相同（補休抵加班那幾處拿掉後）');
   const strip = (x) => x.replace(/\n      if \(payDupUntimedFit_\(x, y, items\)\) continue;[^\n]*/, '').replace(/\/\*\* 同一個帳號、同一天兩張已核准單都沒填時段時[\s\S]*?\n}\n/, '').replace(/, mirror_src: S\(r\.mirror_src\),\n           nospan: [^\n]*/, ', mirror_src: S(r.mirror_src) };');
   const fnOf = (src, n) => { const a = src.indexOf('function ' + n + '('); if (a < 0) return null; const b = src.indexOf('\nfunction ', a + 10); return src.slice(a, b < 0 ? src.length : b).replace(/\n\/\*\*[\s\S]*$/, ''); };
   eq([strip(fnOf(P, 'payDupXacctCore_')) === fnOf(PB, 'payDupXacctCore_'), strip(fnOf(P, 'payDupRow_')) === fnOf(PB, 'payDupRow_'), !!fnOf(P, 'payDupUntimedFit_'), fnOf(PB, 'payDupUntimedFit_')],
