@@ -79,6 +79,7 @@ function env(sc, opt) {
       var id = row && row.clock_ss_id ? row.clock_ss_id : 'LOCAL';
       __READS.push(store + ':' + sheet);
       if (globalThis.__THROW && globalThis.__THROW(id, sheet)) throw new Error('打不開 ' + store + ' ' + sheet);
+      if (globalThis.__ALIAS && globalThis.__ALIAS[id]) id = globalThis.__ALIAS[id];   // 兩種寫法指到同一份表（G3）
       if (__MISSING.indexOf(id + '|' + sheet) >= 0) { if (typeof PAY_CLOCK_MISSING !== 'undefined') PAY_CLOCK_MISSING[payStore(store) + '|' + sheet] = true; return []; }
       return ((__CK[id] || {})[sheet] || []).map(function (r) { return Object.assign({}, r); });
     };
@@ -183,6 +184,32 @@ console.log('\n══ 5) 同名、兩個總部代號共用同一張打卡表；�
   eq([oi(r2.A, 'comp_h'), oi(r2.B, 'comp_h'), r2.B.net - r2.A.net], [1, 3, -458], 'G2 同一張總部表另有別的代號帳號（SSLHQ／HQ10b）：跟本店共用打卡表＝不當支援，它的補休不抵（3，不是 4）');
 }
 
+{
+  // G3：預設店（SSLGF，打卡表留空＝本系統試算表）跟明填同一份 ID 的代號（SSLX）是同一份表；自動帶入核心比原字串會把 SSLX 帳號當支援，
+  //     補休帳 r7 用正規化後的識別排除（hist＝本店）→ 薪資抵加班也不算它（同 r7），本店那份 leave 只照姓名算一次
+  const sc = scene();
+  sc.data.store.push({ code: 'SSLX', name: '小辛辣別名', clock_ss_id: 'SELF-ID', emp_prefix: '', active: 'true', support_group: 'sxl' });
+  sc.data.master = [ftEmp({ emp_id: 'E05', name: '甲員', store: 'SSLGF' })];
+  sc.data.xmap = [XROW('E300', 'SSLGF', 'SSLGF', 'E05'), XROW('E300', 'SSLGF', 'SSLX', 'X05')];
+  sc.ck.LOCAL.roster = [{ emp_id: 'E05', name: '甲員', active: true }, { emp_id: 'X05', name: '甲員二', active: true }];
+  sc.ck.LOCAL.approved.push(AP('2026-11-03', 'E05', 10), AP('2026-11-05', 'E05', 11));
+  sc.ck.LOCAL.leave.push(LV('2026-11-20', '甲員二', '補休', 3));
+  const pre = "spreadsheetId = function () { return 'SELF-ID'; }; globalThis.__ALIAS = { 'SELF-ID': 'LOCAL' };";
+  const a = calc(env(sc, { src: SRC_OLD, pre }), '2026-11', 'SSLGF'), b = calc(env(sc, { pre }), '2026-11', 'SSLGF');
+  eq([JSON.stringify(one(a, 'E05')) === JSON.stringify(one(b, 'E05')), oi(one(b, 'E05'), 'comp_h'), oi(one(b, 'E05'), 'comp_xerr')], [true, 0, undefined],
+    'G3 預設店留空與明填同一份 ID 的別名帳號：跟本店同一份表＝不當支援（同補休帳 r7），不多抵');
+}
+
+{
+  // S：兩家支援店（六張犁 LZ13、光復 GF13）都有補休：不同打卡表相加 1＋2＝3（同本店與支援相加）
+  const sc = scene(); homeA(sc.ck);
+  sc.data.xmap.push(XROW('E132', 'MZTHQ', 'MZTGF', 'GF13'));
+  sc.ck['ck-gf'].roster = [{ emp_id: 'GF13', name: '甲員', active: true }];
+  supComp(sc.ck, '2026-11-20', 1); sc.ck['ck-gf'].leave.push(LV('2026-11-21', '甲員', '補休', 2));
+  const { A, B } = both(sc);
+  eq([oi(B, 'comp_h'), ot(B), B.net - A.net], [3, [['ot_w43', 1, 229], ['ot_w53', 1, 285]], -687], 'S 兩家支援店各有補休 1、2：相加 3 → 跟 A 一樣 −687');
+}
+
 console.log('\n══ 6) 月底月初、月中草稿 ══');
 {
   const sc = scene(); homeA(sc.ck);
@@ -257,7 +284,8 @@ console.log('\n══ 9) 起算月閘門（PAY_COMP_XOT_FROM＝2026-11）══'
   const pre = "PAY_XSUP_FROM = '2026-10'; PAY_OT_DAILY_FROM = '2026-10'; PAY_MZT_COMP_FROM = '2026-10';";
   const so2 = env(sc, { src: SRC_OLD, pre }), sn2 = env(sc, { pre });
   const a2 = calc(so2, '2026-10'), b2 = calc(sn2, '2026-10');
-  eq([JSON.stringify(a2) === JSON.stringify(b2), oi(one(b2), 'comp_h')], [true, 0], 'M2 自動帶入、逐日加班都提早到 10 月：10 月支援補休仍不抵（閘門獨立）');
+  eq([JSON.stringify(a2) === JSON.stringify(b2), oi(one(b2), 'comp_h'), JSON.stringify(so2.__READS) === JSON.stringify(sn2.__READS)], [true, 0, true],
+    'M2 自動帶入、逐日加班、墨竹亭抵補休都提早到 10 月：10 月支援補休仍不抵、也不多讀（閘門獨立）');
   const sn3 = env(sc, { pre: pre + " PAY_COMP_XOT_FROM = '2026-10';" });
   eq(oi(one(calc(sn3, '2026-10')), 'comp_h'), 3, 'M3 對照：把閘門也移到 10 月，同一份資料就會抵 3（證明擋住的是閘門）');
   const s4 = env(scene(), { pre });
