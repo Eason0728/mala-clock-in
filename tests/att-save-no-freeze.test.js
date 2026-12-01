@@ -31,8 +31,8 @@ const eq = (got, want, m) => {
 };
 const ok = (c, m, extra) => { if (c) { pass++; console.log('✓ ' + m); } else { fail++; console.log('✗ ' + m + (extra !== undefined ? '\n   ' + JSON.stringify(extra).slice(0, 900) : '')); } };
 
-/* ── 比對基準：鎖月重複單放寬頭 6535bf5（含 r7、PR 254 分段計時）的 Payroll.gs，sha1 釘住 ── */
-const BASE_COMMIT = '6535bf5', BASE_SHA1 = '7a8910f9696e';   // dup 基準：鎖月重複單放寬頭（12/1 中午 gf@344 上線、光復服務中的那一版）
+/* ── 比對基準：補休抵加班頭 65b7258（含鎖月重複單放寬 6535bf5、r7、PR 254 分段計時）的 Payroll.gs，sha1 釘住 ── */
+const BASE_COMMIT = '65b7258', BASE_SHA1 = 'd4df0f40fde4';   // r345 基準：補休抵加班頭（12/1 13:47 光復薪資後端服務中的那一版）
 const gitShow = (f) => cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_COMMIT + ':' + f], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 let BASE_SRC, BASE_HTML;
 try { BASE_SRC = gitShow('apps-script/Payroll.gs'); BASE_HTML = gitShow('payroll.html'); }
