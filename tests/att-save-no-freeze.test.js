@@ -124,7 +124,8 @@ function front(html, isNew) {
       grabFn(html, 'function attFmtFrom(r)'), grabFn(html, 'function attFw()'), grabFn(html, 'function attLegacyRow(A)'),
       grabFn(html, 'function attIsManual(A,k)'), grabFn(html, 'function attFieldEdited(A,A0,k)'), grabFn(html, 'function attHumanSet(A)'),
       grabFn(html, 'function attSavePayload(att,att0)'), grabFn(html, 'function attAfterSave(sent,ver)'), grabFn(html, 'function attRevert(id)'));
-    if (html.indexOf('function attQtrOk(v)') >= 0) parts.push(grabLine(html, 'const ATT_QTR_COLS='), grabFn(html, 'function attQtrOk(v)'), grabFn(html, 'function attQtrBad(A,A0,k)'),
+    if (html.indexOf('function attQtrOk(v)') >= 0) parts.push(grabLine(html, 'const supIsAuto='), grabLine(html, 'const ATT_QTR_COLS='), grabLine(html, 'const ATT_QTR_MAX='), grabFn(html, 'function attQtrOk(v)'), grabFn(html, 'function attQtrBad(A,A0,k)'),
+      grabFn(html, 'function attSupQtrBad(A,A0)'), grabFn(html, 'function attQtrCell(id,label,v)'),
       grabFn(html, 'function attQtrMsgCell(id,k)'), grabFn(html, 'function attQtrHint(id,k)'), grabFn(html, 'function attQtrList(att,att0)'));
   }
   const ctx = { console, JSON, Math, Object, Array, String, Number, parseFloat, isNaN, ATT: {}, MASTER: MASTER, STATUS: 'draft',
@@ -440,9 +441,10 @@ console.log('\n── §8 時數精度與 0.25 規則 ──');
   {
     const m = mkWorld(NEW_SRC), r = month(m);
     const cases = [['8.004', false], ['8.0049', false], ['8.005', false], ['0.001', false], ['-0.3', false], ['１００．００４', false], ['8.1', false], ['8.333', false],
-      ['8', true], ['8.25', true], ['8.5', true], ['8.75', true], ['0', true], ['', true], ['-0.25', true], ['1000000.75', true], ['１００．２５', true], ['1,000.5', true]];
+      ['8', true], ['8.25', true], ['8.5', true], ['8.75', true], ['0', true], ['', true], ['-0.25', false], ['1000000.75', false], ['１００．２５', true], ['1,000.5', false],
+      ['0.25', true], ['7.5', true], ['744', true], ['0.1', false], ['0.3', false], ['-1', false], ['744.25', false], ['745', false], ['abc', true]];   // 五點定案：負數不收、上限 744；abc／空白經 n() 當 0（同改版前的讀法）
     const got = cases.map(([str]) => { const pg = newPage(r); typed(pg, 'E2', 'sick_h', str); return [str, qList(pg).length === 0]; });
-    eq(got, cases, '病假格各種輸入：非 0.25 倍數（含 8.004、8.0049、8.005、0.001、負 0.3、全形）擋；整數、.25／.5／.75、0、空白、負 0.25、極大值、全形、千分位照收');
+    eq(got, cases, '病假格各種輸入：非 0.25 倍數（含 8.004、8.0049、8.005、0.001、0.1、0.3、全形）、負數（-0.25、-1）、超過 744（744.25、745、千分位 1,000.5）擋；0、0.25、7.5、744、整數、.25／.5／.75、全形照收；空白、非數字當 0 照收');
     // 後端同一套
     const v = r.att_ver, b0 = snap(m);
     const be = cases.map(([str, want]) => { const pg = newPage(r); typed(pg, 'E2', 'sick_h', str); const res = post(m, Object.assign({ action: 'payroll_input_set' }, pg.body(), { att_ver: v }));
@@ -451,6 +453,30 @@ console.log('\n── §8 時數精度與 0.25 規則 ──');
       return [str, res.ok === true || (res.error === 'att_qtr' ? false : res.error), v2 === v]; });
     eq(be.map((x) => [x[0], x[1]]), cases, '後端判斷跟前端一樣（逐案例：不合規則回 att_qtr、合規則照存）');
     ok(be.every((x) => x[2]), '每個案例後工時表回到原狀（擋下的沒寫、收下的已清回）');
+  }
+  // 五點定案（主管 2026-12-01）：額外加班、手填支援時數也套用；全勤扣減天數不套用；負數不收；上限 744
+  {
+    const m = mkWorld(NEW_SRC), r = month(m);
+    const one = (fn) => { const pg = newPage(r); fn(pg); const q = qList(pg); const res = post(m, Object.assign({ action: 'payroll_input_set' }, pg.body(), { att_ver: r.att_ver }));
+      if (res.ok) post(m, { action: 'payroll_input_set', ym: '2026-11', store: 'SSLGF', inputs: {}, att_fmt: 2, att_ver: res.att_ver });
+      return [q.length === 0, res.ok === true ? true : res.error]; };
+    const vals = [['0', true], ['0.25', true], ['7.5', true], ['744', true], ['0.1', false], ['0.3', false], ['-1', false], ['744.25', false], ['745', false], ['abc', true], ['', true]];
+    eq(vals.map(([v]) => [v].concat(one((pg) => typed(pg, 'E1', 'extra_ot', v)))), vals.map(([v, w]) => [v, w, w ? true : 'att_qtr']), '①額外加班：前端、後端同一套（合法照存；不合法前端擋、後端 att_qtr）');
+    const sup = (v) => (pg) => { pg.f.__s = v; vm.runInContext("ATT.E2.support=(ATT.E2.support||[]).concat([{store:'測試二店',code:'SSLHQ',hours:n(globalThis.__s),rate:200,amount:''}]); ATT.E2.custom_add_amt=1;", pg.f); };
+    eq(vals.map(([v]) => [v].concat(one(sup(v)))), vals.map(([v, w]) => [v, w, w ? true : 'att_qtr']), '②手填支援時數：前端、後端同一套');
+    eq(['0.3', '1.1', '-1', '745'].map((v) => [v].concat(one((pg) => typed(pg, 'E1', 'deduct_days', v)))), ['0.3', '1.1', '-1', '745'].map((v) => [v, true, true]), '③全勤扣減天數：不套用（天數，0.3、-1、745 都照收，同改版前）');
+    // 既有手填支援列（不合規則的舊值）沒動：不擋；打卡帶入的支援列不驗
+    const SUPROW = { ym: '2026-11', emp_id: 'E2', store: 'SSLGF', hours: '', extra_ot: 1.1, personal_h: '', sick_h: '', annual_h: '', deduct_days: '', updated_at: '2026-11-21T10:00:00+08:00', menstrual_h: '', disaster_h: '',
+      full_attend: 0, work_days: '', wage_override: 0, dorm_override: '', meal_on: 0, custom_add_label: '', custom_add_amt: 0, custom_ded_label: '', custom_ded_amt: 0, holiday_h: '', custom_add_more: '[]', hours_manual: '2',
+      support: JSON.stringify([{ store: '測試二店', code: 'SSLHQ', hours: 3.3, rate: 200, amount: '' }]) };
+    const m2 = mkWorld(NEW_SRC, { input: [SUPROW] }), r2 = month(m2), pg2 = newPage(r2);
+    vm.runInContext("ATT.E3.custom_add_label='加給'; ATT.E3.custom_add_amt=100;", pg2.f);
+    const res2 = post(m2, Object.assign({ action: 'payroll_input_set' }, pg2.body()));
+    eq([qList(pg2), res2.ok], [[], true], '既有額外加班 1.1、既有手填支援 3.3（不合規則的舊值）沒動：前端不擋、後端照存');
+    const pg3 = newPage(month(m2));
+    vm.runInContext("ATT.E2.support.push({store:'測試二店',code:'SSLHQ',hours:2.2,rate:200,amount:''});", pg3.f);
+    const res3 = post(m2, Object.assign({ action: 'payroll_input_set' }, pg3.body()));
+    eq([qList(pg3).length, res3.error], [1, 'att_qtr'], '同一人再加一列支援 2.2：只擋新加的那一列（3.3 舊值不算）');
   }
   // 改了又改回、浮點雜訊、沒動的打卡值不驗
   {
@@ -527,7 +553,7 @@ console.log('\n── §7 改動範圍 ──');
   ok(eng(NEW_SRC) !== eng(BASE_SRC) && unFw(eng(NEW_SRC)) === eng(BASE_SRC), '§7 薪資計算引擎區段（payR0～Handlers）：換回 payLeaveUsedBefore 兩處原句後跟基準逐位元組相同（其他引擎改動都會讓這項紅）');
   // 頂層（函式以外）只多了存檔不凍結的常數／var
   const top = (x) => x.split('\n').filter((l) => /^(var|const|let) /.test(l));
-  eq(top(NEW_SRC).filter((l) => top(BASE_SRC).indexOf(l) < 0).map((l) => l.split('=')[0].trim()), ['var PAY_ATT_FW_FROM', 'var PAY_ATT_PUNCH_COLS', 'var PAY_ATT_QTR_COLS', 'var PAY_ATT_CONFLICT_MSG'], '§7 頂層只多四個存檔不凍結的常數');
+  eq(top(NEW_SRC).filter((l) => top(BASE_SRC).indexOf(l) < 0).map((l) => l.split('=')[0].trim()), ['var PAY_ATT_FW_FROM', 'var PAY_ATT_PUNCH_COLS', 'var PAY_ATT_QTR_COLS', 'var PAY_ATT_QTR_MAX', 'var PAY_ATT_CONFLICT_MSG'], '§7 頂層只多五個存檔不凍結的常數');
 }
 
 /* ════════ §6 假別額度、特休已用（逐欄手填列沒填的假別照 leave 分頁） ════════ */

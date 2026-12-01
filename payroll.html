@@ -1038,22 +1038,37 @@ function attFieldEdited(A,A0,k){
   if(A0._fmt===2&&(A0._hm||[]).indexOf(k)>=0) return true;
   return n(A[k])!==n(A0[k]);
 }
-/* 時數只認整數或 .25、.5、.75（主管 2026-12-01，外部審查第一輪）：只驗「這次真的改過」的時數格（跟讀進來時不同的數字）；
-   打卡歸集來沒動的格子、既有手填值、出勤天數、全勤扣減天數、額外加班、手填支援不驗。後端 payroll_input_set（att_fmt 2）同一條規則再驗一次（payAttQtrOk_）。 */
-const ATT_QTR_COLS={hours:'本店核定時數',personal_h:'事假 H',sick_h:'病假 H',menstrual_h:'生理假 H',disaster_h:'天災假 H',annual_h:'特休 H',holiday_h:'國定假日時數'};
-function attQtrOk(v){ return Number.isInteger(n(v)*4); }
+/* 時數只認整數或 .25、.5、.75（主管 2026-12-01，外部審查第一輪）；五點定案（主管 2026-12-01）：額外加班、手填支援時數也套用；全勤扣減天數不套用；負數不收；單格上限 744。
+   只驗「這次真的改過」的格（跟讀進來時不同的數字；支援看手填列的時數有沒有讀進來時沒有的值）；打卡歸集來沒動的格子、既有值、出勤天數、全勤扣減天數不驗。
+   後端 payroll_input_set（att_fmt 2）同一條規則再驗一次（payAttQtrOk_）。 */
+const ATT_QTR_COLS={hours:'本店核定時數',personal_h:'事假 H',sick_h:'病假 H',menstrual_h:'生理假 H',disaster_h:'天災假 H',annual_h:'特休 H',holiday_h:'國定假日時數',extra_ot:'額外加班 H'};
+const ATT_QTR_MAX=744;
+function attQtrOk(v){ const x=n(v); return Number.isInteger(x*4)&&x>=0&&x<=ATT_QTR_MAX; }
 /** 這一格這次改成了不合規則的時數？ */
 function attQtrBad(A,A0,k){ return !!ATT_QTR_COLS[k]&&n((A||{})[k])!==n((A0||{})[k])&&!attQtrOk((A||{})[k]); }
-function attQtrMsgCell(id,k){ const nm=(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id; return nm+'「'+ATT_QTR_COLS[k]+'」填 '+n((ATT[id]||{})[k]); }
-/** 輸入當下提示（不改數字；存檔時會擋） */
+/** 手填支援列（打卡帶入的不算）這次多出來、又不合規則的時數 */
+function attSupQtrBad(A,A0){
+  const left=((A0||{}).support||[]).filter(x=>x&&!supIsAuto(x)).map(x=>n(x.hours)), out=[];
+  ((A||{}).support||[]).forEach(x=>{ if(!x||supIsAuto(x)) return; const v=n(x.hours), i=left.indexOf(v); if(i>=0){ left.splice(i,1); return; } if(!attQtrOk(v)) out.push(v); });
+  return out;
+}
+function attQtrCell(id,label,v){ const nm=(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id; return nm+'「'+label+'」填 '+v; }
+function attQtrMsgCell(id,k){ return attQtrCell(id,ATT_QTR_COLS[k],n((ATT[id]||{})[k])); }
+/** 輸入當下提示（不改數字；存檔時會擋）。k＝'support'：手填支援時數 */
 function attQtrHint(id,k){
-  if(!attFw()||!attQtrBad(ATT[id],ATT0[id],k)) return;
-  toast(attQtrMsgCell(id,k)+'：時數只能填整數或 .25、.5、.75（例 8、8.25、8.5、8.75），請改正後再按「儲存工時」',true);
+  if(!attFw()) return;
+  let c='';
+  if(k==='support'){ const b=attSupQtrBad(ATT[id],ATT0[id]); if(b.length) c=attQtrCell(id,'支援時數',b[0]); }
+  else if(attQtrBad(ATT[id],ATT0[id],k)) c=attQtrMsgCell(id,k);
+  if(c) toast(c+'：時數只能填整數或 .25、.5、.75（例 8、8.25、8.5、8.75），請改正後再按「儲存工時」',true);
 }
 /** 存檔前檢查：回不合規則的格子清單 */
 function attQtrList(att,att0){
   const out=[];
-  Object.keys(att||{}).forEach(id=>{ Object.keys(ATT_QTR_COLS).forEach(k=>{ if(attQtrBad(att[id],(att0||{})[id],k)) out.push(attQtrMsgCell(id,k)); }); });
+  Object.keys(att||{}).forEach(id=>{
+    Object.keys(ATT_QTR_COLS).forEach(k=>{ if(attQtrBad(att[id],(att0||{})[id],k)) out.push(attQtrMsgCell(id,k)); });
+    attSupQtrBad(att[id],(att0||{})[id]).forEach(v=>out.push(attQtrCell(id,'支援時數',v)));
+  });
   return out;
 }
 /** 只能人填的欄位有沒有東西（有＝這個人要存一列） */
@@ -2946,7 +2961,7 @@ function renderSup(){
       return `<tr${bad?' style="background:#fdecea" title="跨品牌支援：2026-11 起由打卡那家店發薪，請移除這一列"':''}>
       <td><select onchange="setSupStore(${jsa(e.emp_id)},${i},this.value)">${storeOptions(s)}</select>${bad?'<div style="color:#c0392b;font-weight:800;font-size:12px;margin-top:3px">跨品牌：請移除</div>':''}</td>
       <td><input type="number" step="0.25" value="${esc(s.hours??'')}"
-        onchange="ATT[${jsa(e.emp_id)}].support[${i}].hours=n(this.value);renderAtt()"></td>
+        onchange="ATT[${jsa(e.emp_id)}].support[${i}].hours=n(this.value);attQtrHint(${jsa(e.emp_id)},'support');renderAtt()"></td>
       <td><input type="number" value="${esc(s.rate??'')}"
         onchange="ATT[${jsa(e.emp_id)}].support[${i}].rate=n(this.value)"></td>
       <td><input type="number" value="${esc(s.amount??'')}" placeholder="自動"${ym()>=SUP_CLAIM_FROM?' disabled':''}
