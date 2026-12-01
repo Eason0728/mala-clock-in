@@ -1,7 +1,7 @@
 /**
  * 薪資頁加速第 2 步第一包（2026-12-01）：G1 補記沒計到的讀取、G2 同一請求只開一次薪資試算表、A 新舊雙讀比對（PAY_BATCH_SHADOW，只比對、不採用）。
  *
- * 不可降的標準（基準＝補休帳支援店帳號 PR 頭 de2f01a 的 Payroll.gs，sha1 釘住）：
+ * 不可降的標準（基準＝2026-12-02 起主線 6d760db 的 Payroll.gs〔整合前是補休帳支援店帳號 PR 頭 de2f01a〕，sha1 釘住）：
  *   一、開關全關（PAY_TIMING 沒設）：四支被計時動作＋全部薪資動作＋06:00／09:00 觸發器的回應、所有試算表格子、找分頁（getSheetByName）的順序與次數
  *       跟基準逐位元組相同；開本系統試算表（openById SELF）每請求最多 1 次（G2，預期差異）。
  *   二、PAY_TIMING＝resp、雙讀關：回應去掉 _timing 後相同；_timing 拿掉毫秒後只有兩種差異——io 多 rso.<分頁>（G1）、io open.self 的 n 變 1（G2）。
@@ -25,9 +25,15 @@ const eq = (got, want, m) => {
 const ok = (c, m) => eq(!!c, true, m);
 
 const NEW_SRC = H.R('apps-script/Payroll.gs');
-/* 兩種底版：疊在補休帳支援店帳號 PR（de2f01a，有 PAY_CLOCK_MISSING）上，或只疊在分段計時版（6c3a8bb）上（替代分支 perf/pay-read-batch-shadow-timing） */
+/* 三種底版（自動認）：
+ *   ① 2026-12-02 起：已 merge 主線 6d760db（有 PAY_COMP_XOT_FROM＝補休抵加班算支援帳號那版之後）→ 基準＝6d760db（固定 commit，不用會變動的 origin/main）；
+ *   ② 疊在補休帳支援店帳號 PR（de2f01a，有 PAY_CLOCK_MISSING）上（12/1 原始分支頭 fe50027）；
+ *   ③ 只疊在分段計時版（6c3a8bb）上（替代分支 perf/pay-read-batch-shadow-timing）。
+ * 之後再 merge 新的主線：把 ① 的 ref 與 sha1 換成新 merge 的主線 commit（sha1＝`git show <commit>:apps-script/Payroll.gs | shasum | cut -c1-12`）。 */
+const ON_MAIN = /var PAY_COMP_XOT_FROM =/.test(NEW_SRC);
 const ON_COMPX = /PAY_CLOCK_MISSING/.test(NEW_SRC);
-const BASE_REF = process.env.PAY_BS_BASE || (ON_COMPX ? 'de2f01a' : '6c3a8bb'), BASE_SHA1 = ON_COMPX ? '23e5c5413d9e' : '514dcc46e579';
+const BASE_REF = process.env.PAY_BS_BASE || (ON_MAIN ? '6d760dbb741c7b127e1eab012b6f7e891a53c90f' : ON_COMPX ? 'de2f01a' : '6c3a8bb'),
+  BASE_SHA1 = ON_MAIN ? '15b2e54b29ac' : ON_COMPX ? '23e5c5413d9e' : '514dcc46e579';
 const BASE_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_REF + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
 if (!process.env.PAY_BS_BASE && crypto.createHash('sha1').update(BASE_SRC).digest('hex').slice(0, 12) !== BASE_SHA1) throw new Error('基準內容不對');
 console.log('基準＝' + BASE_REF + '（' + BASE_SHA1 + '）');
@@ -412,7 +418,7 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
   eq(rt, true, '五 日期時間往返到秒都一樣');
 }
 
-/* ── 六、改動清點（對基準 de2f01a）：只動這幾支，薪資計算引擎一字不改 ── */
+/* ── 六、改動清點（對基準：6d760db；整合前 de2f01a）：只動這幾支，薪資計算引擎一字不改 ── */
 {
   const fnMap = (src) => { const o = {}, re = /^function ([A-Za-z0-9_$]+)\s*\(/gm; let mm; const idx = []; while ((mm = re.exec(src))) idx.push([mm[1], mm.index]);
     idx.forEach(([n, i], k) => { o[n] = src.slice(i, k + 1 < idx.length ? idx[k + 1][1] : src.length).replace(/\n\/\*[\s\S]*$/, '').replace(/\n(var|const) [\s\S]*$/, '').trimEnd(); }); return o; };

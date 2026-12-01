@@ -1,7 +1,7 @@
 /* 2026-11-17 Eason 三項更正（2026-11 薪資起）：
  * ①出差餐費：六個地點不給；其他地點那天固定 100（正職計時都給、不再另算餐費補助）；沒有申請單＝不給、列提醒
  * ②同品牌支援門市的遲到、早退、忘刷併進績效獎金（缺勤天數、歸零門檻、計時滿勤加給）
- * ③跨店請款（前端 costTotals）另在 tests/cost-basis.test.js
+ * ③跨店請款（前端 costTotals）另在 tests/cost-basis.test.js；請款時薪 2026-11 起改固定費率（2026-12-01 定案，詳見 tests/sup-flat-rate.test.js）
  * 全部虛構門市與同仁。 */
 const fs = require('fs'), vm = require('vm');
 const ROOT = require('path').join(__dirname, '..');
@@ -120,13 +120,16 @@ chk('計時滿勤加給：支援門市缺勤 1 天 → 沒有', plus(run(PT2, '2
   const fr = {}; vm.createContext(fr);
   vm.runInContext('const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x;};' + H.slice(i, j) + ';this.f=supClaimRate;', fr);
   const front = fr.f, back = vm.runInContext('pnlSupClaimRate_', sb);
-  const mFT = { base: 33000, skill_allow: 1000, night_allow: 3000, mgr_allow: 0, editor_allow: 0, attend_cap: 3000 };
+  const mFT = { store: 'MZTGF', base: 33000, skill_allow: 1000, night_allow: 3000, mgr_allow: 0, editor_allow: 0, attend_cap: 3000 };
   const rFT = { is_full_time: true, earn: [] };
   const rPT = { is_full_time: false, earn: [{ item_key: 'hourly_wage', rate: 200 }, { item_key: 'pt_attend_plus', rate: 10 }, { item_key: 'pt_tenure_plus', rate: 10 }, { item_key: 'holiday_double', rate: 220 }] };
-  chk('正職：(33,000＋1,000＋3,000＋3,000＋伙食費 2,000)÷240＝175', [front('2026-11', rFT, mFT, {}), back('2026-11', rFT, mFT, {})], [175, 175]);
-  chk('正職：伙食費參數改 0 也照用', front('2026-11', rFT, mFT, { ot_meal_fixed: 0 }), 40000 / 240);
-  chk('計時：200＋滿勤 10＋年資 10＝220（國定假日加倍那列不算）', [front('2026-11', rPT, {}, {}), back('2026-11', rPT, {}, {})], [220, 220]);
-  chk('2026-10 以前回 null（照舊兩段式）', [front('2026-10', rFT, mFT, {}), back('2026-10', rFT, mFT, {})], [null, null]);
+  // 2026-11 起（主管 2026-12-01 定案，取代 11-17 的「支援同仁時薪」）：只看原單位，總部 300、其餘 250；不看底薪、職級、正職計時
+  chk('正職門市（底薪 33,000 不影響）＝250', [front('2026-11', rFT, mFT, {}), back('2026-11', rFT, mFT, {})], [250, 250]);
+  chk('伙食費參數改 0 也不影響＝250', [front('2026-11', rFT, mFT, { ot_meal_fixed: 0 }), back('2026-11', rFT, mFT, { ot_meal_fixed: 0 })], [250, 250]);
+  chk('計時門市（時薪 220 不影響）＝250', [front('2026-11', rPT, { store: 'MZTGF' }, {}), back('2026-11', rPT, { store: 'MZTGF' }, {})], [250, 250]);
+  chk('正職總部 MZTHQ＝300', [front('2026-11', rFT, Object.assign({}, mFT, { store: 'MZTHQ' }), {}), back('2026-11', rFT, Object.assign({}, mFT, { store: 'MZTHQ' }), {})], [300, 300]);
+  chk('計時總部 HQ＝300', [front('2026-11', rPT, { store: 'HQ' }, {}), back('2026-11', rPT, { store: 'HQ' }, {})], [300, 300]);
+  chk('2026-10 以前回 null（照舊兩段式）', [front('2026-10', rFT, mFT, {}), back('2026-10', rFT, mFT, {}), front('2026-10', rFT, { store: 'HQ' }, {}), back('2026-10', rFT, { store: 'HQ' }, {})], [null, null, null, null]);
 }
 
 console.log(`\n${p} 過、${f} 失敗`);

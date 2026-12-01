@@ -115,11 +115,11 @@ const W2 = { DB: { master: [FT({ emp_id: 'Z02', name: '乙員', store: 'MZTHQ' }
   SHEETS: { 'S-HQ': { requests: [RQ({ name: '乙員', date: '2026-11-05', hours: 2 }), RQ({ name: '乙員', kind: 'leave', leave_type: '補休', date: '2026-11-12', hours: 4 })],
                       leave: [LV('2026-11-12', '乙員', '補休', 4)] } } };
 // 真實：加班 2、補休 4 → −2。兩版都是加班 4、補休 8 → −4（同號：鎖月一樣擋）
-chk('兩個代號同一份表（非鏡像）：兩版都 加班 4／補休 8／−4（照舊；正負號＝真實 −2）', [book(P_OLD, W2, '2026-11', 'Z02', 'MZTHQ'), book(P_NEW, W2, '2026-11', 'Z02', 'MZTHQ')], [[4, 8, -4], [4, 8, -4]]);
+chk('兩個代號同一份表（非鏡像）：基準 加班 4／補休 8／−4；這一版只讀一次＝真實 2／4／−2（2026-12-01 comp-xstore r6：同一張表只算薪資主檔那一家）', [book(P_OLD, W2, '2026-11', 'Z02', 'MZTHQ'), book(P_NEW, W2, '2026-11', 'Z02', 'MZTHQ')], [[4, 8, -4], [2, 4, -2]]);
 // 為什麼不只把補休去重：同一份表 加班 4H、補休 8H（真實 −4，該擋）→ 只去重補休會變 8−8＝0（放過）。兩邊一起留著才不會放過
 const W2b = { DB: { master: [FT({ emp_id: 'Z09', name: '辛員', store: 'MZTHQ' })], run: [{ ym: '2026-10', emp_id: 'Z09', store: 'HQ' }], input: [], store: STORES },
   SHEETS: { 'S-HQ': { requests: [RQ({ name: '辛員', date: '2026-11-05', hours: 4 }), RQ({ name: '辛員', kind: 'leave', leave_type: '補休', date: '2026-11-12', hours: 8 })], leave: [] } } };
-chk('同一份表 加班 4／補休 8（真實 −4）：這一版仍是負的、鎖月照擋（不會被放過）', neg(P_NEW, W2b, '2026-11', 'MZTHQ'), [['Z09', -8]]);
+chk('同一份表 加班 4／補休 8（真實 −4）：這一版＝真實 −4、鎖月照擋（不會被放過）', neg(P_NEW, W2b, '2026-11', 'MZTHQ'), [['Z09', -4]]);
 // 2b 同一天真的在兩家店各請一段（不同打卡表、都不是鏡像列）→ 相加
 const W3 = { DB: { master: [FT({ emp_id: 'Z03', name: '丙員', store: 'SSLGF' })], run: [{ ym: '2026-10', emp_id: 'Z03', store: 'MZTGF' }], input: [], store: STORES },
   SHEETS: { LOCAL: { requests: [RQ({ name: '丙員', kind: 'leave', leave_type: '補休', date: '2026-11-10', hours: 4 })], leave: [LV('2026-11-10', '丙員', '補休', 4)] },
@@ -179,7 +179,8 @@ function genWorld(n, opt) {
   for (let i = 0; i < n; i++) {
     const id = 'R' + i, name = '員' + i, home = pick(UNIQ).code;
     W.DB.master.push(FT({ emp_id: id, name: rnd() < 0.05 ? ' ' + name + ' ' : name, store: home, is_full_time: rnd() < 0.85 ? 'true' : 'false', active: rnd() < 0.95 ? 'true' : 'false' }));
-    const others = rnd() < 0.3 ? [pick(UNIQ).code] : [];   // 三成的人有別家歷任（不同表）
+    const hk = (UNIQ.find((s) => s.code === home) || {}).clock_ss_id || 'LOCAL';
+    const others = rnd() < 0.3 ? [pick(UNIQ.filter((s) => s.code === 'NOCLK' || (s.clock_ss_id || 'LOCAL') !== hk)).code] : [];   // 三成的人有別家歷任（不同表；同一份表的另案見 comp-xstore 第 13 段）
     others.forEach((c) => W.DB[rnd() < 0.5 ? 'run' : 'input'].push({ ym: '2026-10', emp_id: id, store: c }));
     const sts = [home].concat(others);
     const k = Math.floor(rnd() * 8);
@@ -213,6 +214,7 @@ chk('樣本有意義：11 月有加班或補休的人 > 300', nz > 300, true);
 // 對照組：同一個世界加上鏡像列，比對要抓得到差異（證明上面的比對不是空轉）
 const W10 = genWorld(400, { mirror: true });
 W10.DB.master.forEach((m, i) => { if (i % 3 === 0) { m.store = 'HQ'; W10.DB.run.push({ ym: '2026-10', emp_id: m.emp_id, store: 'CF' }); } });
+['run', 'input'].forEach((k) => { W10.DB[k] = W10.DB[k].filter((r) => { const m = W10.DB.master.find((x) => x.emp_id === r.emp_id); return !(m && m.store === 'HQ' && (r.store === 'MZTHQ' || r.store === 'SSLHQ')); }); });   // 改到 HQ 的人不留同一份總部表的別的代號（那種情形另見 comp-xstore 第 13 段）
 const o10 = run(P_OLD, W10, allBooks).out, n10 = run(P_NEW, W10, allBooks).out;
 const diff = o10.slice(0, 400).filter((x, i) => JSON.stringify(x) !== JSON.stringify(n10[i]));
 chk('對照組（加上鏡像列）：抓得到差異、而且只有補休已用變少、加班不變', [diff.length > 0,

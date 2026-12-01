@@ -87,6 +87,8 @@ function mkWorld(src, props, tweak) {
   const logs = [];
   m.sb.console = { log: (...a) => logs.push(a.join(' ')), warn: () => {}, error: () => {}, info: () => {} };
   vm.runInContext(src, m.sb, { filename: 'apps-script/Payroll.gs' });
+  // 跨店請款 2026-11 起改固定費率（2026-12-01 定案）：本版的請款兩支換回基準那份，這支只比分段計時有沒有改到回應（請款另由 sup-flat-rate.test.js 驗）
+  if (src !== BASE_SRC) require('./helpers/claim-legacy.js').useLegacyClaim(m.sb, BASE_SRC);
   const meta = JSON.parse(m.run('JSON.stringify({ n: PAY_SHEET_NAME, s: PAY_SHEETS })'));
   const DB = { master: MASTER, store: STORES, xmap: XMAP, holiday: HOLIDAY };
   Object.keys(DB).forEach((kind) => {

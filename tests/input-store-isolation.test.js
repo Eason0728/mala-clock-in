@@ -128,10 +128,10 @@ console.log('\n══ 6) 重算時送出的工時來源（前端）══');
   chk('  有 CALC_INPUTS 這個判斷', /const CALC_INPUTS = \(\) => \(ATT_DIRTY && !attForeign\(\)\) \? ATT : \{\};/.test(HTML), true);
   chk('  payroll_calc 不可以再直接送 ATT', /payroll_calc',\{ym:ym\(\),inputs:ATT\}/.test(HTML), false);
   chk('  兩處都改用 CALC_INPUTS（手動重算＋切月份自動試算）',
-      (HTML.match(/payroll_calc',\{ym:ym\(\),inputs:CALC_INPUTS\(\)\}/g) || []).length, 2);
+      (HTML.match(/const ci=CALC_INPUTS\(\), cb=attCalcBody\(ci\);[^\n]*\n\s*(const r=await w?post)\('payroll_calc',Object\.assign\(\{ym:ym\(\),inputs:ci\},cb\[0\]\)/g) || []).length, 2);   // 第三輪：新版頁面另帶 att_fmt／att_edit（cb[0]），送的 inputs 仍是 CALC_INPUTS
   // 2026-10-29 負責門市（payroll-scope final review I2）：有範圍時只送本店主檔的人；沒有範圍＝sendAtt 就是完整 ATT（行為見 payroll-scope-front saveAttScoped）
   chk('  儲存工時仍然要送完整 ATT（那才是存檔）',
-      /let sendAtt=ATT;/.test(HTML) && /payroll_input_set',\{ym:ym\(\),inputs:sendAtt\}/.test(HTML) && !/inputs:CALC_INPUTS\(\)\}\);\s*\n?\s*if\(!r\.ok\)\{b\.disabled=false;b\.textContent='儲存工時'/.test(HTML), true);
+      /let sendAtt=ATT;/.test(HTML) && /payroll_input_set',(fw\?\{ym:ym\(\),inputs:sendAtt,att_fmt:2,att_ver:ATT_VER\}:)?\{ym:ym\(\),inputs:sendAtt\}/.test(HTML) && !/inputs:CALC_INPUTS\(\)\}\);\s*\n?\s*if\(!r\.ok\)\{b\.disabled=false;b\.textContent='儲存工時'/.test(HTML), true);
 
   // 實跑：同一份程式碼，只差在有沒有未存變更
   const SUP = { E02: { support: [{ store: 'MZTJS', hours: 84.75, rate: 0 }] } };
@@ -139,7 +139,7 @@ console.log('\n══ 6) 重算時送出的工時來源（前端）══');
      寫死的話這兩條實跑測的是「測試自己寫的邏輯」，把程式改壞也照樣綠（2026-09-03 踩過）。 */
   const calcLine = (HTML.match(/const CALC_INPUTS = [^\n]+/) || [''])[0];
   const foreignLine = (HTML.match(/function attForeign\(\)\{[^\n]+/) || [''])[0];   // 一樣從 payroll.html 抓，不寫死
-  const src = [grab('async function autoCalc(){'), foreignLine, calcLine, grab('async function doCalc(')].join('\n');
+  const src = [grab('async function autoCalc(){'), foreignLine, calcLine, grab('async function doCalc('), grab('function attCalcBody(ci){'), grab('function attQtrStop(qb){'), 'function attFw(){ return false; }'].join('\n');   // 假後端＝舊格式（不回 att_fmt）
   const sentWith = (dirty, attKey) => {
     let sent = null;
     const ctx = { console, loadingStop: () => false, get wpost() { return this.post; }, ATT: SUP, ATT_DIRTY: dirty, ATT_KEY: attKey === undefined ? 'SSLGF|2026-08' : attKey, STATUS: 'draft', RESULTS: [], CFG: {}, STORE: 'SSLGF', ELEC_PEND: {},   // doCalc 核對回應的店月（選舉假 Codex 複審 S5）；名單存檔待確認的店月不套用（第四、五次）

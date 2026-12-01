@@ -69,6 +69,8 @@ function world(people, opt) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) } };
   vm.createContext(sb);
   vm.runInContext(C + '\n' + (opt.gs || GS_NOW) + '\n' + SP, sb);
+  // 跨店請款 2026-11 起改固定費率（2026-12-01 定案）：本版的請款兩支換回基準那份，這支只比計時國定假日移假那段（請款另由 sup-flat-rate.test.js 驗）
+  if (!opt.gs) require('./helpers/claim-legacy.js').useLegacyClaim(sb, GS_BASE);
   sb.__C = CLOCK; sb.__DB = DB; sb.__PUB = rows; sb.__TODAY = opt.today || '2027-06-15'; sb.__READS = {};
   vm.runInContext(`
     payClockRead = function(store, sheet){ return JSON.parse(JSON.stringify(globalThis.__C[sheet] || [])); };
