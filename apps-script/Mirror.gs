@@ -326,10 +326,11 @@ function mirrorPut_(t, tp, sheet, start, rows) {
 }
 
 /**
- * 真正寫入。前提：plan 已全部算完（apply 時在鎖內算）。順序：
- *   補表頭／建表 → 新列依序「就地覆寫」舊鏡像列的位置（由上往下、連續的併成一段寫）
- *   → 新列比舊列多：多的加在最後 → 新列比舊列少：多出來的舊列由下往上刪。
- * 平常（來源只多不少）不刪任何列＝總部自己的列不會位移；每一刻都不會有整批重複的鏡像列。
+ * 真正寫入。前提：plan 已全部算完（apply 時在鎖內算）。每個來源各自：
+ *   新列依序「就地覆寫」這個來源上次的鏡像列位置（由上往下、連續的併成一段寫）
+ *   → 新列比舊列多：多的（所有來源合併）加在最後 → 新列比舊列少：多出來的舊列（所有來源合併）由下往上刪。
+ * 平常（來源只多不少）不刪任何列＝總部自己的列不會位移；每一刻都不會有整批重複的鏡像列；
+ * 多個來源時，各來源只蓋自己上次的列（不會因為別的來源多一筆就把整批位置往後挪）。
  */
 function mirrorApply_(plan, ss) {
   MIRROR_TABLES.forEach(function (t) {
@@ -342,22 +343,21 @@ function mirrorApply_(plan, ss) {
       sheet.getRange(1, tp.curCols + 1).setValue(MIRROR_COL);
     }
 
-    var all = [], old = [];
+    var extra = [], del = [];
     plan.sources.forEach(function (code) {
-      tp.add[code].forEach(function (r) { all.push(r); });
-      tp.remove[code].forEach(function (n) { old.push(n); });
-    });
-    old.sort(function (a, b) { return a - b; });
-    var k = Math.min(old.length, all.length);
-
-    // 1) 就地覆寫：old[0..k) ← all[0..k)
-    mirrorRuns_(old.slice(0, k)).forEach(function (run) {
-      mirrorPut_(t, tp, sheet, run[0], all.slice(run[2], run[2] + run[1]));
+      var adds = tp.add[code], old = tp.remove[code];   // old：mirrorPlanTarget_ 由上往下讀到的列號（已是遞增）
+      var k = Math.min(old.length, adds.length);
+      // 1) 就地覆寫：這個來源的 old[0..k) ← adds[0..k)
+      mirrorRuns_(old.slice(0, k)).forEach(function (run) {
+        mirrorPut_(t, tp, sheet, run[0], adds.slice(run[2], run[2] + run[1]));
+      });
+      adds.slice(k).forEach(function (r) { extra.push(r); });
+      old.slice(k).forEach(function (n) { del.push(n); });
     });
     // 2) 多的新列加在最後（所有來源合併成一次寫入）
-    if (all.length > k) mirrorPut_(t, tp, sheet, sheet.getLastRow() + 1, all.slice(k));
-    // 3) 多出來的舊列：由下往上、連續的併成一段刪
-    var del = old.slice(k).sort(function (a, b) { return b - a; });
+    if (extra.length) mirrorPut_(t, tp, sheet, sheet.getLastRow() + 1, extra);
+    // 3) 多出來的舊列：由下往上、連續的併成一段刪（加在最後的列在它們下面，列號不受影響）
+    del.sort(function (a, b) { return b - a; });
     var i = 0;
     while (i < del.length) {
       var top = del[i], cnt = 1;
@@ -370,47 +370,71 @@ function mirrorApply_(plan, ss) {
 
 /**
  * 核心：apply=false 乾跑（零副作用：不補表頭、不建表、不寫入、不記變動）。
- * hooks.claim（選填）：拿到鎖之後、讀目標之前呼叫；回物件＝不跑、直接回那個物件（「立刻同步」用來在鎖內認領單子）。
- * 回應多三格：changed_dates（內容真的有變的日子）、ms（read_src＝讀來源、lock_wait＝等鎖、target＝鎖內讀目標＋寫入，毫秒）。
+ * apply=true 的順序（2026-12-01 第二輪）：
+ *   鎖外：讀來源 → 讀總部表先算一次「哪幾天會變」→ 記一筆變動（DutyFeed 門鈴在鎖外按，不拉長持鎖）
+ *   鎖內：hooks.claim（立刻同步認領單子）→ 若別的同步在我讀來源之後才讀、而且已經寫進去了，就在鎖內重讀來源（舊快照不蓋新資料）
+ *         → 重讀總部表、算列號 → 寫入 → 記下這次寫進去的來源是什麼時候讀的
+ *   鎖外：再記一筆變動（寫完的時間＝mini 判斷「上次帶列以來」用）
+ * 回應多 changed_dates（內容真的有變的日子）、ms（read_src＝讀來源、lock_wait＝等鎖、target＝鎖內，毫秒）、reread（鎖內重讀過來源）。
  */
+var MIRROR_SRC_READ_PROP = 'mirror_src_read_ms';   // 最近一次「寫進總部表的那份來源」是什麼時候開始讀的（毫秒）
 function mirrorCore_(apply, hooks) {
   var cfg = mirrorSources_();
   if (!cfg.ok) return cfg;
-  var t0 = Date.now(), src;
-  // 讀來源（央廚表，最慢的一段）在鎖外：總部的鎖本來就保護不到別人的表；鎖只包「讀總部表→算列號→寫入」
-  try { src = mirrorPick_(cfg.sources); }
-  catch (e) { return { ok: false, error: 'mirror_plan_failed', detail: String(e && e.message || e) }; }   // 一步失敗＝完全沒寫
+  var fail = function (e) { return { ok: false, error: 'mirror_plan_failed', detail: String(e && e.message || e) }; };   // 一步失敗＝完全沒寫
+  var t0 = Date.now(), src, srcAt = t0;
+  // 讀來源（央廚表，最慢的一段）在鎖外：總部的鎖本來就保護不到別人的表
+  try { src = mirrorPick_(cfg.sources); } catch (e) { return fail(e); }
   var t1 = Date.now();
-  var lock = null;
-  if (apply) {
-    lock = LockService.getScriptLock();
-    if (!lock.tryLock(30000)) return { ok: false, error: 'busy', detail: '另一個鏡像或寫入正在進行，請稍後再試' };
+  if (!apply) {
+    var dry;
+    try { dry = mirrorPlanTarget_(cfg.sources, src.picked, getSS(), src.warnings); } catch (e) { return fail(e); }
+    var dres = mirrorSummary_(dry, false);
+    dres.changed_dates = mirrorChangedDates_(dry);
+    dres.ms = { read_src: t1 - t0, lock_wait: 0, target: Date.now() - t1 };
+    dres.ok = true; dres.apply = false;
+    return dres;
   }
-  var t2 = Date.now();
+  // 鎖外先算一次會變的日子、先記一筆：mini 剛好在寫到一半時帶列，也查得到這幾天是系統在寫
+  var pre;
+  try { pre = mirrorPlanTarget_(cfg.sources, src.picked, getSS(), src.warnings); } catch (e) { return fail(e); }
+  mirrorFeedNote_(mirrorChangedDates_(pre));
+  var t2a = Date.now();
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return { ok: false, error: 'busy', detail: '另一個鏡像或寫入正在進行，請稍後再試' };
+  var t2 = Date.now(), res = null, postDates = null;
   try {
     if (hooks && typeof hooks.claim === 'function') {
       var veto = hooks.claim();
       if (veto) return veto;
     }
+    var props = PropertiesService.getScriptProperties();
+    var last = Number(props.getProperty(MIRROR_SRC_READ_PROP) || 0), reread = false;
+    if (last > srcAt) {   // 等鎖的時候，有另一次同步讀了比我新的來源、而且已經寫進去：照我手上的舊快照寫會把新資料蓋回去 → 重讀
+      srcAt = Date.now();
+      try { src = mirrorPick_(cfg.sources); } catch (e) { return fail(e); }
+      reread = true;
+    }
     var ss = getSS();
     var plan;
-    try { plan = mirrorPlanTarget_(cfg.sources, src.picked, ss, src.warnings); }
-    catch (e) { return { ok: false, error: 'mirror_plan_failed', detail: String(e && e.message || e) }; }
-    var res = mirrorSummary_(plan, apply);
+    try { plan = mirrorPlanTarget_(cfg.sources, src.picked, ss, src.warnings); } catch (e) { return fail(e); }
+    res = mirrorSummary_(plan, true);
     var dates = mirrorChangedDates_(plan);
     res.changed_dates = dates;
-    if (apply) {
-      mirrorFeedNote_(dates);   // 寫之前先記：mini 剛好在寫到一半時帶列，也查得到這幾天是系統在寫
-      mirrorApply_(plan, ss);
-      mirrorFeedNote_(dates);   // 寫完再記一筆（mini 用這筆的時間判斷「上次帶列以來」）
-      try { PropertiesService.getScriptProperties().setProperty('mirror_last_ok', nowTaipeiIso()); } catch (e2) { /* 記號寫不進去不影響結果 */ }
-    }
-    res.ms = { read_src: t1 - t0, lock_wait: t2 - t1, target: Date.now() - t2 };
-    res.ok = true; res.apply = !!apply;
-    return res;
+    mirrorApply_(plan, ss);
+    try {
+      props.setProperty(MIRROR_SRC_READ_PROP, String(srcAt));
+      props.setProperty('mirror_last_ok', nowTaipeiIso());
+    } catch (e2) { /* 記號寫不進去不影響結果（最壞：下一次重疊時少重讀一次） */ }
+    postDates = dates;
+    res.ms = { read_src: t1 - t0, lock_wait: t2 - t2a, target: Date.now() - t2 };
+    res.reread = reread;
+    res.ok = true; res.apply = true;
   } finally {
-    if (lock) lock.releaseLock();
+    lock.releaseLock();
   }
+  if (postDates) mirrorFeedNote_(postDates);   // 寫完再記一筆（鎖外）
+  return res;
 }
 
 /* ═════ 同步紀錄分頁 mirror_req（「立刻同步」的單子＋每次自動同步的結果；只加列、不刪列，列號固定）═════ */
@@ -488,7 +512,8 @@ function mirrorFromSources() {
 function mirrorReqLogAuto_(r) {
   try {
     var sh = mirrorReqSheet_(getSS(), true), now = nowTaipeiIso();
-    sh.appendRow(['auto-' + now.replace(/[^0-9]/g, '').slice(0, 14), now, '', '（自動）', r && r.ok ? 'ok' : (r && r.error === 'busy' ? 'busy' : 'fail'), now, mirrorReqDetail_(r)]);
+    // 單號用「auto:」開頭：冒號不在 MIRROR_TICKET_RE 裡，外面拿這種單號打 mirror_kick 一律當不合法（探不出某次自動同步的結果）
+    sh.appendRow(['auto:' + now.replace(/[^0-9]/g, '').slice(0, 14), now, '', '（自動）', r && r.ok ? 'ok' : (r && r.error === 'busy' ? 'busy' : 'fail'), now, mirrorReqDetail_(r)]);
   } catch (e) { /* 不影響同步 */ }
 }
 
@@ -517,49 +542,57 @@ function setupMirrorTrigger() {
 /** API：{action:'mirror_run', admin_key, apply} — apply:true 才寫；其餘（含沒帶）一律乾跑。 */
 function handleMirrorRun(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  // doPost 做完會用 dutyFeedNote_ 記一筆「不帶日期」的變動（mini 會把那段時間所有變動都當成系統寫的）：
+  // 預覽沒有寫入、不該記；真的寫入時 mirrorCore_ 已經記了精確的日子。兩種都標成不用再記（dutyFeedNote_ 看到 dry_run 就跳過，只影響記變動）
+  body.dry_run = true;
   return mirrorCore_(body.apply === true);
 }
 
 /** API：{action:'mirror_setup_trigger', admin_key} — 建每日 04、12、18 點觸發器（不必進編輯器）。 */
 function handleMirrorSetupTrigger(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  body.dry_run = true;   // 只改觸發器、不動考勤資料：不記變動
   return setupMirrorTrigger();
 }
 
 /**
  * API：{action:'mirror_kick', ticket} — 薪資頁「立刻同步」（光復薪資後端 MirrorNow.gs 伺服器對伺服器呼叫）。
- * 不收金鑰：只認本試算表 mirror_req 分頁裡「真的有、state 空白、10 分鐘內開的」那張單；單子只有能寫這份試算表的帳號開得出來。
- * 一張單只跑一次：拿到鎖之後在鎖內認領（state 改 running），同一張單再送一次回 ticket_used。
- * 結果寫回那張單（ok／busy／fail＋摘要），光復等不到回應時讀那張單就知道結果。
+ * 不收金鑰：只認本試算表 mirror_req 分頁裡「真的有、state 空白、開單時間在 10 分鐘內（也不能是未來超過 2 分鐘）」那張單；
+ * 單子只有能寫這份試算表的帳號開得出來。一張單只跑一次：
+ *   ①鎖外先看一眼（已在跑／已有結果＝不排隊等鎖）②拿到鎖之後在鎖內再認領一次（state 改 running）。
+ * 單號不合法、找不到、已用過、過期，一律回同一個 {ok:false, error:'no_ticket'}（不透露那張單的狀態；光復自己讀單子就知道）。
+ * 結果只由「認領到的那一次」寫回單子（ok／fail）；沒認領到就拿不到鎖的那次只在單子還是空白時標 busy，不會蓋掉別人的 running／ok。
  */
 function handleMirrorKick(body) {
+  var NO = { ok: false, error: 'no_ticket' };
+  if (body && typeof body === 'object') body.dry_run = true;   // doPost 不再記不帶日期的變動（精確日子 mirrorCore_ 記過了）
   var ticket = String((body && body.ticket) || '').trim();
-  if (!MIRROR_TICKET_RE.test(ticket)) return { ok: false, error: 'bad_ticket' };
+  if (!MIRROR_TICKET_RE.test(ticket)) return NO;
   var ss = getSS();
   var sh = mirrorReqSheet_(ss, false);
   var hit = sh ? mirrorReqFind_(sh, ticket) : null;
-  if (!hit) return { ok: false, error: 'no_ticket' };
-  if (hit.state) return { ok: false, error: 'ticket_used', state: hit.state };
-  if (!mirrorTicketFresh_(hit.requested_at, Date.now())) { mirrorReqSet_(sh, hit.row, 'expired', nowTaipeiIso(), ''); return { ok: false, error: 'ticket_expired' }; }
-  var res;
+  if (!hit || hit.state) return NO;
+  if (!mirrorTicketFresh_(hit.requested_at, Date.now())) { mirrorReqSet_(sh, hit.row, 'expired', nowTaipeiIso(), ''); return NO; }
+  var claimed = false, res;
   try {
     res = mirrorCore_(true, { claim: function () {
       var again = mirrorReqFind_(sh, ticket);
-      if (!again || again.state) return { ok: false, error: 'ticket_used', state: again ? again.state : '' };
+      if (!again || again.state) return NO;
       mirrorReqSet_(sh, again.row, 'running', '', '');
       SpreadsheetApp.flush();   // 光復可能馬上回頭讀這張單
+      claimed = true;
       return null;
     } });
   } catch (e) {
     res = { ok: false, error: 'apply_failed', detail: String(e && e.message || e) };   // 寫到一半出錯：下一次同步（含自動）會整批對齊
   }
-  if (res.error !== 'ticket_used') {
-    var state = res.ok ? 'ok' : (res.error === 'busy' ? 'busy' : 'fail');
-    try { mirrorReqSet_(sh, hit.row, state, nowTaipeiIso(), mirrorReqDetail_(res)); } catch (e3) { /* 結果寫不回去：光復會回「還沒確認到結果」 */ }
-  }
-  // doPost 做完會用 dutyFeedNote_ 記一筆「不帶日期」的變動（mini 會把那段時間所有變動都當成系統寫的）；
-  // 精確的日子 mirrorCore_ 已經記過了，這裡標成不用再記（dutyFeedNote_ 看到 dry_run 就跳過，只影響記變動，不影響其他）。
-  if (body && typeof body === 'object') body.dry_run = true;
+  try {
+    var cur = mirrorReqFind_(sh, ticket);   // 列號重找（這張表只加不刪，保險起見）
+    if (cur && claimed) mirrorReqSet_(sh, cur.row, res.ok ? 'ok' : 'fail', nowTaipeiIso(), mirrorReqDetail_(res));
+    // 沒認領到（鎖外讀表就失敗、或等不到鎖）：只在單子還是空白時標 busy／fail，不蓋掉別人的 running／ok
+    else if (cur && !claimed && cur.state === '' && res.error !== 'no_ticket') mirrorReqSet_(sh, cur.row, res.error === 'busy' ? 'busy' : 'fail', nowTaipeiIso(), mirrorReqDetail_(res));
+  } catch (e3) { /* 結果寫不回去：光復會回「還沒確認到結果」 */ }
+  if (res.error === 'no_ticket') return NO;   // 認領時發現已被用＝同「已用過」
   return mirrorKickOut_(res);
 }
 

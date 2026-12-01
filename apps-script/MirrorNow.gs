@@ -11,10 +11,13 @@
  *   → 總部只認自己試算表裡那張單，在總部自己的鎖內同步（跟每天的自動同步同一把鎖、同一套程式），結果寫回那張單。
  *   等不到總部回應（Google 慢）時，讀那張單的 state 就知道結果；前端拿同一張單號回來問（mode:'status'）。
  *
- * {action:'payroll_mirror_now', admin_key, store, mode, ticket?}
- *   mode 'probe'（預設）：這個單位能不能同步＋上次成功的時間 → {ok, available, last_ok:{at, auto}|null}
- *   mode 'run'   ：ticket＝前端產生的單號（16–64 個英數 _-）。同一張單重送＝回它現在的狀態，不會再跑一次。
- *   mode 'status'：查那張單的結果。
+ * 兩個動作（2026-12-01 第二輪拆開：管理系統代轉有讀／寫白名單，讀的在試跑模式也能用、寫的要算寫入）：
+ *   {action:'payroll_mirror_status', admin_key, store, mode?, ticket?}（讀取，不寫任何表）
+ *     mode 'probe'（預設）：這個單位能不能同步＋上次成功的時間 → {ok, available, last_ok:{at, auto}|null}
+ *     mode 'status'：查那張單的結果。
+ *   {action:'payroll_mirror_now', admin_key, store, ticket, operator}（寫入）：ticket＝前端產生的單號（16–64 個英數 _-）。
+ *     同一張單重送＝回它現在的狀態，不會再跑一次。
+ *   兩支都在管理系統平台 Auth.gs PROXY_READ／WRITE_ACTIONS.payroll 與 platform/dryrun.js（dzy feat/payroll-mirror-now-proxy），都要 payroll.write。
  * 權限：管理金鑰（checkAdmin）＋負責門市範圍（payScopeWrap_ 包起來：store 要在範圍內）。
  * 能不能同步＝門市表該單位有 clock_ss_id、LINE 打卡店清單有同一份試算表的後端網址、那份打卡表的 events 表頭有 mirror_src 欄
  *   （＝總部後端真的在做鏡像）。三個都成立才顯示按鈕。
@@ -73,7 +76,7 @@ function mirrorNowLast_(recs) {
     if (r.state !== 'ok') return;
     var t = mirrorNowMs_(r.done_at);
     if (!isFinite(t)) return;
-    if (!best || t > best.t) best = { t: t, at: r.done_at, auto: r.ticket.indexOf('auto-') === 0 };
+    if (!best || t > best.t) best = { t: t, at: r.done_at, auto: /^auto[:-]/.test(r.ticket) };
   });
   return best ? { at: best.at, auto: best.auto } : null;
 }
@@ -100,10 +103,10 @@ function mirrorNowKickOut_(j) {
   if (j.ok === true) return { ok: true, state: 'ok', done_at: String(j.done_at || nowTaipeiIso()), changed_n: typeof j.changed_n === 'number' ? j.changed_n : null };
   if (j.error === 'busy') return { ok: false, error: 'busy' };
   if (j.error === 'ticket_expired') return { ok: false, error: 'expired' };
-  if (['mirror_plan_failed', 'apply_failed', 'no_mirror_config', 'bad_mirror_config', 'unknown_action', 'no_ticket'].indexOf(j.error) >= 0) {
-    return { ok: false, error: 'failed', code: String(j.error) };   // unknown_action＝總部還沒上新版；no_ticket＝總部讀不到這張單：都確定沒跑
+  if (['mirror_plan_failed', 'apply_failed', 'no_mirror_config', 'bad_mirror_config', 'unknown_action'].indexOf(j.error) >= 0) {
+    return { ok: false, error: 'failed', code: String(j.error) };   // unknown_action＝總部還沒上新版：確定沒跑
   }
-  return null;   // ticket_used、server_error、其他：看單子
+  return null;   // no_ticket（總部不說原因：可能已在跑／已有結果／過期／真的讀不到）、server_error、其他：看單子
 }
 
 /** 總部明確說沒跑（busy／失敗）但單子還是空白：光復自己把單子標掉，免得擋住接下來 3 分鐘的「立刻同步」。 */
@@ -119,10 +122,11 @@ function mirrorNowMark_(sh, ticket, out) {
   } catch (e) { /* 標不了：3 分鐘後自然不擋 */ }
 }
 
-function handlePayrollMirrorNow(body) {
+/** 讀取：probe（預設）／status。不寫任何表（沒有 mirror_req 分頁也不建）。 */
+function handlePayrollMirrorStatus(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   var mode = String(body.mode || 'probe');
-  if (['probe', 'run', 'status'].indexOf(mode) === -1) return { ok: false, error: 'bad_mode' };
+  if (mode !== 'probe' && mode !== 'status') return { ok: false, error: 'bad_mode' };
   var store = payStore(body.store);
   var tg;
   try { tg = mirrorNowTarget_(store); } catch (e) { return { ok: false, error: 'read_failed' }; }
@@ -134,11 +138,23 @@ function handlePayrollMirrorNow(body) {
   if (!tg.ok) return { ok: false, error: 'not_available' };
   var ticket = String(body.ticket || '').trim();
   if (!MIRROR_NOW_TICKET_RE.test(ticket)) return { ok: false, error: 'bad_ticket' };
-  var sh = mirrorNowSheet_(tg.ss, mode === 'run');
-  var recs = sh ? mirrorNowRows_(sh) : [];
-  var mine = recs.filter(function (r) { return r.ticket === ticket; })[0];
-  if (mode === 'status') return mine ? mirrorNowStateOut_(mine) : { ok: false, error: 'no_ticket' };
+  var sh = mirrorNowSheet_(tg.ss, false);
+  var mine = sh ? mirrorNowRows_(sh).filter(function (r) { return r.ticket === ticket; })[0] : null;
+  return mine ? mirrorNowStateOut_(mine) : { ok: false, error: 'no_ticket' };
+}
 
+/** 寫入：開單、敲總部。 */
+function handlePayrollMirrorNow(body) {
+  if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  var store = payStore(body.store);
+  var tg;
+  try { tg = mirrorNowTarget_(store); } catch (e) { return { ok: false, error: 'read_failed' }; }
+  if (!tg.ok) return { ok: false, error: 'not_available' };
+  var ticket = String(body.ticket || '').trim();
+  if (!MIRROR_NOW_TICKET_RE.test(ticket)) return { ok: false, error: 'bad_ticket' };
+  var sh = mirrorNowSheet_(tg.ss, true);
+  var recs = mirrorNowRows_(sh);
+  var mine = recs.filter(function (r) { return r.ticket === ticket; })[0];
   // 同一張單重送（回應斷掉後重問）：已經有結果或正在跑＝回現況、不再跑；還在等（總部沒收到）＝不再開新單，只再敲一次總部（總部只會認領一次）
   if (mine && mine.state !== '') return mirrorNowStateOut_(mine);
   if (!mine) {
@@ -165,5 +181,10 @@ function handlePayrollMirrorNow(body) {
   var out = mirrorNowKickOut_(j);
   if (out) { if (!out.ok) mirrorNowMark_(sh, ticket, out); return out; }
   var again = mirrorNowRows_(sh).filter(function (r) { return r.ticket === ticket; })[0];
+  if (again && again.state === '' && j && j.error === 'no_ticket') {   // 總部明說找不到、單子卻沒人動過＝總部真的讀不到它：標掉，回失敗
+    var nf = { ok: false, error: 'failed', code: 'no_ticket' };
+    mirrorNowMark_(sh, ticket, nf);
+    return nf;
+  }
   return again ? mirrorNowStateOut_(again) : { ok: false, error: 'pending', state: 'waiting' };
 }
