@@ -151,6 +151,7 @@ console.log('\n══ 3) 計時不抵、不讀 ══');
   const sc = scene(); sc.data.xmap = sc.data.xmap.filter((x) => x.emp_id !== 'LZ13');   // 只有計時丙員有支援帳號
   sc.ck['ck-hq'].approved.push(AP('2026-11-03', 'P01', 10)); sc.ck['ck-lzl'].approved.push(AP('2026-11-04', 'LZ14', 6)); supComp(sc.ck, '2026-11-20', 3, '丙員');
   const so = env(sc, { src: SRC_OLD }), sn = env(sc);
+  require('./helpers/claim-legacy.js').useLegacyClaim(sn, SRC_OLD);   // 跨店請款 2026-11 起改固定費率（12/1 定案）：這段情境有 2026-11 計時支援請款，請款兩支換回基準那份，只比補休抵加班有沒有動到（請款另由 sup-flat-rate.test.js 驗）
   const a = calc(so), b = calc(sn);
   eq([JSON.stringify(one(a, 'P01')) === JSON.stringify(one(b, 'P01')), JSON.stringify(so.__READS) === JSON.stringify(sn.__READS)], [true, true], 'F 計時：輸出逐位元組相同、讀表順序相同（沒讀六張犁名冊）');
 }
@@ -427,7 +428,10 @@ console.log('\n══ 13) 改動範圍：把這次加的幾處拿掉，Payroll.g
   const strip = require('./helpers/comp-ot-strip');
   const r = strip(SRC_NEW);
   eq(r.missing, [], '每一處都找得到（' + r.n + ' 處）');
-  eq(r.src === SRC_OLD, true, '拿掉後跟 6535bf5 逐位元組相同');
+  // 跨店請款固定費率（12/1 定案）在同一份 Payroll.gs 改了請款兩段：先把那兩段換回基準原文，其餘位元組仍須逐位元組相同（請款段由 sup-flat-rate.test.js 驗）
+  const sp = require('./helpers/claim-legacy.js').spliceLegacyClaim(r.src, SRC_OLD);
+  eq(sp.missing, [], '請款兩段都找得到');
+  eq(sp.src === SRC_OLD, true, '拿掉後（請款兩段換回基準）跟 6535bf5 逐位元組相同');
 }
 
 console.log(`\n${pass} 過、${fail} 失敗`);
