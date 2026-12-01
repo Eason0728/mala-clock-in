@@ -7,7 +7,14 @@
  *
  * leave_hours（days／newly_approved 每列）＝當天該同仁 leave 分頁（已核准）的請假時數總和，不含出差；沒有＝0。
  *   與 mgr_day 的 leaves 同一支 leaveByDateName_（Code.gs），一次讀表、依日期＋姓名建表。
- * 唯讀、一輪讀 events／approved／requests／roster，不迴圈呼叫 mgr_day。
+ * first_approved_at／revoked（days 每列；revoked 也加在 unapproved 每列，2026-12-01 月結「核定逾期次數」用，主管：乙，改九店）：
+ *   first_approved_at ＝ approved 與 approved_revoked（被打回的核定整列搬去的留底分頁，Requests.gs reqRevokeFinal_／bind_revoke／ft8_revoke）
+ *                       同 (日期, emp_id) 所有列裡最早的 entered_at；沒有任何一列＝null。approved_at 的意思不變（仍是最新一筆）。
+ *   revoked           ＝ approved_revoked 有這個 (日期, emp_id) 的列＝true（曾有核定被打回，之後有沒有重新核定都一樣）。
+ *   兩者都排除鏡像列（mirror_src 有值）。approved_revoked 分頁不存在＝當空（沒人被打回過），不影響 complete；讀取丟錯才 complete:false。
+ *   系統重算列（manager_name 結尾 RECHECK_MARK）不排除：同 approved_at 的現行寫法；它一定接在已存在的核定之後（時間較晚），不會成為最早一筆。
+ *   只列「有打卡或有核定」的人日（不變）：只剩留底分頁有列、當天沒打卡也沒核定的人日不會出列。
+ * 唯讀、一輪讀 events／approved／approved_revoked／requests／roster，不迴圈呼叫 mgr_day。
  * 算法全部沿用既有函式，不另寫一套：
  *   punch_hours ＝ mgr_day 的 reference（dayPunchSegments＋dayReferenceHours_，與 handleMgrDay 同一支）
  *   approved    ＝ buildLatestApprovedMap（每日最新一筆）
@@ -58,6 +65,24 @@ function attDigestLeaveMap_(ss) {
   return out;
 }
 
+/** 同人日第一次核定：approved 與 approved_revoked 的列一起取最小 entered_at（空白或解析不了的不參與）；revoked 另記（留底分頁有列就算，不看時間）。
+ *  鍵＝'yyyy-MM-dd|emp_id'；firstAt[k]＝{ms, s}；兩張表傳進來前都已排除鏡像列。缺 date／emp_id 的列略過。 */
+function attDigestFirstApproved_(approvedRows, revokedRows, firstAt, revokedSet) {
+  const add = function (r, isRevoked) {
+    const emp = String(r.emp_id == null ? '' : r.emp_id);   // 不 trim：與 buildLatestApprovedMap／days 的鍵一致
+    const d = normCellDate(r.date);
+    if (!emp || !d) return;
+    const k = d + '|' + emp;
+    if (isRevoked) revokedSet[k] = true;
+    const s = String(normCellTs(r.entered_at) || '').trim();
+    const ms = attDigestMs_(s);
+    if (ms === null) return;
+    if (!firstAt[k] || ms < firstAt[k].ms) firstAt[k] = { ms: ms, s: s };
+  };
+  approvedRows.forEach(function (r) { add(r, false); });
+  revokedRows.forEach(function (r) { add(r, true); });
+}
+
 function handleAttDigestData(body) {
   const ss = getSS();
   const mgrSheet = ss.getSheetByName('managers');
@@ -102,6 +127,11 @@ function handleAttDigestData(body) {
     const sh = ss.getSheetByName('approved');
     return sh ? readSheetAsObjects(sh).rows.filter(attDigestOwnRow_) : [];
   }, []);
+  // 被打回的核定留底（approved_revoked，整列複製 approved 表頭＋revoked_at／revoke_reason）：沒這分頁＝沒人被打回過＝空；欄位缺的列當沒有
+  const revokedRows = guarded(function () {
+    const sh = ss.getSheetByName('approved_revoked');
+    return sh ? readSheetAsObjects(sh).rows.filter(attDigestOwnRow_) : [];
+  }, []);
   // 請假時數：沿用 mgr_day 的 leaves 同一支 helper（Code.gs leaveByDateName_，讀 leave 分頁一次），依 日期＋姓名 建表。
   // leave 分頁是主管核定時才寫入的「已核准」結果；待審／退回的假、加班單都還沒進這分頁。出差（TRIP_NOTE）不算請假。
   // 時數空白＝0（同薪資 mgr_req_month）。讀失敗＝complete:false（不能靜默回 0 讓 mini 誤報）。
@@ -117,6 +147,9 @@ function handleAttDigestData(body) {
   }, []);
 
   const approvedMap = buildLatestApprovedMap(approvedRows);
+  // 第一次核定時間（approved＋approved_revoked 同人日最早）與是否曾被打回；時間用毫秒比、輸出沿用 normCellTs 字串（同 approved_at 格式）
+  const firstAt = {}, revokedSet = {};
+  attDigestFirstApproved_(approvedRows, revokedRows, firstAt, revokedSet);
   // 值班主管在 mgr_day 看不到的人（REQ_HOME_EMPS）；沒有 Requests.gs、讀不到、或本店沒設＝都不隱藏
   // 名單讀壞（reqEmpListProp_ 回 {'*':true}）或丟錯時，不能讓全員隱藏：改全員 false＋回 home_list_error
   let homeListError = '';
@@ -170,6 +203,8 @@ function handleAttDigestData(body) {
       punch_blocked: blocked,
       approved_hours: rec ? (Number(rec.approved_hours) || 0) : null,
       approved_at: at ? at : null,
+      first_approved_at: firstAt[d + '|' + emp] ? firstAt[d + '|' + emp].s : null,
+      revoked: !!revokedSet[d + '|' + emp],
       home_hidden: hidden(emp),
       leave_hours: leaveHoursOf(d, emp),
     };
@@ -203,7 +238,7 @@ function handleAttDigestData(body) {
       monthPendingApprovalDates(rawBy[emp], approvedMap, emp, ym, today).forEach(function (d) {
         if (d > yesterday) return;
         if (d < uFrom) older++;
-        else unapproved.push({ store: store, date: d, emp_id: emp, name: nm(emp), home_hidden: hidden(emp) });
+        else unapproved.push({ store: store, date: d, emp_id: emp, name: nm(emp), home_hidden: hidden(emp), revoked: !!revokedSet[d + '|' + emp] });
       });
     });
   });
