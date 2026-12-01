@@ -33,6 +33,9 @@ chk('上次同步文字', [F.mnLastText({ at: '2026-12-01T04:05:09+08:00', auto:
 const tk = [F.mnTicket(), F.mnTicket()];
 chk('單號 16–64 個英數、每次不同', [tk.every(t => /^[A-Za-z0-9_-]{16,64}$/.test(t)), tk[0] !== tk[1]], [true, true]);
 const ALL = [F.MN_CONFIRM, F.MN_HINT, F.MN_GIVEUP].concat(['pending', 'busy', 'running', 'expired', 'no_ticket', 'unauthorized', 'not_deployed', 'not_available', '沒有權限', 'dryrun', 'READONLY', 'x'].map(e => F.mnResult({ ok: false, error: e }).text), [F.mnResult({ ok: false, error: 'failed', code: 'apply_failed' }).text]);
+chk('說明行第 3 句＝主管 12/01 晚核可原文（加 23:00）', F.MN_HINT, '在央廚打卡的總部同仁，出勤每天 04:00、12:00、18:00、23:00 左右自動從央廚同步過來；要馬上看到最新的，請按「立刻同步」。');
+{ const hrs = (fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Mirror.gs'), 'utf8').match(/var MIRROR_HOURS = \[([^\]]*)\]/) || [])[1];
+  chk('說明行列的時段＝總部 Mirror.gs 的 MIRROR_HOURS（兩邊要一起改）', (F.MN_HINT.match(/\d{2}:00/g) || []).map(t => Number(t.slice(0, 2))).join(','), String(hrs || '').replace(/\s/g, '')); }
 chk('所有提示都不含姓名或工號（只說「在央廚打卡的總部同仁」）', ALL.some(t => /HQ-\d|測試/.test(t)), false);
 
 /* ── 整段：假的畫面 ── */
