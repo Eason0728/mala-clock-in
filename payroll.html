@@ -3675,14 +3675,15 @@ function attSelected(){
   const w=$('axWho').value;
   return d.employees.filter(e=>!w||e.emp_id===w);
 }
-/* ═════ 立刻同步（2026-12-01 主管定案甲案；後端 MirrorNow.gs payroll_mirror_now → 總部 Mirror.gs mirror_kick）═════
+/* ═════ 立刻同步（2026-12-01 主管定案甲案；後端 MirrorNow.gs payroll_mirror_status（讀）／payroll_mirror_now（寫）→ 總部 Mirror.gs mirror_kick）═════
    在央廚打卡的總部同仁，出勤每天 04、12、18 點自動從央廚同步到總部表；會計要馬上看到就按這顆。
    只在後端說「這個單位能同步」（打卡表有鏡像欄）時顯示；權限＝薪酬系統（後端 checkAdmin＋負責門市範圍）。
    按下先確認 → 執行中按鈕停用 → 等不到結果就拿同一張單號回頭問（最多約 2 分鐘）→ 成功提示重新載入與重新計算。
    同一張單號重送不會跑兩次（後端認單號）。 */
 /* MIRROR-NOW-PURE-BEGIN */
 const MN_CONFIRM='要立刻把「在央廚打卡的總部同仁」的打卡、核定、請假，從央廚同步到總部嗎？\n\n'
-  +'・大約要幾十秒，期間請不要關掉這一頁。\n'
+  +'・同步需要一些時間，期間請不要關掉這一頁。\n'
+  +'・同步期間薪資頁其他動作可能要多等一下，建議不要在大家正在「重新計算」時按。\n'
   +'・同步只更新出勤資料；薪資要到「6 薪資計算」按「重新計算」才會帶入。\n'
   +'・已鎖定月份的薪資不會因為同步而改變。';
 const MN_HINT='在央廚打卡的總部同仁，出勤每天 04:00、12:00、18:00 左右自動從央廚同步過來；要馬上看到最新的，請按「立刻同步」。';
@@ -3702,14 +3703,21 @@ function mnResult(r){
     return {kind:'ok',text:'已同步'+(t?'（'+t+'）':'')+'。請按「重新載入」看最新出勤；薪資要到「6 薪資計算」按「重新計算」才會帶入。'};
   }
   const e=String(r.error||'');
-  if(e==='pending'||e==='timeout'||e==='network'||e==='bad_response'||e==='系統忙碌，請稍後再試') return {kind:'pending',text:'同步已送出，正在等總部回覆…'};
+  /* 還要再問：後端說還在等／跑；或連線斷掉、代轉逾時（請求可能已經到了）——拿同一張單號回頭問，不會跑兩次 */
+  if(e==='pending'||e==='timeout'||e==='network'||e==='bad_response'||e==='系統忙碌，請稍後再試'||e==='舊系統回應逾時，請稍後再試'||e==='舊系統暫時無法連線') return {kind:'pending',text:'同步已送出，正在等總部回覆…'};
   if(e==='busy') return {kind:'busy',text:'總部的打卡系統正在忙（有人在寫入，或自動同步正在跑），這次沒有同步。請過一分鐘再按一次。'};
   if(e==='running') return {kind:'running',text:'剛剛已經有人按了同步，還在進行中。請過一分鐘按「重新載入」看結果。'};
   if(e==='expired') return {kind:'fail',text:'這次同步沒有送到總部（等太久了），資料維持原樣。請再按一次「立刻同步」。'};
   if(e==='no_ticket') return {kind:'fail',text:'這次同步沒有送出去（系統忙碌或連線中斷），資料維持原樣。請再按一次「立刻同步」。'};
   if(e==='unauthorized'||e==='scope_forbidden') return {kind:'denied',text:'你沒有這個單位的薪資權限，不能同步。'};
+  /* 管理系統代轉層的錯（modules/payroll/bridge.js 把 HTTP 狀態翻成中文放在 error） */
+  if(e==='沒有權限'||e==='FORBIDDEN') return {kind:'denied',text:'你的帳號沒有開「立刻同步」的權限（或這個單位不在你負責的範圍），不能同步。需要的話請找資訊部。'};
+  if(e==='dryrun') return {kind:'fail',text:'試跑模式不會真的同步。'};
+  if(e==='登入已失效，請重新登入') return {kind:'fail',text:'登入已失效，請重新登入後再按一次「立刻同步」。'};
+  if(e==='READONLY'||e==='代轉尚未啟用') return {kind:'fail',text:'系統維護中，暫時不能同步，請稍後再試。'};
   if(e==='not_deployed') return {kind:'fail',text:'系統還沒開通這個功能，請找資訊部。'};
   if(e==='not_available') return {kind:'fail',text:'這個單位沒有需要從央廚同步的資料。'};
+  if(r.code==='apply_failed') return {kind:'fail',text:'同步做到一半出錯：有一部分出勤可能已經更新、一部分還沒有。請過一分鐘再按一次「立刻同步」把它補齊；補齊之前先不要按「重新計算」或鎖定。'};
   return {kind:'fail',text:'同步沒有成功，資料維持原樣。請稍後再試；一直不行請找資訊部（代碼：'+(r.code||e||'unknown')+'）。'};
 }
 const MN_GIVEUP='還沒等到同步結果（Google 這陣子偶爾很慢，同步可能還在跑）。請過 2～3 分鐘按「重新載入」看看；要再按一次「立刻同步」也可以，不會重複資料。';
@@ -3739,7 +3747,7 @@ async function mirrorNowProbe(store){
   if(MN.busy) return;
   const seq=++MN.seq;
   if(store!==MN.store){ MN.avail=false; MN.last=null; MN.msg=''; MN.store=store; mirrorNowUi(); }
-  const r=await post('payroll_mirror_now',{store,mode:'probe'},{quiet:true,noToast:true});
+  const r=await post('payroll_mirror_status',{store,mode:'probe'},{quiet:true,noToast:true});
   if(seq!==MN.seq||MN.busy) return;   // 等的時候又換了門市或開始同步：交給新的那次
   MN.avail=!!(r&&r.ok&&r.available); MN.last=(r&&r.last_ok)||null;
   mirrorNowUi();
@@ -3748,13 +3756,13 @@ async function mirrorNowClick(){
   if(MN.busy||!MN.avail) return;
   const store=MN.store;
   if(!confirm(MN_CONFIRM)) return;
-  MN.busy=true; MN.msg='同步中，大約要幾十秒，請不要關掉這一頁…'; MN.bad=false; MN.seq++; mirrorNowUi();
+  MN.busy=true; MN.msg='同步中，請不要關掉這一頁…'; MN.bad=false; MN.seq++; mirrorNowUi();
   const ticket=mnTicket();
-  let res=mnResult(await post('payroll_mirror_now',{store,mode:'run',ticket},{noRetry:true,noToast:true,quiet:true}));
+  let res=mnResult(await post('payroll_mirror_now',{store,ticket},{noRetry:true,noToast:true,quiet:true}));
   for(let i=0;res.kind==='pending'&&i<MN_POLL_MAX;i++){
     MN.msg=res.text; mirrorNowUi();
     await mnWait(MN_POLL_MS);
-    res=mnResult(await post('payroll_mirror_now',{store,mode:'status',ticket},{noToast:true,quiet:true}));
+    res=mnResult(await post('payroll_mirror_status',{store,mode:'status',ticket},{noToast:true,quiet:true}));
   }
   if(res.kind==='pending') res={kind:'fail',text:MN_GIVEUP};
   MN.busy=false; MN.msg=res.text; MN.bad=res.kind!=='ok';

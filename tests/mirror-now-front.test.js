@@ -21,12 +21,18 @@ chk('pending／逾時／斷線／代轉忙碌都當「還在等」', ['pending',
 chk('busy', F.mnResult({ ok: false, error: 'busy' }), { kind: 'busy', text: '總部的打卡系統正在忙（有人在寫入，或自動同步正在跑），這次沒有同步。請過一分鐘再按一次。' });
 chk('running', F.mnResult({ ok: false, error: 'running' }).kind, 'running');
 chk('沒權限', F.mnResult({ ok: false, error: 'scope_forbidden' }), { kind: 'denied', text: '你沒有這個單位的薪資權限，不能同步。' });
-chk('失敗帶代碼', F.mnResult({ ok: false, error: 'failed', code: 'apply_failed' }).text, '同步沒有成功，資料維持原樣。請稍後再試；一直不行請找資訊部（代碼：apply_failed）。');
+chk('失敗帶代碼（沒寫入的那幾種）', F.mnResult({ ok: false, error: 'failed', code: 'mirror_plan_failed' }).text, '同步沒有成功，資料維持原樣。請稍後再試；一直不行請找資訊部（代碼：mirror_plan_failed）。');
+chk('代轉層「沒有權限」（平台白名單或沒開薪酬權限）→ 白話說沒開權限', F.mnResult({ ok: false, error: '沒有權限' }), { kind: 'denied', text: '你的帳號沒有開「立刻同步」的權限（或這個單位不在你負責的範圍），不能同步。需要的話請找資訊部。' });
+chk('試跑模式攔下寫入', F.mnResult({ ok: false, error: 'dryrun', message: '試跑模式，未寫入' }).text, '試跑模式不會真的同步。');
+chk('代轉逾時（504）／暫時連不上（502）→ 改問單子（請求可能已到）', ['舊系統回應逾時，請稍後再試', '舊系統暫時無法連線'].map(e => F.mnResult({ ok: false, error: e }).kind), ['pending', 'pending']);
+chk('登入失效、維護中各有白話', [F.mnResult({ ok: false, error: '登入已失效，請重新登入' }).text, F.mnResult({ ok: false, error: 'READONLY' }).text], ['登入已失效，請重新登入後再按一次「立刻同步」。', '系統維護中，暫時不能同步，請稍後再試。']);
+chk('寫到一半出錯（apply_failed）：不說「資料維持原樣」，說可能部分更新、再按一次補齊', F.mnResult({ ok: false, error: 'failed', code: 'apply_failed' }).text, '同步做到一半出錯：有一部分出勤可能已經更新、一部分還沒有。請過一分鐘再按一次「立刻同步」把它補齊；補齊之前先不要按「重新計算」或鎖定。');
+chk('確認框不寫沒量過的秒數、有提醒避開大家重算的時候', [/幾十秒/.test(F.MN_CONFIRM), /重新計算」時按/.test(F.MN_CONFIRM)], [false, true]);
 chk('expired／no_ticket／not_deployed 各有白話', ['expired', 'no_ticket', 'not_deployed', 'not_available'].map(e => F.mnResult({ ok: false, error: e }).kind), ['fail', 'fail', 'fail', 'fail']);
 chk('上次同步文字', [F.mnLastText({ at: '2026-12-01T04:05:09+08:00', auto: true }), F.mnLastText({ at: '2026-12-01T14:25:00+08:00', auto: false }), F.mnLastText(null)], ['上次同步：12/01 04:05（自動）', '上次同步：12/01 14:25（手動）', '']);
 const tk = [F.mnTicket(), F.mnTicket()];
 chk('單號 16–64 個英數、每次不同', [tk.every(t => /^[A-Za-z0-9_-]{16,64}$/.test(t)), tk[0] !== tk[1]], [true, true]);
-const ALL = [F.MN_CONFIRM, F.MN_HINT, F.MN_GIVEUP].concat(['pending', 'busy', 'running', 'expired', 'no_ticket', 'unauthorized', 'not_deployed', 'not_available', 'x'].map(e => F.mnResult({ ok: false, error: e }).text));
+const ALL = [F.MN_CONFIRM, F.MN_HINT, F.MN_GIVEUP].concat(['pending', 'busy', 'running', 'expired', 'no_ticket', 'unauthorized', 'not_deployed', 'not_available', '沒有權限', 'dryrun', 'READONLY', 'x'].map(e => F.mnResult({ ok: false, error: e }).text), [F.mnResult({ ok: false, error: 'failed', code: 'apply_failed' }).text]);
 chk('所有提示都不含姓名或工號（只說「在央廚打卡的總部同仁」）', ALL.some(t => /HQ-\d|測試/.test(t)), false);
 
 /* ── 整段：假的畫面 ── */
@@ -48,7 +54,7 @@ function world(replies, opt) {
     const w = world([{ ok: true, available: false, reason: 'no_mirror' }]);
     await w.api.mirrorNowProbe('HQ');
     chk('不能同步的單位：按鈕與說明都藏起來', [w.els.axMirror.style.display, w.els.axMirrorStat.style.display], ['none', 'none']);
-    chk('probe 只送 store＋mode（不帶任何金鑰）、不跳錯誤提示', w.calls[0], ['payroll_mirror_now', { store: 'HQ', mode: 'probe' }, { quiet: true, noToast: true }]);
+    chk('probe 用讀取動作 payroll_mirror_status、只送 store＋mode（不帶任何金鑰）、不跳錯誤提示', w.calls[0], ['payroll_mirror_status', { store: 'HQ', mode: 'probe' }, { quiet: true, noToast: true }]);
   }
   {
     const w = world([{ ok: true, available: true, last_ok: { at: '2026-12-01T12:05:09+08:00', auto: true } }]);
@@ -77,7 +83,7 @@ function world(replies, opt) {
     await w.api.mirrorNowClick();
     chk('執行中：按鈕停用、字變「同步中…」', seenDuring, [true, '同步中…']);
     const run = w.calls[1];
-    chk('run 送 store、mode、單號；不自動重送、不跳錯誤提示', [run[0], run[1].store, run[1].mode, /^[A-Za-z0-9_-]{16,64}$/.test(run[1].ticket), run[2].noRetry, run[2].noToast], ['payroll_mirror_now', 'HQ', 'run', true, true, true]);
+    chk('執行用寫入動作 payroll_mirror_now、只送 store＋單號；不自動重送、不跳錯誤提示', [run[0], Object.keys(run[1]).sort(), /^[A-Za-z0-9_-]{16,64}$/.test(run[1].ticket), run[2].noRetry, run[2].noToast], ['payroll_mirror_now', ['store', 'ticket'], true, true, true]);
     chk('成功：按鈕恢復、提示重新載入與重新計算', [w.els.axMirror.disabled, w.els.axMirror.textContent, /重新載入/.test(w.els.axMirrorStat.innerHTML) && /重新計算/.test(w.els.axMirrorStat.innerHTML)], [false, '立刻同步', true]);
     chk('成功後「上次同步」換成剛剛（手動）', w.api.MN.last.auto, false);
   }
@@ -87,7 +93,7 @@ function world(replies, opt) {
     await w.api.mirrorNowProbe('HQ');
     await w.api.mirrorNowClick();
     const tks = w.calls.slice(1).map(c => c[1].ticket);
-    chk('逾時後改問 status、用同一張單號', [w.calls.slice(1).map(c => c[1].mode), new Set(tks).size], [['run', 'status', 'status'], 1]);
+    chk('逾時後改用讀取動作問 status、用同一張單號', [w.calls.slice(1).map(c => c[0] + ':' + (c[1].mode || '')), new Set(tks).size], [['payroll_mirror_now:', 'payroll_mirror_status:status', 'payroll_mirror_status:status'], 1]);
     chk('最後成功', /已同步（12:33）/.test(w.els.axMirrorStat.innerHTML), true);
   }
   {
@@ -109,7 +115,7 @@ function world(replies, opt) {
     const first = w.api.mirrorNowClick();
     await w.api.mirrorNowClick();   // 執行中又按
     await w.api.mirrorNowProbe('GF');   // 執行中換單位：不改畫面
-    chk('執行中再按：不會送第二次；執行中 probe 不送', w.calls.filter(c => c[1].mode === 'run').length + ':' + w.calls.filter(c => c[1].mode === 'probe').length, '1:1');
+    chk('執行中再按：不會送第二次；執行中 probe 不送', w.calls.filter(c => c[0] === 'payroll_mirror_now').length + ':' + w.calls.filter(c => c[1].mode === 'probe').length, '1:1');
     release({ ok: true, state: 'ok', done_at: '2026-12-01T12:40:00+08:00', changed_n: 1 }); await first;
     chk('結束後按鈕恢復', w.els.axMirror.disabled, false);
   }

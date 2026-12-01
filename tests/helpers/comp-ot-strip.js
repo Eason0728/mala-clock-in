@@ -18,8 +18,8 @@ const RULES = [
   ['支援店記的假：補休已抵不再提醒', /payCompXotRest_\((paySupportLeaveList_\([^\n]*?, ym\)), cxUsed, CXS, e\.name\);[^\n]*/, '$1;'],
   ['payCompXotH_',/\n\/\*\* 薪資計算（補休抵加班，PAY_COMP_XOT_FROM 起）[\s\S]*?\nfunction payCompXotH_\([\s\S]*?\n  return \{ h: h, err: err(?:, used: used)? \};\n\}(?:\n\/\*\* 支援店記的假提醒（paySupportLeaveList_）拿掉[\s\S]*?\nfunction payCompXotRest_\([\s\S]*?\n  \}\);\n\})?/, ''],
 ];
-/* 立刻同步（feat/mirror-now，2026-12-01）在 PAYROLL_HANDLERS 加的一行（註解＋掛載）：不屬於補休抵加班，比對改動範圍前先拿掉（不算在 RULES 的「全有或全無」裡） */
-const MIRROR_NOW_RE = /\n  \/\/ 立刻同步（MirrorNow\.gs，2026-12-01）[^\n]*\n  payroll_mirror_now: [^\n]*/;
+/* 立刻同步（feat/mirror-now，2026-12-01）在 PAYROLL_HANDLERS 加的幾行（註解＋兩個掛載）：不屬於補休抵加班，比對改動範圍前先拿掉（不算在 RULES 的「全有或全無」裡） */
+const MIRROR_NOW_RE = /\n  \/\/ 立刻同步（MirrorNow\.gs，2026-12-01）[^\n]*\n  payroll_mirror_status: [^\n]*\n  payroll_mirror_now: [^\n]*/;
 module.exports = function strip(src) {
   src = src.replace(MIRROR_NOW_RE, '');
   const missing = [];

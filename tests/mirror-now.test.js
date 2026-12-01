@@ -72,8 +72,9 @@ function hqWorld(fb, opts) {
   sb.SpreadsheetApp = { openById: id => { if (!fb.book[id]) throw new Error('no such sheet ' + id); return fb.book[id]; }, flush() {} };
   const props = {};
   sb.PropertiesService = { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) };
-  const lock = { busy: false, held: false, order: [] };
-  sb.LockService = { getScriptLock: () => ({ tryLock: () => { if (lock.busy) return false; lock.held = true; lock.order.push('lock'); return true; }, releaseLock() { lock.held = false; lock.order.push('release'); } }) };
+  // 不可重入（同 Apps Script：別的執行拿著鎖時 tryLock 等不到）；onTry＝拿鎖前插一段（模擬別的執行同時做事）
+  const lock = { busy: false, held: false, order: [], onTry: null };
+  sb.LockService = { getScriptLock: () => ({ tryLock: () => { if (lock.onTry) { const f = lock.onTry; lock.onTry = null; f(); } if (lock.busy || lock.held) return false; lock.held = true; lock.order.push('lock'); return true; }, releaseLock() { lock.held = false; lock.order.push('release'); } }) };
   let triggers = (opts.triggers || []).slice(), failAt = null;
   sb.ScriptApp = {
     getProjectTriggers: () => triggers.map(t => ({ getHandlerFunction: () => t.fn, __t: t })),
@@ -178,7 +179,7 @@ console.log('\n══ 二、記變動 ══');
   const { w, cf } = fresh();
   const r1 = w.call('mirrorCore_', true);
   chk('第一次：內容有變的日子＝所有鏡像列的日子', r1.changed_dates, ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-15']);
-  chk('寫之前、寫完各記一筆 mirror_run，日子相同、都在鎖內', w.feed.map(f => [f.a, f.d.join(','), f.held]), [['mirror_run', r1.changed_dates.join(','), true], ['mirror_run', r1.changed_dates.join(','), true]]);
+  chk('寫之前、寫完各記一筆 mirror_run，日子相同、都在鎖外（門鈴不拉長持鎖）', w.feed.map(f => [f.a, f.d.join(','), f.held]), [['mirror_run', r1.changed_dates.join(','), false], ['mirror_run', r1.changed_dates.join(','), false]]);
   w.feed.length = 0;
   const r2 = w.call('mirrorCore_', true);
   chk('來源沒變再跑：沒有變動的日子、不記', [r2.changed_dates, w.feed.length], [[], 0]);
@@ -201,7 +202,7 @@ console.log('\n══ 二、記變動 ══');
   w.call('mirrorFromSources');
   chk('觸發器入口 mirrorFromSources 也記變動', w.feed.length, 2);
   const req = hq.sheets.mirror_req;
-  chk('觸發器入口在 mirror_req 記一列自動同步（ok、操作人＝（自動））', [!!req, req && req.rows.length, req && req.rows[0][3], req && req.rows[0][4], req && /^auto-\d{14}$/.test(req.rows[0][0])], [true, 1, '（自動）', 'ok', true]);
+  chk('觸發器入口在 mirror_req 記一列自動同步（ok、操作人＝（自動））', [!!req, req && req.rows.length, req && req.rows[0][3], req && req.rows[0][4], req && /^auto:\d{14}$/.test(req.rows[0][0])], [true, 1, '（自動）', 'ok', true]);
   chk('自動同步那列的摘要不含姓名', /測試/.test(req.rows[0][6]), false);
 }
 {
@@ -238,7 +239,7 @@ function addTicket(hq, t, at, state) {
 const TK = 'payTEST0000aaaa1111';
 {
   const { fb, hq, w } = fresh();
-  chk('單號格式不對→bad_ticket', w.call('handleMirrorKick', { ticket: 'x' }).error, 'bad_ticket');
+  chk('單號格式不對→no_ticket', w.call('handleMirrorKick', { ticket: 'x' }).error, 'no_ticket');
   chk('沒有 mirror_req 分頁→no_ticket、零寫入', [w.call('handleMirrorKick', { ticket: TK }).error, fb.ops.writes], ['no_ticket', 0]);
   addTicket(hq, 'payOTHER000000000000');
   chk('單子不存在→no_ticket、events 沒動', [w.call('handleMirrorKick', { ticket: TK }).error, mirrorRows(hq.sheets.events).length], ['no_ticket', 0]);
@@ -255,14 +256,14 @@ const TK = 'payTEST0000aaaa1111';
   chk('標 dry_run＝doPost 不再記一筆不帶日期的變動', body.dry_run, true);
   const n = fb.ops.writes;
   const r2 = w.call('handleMirrorKick', { ticket: TK });
-  chk('同一張單再送→ticket_used、不再同步', [r2.error, fb.ops.writes], ['ticket_used', n]);
+  chk('同一張單再送→no_ticket（不說狀態）、不再同步', [JSON.stringify(r2), fb.ops.writes], [JSON.stringify({ ok: false, error: 'no_ticket' }), n]);
 }
 {
   const { hq, w } = fresh();
   const old = utilities.formatDate(new Date(Date.now() - 11 * 60000), '', 'iso');
   const sh = addTicket(hq, TK, old);
   const r = w.call('handleMirrorKick', { ticket: TK });
-  chk('超過 10 分鐘的單→ticket_expired、不同步、state expired', [r.error, mirrorRows(hq.sheets.events).length, sh.rows[0][4]], ['ticket_expired', 0, 'expired']);
+  chk('超過 10 分鐘的單→no_ticket、不同步、state expired', [r.error, mirrorRows(hq.sheets.events).length, sh.rows[0][4]], ['no_ticket', 0, 'expired']);
 }
 {
   const { hq, w } = fresh();
@@ -290,7 +291,7 @@ const TK = 'payTEST0000aaaa1111';
   let n = 0;
   w.sb.mirrorReqFind_ = (s, t) => { const x = orig(s, t); if (++n === 2 && x) { s.rows[x.row - 2][4] = 'running'; x.state = 'running'; } return x; };
   const r = w.call('handleMirrorKick', { ticket: TK });
-  chk('認領時發現已被用→ticket_used、不寫 events、單子不被改回', [r.error, mirrorRows(hq.sheets.events).length, sh.rows[0][4]], ['ticket_used', 0, 'running']);
+  chk('認領時發現已被用→no_ticket、不寫 events、單子不被改回', [r.error, mirrorRows(hq.sheets.events).length, sh.rows[0][4]], ['no_ticket', 0, 'running']);
 }
 
 /* ═════ 五、觸發器 ═════ */
@@ -335,26 +336,26 @@ const G = (b) => Object.assign({ action: 'payroll_mirror_now', admin_key: 'GF_RI
 {
   const fb = FakeBook(); buildCF(fb); const hq = buildHQ(fb);
   const g = gfWorld(fb);
-  chk('沒有管理金鑰→unauthorized、沒打網路', [g.call('handlePayrollMirrorNow', G({ admin_key: 'NO', mode: 'run', ticket: TK })).error, g.fetches.length], ['unauthorized', 0]);
-  chk('mode 不對→bad_mode', g.call('handlePayrollMirrorNow', G({ mode: 'zz' })).error, 'bad_mode');
-  chk('probe：沒連打卡的單位→不顯示', g.call('handlePayrollMirrorNow', G({ store: 'GF' })), { ok: true, available: false, reason: 'no_clock' });
-  chk('probe：LINE 店清單沒有那份表的後端網址→不顯示', g.call('handlePayrollMirrorNow', G({ store: 'X' })).reason, 'no_api');
-  chk('probe：總部表有 mirror_src、還沒同步過→顯示、上次同步 null', g.call('handlePayrollMirrorNow', G({})), { ok: true, available: true, last_ok: null });
+  chk('沒有管理金鑰→unauthorized、沒打網路', [g.call('handlePayrollMirrorNow', G({ admin_key: 'NO', ticket: TK })).error, g.fetches.length], ['unauthorized', 0]);
+  chk('查詢動作不接受 mode run（執行要用寫入動作）→bad_mode', g.call('handlePayrollMirrorStatus', G({ mode: 'run' })).error, 'bad_mode');
+  chk('probe：沒連打卡的單位→不顯示', g.call('handlePayrollMirrorStatus', G({ store: 'GF' })), { ok: true, available: false, reason: 'no_clock' });
+  chk('probe：LINE 店清單沒有那份表的後端網址→不顯示', g.call('handlePayrollMirrorStatus', G({ store: 'X' })).reason, 'no_api');
+  chk('probe：總部表有 mirror_src、還沒同步過→顯示、上次同步 null', g.call('handlePayrollMirrorStatus', G({})), { ok: true, available: true, last_ok: null });
   hq.sheets.events.headers = EV_H.slice();
-  chk('probe：打卡表沒有 mirror_src 欄（沒在鏡像）→不顯示', g.call('handlePayrollMirrorNow', G({})).reason, 'no_mirror');
+  chk('probe：打卡表沒有 mirror_src 欄（沒在鏡像）→不顯示', g.call('handlePayrollMirrorStatus', G({})).reason, 'no_mirror');
   hq.sheets.events.headers = EV_H.concat(['mirror_src']);
-  chk('run：單號格式不對→bad_ticket', g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: 'short' })).error, 'bad_ticket');
-  chk('run：不能同步的單位→not_available', g.call('handlePayrollMirrorNow', G({ store: 'GF', mode: 'run', ticket: TK })).error, 'not_available');
-  chk('status：沒有這張單→no_ticket', g.call('handlePayrollMirrorNow', G({ mode: 'status', ticket: TK })).error, 'no_ticket');
+  chk('run：單號格式不對→bad_ticket', g.call('handlePayrollMirrorNow', G({ ticket: 'short' })).error, 'bad_ticket');
+  chk('run：不能同步的單位→not_available', g.call('handlePayrollMirrorNow', G({ store: 'GF', ticket: TK })).error, 'not_available');
+  chk('status：沒有這張單→no_ticket', g.call('handlePayrollMirrorStatus', G({ mode: 'status', ticket: TK })).error, 'no_ticket');
   addTicket(hq, 'auto-20260901040500', '2026-09-01T04:05:00+08:00', 'ok').rows[0][5] = '2026-09-01T04:05:09+08:00';
   addTicket(hq, 'payMANUAL00000000000', '2026-09-01T10:00:00+08:00', 'ok').rows[1][5] = '2026-09-01T10:00:30+08:00';
   addTicket(hq, 'auto-20260901120700', '2026-09-01T12:07:00+08:00', 'fail').rows[2][5] = '2026-09-01T12:07:30+08:00';
-  chk('probe：上次同步＝最近一次成功（失敗的不算）', g.call('handlePayrollMirrorNow', G({})).last_ok, { at: '2026-09-01T10:00:30+08:00', auto: false });
+  chk('probe：上次同步＝最近一次成功（失敗的不算）', g.call('handlePayrollMirrorStatus', G({})).last_ok, { at: '2026-09-01T10:00:30+08:00', auto: false });
 }
 {
   const fb = FakeBook(); buildCF(fb); const hq = buildHQ(fb);
   const g = gfWorld(fb, { fetch: () => ({ getContentText: () => JSON.stringify({ ok: true, changed_n: 3, done_at: '2026-12-01T12:31:05+08:00', sources: [], warnings: ['不該出現'] }) }) });
-  const r = g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: TK }));
+  const r = g.call('handlePayrollMirrorNow', G({ ticket: TK }));
   chk('run 成功：回 ok、state ok、changed_n', r, { ok: true, state: 'ok', done_at: '2026-12-01T12:31:05+08:00', changed_n: 3 });
   const req = hq.sheets.mirror_req;
   chk('在總部表建 mirror_req、寫一張單（單號、單位、操作人、state 空白）', [req.headers, req.rows[0][0], req.rows[0][2], req.rows[0][3], req.rows[0][4]], [['ticket', 'requested_at', 'store', 'operator', 'state', 'done_at', 'detail'], TK, 'HQ', '會計測試', '']);
@@ -365,38 +366,41 @@ const G = (b) => Object.assign({ action: 'payroll_mirror_now', admin_key: 'GF_RI
   const fb = FakeBook(); buildCF(fb); const hq = buildHQ(fb);
   let reply = { ok: false, error: 'busy' };
   const g = gfWorld(fb, { fetch: () => ({ getContentText: () => JSON.stringify(reply) }) });
-  chk('總部回 busy→busy', g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: TK })).error, 'busy');
+  chk('總部回 busy→busy', g.call('handlePayrollMirrorNow', G({ ticket: TK })).error, 'busy');
   reply = { ok: false, error: 'mirror_plan_failed', detail: '...' };
-  chk('總部回同步失敗→failed＋代碼', g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: 'payTEST0000bbbb2222' })), { ok: false, error: 'failed', code: 'mirror_plan_failed' });
+  chk('總部回同步失敗→failed＋代碼', g.call('handlePayrollMirrorNow', G({ ticket: 'payTEST0000bbbb2222' })), { ok: false, error: 'failed', code: 'mirror_plan_failed' });
   chk('總部回 busy 但單子空白：光復把單子標 busy（不擋接下來的按鈕）', hq.sheets.mirror_req.rows[0][4], 'busy');
   chk('　回失敗的那張標 fail、代碼寫進摘要', [hq.sheets.mirror_req.rows[1][4], JSON.parse(hq.sheets.mirror_req.rows[1][6]).error], ['fail', 'mirror_plan_failed']);
   reply = { ok: false, error: 'unknown_action' };
-  chk('總部還是舊版（unknown_action）→failed（代碼 unknown_action）', g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: 'payTEST0000cccc3333' })), { ok: false, error: 'failed', code: 'unknown_action' });
-  reply = { ok: false, error: 'ticket_used' };
-  hq.sheets.mirror_req.rows.push(['payTEST0000dddd4444', NOW(), 'HQ', 'x', 'running', '', '']);
-  chk('總部回 ticket_used→看單子（running＝pending）', g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: 'payTEST0000dddd4444' })), { ok: false, error: 'pending', state: 'running' });
+  chk('總部還是舊版（unknown_action）→failed（代碼 unknown_action）', g.call('handlePayrollMirrorNow', G({ ticket: 'payTEST0000cccc3333' })), { ok: false, error: 'failed', code: 'unknown_action' });
+  // 總部回 no_ticket（不說原因）：光復讀單子——有人在跑＝pending；單子沒人動過＝總部真的讀不到 → 失敗並標掉
+  reply = { ok: false, error: 'no_ticket' };
+  g.sb.UrlFetchApp.fetch = (url, o) => { const p = JSON.parse(o.payload); const row = hq.sheets.mirror_req.rows.find(r => r[0] === p.ticket); if (p.ticket === 'payTEST0000dddd4444') row[4] = 'running'; return { getContentText: () => JSON.stringify(reply) }; };
+  chk('總部回 no_ticket、單子 running（別的請求在跑）→pending running', g.call('handlePayrollMirrorNow', G({ ticket: 'payTEST0000dddd4444' })), { ok: false, error: 'pending', state: 'running' });
+  hq.sheets.mirror_req.rows.find(r => r[0] === 'payTEST0000dddd4444')[4] = 'ok';   // 上一張跑完（免得 3 分鐘內擋第二張）
+  chk('總部回 no_ticket、單子沒人動過→failed no_ticket、單子標 fail', [g.call('handlePayrollMirrorNow', G({ ticket: 'payTEST0000eeee5555' })), hq.sheets.mirror_req.rows.find(r => r[0] === 'payTEST0000eeee5555')[4]], [{ ok: false, error: 'failed', code: 'no_ticket' }, 'fail']);
 }
 {
   const fb = FakeBook(); buildCF(fb); const hq = buildHQ(fb);
   const g = gfWorld(fb, { fetch: () => { hq.sheets.mirror_req.rows[0][4] = 'running'; throw new Error('Timeout'); } });
-  chk('等總部逾時、單子 running→pending running', g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: TK })), { ok: false, error: 'pending', state: 'running' });
+  chk('等總部逾時、單子 running→pending running', g.call('handlePayrollMirrorNow', G({ ticket: TK })), { ok: false, error: 'pending', state: 'running' });
   hq.sheets.mirror_req.rows[0][4] = 'ok'; hq.sheets.mirror_req.rows[0][5] = '2026-12-01T12:32:00+08:00'; hq.sheets.mirror_req.rows[0][6] = JSON.stringify({ added: {}, changed_days: 0 });
   const n = g.fetches.length;
-  chk('之後查 status→ok（changed_n 0）', g.call('handlePayrollMirrorNow', G({ mode: 'status', ticket: TK })), { ok: true, state: 'ok', done_at: '2026-12-01T12:32:00+08:00', changed_n: 0 });
-  chk('同一張單再按 run→回現況、不再打總部', [g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: TK })).state, g.fetches.length], ['ok', n]);
+  chk('之後查 status→ok（changed_n 0）', g.call('handlePayrollMirrorStatus', G({ mode: 'status', ticket: TK })), { ok: true, state: 'ok', done_at: '2026-12-01T12:32:00+08:00', changed_n: 0 });
+  chk('同一張單再按 run→回現況、不再打總部', [g.call('handlePayrollMirrorNow', G({ ticket: TK })).state, g.fetches.length], ['ok', n]);
 }
 {
   const fb = FakeBook(); buildCF(fb); const hq = buildHQ(fb);
   const g = gfWorld(fb, { fetch: () => { throw new Error('連不上'); } });
   addTicket(hq, 'paySOMEONE0000000000', NOW(), 'running');
-  chk('3 分鐘內已有一張還沒結果→running、不開新單', [g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: TK })).error, hq.sheets.mirror_req.rows.length], ['running', 1]);
+  chk('3 分鐘內已有一張還沒結果→running、不開新單', [g.call('handlePayrollMirrorNow', G({ ticket: TK })).error, hq.sheets.mirror_req.rows.length], ['running', 1]);
   hq.sheets.mirror_req.rows[0][1] = utilities.formatDate(new Date(Date.now() - 4 * 60000), '', 'iso');
-  const r = g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: TK }));
+  const r = g.call('handlePayrollMirrorNow', G({ ticket: TK }));
   chk('超過 3 分鐘就不擋；連不上且單子還是空白→pending waiting', [r.error, r.state, hq.sheets.mirror_req.rows.length], ['pending', 'waiting', 2]);
   const n = g.fetches.length;
-  g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: TK }));
+  g.call('handlePayrollMirrorNow', G({ ticket: TK }));
   chk('同一張單還在等（總部沒收到）→再敲一次總部、不開新單', [g.fetches.length, hq.sheets.mirror_req.rows.length], [n + 1, 2]);
-  chk('單子 failed 的 detail 帶代碼', (hq.sheets.mirror_req.rows[1][4] = 'fail', hq.sheets.mirror_req.rows[1][6] = '{"error":"apply_failed"}', g.call('handlePayrollMirrorNow', G({ mode: 'status', ticket: TK }))), { ok: false, error: 'failed', code: 'apply_failed' });
+  chk('單子 failed 的 detail 帶代碼', (hq.sheets.mirror_req.rows[1][4] = 'fail', hq.sheets.mirror_req.rows[1][6] = '{"error":"apply_failed"}', g.call('handlePayrollMirrorStatus', G({ mode: 'status', ticket: TK }))), { ok: false, error: 'failed', code: 'apply_failed' });
 }
 
 /* ═════ 七、Payroll.gs 掛載：範圍守門、沒部署 MirrorNow 不會壞 ═════ */
@@ -407,15 +411,17 @@ console.log('\n══ 七、Payroll.gs 掛載 ══');
   vm.runInContext(CODE, sb); vm.runInContext(PAYROLL, sb);
   vm.runInContext("checkAdmin = function (b) { return b.admin_key === 'GF_RIGHT'; }; payRead = function () { return []; };", sb);
   const H = vm.runInContext('PAYROLL_HANDLERS', sb);
-  chk('PAYROLL_HANDLERS 有 payroll_mirror_now', typeof H.payroll_mirror_now, 'function');
+  chk('PAYROLL_HANDLERS 有 payroll_mirror_status（讀）與 payroll_mirror_now（寫）', [typeof H.payroll_mirror_status, typeof H.payroll_mirror_now], ['function', 'function']);
+  chk('查詢動作也要範圍：範圍外→scope_forbidden', H.payroll_mirror_status({ admin_key: 'GF_RIGHT', store: 'HQ', scope: ['CF'] }).error, 'scope_forbidden');
   chk('MirrorNow.js 還沒部署→not_deployed（薪資後端照常載入）', H.payroll_mirror_now({ admin_key: 'GF_RIGHT', store: 'HQ' }).error, 'not_deployed');
   chk('負責門市範圍外→scope_forbidden', H.payroll_mirror_now({ admin_key: 'GF_RIGHT', store: 'HQ', scope: ['CF'] }).error, 'scope_forbidden');
   chk('帶範圍但金鑰錯→unauthorized', H.payroll_mirror_now({ admin_key: 'NO', store: 'HQ', scope: ['HQ'] }).error, 'unauthorized');
   vm.runInContext(MNOW, sb);
   vm.runInContext("payStoreRow = function () { return null; };", sb);
-  chk('範圍內＋已部署→交給 MirrorNow（這裡沒有打卡表＝不顯示）', H.payroll_mirror_now({ admin_key: 'GF_RIGHT', store: 'HQ', scope: ['HQ'] }), { ok: true, available: false, reason: 'no_clock' });
-  chk('不在 PAY_SCOPE_ADMIN_ONLY（負責總部的會計可以按）', vm.runInContext('PAY_SCOPE_ADMIN_ONLY', sb).indexOf('payroll_mirror_now'), -1);
-  chk('DutyFeed 當讀取（payroll_ 開頭、不在寫入清單）：光復不會記變動', /payroll_mirror_now/.test(R('DutyFeed.gs')), false);
+  chk('範圍內＋已部署→交給 MirrorNow（這裡沒有打卡表＝不顯示）', H.payroll_mirror_status({ admin_key: 'GF_RIGHT', store: 'HQ', scope: ['HQ'] }), { ok: true, available: false, reason: 'no_clock' });
+  chk('寫入動作範圍內＋這裡沒有打卡表→not_available', H.payroll_mirror_now({ admin_key: 'GF_RIGHT', store: 'HQ', scope: ['HQ'], ticket: 'payTEST0000aaaa1111' }).error, 'not_available');
+  chk('不在 PAY_SCOPE_ADMIN_ONLY（負責總部的會計可以按）', ['payroll_mirror_now', 'payroll_mirror_status'].map(a => vm.runInContext('PAY_SCOPE_ADMIN_ONLY', sb).indexOf(a)), [-1, -1]);
+  chk('DutyFeed 當讀取（payroll_ 開頭、不在寫入清單）：光復不會記變動', /payroll_mirror/.test(R('DutyFeed.gs')), false);
 }
 
 /* ═════ 八、接起來跑：光復 → 總部 ═════ */
@@ -427,13 +433,110 @@ console.log('\n══ 八、光復按下 → 總部同步 ══');
   cf.sheets.events.rows.push(ev(T('06', '08:10'), 'HQ-01', 'in'));   // 央廚剛打的卡
   const g = gfWorld(fb, { fetch: (url, p) => { const body = Object.assign({}, p); const res = w.call('handleMirrorKick', body); return { getContentText: () => JSON.stringify(res) }; } });
   w.feed.length = 0;
-  const r = g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: TK }));
+  const r = g.call('handlePayrollMirrorNow', G({ ticket: TK }));
   chk('按下後回成功、只有 09-06 有變', [r.ok, r.state, r.changed_n], [true, 'ok', 1]);
   chk('總部表已有剛打的卡', hq.sheets.events.rows.some(x => x[0] === T('06', '08:10') && x[mi(hq.sheets.events)] === 'CF'), true);
   chk('mini 收得到 09-06 的變動紀錄', w.feed.map(f => f.d), [['2026-09-06'], ['2026-09-06']]);
-  chk('probe 顯示上次同步（手動）', g.call('handlePayrollMirrorNow', G({})).last_ok.auto, false);
+  chk('probe 顯示上次同步（手動）', g.call('handlePayrollMirrorStatus', G({})).last_ok.auto, false);
   const n = mirrorRows(hq.sheets.events).length;
-  chk('同一張單再按→不會再同步一次', [g.call('handlePayrollMirrorNow', G({ mode: 'run', ticket: TK })).state, mirrorRows(hq.sheets.events).length], ['ok', n]);
+  chk('同一張單再按→不會再同步一次', [g.call('handlePayrollMirrorNow', G({ ticket: TK })).state, mirrorRows(hq.sheets.events).length], ['ok', n]);
+}
+
+/* ═════ 九、第二輪補測：併發、未來時間、多來源、舊快照、單號不洩漏、預覽不記變動 ═════ */
+console.log('\n══ 九、第二輪 ══');
+{
+  // 同一張單在第一次同步「寫入中途」再打一次 → 一律 no_ticket（running 標記擋住；拿掉標記會變成 busy 並把單子改成 busy）
+  const { fb, hq, w } = fresh();
+  const sh = addTicket(hq, TK);
+  let inner = null;
+  fb.ops.onWrite = (x) => { if (x.name === 'events' && inner === null) { inner = 'pending'; inner = w.call('handleMirrorKick', { ticket: TK }); } };
+  const r = w.call('handleMirrorKick', { ticket: TK });
+  fb.ops.onWrite = null;
+  chk('寫入中途再打同一張單→no_ticket', inner, { ok: false, error: 'no_ticket' });
+  chk('第一次照常成功、單子最後是 ok、鏡像列沒有重複', [r.ok, sh.rows[0][4], mirrorRows(hq.sheets.events).length], [true, 'ok', 5]);
+}
+{
+  // 兩個請求都在鎖外看到空白單；第二個等不到鎖時，第一個已經認領（running）→ 第二個回 busy 但不蓋掉 running
+  const { hq, w } = fresh();
+  const sh = addTicket(hq, TK);
+  w.lock.busy = true;
+  w.lock.onTry = () => { sh.rows[0][4] = 'running'; };
+  const r = w.call('handleMirrorKick', { ticket: TK });
+  w.lock.busy = false;
+  chk('等不到鎖的那次回 busy、單子仍是別人的 running', [r.error, sh.rows[0][4]], ['busy', 'running']);
+}
+{
+  const { hq, w } = fresh();
+  const fut = utilities.formatDate(new Date(Date.now() + 5 * 60000), '', 'iso');
+  const sh = addTicket(hq, TK, fut);
+  const r = w.call('handleMirrorKick', { ticket: TK });
+  chk('開單時間在未來 5 分鐘（超過容許 2 分鐘）→no_ticket、標 expired、不同步', [r.error, sh.rows[0][4], mirrorRows(hq.sheets.events).length], ['no_ticket', 'expired', 0]);
+  const { hq: hq2, w: w2 } = fresh();
+  const sh2 = addTicket(hq2, TK, utilities.formatDate(new Date(Date.now() + 60000), '', 'iso'));
+  chk('未來 1 分鐘（時鐘誤差內）→照跑', [w2.call('handleMirrorKick', { ticket: TK }).ok, sh2.rows[0][4]], [true, 'ok']);
+}
+{
+  // 自動同步的單號（auto:時間）與各種不合法：回應一模一樣，探不出狀態
+  const { hq, w } = fresh();
+  w.call('mirrorFromSources');
+  const autoT = hq.sheets.mirror_req.rows[0][0];
+  addTicket(hq, 'payUSED00000000000aa', NOW(), 'ok');
+  addTicket(hq, 'payOLD000000000000bb', utilities.formatDate(new Date(Date.now() - 20 * 60000), '', 'iso'));
+  const outs = [autoT, autoT.replace(':', '-'), 'payUSED00000000000aa', 'payOLD000000000000bb', 'payNOPE00000000000cc', 'x', ''].map(t => JSON.stringify(w.call('handleMirrorKick', { ticket: t })));
+  chk('自動同步單號／已用／過期／不存在／格式錯：回應全部相同', [...new Set(outs)], [JSON.stringify({ ok: false, error: 'no_ticket' })]);
+  chk('自動同步那列沒被改', hq.sheets.mirror_req.rows[0][4], 'ok');
+}
+{
+  // 多來源：各來源只蓋自己上次的列；央廚多一筆時，另一個來源的列不搬位置、內容不變
+  const fb = FakeBook(); buildCF(fb); const hq = buildHQ(fb);
+  const xx = fb.mk('XX_SS');
+  xx.add('roster', RO_H, [['HQ-09', '測試丙', 'k9', '', '', true, '', '']]);
+  xx.add('events', EV_H, [ev(T('01', '07:00'), 'HQ-09', 'in'), ev(T('01', '15:00'), 'HQ-09', 'out')]);
+  xx.add('approved', AP_H, []);
+  const w = hqWorld(fb);
+  w.sb.MIRROR_SOURCES = [{ code: 'CF', ss_id: 'CF_SS', emp_prefix: 'HQ-' }, { code: 'XX', ss_id: 'XX_SS', emp_prefix: 'HQ-' }];
+  w.call('mirrorCore_', true);
+  const sh = hq.sheets.events;
+  // 讓 XX 的列夾在 CF 的列中間（之前幾次同步加在最後造成的樣子）
+  const xxRows = sh.rows.filter(r => r[mi(sh)] === 'XX'); sh.rows = sh.rows.filter(r => r[mi(sh)] !== 'XX');
+  const at = sh.rows.findIndex(r => r[mi(sh)] === 'CF') + 2; sh.rows.splice(at, 0, ...xxRows);
+  const before = sh.rows.map((r, i) => r[mi(sh)] === 'XX' ? i + ':' + JSON.stringify(r) : null).filter(Boolean);
+  fb.book.CF_SS.sheets.events.rows.push(ev(T('07', '08:00'), 'HQ-01', 'in'));
+  const r = w.call('mirrorCore_', true);
+  const after = sh.rows.map((r, i) => r[mi(sh)] === 'XX' ? i + ':' + JSON.stringify(r) : null).filter(Boolean);
+  chk('央廚多一筆：另一來源的列位置與內容都不變', after, before);
+  chk('央廚的新列加在最後、筆數正確', [r.sources.map(x => x.tables.events), JSON.stringify(sh.rows[sh.rows.length - 1].slice(0, 2))], [[{ removed: 5, added: 6 }, { removed: 2, added: 2 }], JSON.stringify([T('07', '08:00'), 'HQ-01'])]);
+  chk('再跑一次逐格不變', (() => { const s1 = JSON.stringify(sh.rows); w.call('mirrorCore_', true); return JSON.stringify(sh.rows) === s1; })(), true);
+}
+{
+  // 舊快照不蓋新資料：我讀完來源後、等鎖期間，別的同步讀了更新的來源並寫入 → 鎖內重讀
+  const { fb, hq, w } = fresh();
+  w.call('mirrorCore_', true);
+  const cf = fb.book.CF_SS;
+  const r = w.call('mirrorCore_', true, { claim: () => {
+    cf.sheets.events.rows.push(ev(T('08', '08:00'), 'HQ-01', 'in'));            // 來源在我讀完之後又多一筆
+    w.props.mirror_src_read_ms = String(Date.now() + 1000);                       // 別的同步用更新的來源寫過了
+    return null;
+  } });
+  chk('偵測到別人寫過更新的來源→鎖內重讀、新的那筆有寫進去', [r.reread, mirrorRows(hq.sheets.events).some(x => x[0] === T('08', '08:00'))], [true, true]);
+  const r2 = w.call('mirrorCore_', true, { claim: () => { w.props.mirror_src_read_ms = '1'; return null; } });
+  chk('別人寫的是比我舊的來源→不重讀', r2.reread, false);
+  chk('寫入後記下這次來源的讀取時間', Number(w.props.mirror_src_read_ms) > 1, true);
+}
+{
+  const { fb, hq, w } = fresh();
+  delete fb.book.CF_SS.sheets.events;   // 鎖外讀來源就失敗
+  const sh = addTicket(hq, TK);
+  const r = w.call('handleMirrorKick', { ticket: TK });
+  chk('鎖外讀來源失敗→回同步失敗（不是 no_ticket）、單子標 fail', [r.error, sh.rows[0][4]], ['mirror_plan_failed', 'fail']);
+}
+{
+  const { w } = fresh();
+  const b1 = { admin_key: 'RIGHT', apply: false }, b2 = { admin_key: 'RIGHT', apply: true }, b3 = { admin_key: 'RIGHT' };
+  w.call('handleMirrorRun', b1); w.call('handleMirrorRun', b2); w.call('handleMirrorSetupTrigger', b3);
+  chk('mirror_run 預覽／寫入、mirror_setup_trigger 都標 dry_run（doPost 不再記不帶日期的變動）', [b1.dry_run, b2.dry_run, b3.dry_run], [true, true, true]);
+  const bad = { admin_key: 'NO', apply: true }; w.call('handleMirrorRun', bad);
+  chk('金鑰錯的不標（照舊回 unauthorized）', bad.dry_run, undefined);
 }
 
 console.log(`\n${fail ? '❌' : '✅'} ${pass} 項通過、${fail} 項失敗`);
