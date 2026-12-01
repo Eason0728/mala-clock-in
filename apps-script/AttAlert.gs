@@ -60,7 +60,7 @@ var ATT_ALERT_MAX_ROWS = 3000;        // 單批上限
 var ATT_ALERT_GUARD_TEXT = '今天考勤資料查不到，請到考勤管理查看';
 var ATT_ALERT_GUARD_HM = '09:30';
 var ATT_ALERT_LOOSE = ['state', 'sched', 'failed', 'notes', 'guard'];   // 新批次寫入時，舊的 pending 改 superseded
-var ATT_ALERT_SECTIONS = ['daily', 'state', 'sched', 'failed', 'notes', 'guard', 'notice', 'comp', 'image'];
+var ATT_ALERT_SECTIONS = ['daily', 'state', 'sched', 'failed', 'notes', 'guard', 'notice', 'comp'];
 // notice（2026-11-14）：一次性公告。帶出時自成一則、不加「【考勤異常】」標題與結尾，也不會被之後的批次取代（不在 LOOSE），帶出過一次就結束。
 // comp（2026-11-14）：班表截止前 15／10／5 天的「本期加班補休」。mini 組好每一行，帶出時自成一則（「▍」「※」開頭的行前面空一行）；
 //   新的 comp 批只取代舊的 pending comp，不碰考勤異常；考勤批也不取代 comp。
