@@ -71,7 +71,7 @@ function scene(o) {
 function env(sc, opt) {
   opt = opt || {};
   const s = load({ data: J(sc.data), clock: {}, today: opt.today || '2026-12-02', payrollSrc: opt.src || SRC_NEW });
-  s.__CK = J(sc.ck); s.__READS = []; s.__SCHED = J(sc.sched); s.__MISSING = opt.missing || [];
+  s.__CK = J(sc.ck); s.__READS = []; s.__PREADS = []; s.__SCHED = J(sc.sched); s.__MISSING = opt.missing || [];
   vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)};
     getSS = function () { return null; };   // 補休帳的對照表改走 payRead（假資料）；選舉假名單也走 payRead
     payClockRead = function (store, sheet) {
@@ -83,6 +83,7 @@ function env(sc, opt) {
       if (__MISSING.indexOf(id + '|' + sheet) >= 0) { if (typeof PAY_CLOCK_MISSING !== 'undefined') PAY_CLOCK_MISSING[payStore(store) + '|' + sheet] = true; return []; }
       return ((__CK[id] || {})[sheet] || []).map(function (r) { return Object.assign({}, r); });
     };
+    var __prc = payRead; payRead = function (k) { __PREADS.push(k); return __prc(k); };   // 薪資分頁讀了哪些（隨機段比對讀表次數用）
     paySchedIndex_ = function () { return {}; };
     paySchedMonth_ = function (ym, st, emps) { var o = {}; emps.forEach(function (e) { o[e.emp_id] = JSON.parse(JSON.stringify(__SCHED[e.emp_id] || {})); }); return o; };
     paySchedMissingAll_ = function () { return []; }; payUnapprovedAll_ = function () { return []; }; payLeaveMismatch_ = function () { return []; };`, s);
@@ -237,10 +238,20 @@ function errCase(label, setup, opt) {
   eq(oi(x2.B, 'comp_xerr'), true, 'K2 支援店 leave 分頁不存在（試算表開得起來）：comp_xerr');
   const x3 = errCase('名冊讀不到', null, { pre: "__THROW = function (id, sh) { return id === 'ck-lzl' && sh === 'roster'; };" });
   eq([oi(x3.B, 'comp_xerr'), oi(x3.B, 'comp_h')], [true, 0], 'K3 支援店名冊讀不到（leave 列對不回帳號）：comp_xerr');
-  const x4 = errCase('對照表讀不到', null, { pre: "var __pr = payRead; payRead = function (k) { if (k === 'xmap') throw new Error('對照表打不開'); return __pr(k); };" });
-  eq([oi(x4.B, 'comp_xerr'), oi(x4.B, 'comp_h')], [true, 0], 'K4 對照表讀不到：comp_xerr');
-  const x5 = errCase('第一次讀失敗', null, { pre: "var __pr = payRead, __n = 0; payRead = function (k) { if (k === 'xmap' && __n++ === 0) throw new Error('第一次打不開'); return __pr(k); };" });
-  eq([oi(x5.B, 'comp_xerr'), oi(x5.B, 'comp_h')], [true, 0], 'K5 對照表第一次讀失敗、第二次讀到（時數沒帶入、補休帳卻認到帳號）：不抵、comp_xerr');
+  // K4：對照表整個讀不到 → 自動帶入本身就是空的（支援時數也沒帶進來，改版前就這樣），薪資這邊跟基準相同；鎖月時補休帳 r7 讀不到對照表 → recheck_failed
+  const sc4 = scene(); homeA(sc4.ck); supComp(sc4.ck, '2026-11-20', 3);
+  const preX = "var __pr = payRead; payRead = function (k) { if (k === 'xmap') throw new Error('對照表打不開'); return __pr(k); };";
+  const k4 = both(sc4, { pre: preX });
+  const s4 = env(sc4, { pre: preX }); calc(s4);
+  eq([JSON.stringify(k4.A) === JSON.stringify(k4.B), lock(s4).error], [true, 'recheck_failed'], 'K4 對照表讀不到：薪資跟基準相同（支援時數也沒帶）、鎖月由補休帳 r7 擋 recheck_failed');
+  // K5：時數帶入讀到的對照表跟補休帳讀到的不一樣（第一次讀少了六張犁那列）：補休帳認到的六張犁帳號不在這次時數帶入裡 → 不抵、comp_xerr；光復那個帳號照抵
+  const sc5 = scene(); homeA(sc5.ck); supComp(sc5.ck, '2026-11-20', 3);
+  sc5.data.xmap.push(XROW('E132', 'MZTHQ', 'MZTGF', 'GF13')); sc5.ck['ck-gf'].roster = [{ emp_id: 'GF13', name: '甲員', active: true }]; sc5.ck['ck-gf'].leave.push(LV('2026-11-21', '甲員', '補休', 1));
+  const x5 = (() => { const s = env(sc5, { pre: "var __pr = payRead, __n = 0; payRead = function (k) { var r = __pr(k); if (k === 'xmap' && __n++ === 0) r = r.filter(function (x) { return x.acct_store !== 'MZTLZL'; }); return r; };" }); return one(calc(s)); })();
+  eq([oi(x5, 'comp_xerr'), oi(x5, 'comp_h')], [true, 1], 'K5 時數帶入與補休帳讀到的對照表不同：沒帶時數的帳號不抵、comp_xerr；有帶的照抵 1');
+  // K7：時數帶入讀到對照表、補休帳那邊再讀卻讀不到（正式環境同一請求有快取，這裡用假環境逼出來）→ 帳號清單讀不全 → comp_xerr
+  const x7 = errCase('補休帳讀對照表失敗', null, { pre: "var __pr = payRead, __n = 0; payRead = function (k) { if (k === 'xmap' && __n++ > 0) throw new Error('第二次打不開'); return __pr(k); };" });
+  eq([oi(x7.B, 'comp_xerr'), oi(x7.B, 'comp_h')], [true, 0], 'K7 補休帳那邊讀對照表失敗（時數帶入讀得到）：comp_xerr、不抵');
   const sc6 = scene(); homeA(sc6.ck);
   const n6 = both(sc6, { pre: "__THROW = function (id, sh) { return id === 'ck-lzl' && sh === 'roster'; };" });
   eq([oi(n6.B, 'comp_xerr'), JSON.stringify(n6.A) === JSON.stringify(n6.B)], [undefined, true], 'K6 支援店沒有補休列時不讀名冊：名冊壞了也不標、跟基準相同');
@@ -251,7 +262,7 @@ console.log('\n══ 8) 鎖月：comp_xerr → recheck_failed（沿用 r7 字�
   const base = () => { const sc = scene(); homeA(sc.ck); return sc; };
   // 只在算薪水時讀不到（補休帳那段讀得到）：r7 的補休帳不會擋，靠 comp_xerr 擋
   const inCalc = "var __hc = handlePayrollCalc; handlePayrollCalc = function (b) { globalThis.__IN = 1; try { return __hc(b); } finally { globalThis.__IN = 0; } };";
-  const sc = base(); supComp(sc.ck, '2026-11-20', 3);
+  const sc = base(); supComp(sc.ck, '2026-11-20', 3); sc.ck['ck-lzl'].requests.push(RQ('o9', 'LZ13', '2026-11-04', 'ot', { hours: 3 }));   // 加班單只讓補休帳不是負的（才走得到補休抵加班那道）
   const s = env(sc, { pre: inCalc + "__THROW = function (id, sh) { return globalThis.__IN && id === 'ck-lzl' && sh === 'leave'; };" });
   calc(s);
   const L = lock(s);
@@ -323,9 +334,9 @@ console.log('\n══ 11) 沒有支援帳號的人：輸出與讀表順序跟基
     const so = env(sc, { src: SRC_OLD }), sn = env(sc);
     const a = calc(so), b = calc(sn);
     if (JSON.stringify(a) === JSON.stringify(b)) okOut++;
-    if (JSON.stringify(so.__READS) === JSON.stringify(sn.__READS)) okRead++;
+    if (JSON.stringify(so.__READS) === JSON.stringify(sn.__READS) && JSON.stringify(so.__PREADS) === JSON.stringify(sn.__PREADS)) okRead++;
   }
-  eq([okOut, okRead], [N, N], '隨機 ' + N + ' 組：handlePayrollCalc 回應逐位元組相同、讀表順序相同');
+  eq([okOut, okRead], [N, N], '隨機 ' + N + ' 組：handlePayrollCalc 回應逐位元組相同、打卡表與薪資分頁的讀取順序都相同');
 }
 
 console.log('\n══ 12) 補休帳（r7）不受影響：同一份資料月帳、負數名單跟基準相同 ══');

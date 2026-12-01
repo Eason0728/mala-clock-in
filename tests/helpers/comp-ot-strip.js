@@ -10,8 +10,10 @@ const RULES = [
     (m, a, b, c) => '\n' + c + a + '          ' + b + ' }));'],
   ['payCalcOne ot_info.comp_xerr', /\n  if \(otS && att\.comp_xerr && payCompXotOn_\(ym\)\) out\.ot_info\.comp_xerr = true;[^\n]*/, ''],
   ['handlePayrollCalc 讀表小工具', /\n  \/\* 補休抵加班算進支援店帳號的補休（PAY_COMP_XOT_FROM 起，payCompXotH_）[^\n]*\n  let CXS = null;[^\n]*\n  const cxRows = [^\n]*\n  const cxBad = [^\n]*\n  const cxIn = [^\n]*/, ''],
-  ['handlePayrollCalc 每人算支援補休', /\n      if \(XSUP && payCompXotOn_\(ym\)\) \{[^\n]*\n        const cx = payCompXotH_\([^\n]*\n        if \(cx\.h > 0\) att\.comp_xsup_h = cx\.h;\n        if \(cx\.err\) att\.comp_xerr = true;\n      \}/, ''],
-  ['handlePayrollFinalize 草稿 comp_xerr 併進 r7 的 recheck_failed', /\n    \/\* 補休抵加班那邊（PAY_COMP_XOT_FROM 起才會有這個旗標）[^\n]*\n    payRead\('run'\)\.forEach\(function \(r\) \{\n[\s\S]*?\n      if \(o\.comp_xerr && xErr\.indexOf\(id\) < 0\) xErr\.push\(id\);\n    \}\);/, ''],
+  ['handlePayrollCalc 每人算支援補休', /\n      if \(XSUP && payCompXotOn_\(ym\)[^\n]*\n        const cx = payCompXotH_\([^\n]*\n        if \(cx\.h > 0\) att\.comp_xsup_h = cx\.h;\n        if \(cx\.err\) att\.comp_xerr = true;\n      \}/, ''],
+  ['handlePayrollFinalize 補休抵不掉那段：comp_xerr 計數宣告', /\n    let xotErr = 0;[^\n]*/, ''],
+  ['handlePayrollFinalize comp_xerr 計數', /\n      if \(o\.comp_xerr\) xotErr\+\+;/, ''],
+  ['handlePayrollFinalize comp_xerr → recheck_failed', /\n    if \(xotErr\) return \{[^\n]*\n      message: [^\n]*/, ''],
   ['payCompXotH_', /\n\/\*\* 薪資計算（補休抵加班，PAY_COMP_XOT_FROM 起）[\s\S]*?\nfunction payCompXotH_\([\s\S]*?\n  return \{ h: h, err: err \};\n\}/, ''],
 ];
 module.exports = function strip(src) {
