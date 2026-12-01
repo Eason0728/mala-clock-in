@@ -634,7 +634,11 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 /* 疊在上面的「補休抵加班算進支援店帳號補休」（feat/comp-ot-xstore）加的幾處先拿掉（tests/helpers/comp-ot-strip.js；那幾處的範圍由 tests/comp-ot-xstore.test.js 第 13 段守），
    這一段照舊只清點補休帳 r7 的改動範圍。這個檔在 r7 分支單獨跑時（沒有那幾處）＝原樣比。 */
 const XOT = require('./helpers/comp-ot-strip')(P_NEW);
-const P_NEW8 = XOT.missing.length === XOT.n ? P_NEW : XOT.src;
+const P_NEW8x = XOT.missing.length === XOT.n ? P_NEW : XOT.src;
+// 疊在上面的跨店請款固定費率第一輪審查擋項 1 防線（paySupFlatStale_ 與 payLockStale_ 兩行呼叫）也先逐字還原（範圍由 tests/sup-flat-rate.test.js 守）；沒有那幾處＝原樣
+const FG = require('./helpers/claim-legacy.js').revertFlatGuard(P_NEW8x);
+chk('請款防線那幾處：要嘛全部都在、要嘛全部都不在', FG.missing.length === 0 || FG.missing.length === FG.n, true);
+const P_NEW8 = FG.missing.length === FG.n ? P_NEW8x : FG.src;
 chk('補休抵加班那幾處：要嘛全部都在、要嘛全部都不在', XOT.missing.length === 0 || XOT.missing.length === XOT.n, true);
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW8);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();

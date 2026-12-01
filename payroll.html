@@ -1380,7 +1380,7 @@ function costTotals(){
         // 跨店加班加成（2026-10 以前的舊公式才有；見 supXAddAll）
         const otH=xadd[i].h, otAdd=xadd[i].add;
         const fx=cr==null&&!!n(x.amount);
-        const amt=cr!=null?h*rt:(n(x.amount)||(t1*gapRate+t2*rt+otAdd));   // 2026-10 以前：金額欄有填＝以填的為準（特殊協議）
+        const amt=cr!=null?r2(h*rt):(n(x.amount)||(t1*gapRate+t2*rt+otAdd));   // 2026-11 起先取到分（同後端 paySupClaimRows_，鎖定前後顯示一致）；2026-10 以前：金額欄有填＝以填的為準（特殊協議）
         g.sup.push({emp_id:String(r.emp_id),name:r.name,ft:r.is_full_time,store:x.store||'（未指定）',code:String(x.code||''),
                     hours:h,rate:rt,gapH:t1,gapRate:gapRate,otH:otH,otAdd:otAdd,amount:amt,fixed:fx});
         g.supTotal+=amt;

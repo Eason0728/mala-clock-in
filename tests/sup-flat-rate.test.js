@@ -63,7 +63,7 @@ function SEED() {
   return { store: STORES(), master: MASTER(), xmap: XMAP(), config: [], leave_type: [], leave_span: [], leave_event: [], bonus: [],
     holiday: ['2026-10', '2026-11', '2026-12'].map((ym) => ({ ym, store: '', red_days: 9 })), run: [], item: [], input: [], audit: [], cost_snapshot: [] };
 }
-function ctx() {
+function ctx(src) {
   const sb = { console: { log() {}, warn() {}, error() {} }, Logger: { log() {} },
     SpreadsheetApp: { flush: () => {}, getActive: () => null, openById: () => null },
     Utilities: { formatDate: (d) => d.toISOString() },
@@ -71,7 +71,7 @@ function ctx() {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put() {} }) } };
   vm.createContext(sb);
-  vm.runInContext(C + '\n' + P, sb);
+  vm.runInContext(C + '\n' + (src || P), sb);
   sb.__DB = SEED(); sb.__CLOCK = CLOCK();
   vm.runInContext(`
     payRead = function(kind){ return JSON.parse(JSON.stringify(globalThis.__DB[kind] || [])); };
@@ -82,6 +82,7 @@ function ctx() {
     todayTaipeiStr = function(){ return '2026-12-01'; };
     currentYmTaipei = function(){ return '2026-12'; };
     payHolidaySync = function(){ return {}; };
+    paySchedMissingAll_ = function(){ return []; };   // 班表查不到（鎖月另一道閘，跟請款無關）：這裡的假世界沒有排班發布資料
     payClockRead = function(store, sheet){
       const row = globalThis.__DB.store.filter(function(s){ return String(s.code) === String(store); })[0];
       const id = row && row.clock_ss_id ? row.clock_ss_id : (String(store) === 'SSLGF' ? 'LOCAL' : '');
@@ -94,12 +95,12 @@ function ctx() {
   return sb;
 }
 /* ── 前端 sandbox（payroll.html 成本分類段）── */
-function front(ymv) {
-  const ai = HTML.indexOf('const COST_REDUCE_EXTRA='), bi = HTML.indexOf('function renderCost(){');
+function front(ymv, html) {
+  const ai = (html || HTML).indexOf('const COST_REDUCE_EXTRA='), bi = (html || HTML).indexOf('function renderCost(){');
   const sb = { console };
   vm.createContext(sb);
   vm.runInContext('const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x};const r2=v=>Math.round(v*100)/100;const ym=()=>' + JSON.stringify(ymv) + ';const esc=v=>String(v);const nf=v=>String(v);'
-    + 'let RESULTS=[],MASTER=[],ATT={},CFG={},STATUS="draft",COST_SNAP=null;' + HTML.slice(ai, bi), sb);
+    + 'let RESULTS=[],MASTER=[],ATT={},CFG={},STATUS="draft",COST_SNAP=null;' + (html || HTML).slice(ai, bi), sb);
   return sb;
 }
 const S = ctx();
@@ -216,6 +217,184 @@ console.log('── 4. 支援薪資欄鎖住');
   chk('2026-11：兩筆手填列的支援薪資欄都鎖住（disabled）', supAmtInputs('2026-11'), [true, true]);
   chk('2026-12：一樣鎖住', supAmtInputs('2026-12'), [true, true]);
   chk('2026-10：照舊可以填', supAmtInputs('2026-10'), [false, false]);
+}
+
+
+/* ═════ 5. 第一輪外部審查擋項 1：部署前（65b7258 舊算法）留下的整月草稿 → 本版鎖月：快照一定是新規則金額，或被擋要求重算 ═════
+ * 真實路徑：舊版 payroll_calc 寫草稿（同一份記憶體資料）→ 本版 payroll_finalize(lock) → 被擋就照前端反應重算再鎖 → 讀快照 detail.sup。 */
+console.log('── 5. 舊算法草稿 → 本版鎖月');
+const OLD_REF = '65b7258', OLD_SHA1 = 'd4df0f40fde4';
+const P_OLD = (() => { try { return require('child_process').execFileSync('git', ['-C', ROOT, 'show', OLD_REF + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { return ''; } })();
+chk('讀得到舊算法基準 ' + OLD_REF + '（sha1 前 12 碼 ' + OLD_SHA1 + '）', require('crypto').createHash('sha1').update(P_OLD).digest('hex').slice(0, 12), OLD_SHA1);
+const EMPZ = (id, store, o) => EMP(id, store, Object.assign({ skill_allow: 0, mgr_allow: 0, attend_cap: 0 }, o));   // 其他費率基數 0（舊算法：正職＝(本薪＋伙食費 2,000)÷240）
+const INP = (id, store, rows) => ({ ym: '2026-11', emp_id: id, store, hours: 0, extra_ot: 0, deduct_days: 0, hours_manual: '0', support: JSON.stringify(rows) });
+const SNAP0 = () => ({ total: 1, support: {}, detail: { v: 1, co_auto: {}, emp: [], sup: [] } });
+const xsOf = (DB) => { const o = {}; DB.run.forEach((r) => { o[r.emp_id] = (JSON.parse(r.ot_info || '{}').xsup || []); }); return o; };
+const deact = (id) => (DB) => DB.master.forEach((m) => { if (m.emp_id === id) { m.active = 'false'; m.leave_date = ''; } });
+const addOt = (DB) => DB.run.forEach((r) => { const o = JSON.parse(r.ot_info || '{}'); (o.xsup || []).forEach((x) => { x.otH = 2; x.otAdd = 170; x.amount = r2(x.amount + 170); }); r.ot_info = JSON.stringify(o); });
+/** 舊版算草稿 → （after：草稿之後的操作）→ 本版鎖月；stale_run 就重算再鎖一次（同前端反應）。 */
+function oldDraftThenLock(master, input, store, opt) {
+  opt = opt || {};
+  const O = ctx(P_OLD);
+  O.__DB.master = J(master); O.__DB.xmap = []; O.__DB.input = J(input);
+  const N = ctx(opt.src); N.__DB = O.__DB; N.__CLOCK = O.__CLOCK;
+  const c0 = O.H('payroll_calc', { ym: '2026-11', store });
+  if (opt.after) opt.after(O.__DB);
+  const draft = xsOf(O.__DB);
+  const lk = N.H('payroll_finalize', { ym: '2026-11', store, lock: true, cost_snapshot: SNAP0() });
+  let lk2 = null;
+  if (!lk.ok && lk.error === 'stale_run') { N.H('payroll_calc', { ym: '2026-11', store }); lk2 = N.H('payroll_finalize', { ym: '2026-11', store, lock: true, cost_snapshot: SNAP0() }); }
+  const row = (O.__DB.cost_snapshot || []).find((x) => x.ym === '2026-11' && x.store === store);
+  const snap = row ? JSON.parse(row.detail_json || 'null') : null;
+  return { c0: !!c0.ok, draft, lk: [!!lk.ok, lk.error || '', (lk.list || []).length], lk2: lk2 ? [!!lk2.ok, lk2.error || ''] : null, row, snap,
+    sup: snap ? snap.sup.map((x) => [x.emp_id, x.code, x.hours, x.rate, x.amount, x.otAdd, x.fixed]) : null,
+    legacyAudit: (O.__DB.audit || []).filter((a) => a.action === 'xclaim_snap_legacy').map((a) => String(a.reason).replace(/^.*工號：/, '')), DB: O.__DB };
+}
+const W99 = EMPZ('W99', 'MZTGF', { base: 30000 });   // 同店另一位、沒有支援（停用情境裡讓重算名單還有別人）
+const draftAmt = (res, id) => (res.draft[id] || []).map((x) => [x.rate, x.amount, x.otAdd, x.fixed]);
+const STALE = [false, 'stale_run', 0], OKL = [true, '', 0];
+const JS1 = (h, amt) => [{ code: 'MZTJS', store: '墨竹亭金山', hours: h, rate: 0, amount: amt == null ? '' : amt }];
+{
+  // 5a 審查重現：MZTGF 正職、本薪 57,995、伙食費 2,000、其他 0，支援 MZTJS 0.25H、無加成無手填
+  const a = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 57995 }), W99], [INP('W01', 'MZTGF', JS1(0.25))], 'MZTGF');
+  chk('5a 前提：舊版草稿請款＝0.25×(57,995＋2,000)÷240＝62.49（費率 249.979…）', [a.c0, draftAmt(a, 'W01').map((x) => [Math.round(x[0] * 1000) / 1000, x[1]])], [true, [[249.979, 62.49]]]);
+  chk('5a 本版直接鎖月 → 擋（stale_run、名單空＝既有「試算後資料有改過」句子）', a.lk, STALE);
+  chk('5a 重算後再鎖 → 鎖得下去；快照＝0.25×250＝62.50', [a.lk2, a.sup], [[true, ''], [['W01', 'MZTJS', 0.25, 250, 62.5, 0, false]]]);
+  const fr = front('2026-11');
+  const rW = { emp_id: 'W01', name: 'W01', is_full_time: true, ot_info: {}, earn: [], ded: [], base_hours: null, total_hours: 0 };
+  vm.runInContext('RESULTS=' + JSON.stringify([rW]) + ';MASTER=' + JSON.stringify([EMPZ('W01', 'MZTGF', { base: 57995 })]) + ';ATT={W01:{support:' + JSON.stringify(JS1(0.25)) + '}};', fr);
+  const before = Math.round(vm.runInContext('costTotals().sup[0].amount', fr));
+  vm.runInContext('STATUS="final";COST_SNAP=' + JSON.stringify({ support: JSON.parse((a.row && a.row.support_json) || '{}'), detail: a.snap }) + ';', fr);
+  const after = Math.round(vm.runInContext('costTotals().sup[0].amount', fr));
+  chk('5a 畫面取整：鎖定前 63、鎖定後 63', [before, after], [63, 63]);
+}
+{
+  // 5b 舊費率恰好＝250（MZTGF 本薪 58,000：60,000÷240）、無加成無手填：舊草稿金額本來就＝新規則 → 直接鎖、快照＝新規則
+  const b = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 58000 }), W99], [INP('W01', 'MZTGF', JS1(3.5))], 'MZTGF');
+  chk('5b 舊費率恰好 250：舊草稿 3.5H 875 → 直接鎖得下去、快照 875（＝3.5×250）', [draftAmt(b, 'W01'), b.lk, b.sup], [[[250, 875, 0, false]], OKL, [['W01', 'MZTJS', 3.5, 250, 875, 0, false]]]);
+  // 5c 總部舊費率恰好＝300（HQ 本薪 70,000：72,000÷240）
+  const c = oldDraftThenLock([EMPZ('W03', 'HQ', { base: 70000 }), EMPZ('W98', 'HQ', { base: 30000 })], [INP('W03', 'HQ', JS1(2.25))], 'HQ');
+  chk('5c 總部舊費率恰好 300：直接鎖、快照 675（＝2.25×300）', [draftAmt(c, 'W03'), c.lk, c.sup], [[[300, 675, 0, false]], OKL, [['W03', 'MZTJS', 2.25, 300, 675, 0, false]]]);
+  // 5d 門市同仁舊費率恰好＝300（MZTGF 本薪 70,000）→ 新規則是 250 → 擋、重算後 562.5
+  const d = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 70000 }), W99], [INP('W01', 'MZTGF', JS1(2.25))], 'MZTGF');
+  chk('5d 門市同仁舊費率 300：擋 → 重算後快照 562.5（＝2.25×250）', [d.lk, d.lk2, d.sup], [STALE, [true, ''], [['W01', 'MZTJS', 2.25, 250, 562.5, 0, false]]]);
+  // 5e 舊草稿含手填（費率恰好 250、手填 9,999）
+  const e = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 58000 }), W99], [INP('W01', 'MZTGF', JS1(8, 9999))], 'MZTGF');
+  chk('5e 舊草稿手填 9,999（fixed）：擋 → 重算後快照 2,000（＝8×250）', [draftAmt(e, 'W01'), e.lk, e.sup], [[[250, 9999, 0, true]], STALE, [['W01', 'MZTJS', 8, 250, 2000, 0, false]]]);
+  // 5f 舊草稿含加成（費率恰好 250；舊版加成段的結果直接寫進草稿列：加成 2H、170 元）
+  const f = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 58000 }), W99], [INP('W01', 'MZTGF', JS1(3.5))], 'MZTGF', { after: addOt });
+  chk('5f 舊草稿含加成（875＋170）：擋 → 重算後快照 875', [draftAmt(f, 'W01'), f.lk, f.sup], [[[250, 1045, 170, false]], STALE, [['W01', 'MZTJS', 3.5, 250, 875, 0, false]]]);
+}
+{
+  // 5g 殘餘風險：舊草稿有請款、同仁鎖定前被移出重算名單（主檔停用、離職日空白）→ 「不比、照草稿定案」那條：舊算法的 xsup 不能直接進快照
+  const g1 = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 58000 }), W99], [INP('W01', 'MZTGF', JS1(8, 9999))], 'MZTGF', { after: deact('W01') });
+  chk('5g1 移出名單＋舊手填 9,999：鎖得下去、快照＝8×250＝2,000（鎖月當下的支援列照新規則補算）、補算稽核記 W01', [g1.lk, g1.sup, g1.legacyAudit], [OKL, [['W01', 'MZTJS', 8, 250, 2000, 0, false]], ['W01']]);
+  const g2 = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 57995 }), W99], [INP('W01', 'MZTGF', JS1(0.25))], 'MZTGF', { after: deact('W01') });
+  chk('5g2 移出名單＋舊費率差 1 分（62.49）：快照 62.50', [g2.lk, g2.sup], [OKL, [['W01', 'MZTJS', 0.25, 250, 62.5, 0, false]]]);
+  const g3 = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 58000 }), W99], [INP('W01', 'MZTGF', JS1(3.5))], 'MZTGF', { after: (DB) => { deact('W01')(DB); addOt(DB); } });
+  chk('5g3 移出名單＋舊加成：快照 875', [g3.lk, g3.sup], [OKL, [['W01', 'MZTJS', 3.5, 250, 875, 0, false]]]);
+  const g4 = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 58000 }), W99], [INP('W01', 'MZTGF', JS1(3.5))], 'MZTGF', { after: deact('W01') });
+  chk('5g4 移出名單＋舊費率恰好 250、無加成無手填：照草稿定案（875）、不走補算、不記稽核', [g4.lk, g4.sup, g4.legacyAudit], [OKL, [['W01', 'MZTJS', 3.5, 250, 875, 0, false]], []]);
+  const g5 = oldDraftThenLock([EMPZ('W03', 'HQ', { base: 30000 }), EMPZ('W98', 'HQ', { base: 30000 })], [INP('W03', 'HQ', JS1(2.25))], 'HQ', { after: deact('W03') });
+  chk('5g5 總部同仁移出名單＋舊費率 133.33：快照 675（＝2.25×300）', [g5.lk, g5.sup], [OKL, [['W03', 'MZTJS', 2.25, 300, 675, 0, false]]]);
+}
+{
+  // 5h 本版自己算的草稿（新規則）不受影響：直接鎖得下去、不記補算稽核（含手填被忽略、移出名單的人）
+  const N = ctx(); N.__DB.master = J([EMPZ('W01', 'MZTGF', { base: 57995 }), EMPZ('W02', 'MZTGF', { base: 70000 }), W99]); N.__DB.xmap = [];
+  N.__DB.input = J([INP('W01', 'MZTGF', JS1(0.25, 777)), INP('W02', 'MZTGF', [{ code: 'MZTMC', store: '墨竹亭美村', hours: 1.00199, rate: 0, amount: '' }])]);
+  N.H('payroll_calc', { ym: '2026-11', store: 'MZTGF' });
+  deact('W02')(N.__DB);
+  const lk = N.H('payroll_finalize', { ym: '2026-11', store: 'MZTGF', lock: true, cost_snapshot: SNAP0() });
+  const sn = JSON.parse(((N.__DB.cost_snapshot || [])[0] || {}).detail_json || '{"sup":[]}').sup.map((x) => [x.emp_id, x.amount]);
+  chk('5h 本版草稿：直接鎖、快照＝草稿、不記補算', [!!lk.ok, sn, N.__DB.audit.filter((a) => a.action === 'xclaim_snap_legacy').length], [true, [['W01', 62.5], ['W02', 250.5]], 0]);
+  const fs_ = S.F('paySupFlatStale_');
+  chk('5h 防線本身：10 月任何草稿都是 false；11 月沒有 xsup、空陣列＝false', [fs_('2026-10', { xsup: [{ rate: 1, fixed: true, amount: 9 }] }, 'G01', 'MZTGF'), fs_('2026-11', {}, 'G01', 'MZTGF'), fs_('2026-11', { xsup: [] }, 'G01', 'MZTGF')], [false, false, false]);
+}
+
+/* ═════ 6. 第一輪外部審查擋項 2：同一筆請款先算到分、再取整顯示；前端草稿、後端草稿、快照、損益、匯出同一個數 ═════ */
+console.log('── 6. 取位順序：先到分、再取整');
+const supView = (F) => J(vm.runInContext('(function(){var g=costTotals();return {a:g.sup.map(function(x){return x.amount}),t:g.supTotal,rows:costRows(g).filter(function(r){return /請款小計/.test(r[1]||"")}).map(function(r){return Math.round(r[2])})};})()', F));
+{
+  // 6a 審查重現：MZTGF 計時、手動支援列 1.00199H（金額留空）→ 1.00199×250＝250.4975 → 到分 250.50 → 顯示 251（鎖定前後）
+  const N = ctx(); N.__DB.master = J([EMPZ('W02', 'MZTGF', { is_full_time: 'false', base: 0, wage: 200 })]); N.__DB.xmap = [];
+  const SR = [{ code: 'MZTJS', store: '墨竹亭金山', hours: 1.00199, rate: 200, amount: '' }];
+  N.__DB.input = J([INP('W02', 'MZTGF', SR)]);
+  const c = N.H('payroll_calc', { ym: '2026-11', store: 'MZTGF' });
+  const dr = (xsOf(N.__DB).W02 || []).map((x) => x.amount);
+  const fr = front('2026-11');
+  vm.runInContext('RESULTS=' + JSON.stringify(c.results) + ';MASTER=' + JSON.stringify(N.__DB.master) + ';ATT={W02:{support:' + JSON.stringify(SR) + '}};', fr);
+  const gD = supView(fr);
+  const est = J(S.F('pnlEstimateClassify_')(c.results, N.__DB.master, { W02: { support: SR } }, {}, '2026-11').support);
+  const lk = N.H('payroll_finalize', { ym: '2026-11', store: 'MZTGF', lock: true, cost_snapshot: SNAP0() });
+  const row = (N.__DB.cost_snapshot || [])[0] || {}, snap = JSON.parse(row.detail_json || '{"sup":[]}');
+  vm.runInContext('STATUS="final";COST_SNAP=' + JSON.stringify({ support: JSON.parse(row.support_json || '{}'), detail: snap }) + ';', fr);
+  const gF = supView(fr);
+  chk('6a 後端草稿 xsup＝250.5、前端草稿＝250.5、損益月中估算門市合計＝250.5', [dr, gD.a, est], [[250.5], [250.5], { '墨竹亭金山': 250.5 }]);
+  chk('6a 鎖月：鎖得下去、快照逐筆＝250.5、門市合計＝250.5', [!!lk.ok, snap.sup.map((x) => x.amount), JSON.parse(row.support_json || '{}')], [true, [250.5], { '墨竹亭金山': 250.5 }]);
+  chk('6a 畫面／匯出取整：鎖定前 251、鎖定後 251（逐筆與請款小計列）', [Math.round(gD.a[0]), Math.round(gF.a[0]), gD.rows, gF.rows], [251, 251, [251], [251]]);
+}
+{
+  // 6b 隨機：任意小數時數（0.25 倍數、三到五位小數、極小值）× 原單位 × 正職計時 × 多筆，前端草稿＝後端存檔＝損益估算逐筆完全相同，鎖定前後取整顯示相同
+  let seed = 20261202; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const HOMES = ['HQ', 'MZTHQ', 'SSLHQ', 'MZTGF', 'SSLGF', 'CF', 'MZTMC', ''], DEST = [['MZTGF', '墨竹亭光復'], ['MZTMC', '墨竹亭美村'], ['CF', '中央廚房'], ['MZTJS', '墨竹亭金山']];
+  const TINY = [0.001, 0.002, 0.004, 0.005, 0.0049, 0.00999, 1e-7, 0.01, 0.015, 0.025, 0.002, 0.006];
+  const hrs = () => { const k = rnd(); if (k < 0.3) return Math.round(rnd() * 160) / 4; if (k < 0.7) return Math.round(rnd() * 4e5) / Math.pow(10, 3 + Math.floor(rnd() * 3)); if (k < 0.85) return TINY[Math.floor(rnd() * TINY.length)]; return Math.round(rnd() * 1e9) / 1e7; };
+  const num = (v) => { const x = parseFloat(v); return isNaN(x) ? 0 : x; };
+  const K = 1200; let n = 0, badRow = 0, badDisp = 0, badTot = 0, badEst = 0, badRule = 0, ex = null;
+  const F11b = front('2026-11'), F12b = front('2026-12');
+  for (let k = 0; k < K; k++) {
+    const ymv = k % 2 ? '2026-12' : '2026-11', F = k % 2 ? F12b : F11b;
+    const home = HOMES[Math.floor(rnd() * HOMES.length)], ft = rnd() < 0.5, id = 'R' + k;
+    const rows = []; const nr = 1 + Math.floor(rnd() * 4);
+    for (let i = 0; i < nr; i++) { const d = DEST[Math.floor(rnd() * DEST.length)]; rows.push(SUPROW(d[0], d[1], hrs(), rnd() < 0.2 ? Math.round(rnd() * 3000) : '', Math.round(150 + rnd() * 100))); }
+    const r = R(id, ft, rnd() < 0.5 ? OI_OT : {}, rnd() < 0.5 ? 160 : null, Math.round(rnd() * 160));
+    const m = EMP(id, home, { gap_rate: rnd() < 0.5 ? 190 : 0 });
+    const raw = J(S.F('paySupClaimRows_')(ymv, [r], [m], { [id]: rows }, {}));
+    const stored = J(S.F('paySupRowsStore_')(raw));
+    const est = J(S.F('pnlEstimateClassify_')([r], [m], { [id]: { support: rows } }, {}, ymv).support);
+    const snap = J(S.F('paySnapWithSup_')(SNAP0(), raw));
+    vm.runInContext('STATUS="draft";COST_SNAP=null;RESULTS=' + JSON.stringify([r]) + ';MASTER=' + JSON.stringify([m]) + ';ATT=' + JSON.stringify({ [id]: { support: rows } }) + ';', F);
+    const gD = supView(F);
+    vm.runInContext('STATUS="final";COST_SNAP=' + JSON.stringify(snap) + ';', F);
+    const gF = supView(F);
+    n++;
+    const rt = ['HQ', 'MZTHQ', 'SSLHQ'].indexOf(home) >= 0 ? 300 : 250;
+    const sa = JSON.stringify(stored.map((x) => x.amount));
+    if (JSON.stringify(gD.a) !== sa || JSON.stringify(raw.map((x) => x.amount)) !== sa) { badRow++; if (!ex) ex = { home, rows, gD: gD.a, stored: stored.map((x) => x.amount) }; }
+    if (JSON.stringify(est) !== JSON.stringify(snap.support)) badEst++;
+    if (JSON.stringify(gD.a.map(Math.round)) !== JSON.stringify(gF.a.map(Math.round)) || JSON.stringify(gD.rows) !== JSON.stringify(gF.rows)) badDisp++;
+    if (Math.round(gD.t) !== Math.round(gF.t) || Math.round(gD.t * 100) !== Math.round(gF.t * 100)) badTot++;
+    const kept = rows.filter((x) => num(x.hours) || num(x.amount));   // 同 paySupClaimRows_：時數與金額都空的列不算
+    if (kept.length !== stored.length) badRule++;
+    else kept.forEach((x, i) => { if (stored[i].amount !== Math.round(num(x.hours) * rt * 100) / 100) badRule++; });
+  }
+  chk('6b 隨機 ' + K + ' 組（11／12 月、任意小數時數）：前端草稿＝後端（未存檔與存檔形狀）逐筆完全相同', [n, badRow], [K, 0]);
+  chk('6b 損益月中估算的門市合計＝鎖定快照的門市合計（到分）', badEst, 0);
+  chk('6b 鎖定前（前端草稿）與鎖定後（讀快照）逐筆、請款小計取整顯示相同', badDisp, 0);
+  chk('6b 請款合計：鎖定前後到分相同、取整相同', badTot, 0);
+  chk('6b 每筆存檔金額＝時數×固定費率先取到分', badRule, 0);
+  if (ex) console.log('  例：' + JSON.stringify(ex).slice(0, 600));
+}
+
+/* ═════ 7. 變異驗證：拿掉防線，上面的重現就會回來（證明擋下來的是這兩道防線） ═════ */
+console.log('── 7. 變異驗證');
+{
+  const G = 'function paySupFlatStale_(ym, oi, empId, st) {';
+  chk('防線 1 原始碼找得到', P.indexOf(G) >= 0, true);
+  const P_M1 = P.replace(G, G + ' return false;');
+  const a = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 57995 }), W99], [INP('W01', 'MZTGF', JS1(0.25))], 'MZTGF', { src: P_M1 });
+  chk('拿掉防線 1：差 1 分的舊草稿直接鎖下去、快照留 62.49（審查重現）', [a.lk, (a.sup || []).map((x) => x[4])], [OKL, [62.49]]);
+  const g = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 58000 }), W99], [INP('W01', 'MZTGF', JS1(8, 9999))], 'MZTGF', { src: P_M1, after: deact('W01') });
+  chk('拿掉防線 1：移出名單的舊手填 9,999 進快照（殘餘風險重現）', [g.lk, (g.sup || []).map((x) => x[4])], [OKL, [9999]]);
+  const H2 = 'const amt=cr!=null?r2(h*rt):', B2 = 'var amt = cr != null ? payR2(h * rt) :';
+  chk('防線 2 前後端原始碼找得到', [HTML.indexOf(H2) >= 0, P.indexOf(B2) >= 0], [true, true]);
+  const SR = [{ code: 'MZTJS', store: '墨竹亭金山', hours: 1.00199, rate: 200, amount: '' }];
+  const fr = front('2026-11', HTML.replace(H2, 'const amt=cr!=null?h*rt:'));
+  vm.runInContext('RESULTS=' + JSON.stringify([R('W02', false, {}, null, 0)]) + ';MASTER=' + JSON.stringify([EMPZ('W02', 'MZTGF')]) + ';ATT={W02:{support:' + JSON.stringify(SR) + '}};', fr);
+  chk('拿掉前端防線 2：草稿顯示 250（存檔 250.50 顯示 251，審查重現）', Math.round(vm.runInContext('costTotals().sup[0].amount', fr)), 250);
+  const S2 = ctx(P.replace(B2, 'var amt = cr != null ? h * rt :'));
+  const m2 = S2.F('paySupClaimRows_')('2026-11', [R('W02', false, {}, null, 0)], [EMPZ('W02', 'MZTGF')], { W02: SR }, {})[0].amount;
+  chk('拿掉後端防線 2：請款逐筆（草稿／損益估算的來源）回到 250.4975…、取整 250（跟存檔 250.5 不同）', [m2 !== 250.5, Math.round(m2)], [true, 250]);
 }
 
 console.log(`\n${pass} 過、${fail} 失敗`);

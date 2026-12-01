@@ -1041,6 +1041,23 @@ function payXclaimSig_(ym, oi) {
   const A = payXclaimAgg_(oi), ks = Object.keys(A).sort();
   return ks.length ? JSON.stringify(ks.map(function (k) { const b = A[k]; return [k, b.h, b.fx, b.hasFx, b.oh, b.oa, b.amt]; })) : '';
 }
+/** 跨店請款固定費率（2026-11 起；第一輪外部審查擋項 1）：草稿列存的請款逐筆（ot_info.xsup）是不是新規則算的。
+ *  新規則算的每一筆：費率＝這位同仁的固定費率（原單位總部 300、其餘 250，同 handlePayrollCalc 照本店主檔找）、沒有指定金額、沒有加成、沒有缺口段。
+ *  部署前（舊算法）留下的草稿只要有一筆不是 → 回 true＝過期：payLockStale_ 對重算名單裡的人擋下要求重算（既有 stale_run 句子），
+ *  不在重算名單的人改走舊草稿補算退路（sup_legacy，用鎖月當下的支援列照新規則補算）。不靠金額容差判斷。
+ *  2026-10 以前（費率回 null）、草稿沒有請款逐筆一律回 false＝行為不變。 */
+function paySupFlatStale_(ym, oi, empId, st) {
+  if (pnlSupClaimRate_(ym, {}, {}, null) == null) return false;
+  let o = oi; if (typeof oi === 'string') { try { o = JSON.parse(oi || '{}'); } catch (e) { o = {}; } }
+  const xs = (o && o.xsup) || [];
+  if (!Array.isArray(xs) || !xs.length) return false;
+  let m = {};
+  payRead('master').forEach(function (x) { if (payStore(x.store) === st && String(x.emp_id) === String(empId)) m = x; });
+  const cr = pnlSupClaimRate_(ym, {}, m, null);
+  return xs.some(function (x) {
+    return !x || payNum(x.rate) !== cr || !!x.fixed || payNum(x.fixedAmt) !== 0 || payNum(x.otAdd) !== 0 || payNum(x.otH) !== 0 || payNum(x.gapH) !== 0;
+  });
+}
 /** 鎖定前用最新資料試算一次，和草稿比（2026-10 起，見 PAY_LOCK_RECHECK_FROM）。回 { list } 差異名單；算不出來回 { error }。
  *  草稿裡有、現在算不到的人不算差異（主檔已改離職的人，重算會讓整列消失）。 */
 function payLockStale_(body, ym, st) {
@@ -1072,7 +1089,7 @@ function payLockStale_(body, ym, st) {
     if (money || gate(old.ot_info) !== gate(r.ot_info)) list.push({ name: r.name, old_net: payNum(old.net), new_net: payNum(r.net), money: money });
     else {   // r9：只比請款結果；r10：逐人 2 分容差＋被支援門市累計
       const xd = payXclaimDiff_(ym, old.ot_info, r.ot_info);
-      if (!xd.same) claim = true;
+      if (!xd.same || paySupFlatStale_(ym, old.ot_info, r.emp_id, st)) claim = true;   // 固定費率（第一輪外部審查擋項 1）：草稿的請款不是新規則算的＝過期
       else Object.keys(xd.d).forEach(function (k) {
         const c = cum[k] = cum[k] || { fx: 0, oa: 0, amt: 0 };
         c.fx += xd.d[k].fx; c.oa += xd.d[k].oa; c.amt += xd.d[k].amt;
@@ -1096,7 +1113,7 @@ function payLockStale_(body, ym, st) {
         const id = String(rw.emp_id);
         let oi = rw.ot_info; if (typeof oi === 'string') { try { oi = JSON.parse(oi || '{}'); } catch (e) { oi = {}; } }
         oi = oi || {};
-        if (Array.isArray(oi.xsup)) perEmp[id] = oi.xsup;
+        if (Array.isArray(oi.xsup) && (inCalc[id] || !paySupFlatStale_(ym, oi, id, st))) perEmp[id] = oi.xsup;   // 固定費率：不在重算名單、草稿請款不是新規則算的 → 走下面補算退路
         else if (!inCalc[id]) legacy[id] = true;
       });
       const legacyIds = Object.keys(legacy);
@@ -9328,7 +9345,8 @@ function paySupClaimRows_(ym, results, master, supBy, cfg) {
       var t1 = (cr == null && gapRate > 0) ? alloc[i] : 0, t2 = h - t1;
       var otAdd = xadd[i].add;
       var fx = cr == null && !!payNum(x.amount);
-      var amt = cr != null ? h * rt : (payNum(x.amount) || (t1 * gapRate + t2 * rt + otAdd));
+      // 2026-11 起先取到分（第一輪外部審查擋項 2）：草稿、快照、損益、前端 costTotals 都從這個已取到分的金額出發，畫面再取整，鎖定前後顯示一致
+      var amt = cr != null ? payR2(h * rt) : (payNum(x.amount) || (t1 * gapRate + t2 * rt + otAdd));
       out.push({ emp_id: String(r.emp_id), ft: !!r.is_full_time, store: x.store || '（未指定）', code: String(x.code || ''),
                  hours: h, rate: rt, gapH: t1, gapRate: gapRate, otH: xadd[i].h, otAdd: otAdd, amount: amt, fixed: fx });
     });

@@ -621,13 +621,16 @@ function randomCase() {
       vm.runInContext('__DATA.run=' + JSON.stringify(runs) + ';__CALC=' + JSON.stringify(calcR) + ';', W);
       return J(W.call('payLockStale_', { admin_key: 'x' }, '2026-11', 'MZTGF')).claim;
     };
-    const one = (amt, extra) => [Object.assign({ code: 'MZTJS', store: '金山', hours: 5, amount: amt, otH: 0, otAdd: 0 }, extra || {})];
+    // 固定費率（12/1 定案）第一輪審查擋項 1：2026-11 起草稿請款列不是新規則算的（費率≠固定費率、有加成、有指定）一律過期。
+    // 這段只驗容差機制 → 假資料的列帶上這個情境的固定費率 250（主檔空＝原單位預設＝250），讓容差那道照舊被測到。
+    const one = (amt, extra) => [Object.assign({ code: 'MZTJS', store: '金山', hours: 5, rate: 250, amount: amt, otH: 0, otAdd: 0 }, extra || {})];
     const rep = (n, f) => Array(n).fill(0).map((_, i) => f(i));
     chk('r10-1 Codex 例子：26 人各 755.00→755.04（每人差 4 分 > 2 分）→ 擋', lockClaim(rep(26, () => [one(755), one(755.04)])), true);
     chk('r10-2 30 人各差 2 分同向（逐人都過）→ 金山累計 60 分 > 50 → 擋', lockClaim(rep(30, () => [one(755), one(755.02)])), true);
     chk('r10-2b 25 人各差 2 分同向（累計 50 分，不超過）→ 不擋', lockClaim(rep(25, () => [one(755), one(755.02)])), false);
     chk('r10-3 30 人各差 2 分、一半正一半負（累計 0）→ 不擋', lockClaim(rep(30, (i) => [one(755), one(i % 2 ? 755.02 : 754.98)])), false);
-    chk('r10-4 單人同店兩筆換掛加成、逐筆取位差 1 分 → 不擋', lockClaim([[[{ code: 'MZTJS', hours: 3, amount: 666.67, otH: 1, otAdd: 66.67 }, { code: 'MZTJS', hours: 5, amount: 1000 }], [{ code: 'MZTJS', hours: 3, amount: 600 }, { code: 'MZTJS', hours: 5, amount: 1066.66, otH: 1, otAdd: 66.66 }]]]), false);
+    // r10-4 原本「不擋」：2026-11 起不分加班（加成一律 0），草稿裡有加成的列不可能是新規則算的 → 第一輪審查擋項 1 的防線擋下要求重算（比原本嚴）
+    chk('r10-4 單人同店兩筆換掛加成、逐筆取位差 1 分 → 2026-11 起草稿有加成＝舊算法 → 擋', lockClaim([[[{ code: 'MZTJS', hours: 3, rate: 250, amount: 666.67, otH: 1, otAdd: 66.67 }, { code: 'MZTJS', hours: 5, rate: 250, amount: 1000 }], [{ code: 'MZTJS', hours: 3, rate: 250, amount: 600 }, { code: 'MZTJS', hours: 5, rate: 250, amount: 1066.66, otH: 1, otAdd: 66.66 }]]]), true);
     chk('r10-5 整數分邊界：10.00 對 10.02 不擋、10.00 對 10.03 擋、10.00 對 10.05 擋（浮點數相減會飄）', [lockClaim([[one(10), one(10.02)]]), lockClaim([[one(10), one(10.03)]]), lockClaim([[one(10), one(10.05)]])], [false, true, true]);
     chk('r10 指定金額合計各自正負抵銷、最終金額不變：各店累計也看指定金額（30 人各 +2 分指定）→ 擋', lockClaim(rep(30, () => [one(755, { fixed: true }), one(755.02, { fixed: true })])), true);
     chk('r10 時數差 0.01 小時（不同）→ 擋', lockClaim([[one(755), one(755, { hours: 5.01 })]]), true);
