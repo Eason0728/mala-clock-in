@@ -631,7 +631,12 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
   idx.forEach(([n, i], k) => { o[n] = src.slice(i, k + 1 < idx.length ? idx[k + 1][1] : src.length).replace(/\n\/\*[\s\S]*$/, ''); });
   return o;
 };
-const FO = fnMap(P_OLD), FN = fnMap(P_NEW);
+/* 疊在上面的「補休抵加班算進支援店帳號補休」（feat/comp-ot-xstore）加的幾處先拿掉（tests/helpers/comp-ot-strip.js；那幾處的範圍由 tests/comp-ot-xstore.test.js 第 13 段守），
+   這一段照舊只清點補休帳 r7 的改動範圍。這個檔在 r7 分支單獨跑時（沒有那幾處）＝原樣比。 */
+const XOT = require('./helpers/comp-ot-strip')(P_NEW);
+const P_NEW8 = XOT.missing.length === XOT.n ? P_NEW : XOT.src;
+chk('補休抵加班那幾處：要嘛全部都在、要嘛全部都不在', XOT.missing.length === 0 || XOT.missing.length === XOT.n, true);
+const FO = fnMap(P_OLD), FN = fnMap(P_NEW8);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
 chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
   'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payHistRawKey_', 'payNextYm_', 'payReqVoided_'].concat(
@@ -643,10 +648,10 @@ const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══�
 /* r6-B 只在引擎區段的 payLeaveUsedBefore 改兩處讀 leave 的迴圈（歷任單位去重）＋一行快取宣告：把這三處還原後，引擎區段跟基準逐位元組相同 */
 const engB = (x) => eng(x).replace(/payHistDedup_\((empStores\[emp\] \|\| \[stA\]), payStore\(e\.store\), HKB\)\.forEach\(function \(st2\) \{   \/\/ [^\n]*/g, '($1).forEach(function (st2) {')
   .replace(/\n  let HK_ = null; const HKB = function \(\) \{ return HK_ \|\| \(HK_ = payHistKeyCtx_\(\)\); \};[^\n]*/g, '');
-chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）跟基準逐位元組相同（r6-B 的三處還原後）', engB(P_NEW) === eng(P_OLD), true);
+chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）跟基準逐位元組相同（r6-B 的三處還原後）', engB(P_NEW8) === eng(P_OLD), true);
 const fin = (s) => fnMap(s).handlePayrollFinalize;
 chk('鎖月只多「支援店帳號讀不到 → recheck_failed」一段（拿掉那段後跟基準相同）',
-  fin(P_NEW).replace(/\n    \/\* 支援店帳號那段沒讀全[\s\S]*?請再按一次' };/, '') === fin(P_OLD), true);
+  fin(P_NEW8).replace(/\n    \/\* 支援店帳號那段沒讀全[\s\S]*?請再按一次' };/, '') === fin(P_OLD), true);
 ['handlePayrollCalc', 'handlePayrollMonth', 'handlePayrollInputs', 'payInputsBase', 'payCollect', 'payLockStale_'].forEach((n) =>
   chk(n + ' 沒有改、也沒有呼叫補休帳', [FO[n] === FN[n], /payCompMonthBook|payCompXsup_|payCompUsedRows_/.test(FN[n] || '')], [true, false]));
 
