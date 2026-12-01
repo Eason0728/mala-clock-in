@@ -2,7 +2,7 @@
  *   判斷共用 payCompXotH_ 的結果（used＝真的算進抵扣的 leave 列）：2026-11 起（payCompXotOn_）、正職、支援帳號被補休帳認到、
  *   沒有讀不全（comp_xerr）、名冊認得出是誰、本店沒有同一筆的鏡像列；其中任何一條不成立，補休列照舊提醒。
  *   2026-10 以前、沒有支援帳號的人：輸出與基準（65b7258）逐位元組相同。這包不改任何金額。
- *   對照：基準＝65b7258 的 Payroll.gs（光復服務中版本）；金額欄位兩版必須逐位元組相同，差別只有 ot_info.support_leave。 */
+ *   對照：基準＝25050ae 的 Payroll.gs（65b7258 疊上跨店請款固定費率；合成上線包 release/pay-r347b 用，單獨 6fef497 時是 65b7258）；金額欄位兩版必須逐位元組相同，差別只有 ot_info.support_leave。 */
 'use strict';
 const fs = require('fs'), vm = require('vm'), path = require('path'), cp = require('child_process');
 const { load, ftEmp, ptEmp } = require('./helpers/payroll-vm');
@@ -17,7 +17,7 @@ const gitShow = (commit, sha1) => {
   if (h.slice(0, 12) !== sha1) throw new Error('比對基準內容不對：' + commit.slice(0, 7) + ' ' + h.slice(0, 12));
   return s;
 };
-const SRC_OLD = gitShow('65b72588646c3f35eaea74fd2f79b194e254ed80', 'd4df0f40fde4');
+const SRC_OLD = gitShow('25050ae9908d9f754010dc604f24d9bf33e873d7', '5e4a270466bd');   // 合成上線包（release/pay-r347b）：基準＝65b7258 疊上跨店請款固定費率（25050ae，Payroll.gs 5e4a270466bd）；這支只守「提醒句」，金額逐位元組比它，所以請款新規則兩邊都有、不會誤判
 const SRC_6535 = gitShow('6535bf576546220ba55778b3692935e8ae494e59', '7a8910f9696e');
 
 let pass = 0, fail = 0;
@@ -181,7 +181,9 @@ console.log('\n══ 3) 10 月與沒有支援帳號的人：輸出不變 ══
 console.log('\n══ 4) 改動範圍：拿掉這次加的幾處，Payroll.gs 跟 6535bf5 逐位元組相同（含上一包補休抵加班的那幾處）══');
 {
   const r = require('./helpers/comp-ot-strip')(SRC_NEW);
-  eq([r.missing, r.src === SRC_6535], [[], true], '每一處（' + r.n + '）找得到、拿掉後跟 6535bf5 相同');
+  // 合成包：同一份 Payroll.gs 還含跨店請款固定費率（請款兩段＋擋項 1 防線），先換回 6535bf5 原文（請款規則由 sup-flat-rate.test.js 驗），其餘位元組仍須逐位元組相同
+  const sp = require('./helpers/claim-legacy.js').spliceLegacyClaim(r.src, SRC_6535);
+  eq([r.missing, sp.missing, sp.src === SRC_6535], [[], [], true], '每一處（' + r.n + '）找得到、拿掉後（請款兩段換回基準）跟 6535bf5 相同');
 }
 
 console.log(`\n${pass} 過、${fail} 失敗`);
