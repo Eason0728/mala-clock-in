@@ -110,6 +110,13 @@ const ev = (id) => ({ type: 'message', replyToken: 'RT' + id, webhookEventId: 'E
   check('I35', '寄放後前綴改了（網址不再合格）：圖不送、記 truncated', [msgs, w.sb.attAlertHiddenIds_(pend, msgs, {}).map((id) => pend.find((r) => r.id === id).section)], [['・公告一'], ['image']]);
 }
 
+{
+  const w = world();
+  w.enq({ run_date: '2026-12-01', batch_id: 'monthly-2026-11', seq: 3, notice: ['月結'], image: [URL0] });
+  w.enq({ run_date: '2026-12-01', batch_id: 'n2', seq: 4, notice: ['另一則公告'] });
+  check('I36', '兩批公告：圖緊接在自己那批文字後面，不是排到最後', w.compose(), ['・月結', FIX.expected_messages[1], '・另一則公告']);
+}
+
 // ── 退回：舊版 AttAlert.gs ──
 {
   const BASE = process.env.ATT_IMG_BASE || '491c23e';
