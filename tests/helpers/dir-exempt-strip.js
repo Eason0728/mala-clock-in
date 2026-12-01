@@ -16,7 +16,7 @@ const RULES = [
   ['總監免打卡函式區段（payDirList_～payDirWarnView_）', SECTION_RE, ''],
   ['handlePayrollCalc 總監免打卡那段',
     /\n  \/\* 總監免打卡（2026-12-01 總監排班第一包）：只動認出來的總監[^\n]*\n[^\n]*\n  if \(payOtDailyOn\(ym\) && PAY_DIR_STORES_\.indexOf\(st\) >= 0\) \{\n[\s\S]*?\n    \}\n  \}/, ''],
-  ['handlePayrollMonth dir_warn', /\n  \{ let dw = null; try \{ dw = payDirWarnView_\(stM, ym\); \}[^\n]*/, ''],
+  ['handlePayrollMonth dir_warn', /\n  \{ let dw = null; try \{ dw = \(run && run\.status === 'final'\) \? null : payDirWarnView_\(stM, ym\); \}[^\n]*/, ''],
 ];
 const sectionSha = (src) => { const m = src.match(SECTION_RE); return m ? crypto.createHash('sha1').update(m[0]).digest('hex').slice(0, SECTION_SHA1.length) : null; };
 module.exports = function strip(src) {

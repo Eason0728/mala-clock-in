@@ -227,10 +227,12 @@ function pair(sc, st, ym) {
   eq(JSON.stringify(strip(b.__DATA.run)) === JSON.stringify(strip(a.__DATA.run)), true, '寫進 run 的每一列：除了四個顯示欄位以外逐字相同');
   eq(JSON.stringify(b.__COUNT) === JSON.stringify(a.__COUNT), true, '讀取次數跟改版前相同（名單在屬性，不多讀分頁）');
   eq(JSON.stringify(b.post('payLockStale_', { ym: '2026-12', store: 'MZTHQ' })) === JSON.stringify(a.post('payLockStale_', { ym: '2026-12', store: 'MZTHQ' })), true, '鎖定前重算比對（payLockStale_）回傳相同（顯示欄位不進比對字串，舊草稿不會被判過期）');
+  const da = a.post('handlePayrollMonth', { ym: '2026-12', store: 'MZTHQ' }), dbm = b.post('handlePayrollMonth', { ym: '2026-12', store: 'MZTHQ' });
+  eq([dbm.run && dbm.run.status, dbm.dir_warn, JSON.stringify(strip(dbm)) === JSON.stringify(strip(da))], ['draft', [{ name: '董事長己', kind: 'none', n: 0 }, { name: '總監辛', kind: 'dup', n: 2 }], true], '草稿 payroll_month：多帶 dir_warn（己不在主檔、辛同名），其他逐字相同');
   const la = lock(a, '2026-12'), lb = lock(b, '2026-12');
   eq([lb.ok, JSON.stringify(lb) === JSON.stringify(la)], [true, true], '鎖定回應逐字相同（鎖月檢查不變）');
   const ma = a.post('handlePayrollMonth', { ym: '2026-12', store: 'MZTHQ' }), mb = b.post('handlePayrollMonth', { ym: '2026-12', store: 'MZTHQ' });
-  eq([mb.dir_warn, JSON.stringify(strip(mb)) === JSON.stringify(strip(ma))], [[{ name: '董事長己', kind: 'none', n: 0 }, { name: '總監辛', kind: 'dup', n: 2 }], true], '已鎖定 payroll_month：多帶 dir_warn（己不在主檔、辛同名），其他逐字相同');
+  eq([mb.run && mb.run.status, 'dir_warn' in mb, JSON.stringify(strip(mb)) === JSON.stringify(strip(ma))], ['final', false, true], '已鎖定 payroll_month：不帶 dir_warn（提醒是用現在的名單即時算的，不掛在已鎖定月份）；只差鎖定時存下的四個顯示欄位，其他逐字相同');
   const mg = b.post('handlePayrollGet', { ym: '2026-12' });
   eq(mg.dir_warn, undefined, 'payroll_get 不加欄位');
 }
