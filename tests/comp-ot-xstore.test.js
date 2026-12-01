@@ -7,6 +7,7 @@
  *   抵的順序與限制照本店（payOtDailySum 沒動）：照加班日期早到晚，每天先抵 1.34、再抵 1.67；休息日只抵前 2 小時；例假、國定假日、選舉日不抵；
  *     抵不掉的記 comp_over_h，鎖月擋 comp_over（既有字句）。計時不抵、也不讀。
  *   只看 leave 分頁（核定時寫入）：審核中、已核准還沒核定的補休申請不抵（同本店），作廢時 leave 列會被搬走。
+ *   本店 leave 已有那家支援店抄來的鏡像補休列（同來源打卡表、同姓名、同一天）＝本店已經抵過，那天的正本不再加（第 14 段；外部審查第一輪）。
  *   讀不到（支援店 leave／名冊分頁讀不到或不存在、對照表讀不到、補休帳認到的帳號不在這次時數帶入裡）不當 0：ot_info.comp_xerr，鎖月 recheck_failed（沿用 r7 字句）。
  *   2026-10 以前：一張表都不多讀，輸出跟 717195f 逐位元組相同。
  *
@@ -344,6 +345,81 @@ console.log('\n══ 12) 補休帳（r7）不受影響：同一份資料月帳�
   const sc = scene(); homeA(sc.ck); supComp(sc.ck, '2026-11-20', 3); sc.ck['ck-lzl'].requests.push(RQ('c1', 'LZ13', '2026-11-20', 'leave', { leave_type: '補休', hours: 3 }), RQ('o1', 'LZ13', '2026-11-04', 'ot', { hours: 1 }));
   const bk = (src) => { const s = env(sc, { src }); return J(vm.runInContext(`(function(){ var b = payCompMonthBook('2026-11'); var e = payRead('master')[0]; var c = b.forEmp(e, 'MZTHQ'); return [c.ot_h, c.used_h, c.balance_h, payCompNegatives('2026-11', 'MZTHQ').map(function(x){ return x.emp_id + '=' + x.balance_h; })]; })()`, s)); };
   eq(bk(SRC_NEW), bk(SRC_OLD), '月帳［加班, 補休, 餘額, 負數名單］兩版相同（補休帳照舊扣一次、薪資抵加班另算一次，兩本帳各自只算一次）');
+}
+
+console.log('\n══ 14) 本店 leave 有支援店補休的鏡像列（mirror_src）：同一筆補休只抵一次（外部審查第一輪擋項）══');
+/* 本店 payCollect 的請假迴圈不排除鏡像列（改版前就這樣）：本店 leave 分頁的鏡像補休列已經算進本店補休。
+ * 支援店那一筆正本就不能再算：本店有「同一家來源店（mirror_src 代碼相同或指到同一份打卡表）、同姓名、同一天」的鏡像補休列＝那天那家的正本不加。
+ * 手算：本店 11/03 10H（1.34×2）；支援補休 1（11/20）＋本店鏡像同一筆 → 只抵 1 → 1.34×1＝228.92→229（基準也是 229）。 */
+{
+  const mirror = (ck, date, h, src, type) => { ck['ck-hq'].leave.push(LV(date, '甲員', type || '補休', h, { mirror_src: src })); };
+  const ledger = (s) => J(vm.runInContext(`(function(){ var b = payCompMonthBook('2026-11'); var e = payRead('master')[0]; return b.forEmp(e, 'MZTHQ').used_h; })()`, s));
+  // R：審查的重現（支援帳號本月沒有核定工時、仍在自動帶入的 stores 裡）
+  const sc = scene(); sc.ck['ck-hq'].approved.push(AP('2026-11-03', 'Z10', 10));
+  supComp(sc.ck, '2026-11-20', 1); mirror(sc.ck, '2026-11-20', 1, 'MZTLZL');
+  const { A, B } = both(sc);
+  eq([oi(A, 'comp_h'), ot(A)], [1, [['ot_w43', 1, 229]]], 'R 基準：本店鏡像列抵 1，剩 1.34×1＝229');
+  eq([oi(B, 'comp_h'), ot(B), B.net - A.net, oi(B, 'comp_xerr'), JSON.stringify(A) === JSON.stringify(B)], [1, [['ot_w43', 1, 229]], 0, undefined, true],
+    'R 新版：支援店正本跟本店鏡像是同一筆 → 只抵 1（不是 2），跟基準逐位元組相同');
+  const sR = env(sc); calc(sR);
+  eq(ledger(sR), oi(B, 'comp_h'), 'R 補休帳已用（r7：鏡像列不算、讀支援店正本）＝薪資抵加班的補休＝1');
+  // Q1 只有鏡像（支援店正本已刪、鏡像還沒同步）：跟基準相同
+  const q1 = scene(); homeA(q1.ck); mirror(q1.ck, '2026-11-20', 1, 'MZTLZL');
+  const r1 = both(q1);
+  eq([oi(r1.B, 'comp_h'), JSON.stringify(r1.A) === JSON.stringify(r1.B)], [1, true], 'Q1 只有本店鏡像列：抵 1，跟基準相同');
+  // Q2 只有正本（鏡像每天 04:00 才同步，還沒抄過來）：照抵
+  const q2 = scene(); homeA(q2.ck); supComp(q2.ck, '2026-11-20', 1);
+  const r2 = both(q2);
+  eq([oi(r2.A, 'comp_h'), oi(r2.B, 'comp_h'), ot(r2.B)], [0, 1, [['ot_w43', 3, 687], ['ot_w53', 1, 285]]], 'Q2 只有支援店正本：抵 1（鏡像還沒抄過來不漏抵）');
+  // Q3 兩者都有（A 的加班）：只抵 1
+  const q3 = scene(); homeA(q3.ck); supComp(q3.ck, '2026-11-20', 1); mirror(q3.ck, '2026-11-20', 1, 'MZTLZL');
+  const r3 = both(q3);
+  eq([oi(r3.B, 'comp_h'), JSON.stringify(r3.A) === JSON.stringify(r3.B)], [1, true], 'Q3 正本＋鏡像都有：只抵 1，跟基準相同');
+  // Q4 鏡像來源是別家支援店（光復 GF13 也是支援帳號）：光復那筆只算一次、六張犁正本照算
+  const q4 = scene(); homeA(q4.ck);
+  q4.data.xmap.push(XROW('E132', 'MZTHQ', 'MZTGF', 'GF13')); q4.ck['ck-gf'].roster = [{ emp_id: 'GF13', name: '甲員', active: true }];
+  q4.ck['ck-gf'].leave.push(LV('2026-11-20', '甲員', '補休', 1)); mirror(q4.ck, '2026-11-20', 1, 'MZTGF'); supComp(q4.ck, '2026-11-20', 1);
+  const r4 = both(q4);
+  eq([oi(r4.A, 'comp_h'), oi(r4.B, 'comp_h')], [1, 2], 'Q4 鏡像來自光復：光復正本不再加（鏡像已抵 1），六張犁正本（不同來源店）照加 1 → 2');
+  // Q4b 鏡像來源是不在對照表裡的店（CF）：跟六張犁那筆是兩筆不同的補休，都抵
+  const q4b = scene(); homeA(q4b.ck); mirror(q4b.ck, '2026-11-20', 1, 'CF'); supComp(q4b.ck, '2026-11-20', 1);
+  const r4b = both(q4b);
+  eq([oi(r4b.A, 'comp_h'), oi(r4b.B, 'comp_h')], [1, 2], 'Q4b 鏡像來自別家（CF）、六張犁另有正本：兩筆不同的補休，1＋1＝2');
+  // Q5 兩家支援店，一家有鏡像一家沒有
+  const q5 = scene(); homeA(q5.ck);
+  q5.data.xmap.push(XROW('E132', 'MZTHQ', 'MZTGF', 'GF13')); q5.ck['ck-gf'].roster = [{ emp_id: 'GF13', name: '甲員', active: true }];
+  supComp(q5.ck, '2026-11-20', 1); mirror(q5.ck, '2026-11-20', 1, 'MZTLZL'); q5.ck['ck-gf'].leave.push(LV('2026-11-21', '甲員', '補休', 2));
+  const r5 = both(q5);
+  eq([oi(r5.A, 'comp_h'), oi(r5.B, 'comp_h'), r5.B.net - r5.A.net], [1, 3, -458], 'Q5 六張犁有鏡像（只算 1）、光復沒有（照加 2）→ 3；基準 1 → 多抵 2＝1.34×2＝−458');
+  // Q6 鏡像代碼寫成別名（同一份六張犁打卡表）、大小寫空白不同：照樣認成同一家
+  const q6 = scene(); homeA(q6.ck);
+  q6.data.store.push({ code: 'LZLB', name: '六張犁別名', clock_ss_id: 'ck-lzl', emp_prefix: '', active: 'true', support_group: 'mzt' });
+  supComp(q6.ck, '2026-11-20', 1); mirror(q6.ck, '2026-11-20', 1, 'LZLB'); supComp(q6.ck, '2026-11-22', 1); mirror(q6.ck, '2026-11-22', 1, ' mztlzl ');
+  const r6 = both(q6);
+  eq([oi(r6.A, 'comp_h'), oi(r6.B, 'comp_h')], [2, 2], 'Q6 鏡像代碼是共用六張犁打卡表的別名、或大小寫空白不同：都認成同一家，不重複抵（2，不是 4）');
+  // Q7 不同天：鏡像 11/20、正本 11/21 → 兩筆不同的補休
+  const q7 = scene(); homeA(q7.ck); mirror(q7.ck, '2026-11-20', 1, 'MZTLZL'); supComp(q7.ck, '2026-11-21', 1);
+  eq(oi(both(q7).B, 'comp_h'), 2, 'Q7 鏡像 11/20、正本 11/21（不同天）：1＋1＝2');
+  // Q8 同一天的鏡像不是補休（出差）：正本補休照抵
+  const q8 = scene(); homeA(q8.ck); mirror(q8.ck, '2026-11-20', 8, 'MZTLZL', '出差'); supComp(q8.ck, '2026-11-20', 1);
+  eq(oi(both(q8).B, 'comp_h'), 1, 'Q8 同一天的鏡像列是出差：支援店補休正本照抵 1');
+  // Q9 鏡像只抄到一部分（11/27 那筆還沒同步）：已抄的不重複、沒抄的照抵
+  const q9 = scene(); homeA(q9.ck); supComp(q9.ck, '2026-11-20', 1); supComp(q9.ck, '2026-11-27', 1); mirror(q9.ck, '2026-11-20', 1, 'MZTLZL');
+  const r9 = both(q9);
+  eq([oi(r9.A, 'comp_h'), oi(r9.B, 'comp_h')], [1, 2], 'Q9 11/20 有鏡像、11/27 還沒抄：1（鏡像）＋1（11/27 正本）＝2');
+  // Q11 同一家、同一天的鏡像是別人的（丁員）：甲員的正本照抵
+  const q11 = scene(); homeA(q11.ck); q11.ck['ck-hq'].leave.push(LV('2026-11-20', '丁員', '補休', 1, { mirror_src: 'MZTLZL' })); supComp(q11.ck, '2026-11-20', 1);
+  eq(oi(both(q11).B, 'comp_h'), 1, 'Q11 同一家同一天的鏡像補休是別人的：甲員的支援店正本照抵 1');
+  // K8 為了比鏡像去讀本店 leave 時讀不到：不當成沒有鏡像（可能重複抵），標 comp_xerr
+  const k8 = scene(); homeA(k8.ck); supComp(k8.ck, '2026-11-20', 1);
+  const s8 = env(k8, { pre: "var __x8 = payCompXotH_; payCompXotH_ = function () { globalThis.__INX = 1; try { return __x8.apply(this, arguments); } finally { globalThis.__INX = 0; } };" +
+    " __THROW = function (id, sh) { return globalThis.__INX && id === 'ck-hq' && sh === 'leave'; };" });
+  eq(oi(one(calc(s8)), 'comp_xerr'), true, 'K8 比鏡像時本店 leave 讀不到：comp_xerr（鎖月 recheck_failed）');
+  // Q10 本店沒有任何補休鏡像：本店 leave 不多讀（讀表順序同改版前那幾項）
+  const q10 = scene(); homeA(q10.ck); mirror(q10.ck, '2026-11-20', 8, 'MZTLZL', '出差');
+  const s10o = env(q10, { src: SRC_OLD }), s10 = env(q10), r10 = calc(s10); calc(s10o);
+  const nHome = (s) => s.__READS.filter((x) => x === 'MZTHQ:leave').length;
+  eq([oi(one(r10), 'comp_h'), nHome(s10)], [0, nHome(s10o)], 'Q10 支援店沒有補休列：不為了鏡像多讀本店 leave（次數跟基準相同）');
 }
 
 console.log('\n══ 13) 改動範圍：把這次加的幾處拿掉，Payroll.gs 跟 717195f 逐位元組相同 ══');

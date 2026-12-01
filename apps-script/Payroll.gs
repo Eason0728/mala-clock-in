@@ -6935,6 +6935,8 @@ function payCompXsup_() {
         return { list: list, err: false };
       } catch (err) { return { list: [], err: true }; }
     },
+    /** 門市代碼 → 正規化後的打卡表識別（同 accts 的 key；payCompXotH_ 比鏡像列來源用）。載入失敗或沒有打卡表回 ''。 */
+    sheetKey: function (code) { const L = load(); return L ? payCompSheetKey_(code, L) : ''; },
   };
 }
 /** 歷任單位依實際打卡表去重（2026-12-01 主管定案：同一張打卡表對到多個計薪代號時「只計算薪資主檔那一家」）。
@@ -7055,10 +7057,21 @@ function payCompXotH_(XS, e, st, ym, entry, rowsOf, bad, inRange, byName) {
   const inAuto = {};
   ((entry && entry.stores) || []).forEach(function (s) { inAuto[payXsupCode_(s.code) + '|' + payXsupId_(s.acct)] = true; });
   const groups = {};
+  let mir = null;   // 本店 leave 分頁的鏡像補休列：支援店有補休列才整理（同一請求讀過，payClockRead 快取）
+  const isComp = function (l) { return String(l['假別'] || '').trim() === PAY_COMP_NAME; };
+  const dk = function (l) { return String(l['姓名'] || '').trim() + '|' + normCellDate(l['日期']); };
   xs.list.forEach(function (a) {
     if (!inAuto[a.code + '|' + a.acct]) { err = true; return; }
-    const lv = rowsOf(a.code, 'leave');
+    let lv = rowsOf(a.code, 'leave');
     if (bad(a.code, 'leave')) err = true;
+    /* 本店 payCollect 不排除鏡像列（payIsMirrorRow_）：本店 leave 有「同一家來源店（mirror_src 指到同一份打卡表，代碼相同自然也是；同 payDupXacctStore_ 的 mirrored）、
+       同姓名、同一天」的鏡像補休列＝那天那筆已經在本店抵過，正本不再加（外部審查第一輪擋項：同一筆補休只抵一次）。還沒抄過來的日子照算。 */
+    if (lv.some(function (l) { return !payIsMirrorRow_(l) && isComp(l); })) {
+      if (mir === null) { mir = (rowsOf(st, 'leave') || []).filter(function (l) { return payIsMirrorRow_(l) && isComp(l); }); if (bad(st, 'leave')) err = true; }
+      const done = {};
+      mir.forEach(function (l) { const k = XS.sheetKey(payXsupCode_(l.mirror_src)); if (k && k === a.key) done[dk(l)] = true; });
+      lv = lv.filter(function (l) { return !done[dk(l)]; });
+    }
     const g = groups[a.key] = groups[a.key] || payCompUsedRows_('', inRange);
     g.take([], lv, payCompXsupBy_(a, function () { return true; }, function () { const ro = rowsOf(a.code, 'roster'); if (bad(a.code, 'roster')) err = true; return ro; }, byName));
   });
