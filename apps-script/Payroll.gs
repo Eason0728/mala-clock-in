@@ -9293,6 +9293,28 @@ var PNL_INS_SELF_KEYS = ['labor_ins', 'health_ins', 'group_ins', 'pension'];
  *  2026-11 起（主管 2026-12-01 定案，取代 2026-11-17 的「支援同仁時薪」）：只看同仁原單位（薪資主檔所在計薪單位 m.store），
  *  總部 HQ／MZTHQ／SSLHQ＝300、其餘（門市、央廚）＝250；不看職級、不分正職計時。不分加班、金額欄手填不採用見 paySupClaimRows_。 */
 var PAY_SUP_FLAT_HQ = ['HQ', 'MZTHQ', 'SSLHQ'];
+/** 跨店請款金額（2026-11 起固定費率）取到分：回「整數分」＝ 時數 × 費率 × 100 四捨五入（第二輪外部審查擋項：浮點乘法 1.02598×250＝256.49499…會取成 256.49）。
+ *  做法：時數用 String(h)（最短往返十進位表示）拆成整數位數字＋小數位數 k，跟整數費率做直式乘法（每一位進位都遠小於 2^53），
+ *  得到精確的十進位乘積，再看捨去那段第一位決定進位——整段都是整數／字串運算，不經過二進位小數，所以落在半分的情形一定進位。
+ *  正確範圍：時數是最多 15 位有效數字的十進位數（畫面輸入、試算表、JSON 存回來的值都是；15 位內的十進位數轉成浮點數再 String() 一定還原成同一個數），
+ *  費率是 0～100 萬的整數（新規則只有 250／300），金額不超過 2^53 分。超出範圍（不是有限數、費率不是整數）退回 Math.round(h×rt×100)。
+ *  負數照 Math.round 的慣例（−x.5 往正方向）。payroll.html supCents 逐字同一份（測試比對本體）。 */
+function paySupCents_(h, rt) {
+  var s = String(h), m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(s);
+  if (!m || Math.floor(rt) !== rt || rt < 0 || rt > 1e6) return Math.round(h * rt * 100);
+  var ds = m[2] + (m[3] || ''), k = (m[3] || '').length - (m[4] ? parseInt(m[4], 10) : 0), out = '', c = 0, i, v;
+  for (i = ds.length - 1; i >= 0; i--) { v = (ds.charCodeAt(i) - 48) * rt + c; out = String(v % 10) + out; c = Math.floor(v / 10); }
+  if (c) out = String(c) + out;
+  var e = k - 2, cents;
+  if (e <= 0) { for (i = 0; i < -e; i++) out += '0'; cents = Number(out); }
+  else {
+    while (out.length <= e) out = '0' + out;
+    var rem = out.slice(out.length - e), f = rem.charAt(0);
+    var up = m[1] ? (f > '5' || (f === '5' && /[1-9]/.test(rem.slice(1)))) : f >= '5';
+    cents = Number(out.slice(0, out.length - e)) + (up ? 1 : 0);
+  }
+  return (m[1] && cents) ? -cents : cents;
+}
 function pnlSupClaimRate_(ym, r, m, cfg) {
   if (!(String(ym || '') >= '2026-11')) return null;
   return PAY_SUP_FLAT_HQ.indexOf(payXsupRowStore_(m && m.store)) >= 0 ? 300 : 250;
@@ -9346,7 +9368,7 @@ function paySupClaimRows_(ym, results, master, supBy, cfg) {
       var otAdd = xadd[i].add;
       var fx = cr == null && !!payNum(x.amount);
       // 2026-11 起先取到分（第一輪外部審查擋項 2）：草稿、快照、損益、前端 costTotals 都從這個已取到分的金額出發，畫面再取整，鎖定前後顯示一致
-      var amt = cr != null ? payR2(h * rt) : (payNum(x.amount) || (t1 * gapRate + t2 * rt + otAdd));
+      var amt = cr != null ? paySupCents_(h, rt) / 100 : (payNum(x.amount) || (t1 * gapRate + t2 * rt + otAdd));
       out.push({ emp_id: String(r.emp_id), ft: !!r.is_full_time, store: x.store || '（未指定）', code: String(x.code || ''),
                  hours: h, rate: rt, gapH: t1, gapRate: gapRate, otH: xadd[i].h, otAdd: otAdd, amount: amt, fixed: fx });
     });

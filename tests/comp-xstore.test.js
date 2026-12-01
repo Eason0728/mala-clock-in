@@ -646,7 +646,7 @@ chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCom
   'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payHistRawKey_', 'payNextYm_', 'payReqVoided_'].concat(
   /payHistDedup_\(empStores/.test(FN.payAnnualInfo || '') ? ['payAnnualInfo', 'payLeaveUsedBefore'] : []).concat(   // r6-B（可拿掉）：特休已用、年度已用也去重
   FN.payDupUntimedFit_ ? ['payDupUntimedFit_', 'payDupXacctCore_'].concat(/nospan:/.test(FN.payDupRow_ || '') ? ['payDupRow_'] : []) : []).concat(
-  /PAY_SUP_FLAT_HQ/.test(FN.pnlSupClaimRate_ || '') ? ['paySupClaimRows_', 'pnlSupClaimRate_'] : []).sort());   // 疊在上面的跨店請款固定費率（2026-12-01 定案，tests/sup-flat-rate.test.js），不是這個 PR 的改動   // r6-D（可拿掉）：鎖月重複單兩張都沒時段看時數合計（tests/dup-untimed.test.js）
+  /PAY_SUP_FLAT_HQ/.test(FN.pnlSupClaimRate_ || '') ? ['paySupClaimRows_', 'pnlSupClaimRate_'].concat(FN.paySupCents_ ? ['paySupCents_'] : []) : []).sort());   // paySupCents_：請款取到分（第二輪審查）   // 疊在上面的跨店請款固定費率（2026-12-01 定案，tests/sup-flat-rate.test.js），不是這個 PR 的改動   // r6-D（可拿掉）：鎖月重複單兩張都沒時段看時數合計（tests/dup-untimed.test.js）
 chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);
 chk('沒有刪掉任何函式', Object.keys(FO).filter((n) => !(n in FN)), []);
 const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));

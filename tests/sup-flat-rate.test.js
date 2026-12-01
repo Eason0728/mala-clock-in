@@ -311,6 +311,9 @@ const JS1 = (h, amt) => [{ code: 'MZTJS', store: '墨竹亭金山', hours: h, ra
   chk('5h 防線本身：10 月任何草稿都是 false；11 月沒有 xsup、空陣列＝false', [fs_('2026-10', { xsup: [{ rate: 1, fixed: true, amount: 9 }] }, 'G01', 'MZTGF'), fs_('2026-11', {}, 'G01', 'MZTGF'), fs_('2026-11', { xsup: [] }, 'G01', 'MZTGF')], [false, false, false]);
 }
 
+/** 十進位精確參考（BigInt）：時數字串（含科學記號）× 整數費率 → 整數分（四捨五入，非負）。第 6b、8 段用。 */
+const refStr = (str, R) => { const m = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(str); const dg = m[1] + (m[2] || ''), k = (m[2] || '').length - (m[3] ? parseInt(m[3], 10) : 0);
+  const num = BigInt(dg) * BigInt(R) * 100n * (k < 0 ? 10n ** BigInt(-k) : 1n), den = 10n ** BigInt(Math.max(k, 0)); const q = num / den, rm = num % den; return Number(rm * 2n >= den ? q + 1n : q); };
 /* ═════ 6. 第一輪外部審查擋項 2：同一筆請款先算到分、再取整顯示；前端草稿、後端草稿、快照、損益、匯出同一個數 ═════ */
 console.log('── 6. 取位順序：先到分、再取整');
 const supView = (F) => J(vm.runInContext('(function(){var g=costTotals();return {a:g.sup.map(function(x){return x.amount}),t:g.supTotal,rows:costRows(g).filter(function(r){return /請款小計/.test(r[1]||"")}).map(function(r){return Math.round(r[2])})};})()', F));
@@ -366,13 +369,13 @@ const supView = (F) => J(vm.runInContext('(function(){var g=costTotals();return 
     if (Math.round(gD.t) !== Math.round(gF.t) || Math.round(gD.t * 100) !== Math.round(gF.t * 100)) badTot++;
     const kept = rows.filter((x) => num(x.hours) || num(x.amount));   // 同 paySupClaimRows_：時數與金額都空的列不算
     if (kept.length !== stored.length) badRule++;
-    else kept.forEach((x, i) => { if (stored[i].amount !== Math.round(num(x.hours) * rt * 100) / 100) badRule++; });
+    else kept.forEach((x, i) => { if (stored[i].amount !== refStr(String(num(x.hours)), rt) / 100) badRule++; });   // 參考＝十進位精確（第 8 段 refCents）
   }
   chk('6b 隨機 ' + K + ' 組（11／12 月、任意小數時數）：前端草稿＝後端（未存檔與存檔形狀）逐筆完全相同', [n, badRow], [K, 0]);
   chk('6b 損益月中估算的門市合計＝鎖定快照的門市合計（到分）', badEst, 0);
   chk('6b 鎖定前（前端草稿）與鎖定後（讀快照）逐筆、請款小計取整顯示相同', badDisp, 0);
   chk('6b 請款合計：鎖定前後到分相同、取整相同', badTot, 0);
-  chk('6b 每筆存檔金額＝時數×固定費率先取到分', badRule, 0);
+  chk('6b 每筆存檔金額＝時數×固定費率先取到分（十進位精確參考）', badRule, 0);
   if (ex) console.log('  例：' + JSON.stringify(ex).slice(0, 600));
 }
 
@@ -386,15 +389,122 @@ console.log('── 7. 變異驗證');
   chk('拿掉防線 1：差 1 分的舊草稿直接鎖下去、快照留 62.49（審查重現）', [a.lk, (a.sup || []).map((x) => x[4])], [OKL, [62.49]]);
   const g = oldDraftThenLock([EMPZ('W01', 'MZTGF', { base: 58000 }), W99], [INP('W01', 'MZTGF', JS1(8, 9999))], 'MZTGF', { src: P_M1, after: deact('W01') });
   chk('拿掉防線 1：移出名單的舊手填 9,999 進快照（殘餘風險重現）', [g.lk, (g.sup || []).map((x) => x[4])], [OKL, [9999]]);
-  const H2 = 'const amt=cr!=null?r2(h*rt):', B2 = 'var amt = cr != null ? payR2(h * rt) :';
+  const H2 = 'const amt=cr!=null?supCents(h,rt)/100:', B2 = 'var amt = cr != null ? paySupCents_(h, rt) / 100 :';
   chk('防線 2 前後端原始碼找得到', [HTML.indexOf(H2) >= 0, P.indexOf(B2) >= 0], [true, true]);
   const SR = [{ code: 'MZTJS', store: '墨竹亭金山', hours: 1.00199, rate: 200, amount: '' }];
   const fr = front('2026-11', HTML.replace(H2, 'const amt=cr!=null?h*rt:'));
   vm.runInContext('RESULTS=' + JSON.stringify([R('W02', false, {}, null, 0)]) + ';MASTER=' + JSON.stringify([EMPZ('W02', 'MZTGF')]) + ';ATT={W02:{support:' + JSON.stringify(SR) + '}};', fr);
   chk('拿掉前端防線 2：草稿顯示 250（存檔 250.50 顯示 251，審查重現）', Math.round(vm.runInContext('costTotals().sup[0].amount', fr)), 250);
   const S2 = ctx(P.replace(B2, 'var amt = cr != null ? h * rt :'));
+  // 第二輪：換回「浮點乘再取兩位」（payR2／r2）→ 1.02598H 取成 256.49（審查重現）
+  const S3 = ctx(P.replace(B2, 'var amt = cr != null ? payR2(h * rt) :'));
+  const SR3 = [{ code: 'MZTJS', store: '墨竹亭金山', hours: 1.02598, rate: 200, amount: '' }];
+  chk('拿掉後端第二輪防線（改回 payR2(h×rt)）：1.02598H 請款逐筆 256.49', S3.F('paySupClaimRows_')('2026-11', [R('W02', false, {}, null, 0)], [EMPZ('W02', 'MZTGF')], { W02: SR3 }, {})[0].amount, 256.49);
+  const fr3 = front('2026-11', HTML.replace(H2, 'const amt=cr!=null?r2(h*rt):'));
+  vm.runInContext('RESULTS=' + JSON.stringify([R('W02', false, {}, null, 0)]) + ';MASTER=' + JSON.stringify([EMPZ('W02', 'MZTGF')]) + ';ATT={W02:{support:' + JSON.stringify(SR3) + '}};', fr3);
+  chk('拿掉前端第二輪防線（改回 r2(h×rt)）：草稿 256.49、顯示 256', [vm.runInContext('costTotals().sup[0].amount', fr3), Math.round(vm.runInContext('costTotals().sup[0].amount', fr3))], [256.49, 256]);
   const m2 = S2.F('paySupClaimRows_')('2026-11', [R('W02', false, {}, null, 0)], [EMPZ('W02', 'MZTGF')], { W02: SR }, {})[0].amount;
   chk('拿掉後端防線 2：請款逐筆（草稿／損益估算的來源）回到 250.4975…、取整 250（跟存檔 250.5 不同）', [m2 !== 250.5, Math.round(m2)], [true, 250]);
+}
+
+
+/* ═════ 8. 第二輪外部審查擋項：時數×固定費率取到分不受二進位浮點誤差影響（1.02598×250＝256.495 → 256.50，不是 256.49） ═════
+ * 參考答案一律用整數／BigInt 在十進位上算（跟被測函式的字串直式乘法是不同寫法）。SUPC_FULL=1 跑 0～744 小時全部窮舉（預設 0～10 小時）。 */
+console.log('── 8. 取到分不受浮點誤差影響');
+/** 參考：十進位整數 digits（字串）、小數位數 k 的時數 × 整數費率 R → 整數分（四捨五入，非負） */
+const refCents = (digits, k, R) => { const num = BigInt(digits) * BigInt(R) * 100n, den = 10n ** BigInt(k); const q = num / den, rm = num % den; return Number(rm * 2n >= den ? q + 1n : q); };
+const bCents = S.F('paySupCents_'), fCents = vm.runInContext('supCents', F11);
+{
+  // 8a 審查重現（前端與後端各一）：MZTGF 計時、手動支援 MZTJS 1.02598H、費率 200、金額留空
+  chk('8a 前提：直接浮點乘＝256.49499999999995、舊取位得 256.49', [1.02598 * 250, Math.round(1.02598 * 250 * 100) / 100], [256.49499999999995, 256.49]);
+  chk('8a 取到分函式：後端 25650 分、前端 25650 分', [bCents(1.02598, 250), fCents(1.02598, 250)], [25650, 25650]);
+  const N = ctx(); N.__DB.master = J([EMPZ('W02', 'MZTGF', { is_full_time: 'false', base: 0, wage: 200 })]); N.__DB.xmap = [];
+  const SR = [{ code: 'MZTJS', store: '墨竹亭金山', hours: 1.02598, rate: 200, amount: '' }];
+  N.__DB.input = J([INP('W02', 'MZTGF', SR)]);
+  const c = N.H('payroll_calc', { ym: '2026-11', store: 'MZTGF' });
+  const fr = front('2026-11');
+  vm.runInContext('RESULTS=' + JSON.stringify(c.results) + ';MASTER=' + JSON.stringify(N.__DB.master) + ';ATT={W02:{support:' + JSON.stringify(SR) + '}};', fr);
+  const gD = supView(fr);
+  const est = J(S.F('pnlEstimateClassify_')(c.results, N.__DB.master, { W02: { support: SR } }, {}, '2026-11').support);
+  const lk = N.H('payroll_finalize', { ym: '2026-11', store: 'MZTGF', lock: true, cost_snapshot: SNAP0() });
+  const row = (N.__DB.cost_snapshot || [])[0] || {}, snap = JSON.parse(row.detail_json || '{"sup":[]}');
+  const sv = S.F('paySnapView_')(row);
+  vm.runInContext('STATUS="final";COST_SNAP=' + JSON.stringify({ support: JSON.parse(row.support_json || '{}'), detail: snap }) + ';', fr);
+  const gF = supView(fr);
+  chk('8a 後端：草稿 xsup 256.5、損益月中估算門市合計 256.5、鎖得下去、快照逐筆 256.5、快照門市合計 256.5、損益門市代碼彙總 256.5',
+    [(xsOf(N.__DB).W02 || []).map((x) => x.amount), est, !!lk.ok, snap.sup.map((x) => x.amount), JSON.parse(row.support_json || '{}'), (sv && sv.detail && sv.detail.sup_code) || null],
+    [[256.5], { '墨竹亭金山': 256.5 }, true, [256.5], { '墨竹亭金山': 256.5 }, { MZTJS: 256.5 }]);
+  chk('8a 前端：草稿 256.5；畫面／匯出鎖定前 257、鎖定後 257（逐筆與請款小計）', [gD.a, Math.round(gD.a[0]), Math.round(gF.a[0]), gD.rows, gF.rows], [[256.5], 257, 257, [257], [257]]);
+}
+{
+  // 8b 窮舉：時數 0～上限、步進 0.00001（畫面輸入的字串→parseFloat），費率 250／300，前端＝後端＝整數參考，存檔再取位不變
+  const FULL = process.env.SUPC_FULL === '1', I = FULL ? 74400000 : 1000000, t0 = Date.now();
+  let n = 0, badB = 0, badF = 0, badStore = 0, half = 0, naiveWrong = 0, ex = null;
+  const payR2 = S.F('payR2');
+  for (let i = 0; i <= I; i++) {
+    const w = Math.floor(i / 100000), fr5 = String(i % 100000).padStart(5, '0'), h = parseFloat(w + '.' + fr5);
+    for (const R of [250, 300]) {
+      const p = i * R, want = Math.floor(p / 1000) + (p % 1000 >= 500 ? 1 : 0);   // i×R÷1000＝整數分（四捨五入），全整數運算
+      const b = bCents(h, R), f = fCents(h, R);
+      n++;
+      if (b !== want) { badB++; if (!ex) ex = { h, R, want, b }; }
+      if (f !== want) badF++;
+      if (payR2(b / 100) !== b / 100) badStore++;
+      if (p % 1000 === 500) { half++; if (Math.round(h * R * 100) !== want) naiveWrong++; }
+    }
+  }
+  chk('8b 窮舉 ' + (FULL ? '0～744' : '0～10') + ' 小時步進 0.00001 × 費率 250／300（' + n + ' 組，' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒）：後端、前端都＝整數參考；存檔再取兩位不變',
+    [badB, badF, badStore], [0, 0, 0]);
+  chk('8b 涵蓋：落在半分的組數 > 0，其中直接浮點乘四捨五入會取錯的 > 0（新算法全對）', [half > 0, naiveWrong > 0], [true, true]);
+  console.log('     半分 ' + half + ' 組、浮點乘會取錯 ' + naiveWrong + ' 組' + (ex ? '；例 ' + JSON.stringify(ex) : ''));
+}
+{
+  // 8c 隨機十進位字串：1～15 位有效數字、小數 0～14 位（含 0.000000123 這類極小值、整數），費率 250／300／任意整數；BigInt 參考
+  let seed = 20261203; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  let n = 0, bad = 0, ex = null;
+  for (let t = 0; t < 300000; t++) {
+    const sig = 1 + Math.floor(rnd() * 15); let d = String(1 + Math.floor(rnd() * 9));
+    for (let j = 1; j < sig; j++) d += String(Math.floor(rnd() * 10));
+    const k = Math.floor(rnd() * 15);
+    const str = k === 0 ? d : (d.length > k ? d.slice(0, d.length - k) + '.' + d.slice(d.length - k) : '0.' + '0'.repeat(k - d.length) + d);
+    const R = t % 3 === 0 ? 250 : t % 3 === 1 ? 300 : 1 + Math.floor(rnd() * 1000);
+    const h = parseFloat(str), want = refCents(d, k, R);
+    if (want > Number.MAX_SAFE_INTEGER) continue;
+    n++;
+    const b = bCents(h, R), f = fCents(h, R);
+    if (b !== want || f !== want) { bad++; if (!ex) ex = { str, R, want, b, f }; }
+  }
+  chk('8c 隨機十進位字串 ' + n + ' 組（1～15 位有效數字、小數 0～14 位、費率 250／300／任意整數）：前後端都＝BigInt 參考', bad, 0);
+  if (ex) console.log('  例：' + JSON.stringify(ex));
+  chk('8c 邊界：0、極小值 1e-7（字串是科學記號）、負數照 Math.round 慣例、非整數費率退回舊算法',
+    [bCents(0, 250), bCents(1e-7, 250), bCents(0.00002, 250), bCents(-1.02598, 250), bCents(-1.02597, 250), bCents(1.02598, 250.5), fCents(1e-7, 300), fCents(-1.02598, 250)],
+    [0, 0, 1, -25649, -25649, Math.round(1.02598 * 250.5 * 100), 0, -25649]);
+}
+{
+  // 8d 前後端逐字同一份（只差函式名）
+  const body = (src, name) => { const i = src.indexOf('function ' + name + '('); const j = src.indexOf('\n}\n', i); return i < 0 || j < 0 ? null : src.slice(i + ('function ' + name).length, j + 2); };
+  const bb = body(P, 'paySupCents_'), ff = body(HTML, 'supCents');
+  chk('8d paySupCents_（Payroll.gs）與 supCents（payroll.html）本體逐字相同', [!!bb, bb === ff], [true, true]);
+  chk('8d 新規則路徑前後端都用它（paySupClaimRows_、costTotals）', [/var amt = cr != null \? paySupCents_\(h, rt\) \/ 100 :/.test(P), /const amt=cr!=null\?supCents\(h,rt\)\/100:/.test(HTML)], [true, true]);
+}
+{
+  // 8e 請款小計：逐筆到分後用整數分加總；299.26＋542.29＋987.09＋67.86＝1,896.50 → 顯示 1,897（浮點相加得 1896.4999… → 1,896）
+  const SR = [[1.19704, 'MZTJS'], [2.16916, 'MZTMC'], [3.94836, 'CF'], [0.27144, 'MZTJS']].map(([h, c]) => ({ code: c, store: c, hours: h, rate: 200, amount: '' }));
+  chk('8e 前提：四筆金額浮點相加 → 取整 1896', Math.round([299.26, 542.29, 987.09, 67.86].reduce((a, x) => a + x, 0)), 1896);
+  const sub = (html) => {
+    const F = front('2026-11', html), r = R('W05', false, {}, null, 0), m = EMPZ('W05', 'MZTGF');
+    vm.runInContext('RESULTS=' + JSON.stringify([r]) + ';MASTER=' + JSON.stringify([m]) + ';ATT={W05:{support:' + JSON.stringify(SR) + '}};', F);
+    const d = supView(F);
+    const snap = J(S.F('paySnapWithSup_')(SNAP0(), S.F('paySupClaimRows_')('2026-11', [r], [m], { W05: SR }, {})));
+    vm.runInContext('STATUS="final";COST_SNAP=' + JSON.stringify(snap) + ';', F);
+    return [d.a, d.rows, supView(F).rows];
+  };
+  chk('8e 逐筆 299.26／542.29／987.09／67.86；請款小計鎖定前 1,897、鎖定後 1,897', sub(), [[299.26, 542.29, 987.09, 67.86], [1897], [1897]]);
+  const T = 'if(String(typeof ym===\'function\'?ym():\'\')>=SUP_CLAIM_FROM&&!(S&&S.detail&&S.detail.sup_trunc)&&!g.sup.some(x=>x.storeOnly)) g.supTotal=';
+  chk('8e 變異：拿掉整數分加總那行 → 小計回到 1,896', [HTML.indexOf(T) >= 0, sub(HTML.replace(T, 'if(false) g.supTotal=')).slice(1)], [true, [[1896], [1896]]]);
+  // 10 月不走這條：同樣四筆在 10 月（舊兩段式）小計照舊浮點加總（逐位元組不變另見離線比對）
+  const F10 = front('2026-10'); vm.runInContext('RESULTS=' + JSON.stringify([R('W05', false, {}, null, 0)]) + ';MASTER=' + JSON.stringify([EMPZ('W05', 'MZTGF')]) + ';ATT={W05:{support:' + JSON.stringify(SR.map((x) => Object.assign({}, x, { amount: [299.26, 542.29, 987.09, 67.86][SR.indexOf(x)] }))) + '}};', F10);
+  chk('8e 10 月：請款小計照舊（浮點加總，跟改版前同一個值）', vm.runInContext('costTotals().supTotal', F10), [299.26, 542.29, 987.09, 67.86].reduce((a, x) => a + x, 0));
 }
 
 console.log(`\n${pass} 過、${fail} 失敗`);

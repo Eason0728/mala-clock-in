@@ -1305,6 +1305,24 @@ function allocGapHours(hoursArr, gap){
  *   2026-10 以前回 null＝照舊兩段式（缺口×差額費率＋其餘×支援門市費率）。後端 pnlSupClaimRate_ 逐字同一套。 */
 const SUP_CLAIM_FROM='2026-11';
 const SUP_FLAT_HQ=['HQ','MZTHQ','SSLHQ'];
+/* 跨店請款金額（2026-11 起固定費率）取到分：回「整數分」＝ 時數 × 費率 × 100 四捨五入，不受二進位浮點誤差影響（1.02598×250＝256.495 → 25650 分）。
+ * 後端 Payroll.gs paySupCents_ 逐字同一份（做法與正確範圍見那邊的說明；測試比對本體）。 */
+function supCents(h, rt) {
+  var s = String(h), m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(s);
+  if (!m || Math.floor(rt) !== rt || rt < 0 || rt > 1e6) return Math.round(h * rt * 100);
+  var ds = m[2] + (m[3] || ''), k = (m[3] || '').length - (m[4] ? parseInt(m[4], 10) : 0), out = '', c = 0, i, v;
+  for (i = ds.length - 1; i >= 0; i--) { v = (ds.charCodeAt(i) - 48) * rt + c; out = String(v % 10) + out; c = Math.floor(v / 10); }
+  if (c) out = String(c) + out;
+  var e = k - 2, cents;
+  if (e <= 0) { for (i = 0; i < -e; i++) out += '0'; cents = Number(out); }
+  else {
+    while (out.length <= e) out = '0' + out;
+    var rem = out.slice(out.length - e), f = rem.charAt(0);
+    var up = m[1] ? (f > '5' || (f === '5' && /[1-9]/.test(rem.slice(1)))) : f >= '5';
+    cents = Number(out.slice(0, out.length - e)) + (up ? 1 : 0);
+  }
+  return (m[1] && cents) ? -cents : cents;
+}
 function supClaimRate(ymv, r, m, cfg){
   if(!(String(ymv||'')>=SUP_CLAIM_FROM)) return null;
   return SUP_FLAT_HQ.indexOf(String((m&&m.store)==null?'':m.store).trim().toUpperCase())>=0?300:250;
@@ -1380,7 +1398,7 @@ function costTotals(){
         // 跨店加班加成（2026-10 以前的舊公式才有；見 supXAddAll）
         const otH=xadd[i].h, otAdd=xadd[i].add;
         const fx=cr==null&&!!n(x.amount);
-        const amt=cr!=null?r2(h*rt):(n(x.amount)||(t1*gapRate+t2*rt+otAdd));   // 2026-11 起先取到分（同後端 paySupClaimRows_，鎖定前後顯示一致）；2026-10 以前：金額欄有填＝以填的為準（特殊協議）
+        const amt=cr!=null?supCents(h,rt)/100:(n(x.amount)||(t1*gapRate+t2*rt+otAdd));   // 2026-11 起先取到分（同後端 paySupClaimRows_，鎖定前後顯示一致）；2026-10 以前：金額欄有填＝以填的為準（特殊協議）
         g.sup.push({emp_id:String(r.emp_id),name:r.name,ft:r.is_full_time,store:x.store||'（未指定）',code:String(x.code||''),
                     hours:h,rate:rt,gapH:t1,gapRate:gapRate,otH:otH,otAdd:otAdd,amount:amt,fixed:fx});
         g.supTotal+=amt;
@@ -1444,6 +1462,8 @@ function costTotals(){
     else g.sup=Object.keys(S.support||{}).map(st=>({store:st,amount:n(S.support[st]),storeOnly:true}));
     g.supTotal=(D&&D.sup_trunc&&D.sup_total!=null)?n(D.sup_total):g.sup.reduce((a,x)=>a+n(x.amount),0);   // r5：截斷時用截斷前的合計
   }
+  // 2026-11 起請款小計用整數分加總（逐筆已取到分；浮點相加在合計剛好 .50 元時會取整錯一元），鎖定前後同一個算法；截斷快照照舊用截斷前合計
+  if(String(typeof ym==='function'?ym():'')>=SUP_CLAIM_FROM&&!(S&&S.detail&&S.detail.sup_trunc)&&!g.sup.some(x=>x.storeOnly)) g.supTotal=g.sup.reduce((a,x)=>a+Math.round(n(x.amount)*100),0)/100;
   return g;
 }
 /* 公司負擔五項的值與「依人員自動加總」標記（costRows／costStable 共用，2026-11-13 抽出）。
