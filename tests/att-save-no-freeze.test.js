@@ -125,7 +125,7 @@ function front(html, isNew) {
       grabFn(html, 'function attIsManual(A,k)'), grabFn(html, 'function attFieldEdited(A,A0,k)'), grabFn(html, 'function attHumanSet(A)'),
       grabFn(html, 'function attSavePayload(att,att0)'), grabFn(html, 'function attAfterSave(sent,ver)'), grabFn(html, 'function attRevert(id)'));
     if (html.indexOf('function attQtrOk(v)') >= 0) parts.push(grabLine(html, 'const supIsAuto='), grabLine(html, 'const ATT_QTR_COLS='), grabLine(html, 'const ATT_QTR_MAX='), grabFn(html, 'function attQtrOk(v)'), grabFn(html, 'function attQtrBad(A,A0,k)'),
-      grabFn(html, 'function attSupQtrBad(A,A0)'), grabFn(html, 'function attQtrCell(id,label,v)'),
+      grabFn(html, 'function attSupKey(x)'), grabFn(html, 'function attSupQtrBad(A,A0)'), grabFn(html, 'function attCalcBody(ci)'), grabFn(html, 'function attQtrStop(qb)'), grabFn(html, 'function attQtrCell(id,label,v)'),
       grabFn(html, 'function attQtrMsgCell(id,k)'), grabFn(html, 'function attQtrHint(id,k)'), grabFn(html, 'function attQtrList(att,att0)'));
   }
   const ctx = { console, JSON, Math, Object, Array, String, Number, parseFloat, isNaN, ATT: {}, MASTER: MASTER, STATUS: 'draft',
@@ -534,6 +534,72 @@ console.log('\n── §8 時數精度與 0.25 規則 ──');
   }
 }
 
+/* ════════ §9 外部審查第二輪：擋項 1 支援時數逐店比對、擋項 2 重算／鎖定的未存時數 ════════ */
+console.log('\n── §9 外部審查第二輪兩項 ──');
+{
+  const month = (m, now) => post(m, { action: 'payroll_month', ym: '2026-11', store: 'SSLGF', inputs: {}, att_fmt: 2 });
+  const qList = (pg) => vm.runInContext('attQtrList(ATT,ATT0)', pg.f);
+  const SUP = (rows) => ({ ym: '2026-11', emp_id: 'E2', store: 'SSLGF', hours: '', extra_ot: 0, personal_h: '', sick_h: '', annual_h: '', deduct_days: '', updated_at: '2026-11-21T10:00:00+08:00', menstrual_h: '', disaster_h: '',
+    full_attend: 0, work_days: '', wage_override: 0, dorm_override: '', meal_on: 0, custom_add_label: '', custom_add_amt: 0, custom_ded_label: '', custom_ded_amt: 0, holiday_h: '', custom_add_more: '[]', hours_manual: '2',
+    support: JSON.stringify(rows) });
+  const A = (h) => ({ store: '測試二店', code: 'SSLHQ', hours: h, rate: 200, amount: '' }), B = (h) => ({ store: 'B店', hours: h, rate: 200, amount: '' });   // B＝只有店名的舊列
+  // 擋項 1：每個情境 → [前端擋幾格, 後端]
+  const supCase = (orig, edit) => {
+    const m = mkWorld(NEW_SRC, { input: [SUP(orig)] }), r = month(m), pg = newPage(r);
+    pg.f.__e = edit; vm.runInContext('ATT.E2.support=globalThis.__e(ATT.E2.support);', pg.f);
+    const q = qList(pg).length, res = post(m, Object.assign({ action: 'payroll_input_set' }, pg.body()));
+    return [q, res.ok === true ? true : res.error];
+  };
+  const C = (fn) => (s0) => fn(JSON.parse(JSON.stringify(s0)));
+  eq(supCase([A(3.3), B(4)], C((s0) => { s0[0].hours = 4; s0[1].hours = 3.3; return s0; })), [1, 'att_qtr'], '擋項 1 重現：A 店 3.3、B 店 4 對調 → B 店新填的 3.3 擋（前端 1 格、後端 att_qtr）');
+  eq(supCase([A(3.3), B(4)], C((s0) => [s0[1], s0[0]])), [0, true], '列順序對調（值跟店都沒變）：照存');
+  eq(supCase([A(3.3), A(4)], C((s0) => { s0[0].hours = 4; s0[1].hours = 3.3; return s0; })), [0, true], '同一家店兩列 3.3、4 互換：同店原有的值，照存');
+  eq(supCase([A(3.3), B(4)], C((s0) => [s0[1]].concat([A(3.3)]))), [0, true], '刪掉 A 店那列再加回 A 店 3.3：同店原值，照存');
+  eq(supCase([A(3.3)], C((s0) => s0.concat([A(3.3)]))), [1, 'att_qtr'], '同店同值多一列 3.3：多出來的那列擋');
+  eq(supCase([A(3.3), B(4)], C((s0) => { s0[0].code = ''; s0[0].store = 'B店'; return s0; })), [1, 'att_qtr'], 'A 店那列（3.3）改成 B 店：B 店原本沒有 3.3 → 擋');
+  eq(supCase([A(3.3), B(4)], C((s0) => s0)), [0, true], '都沒動：照存（既有不合規則的 3.3 不擋）');
+  eq(supCase([A(3.3), B(4)], C((s0) => { s0[1].hours = 4.5; return s0; })), [0, true], 'B 店改成 4.5（合規則）：照存');
+  // 擋項 2：重算
+  const m = mkWorld(NEW_SRC), r = month(m), pg = newPage(r), h1 = pg.ATT.E1.hours;
+  vm.runInContext('ATT.E1.hours=n("' + (h1 + 0.1) + '");', pg.f);
+  const cb = vm.runInContext('attCalcBody(ATT)', pg.f);
+  ok(cb[1].length === 1 && cb[0].att_fmt === 2 && JSON.stringify(cb[0].att_edit.E1) === '["hours"]', '擋項 2：前端重算／鎖定前檢查擋下未存的 ' + (h1 + 0.1) + '（不送）', cb);
+  const runBefore = snap(m);
+  const rc = post(m, Object.assign({ action: 'payroll_calc', ym: '2026-11', store: 'SSLGF', inputs: vm.runInContext('ATT', pg.f) }, cb[0]));
+  ok(rc.ok === false && rc.error === 'att_qtr' && /E1 本店核定時數/.test(rc.message) && snap(m) === runBefore, '擋項 2 重現：新版頁面帶未存 ' + (h1 + 0.1) + ' 重算 → 後端 att_qtr、草稿一格沒寫', rc.error);
+  const rOld = post(mkWorld(NEW_SRC), { action: 'payroll_calc', ym: '2026-11', store: 'SSLGF', inputs: vm.runInContext('ATT', pg.f) });
+  ok(rOld.ok === true, '舊版頁面（沒帶 att_fmt）同一份輸入：照算（行為同 ce0be60，見回報〈舊版頁面〉）', rOld.error);
+  // 合法的未存編輯：結果跟基準 ce0be60 逐位元組相同
+  vm.runInContext('ATT.E1.hours=n("' + (h1 + 0.25) + '"); ATT.E2.extra_ot=1.5;', pg.f);
+  const cb2 = vm.runInContext('attCalcBody(ATT)', pg.f), inp = vm.runInContext('ATT', pg.f);
+  const strip = (x) => { delete x._timing; return JSON.stringify(x); };
+  const rN = post(mkWorld(NEW_SRC), Object.assign({ action: 'payroll_calc', ym: '2026-11', store: 'SSLGF', inputs: inp }, cb2[0])), rB = post(mkWorld(BASE_SRC), { action: 'payroll_calc', ym: '2026-11', store: 'SSLGF', inputs: inp });
+  ok(cb2[1].length === 0 && rN.ok && strip(rN) === strip(rB), '合法的未存編輯（+0.25、額外加班 1.5）重算：新版（帶 att_fmt）回應跟基準 ce0be60 逐位元組相同', [cb2[1], rN.error]);
+  // 開頁後打卡又變（畫面上是舊打卡值、沒改那格）＋改了自訂加薪：不驗那格
+  const m3 = mkWorld(NEW_SRC);
+  addApproved(m3, '2026-11-21', 'E1', 0.1);   // 開頁時 E1 打卡時數就不是 0.25 倍數
+  const pg3 = newPage(month(m3));
+  addApproved(m3, '2026-11-23', 'E1', 7.1);
+  vm.runInContext("ATT.E1.custom_add_amt=100;", pg3.f);
+  const cb3 = vm.runInContext('attCalcBody(ATT)', pg3.f), inp3 = vm.runInContext('ATT', pg3.f);
+  const r3 = post(m3, Object.assign({ action: 'payroll_calc', ym: '2026-11', store: 'SSLGF', inputs: inp3 }, cb3[0]));
+  ok(cb3[1].length === 0 && r3.ok === true, '開頁時打卡時數不是 0.25 倍數、開頁後又補核定 7.1H（畫面上是舊值、沒改那格）＋改自訂加薪重算：不擋（只驗前端標的改過的格）', [cb3, r3.error]);
+  // 額外加班、手填支援的未存值
+  const pg4 = newPage(r);
+  vm.runInContext("ATT.E1.extra_ot=1.1; ATT.E2.support=(ATT.E2.support||[]).concat([{store:'測試二店',code:'SSLHQ',hours:2.2,rate:200,amount:''}]);", pg4.f);
+  const cb4 = vm.runInContext('attCalcBody(ATT)', pg4.f);
+  const r4 = post(mkWorld(NEW_SRC), Object.assign({ action: 'payroll_calc', ym: '2026-11', store: 'SSLGF', inputs: vm.runInContext('ATT', pg4.f) }, cb4[0]));
+  eq([cb4[1].length, r4.error], [2, 'att_qtr'], '未存的額外加班 1.1、新加支援 2.2：前端 2 格、後端 att_qtr');
+  // 鎖定：先有草稿（合法），再帶未存 8.1 鎖定 → att_qtr、沒鎖
+  const m5 = mkWorld(NEW_SRC, { now: '2026-12-03T15:00:00' });
+  const c5 = post(m5, { action: 'payroll_calc', ym: '2026-11', store: 'SSLGF', inputs: {} });
+  const pg5 = newPage(post(m5, { action: 'payroll_month', ym: '2026-11', store: 'SSLGF', inputs: {}, att_fmt: 2 }));
+  vm.runInContext('ATT.E1.hours=n("' + (pg5.ATT.E1.hours + 0.1) + '");', pg5.f);
+  const cb5 = vm.runInContext('attCalcBody(ATT)', pg5.f);
+  const L = post(m5, Object.assign({ action: 'payroll_finalize', ym: '2026-11', store: 'SSLGF', lock: true, operator: '會計', inputs: vm.runInContext('ATT', pg5.f) }, cb5[0]));
+  const st5 = post(m5, { action: 'payroll_month', ym: '2026-11', store: 'SSLGF', inputs: {} }).status;
+  ok(c5.ok && L.ok === false && L.error === 'att_qtr' && st5 !== 'final', '擋項 2 鎖定：帶未存 8.1 鎖定 → 後端 att_qtr、這個月沒鎖', [c5.error, L.error, L.message && L.message.slice(0, 80), st5]);
+}
 /* ════════ §7 改動範圍（驗收 A）：跟本分支的比對基準比，Payroll.gs 只動了存檔不凍結那幾支；引擎區段只動 payLeaveUsedBefore 兩處 ════════ */
 console.log('\n── §7 改動範圍 ──');
 {
@@ -543,8 +609,14 @@ console.log('\n── §7 改動範圍 ──');
     return o; };
   const FO = fnMap(BASE_SRC), FN = fnMap(NEW_SRC);
   const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
-    'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_'];   // payAttQtrOk_：時數只認 0.25 倍數（第二輪）
-  eq(Object.keys(FN).filter((nm) => FO[nm] !== FN[nm]).filter((nm) => ATT_FW_FNS.indexOf(nm) < 0), [], '§7 有改或新增的頂層函式只有存檔不凍結那 14 支（其他一個字沒動）');
+    'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_',   // payAttQtrOk_：時數只認 0.25 倍數（第二輪）
+    'paySupQtrKey_', 'paySupQtrBad_', 'payAttQtrCalcBad_'];   // 第三輪（外部審查第二輪擋項 1、2）：支援時數逐店比對、重算／鎖定的未存時數
+  /* 第三輪：handlePayrollCalc、payLockStale_、handlePayrollFinalize 各只插一段時數規則（拿掉後跟基準逐位元組相同） */
+  const unQtr = (x) => (x || '').replace(/\n  if \(body\.att_fmt === 2\) \{   \/\/ 新版薪資頁送來的未存出勤值[^\n]*\n[^\n]*\n[^\n]*\n  \}/, '')
+    .replace(/\n  if \(calc && calc\.error === 'att_qtr'\) return \{ qtr: calc \};[^\n]*/, '').replace(/\n    if \(stale\.qtr\) return stale\.qtr;/, '');
+  const QTR_FNS = ['handlePayrollCalc', 'payLockStale_', 'handlePayrollFinalize'];
+  eq(QTR_FNS.map((nm) => [nm, FN[nm] !== FO[nm], unQtr(FN[nm]) === FO[nm]]), QTR_FNS.map((nm) => [nm, true, true]), '§7 重算、鎖定前重算、鎖定各只插一段時數規則（拿掉後跟基準逐位元組相同）');
+  eq(Object.keys(FN).filter((nm) => FO[nm] !== FN[nm]).filter((nm) => ATT_FW_FNS.indexOf(nm) < 0 && QTR_FNS.indexOf(nm) < 0), [], '§7 有改或新增的頂層函式只有存檔不凍結那 17 支＋上面三支（其他一個字沒動）');
   eq(Object.keys(FO).filter((nm) => !(nm in FN)), [], '§7 沒有刪掉任何函式');
   const eng = (x) => x.slice(x.indexOf('function payR0'), x.indexOf('/* ═══════════════════ Handlers'));
   const unFw = (x) => x.replace(/      if \(dedup && !payInputSupportOnly_\(r\)\) \{\n        if \(payInputFw_\(r\)\) \{[^\n]*\n[^\n]*\n[^\n]*\n        \} else manualM\[m\] = true;\n      \}\n/, '      if (dedup && !payInputSupportOnly_(r)) manualM[m] = true;\n')

@@ -1067,6 +1067,7 @@ function payLockStale_(body, ym, st) {
   let calc;
   try { calc = handlePayrollCalc(Object.assign({}, body, { ym: ym, store: st, dry_run: true, inputs: body.inputs || {} })); }
   catch (err) { return { error: String((err && err.message) || err) }; }
+  if (calc && calc.error === 'att_qtr') return { qtr: calc };   // 鎖定帶來的未存出勤值不合時數規則：不鎖（外部審查第二輪擋項 2）
   if (!calc || !calc.ok) return { error: String((calc && (calc.message || calc.error)) || 'calc_failed') };
   const byId = {}, list = [];
   runs.forEach(function (r) { byId[String(r.emp_id)] = r; });
@@ -4999,14 +5000,9 @@ function handlePayrollInputSet(body) {
         if (!payCellBlank_(old) && payNum(old) === v) return;
         if (!payAttQtrOk_(v)) qBad.push(emp + ' ' + PAY_ATT_QTR_COLS[k] + ' ' + v);
       });
-      let left = [];
-      if (row) { try { const o = (row.support === '' || row.support == null) ? [] : JSON.parse(row.support); if (Array.isArray(o)) left = o.filter(function (x) { return x && !payXsupIsAuto_(x); }).map(function (x) { return payNum(x.hours); }); } catch (e) { left = []; } }
-      (Array.isArray(a.support) ? a.support : []).forEach(function (x) {
-        if (!x || payXsupIsAuto_(x)) return;
-        const v = payNum(x.hours), i = left.indexOf(v);
-        if (i >= 0) { left.splice(i, 1); return; }
-        if (!payAttQtrOk_(v)) qBad.push(emp + ' 支援時數 ' + v);
-      });
+      let oldSup = [];
+      if (row) { try { const o = (row.support === '' || row.support == null) ? [] : JSON.parse(row.support); if (Array.isArray(o)) oldSup = o; } catch (e) { oldSup = []; } }
+      paySupQtrBad_(a.support, oldSup).forEach(function (v) { qBad.push(emp + ' 支援時數 ' + v); });
     });
     if (qBad.length) return { ok: false, error: 'att_qtr', message: '時數只能填整數或 .25、.5、.75，這次沒有儲存。不符合的格子：' + qBad.join('、') };
   }
@@ -5067,6 +5063,41 @@ var PAY_ATT_QTR_COLS = { hours: '本店核定時數', personal_h: '事假 H', si
 var PAY_ATT_QTR_MAX = 744;   // 單格上限（主管 2026-12-01）
 /** 時數合規則：0.25 的倍數（整數或 .25、.5、.75；0.25 的倍數在浮點數裡是精確值）、不是負數、不超過 744 */
 function payAttQtrOk_(v) { const x = payNum(v); return Number.isInteger(x * 4) && x >= 0 && x <= PAY_ATT_QTR_MAX; }
+/** 手填支援列的「格」＝同一家支援店（有代碼用代碼，舊列只有店名用店名）。外部審查第二輪擋項 1：既有值例外只認同一家店原有的時數，
+ *  不可拿別家店的舊值放行（例：A 店 3.3、B 店 4 對調）。同一家店多列：照值一對一配（列順序、刪一列再加回同值都算原值）。打卡帶入的列不算。 */
+function paySupQtrKey_(x) { const c = String(x.code == null ? '' : x.code).trim().toUpperCase(); return c ? 'C:' + c : 'S:' + String(x.store == null ? '' : x.store).trim(); }
+/** newList 裡這次多出來（同一家店原本沒有這個值）又不合規則的支援時數 */
+function paySupQtrBad_(newList, oldList) {
+  const left = {}, out = [];
+  (Array.isArray(oldList) ? oldList : []).forEach(function (x) { if (x && typeof x === 'object' && !payXsupIsAuto_(x)) (left[paySupQtrKey_(x)] = left[paySupQtrKey_(x)] || []).push(payNum(x.hours)); });
+  (Array.isArray(newList) ? newList : []).forEach(function (x) {
+    if (!x || typeof x !== 'object' || payXsupIsAuto_(x)) return;
+    const v = payNum(x.hours), l = left[paySupQtrKey_(x)] || [], i = l.indexOf(v);
+    if (i >= 0) { l.splice(i, 1); return; }
+    if (!payAttQtrOk_(v)) out.push(v);
+  });
+  return out;
+}
+/** 重算／鎖定前重算（外部審查第二輪擋項 2）：新版薪資頁（att_fmt 2）送來畫面未存的出勤值時，跟這次算的底（打卡歸集＋已存工時）不同的時數套同一條規則。
+ *  一般時數格只看前端標的「改過的格」（att_edit：{工號:[欄位]}，同存檔的 _edit；沒動、只是開頁後打卡又變的格子不驗）；額外加班、手填支援每人都比底。
+ *  回不合規則清單（空＝放行）。沒帶 att_fmt 2 的舊版頁面不經這裡（行為同改版前）。 */
+function payAttQtrCalcBad_(override, collected, edit) {
+  const qBad = [], E = (edit && typeof edit === 'object' && !Array.isArray(edit)) ? edit : {};
+  Object.keys(override || {}).forEach(function (emp) {
+    const o = override[emp];
+    if (!o || typeof o !== 'object') return;
+    const c = (collected || {})[emp] || {};
+    const cols = (Array.isArray(E[emp]) ? E[emp].map(String) : []).filter(function (k) { return PAY_ATT_QTR_COLS[k] && k !== 'extra_ot'; }).concat(['extra_ot']);
+    cols.forEach(function (k) {
+      if (o[k] === undefined) return;
+      const v = payNum(o[k]);
+      if (v === payNum(c[k])) return;
+      if (!payAttQtrOk_(v)) qBad.push(emp + ' ' + PAY_ATT_QTR_COLS[k] + ' ' + v);
+    });
+    if (o.support !== undefined) paySupQtrBad_(o.support, c.support).forEach(function (v) { qBad.push(emp + ' 支援時數 ' + v); });
+  });
+  return qBad;
+}
 var PAY_ATT_CONFLICT_MSG = '你打開這一頁之後，有人改過這個月的出勤資料（或按了清除），為了不蓋掉別人的修改，這次沒有儲存。請先記下你剛改的數字，重新整理頁面後再改一次。';
 
 /* ═══════════════════ 加班費新算法：班表與逐日資料（2026-11 起）═══════════════════
@@ -5969,6 +6000,10 @@ function handlePayrollCalc(body) {
     (bonusBy[k] = bonusBy[k] || []).push({ bonus_type: b.bonus_type, label: b.label, amount: payNum(b.amount) });
   });
   const override = body.inputs || {};   // 本次前端送來的即時編輯（未存的也要算）
+  if (body.att_fmt === 2) {   // 新版薪資頁送來的未存出勤值：時數規則同存檔（外部審查第二輪擋項 2；不寫草稿、不鎖月）
+    const qBad = payAttQtrCalcBad_(override, collected, body.att_edit);
+    if (qBad.length) return { ok: false, error: 'att_qtr', message: '時數只能填整數或 .25、.5、.75，這次沒有儲存。不符合的格子：' + qBad.join('、') };
+  }
   payTmMark_('calc.items_bonus');   // 手動明細、獎金
 
   // 假別表與「本月之前已用額度」都在迴圈外算好——逐人迴圈裡不准出現 payRead（效能鐵則）
@@ -6625,6 +6660,7 @@ function handlePayrollFinalize(body) {
   if (lock && payLockRecheckOn(ym)) {
     const stale = payLockStale_(body, ym, stF);
     payTmMark_('fin.recheck_cmp');   // 鎖定前試算之後：逐人比對、請款逐筆（試算本身記在 calc.*）
+    if (stale.qtr) return stale.qtr;
     if (stale.error) return { ok: false, error: 'recheck_failed', message: '鎖定前重算比對失敗，這次沒有鎖定，請再按一次：' + stale.error };
     if (stale.list.length) return { ok: false, error: 'stale_run', list: stale.list,
       message: '試算後資料有改過，下面的同仁和目前的草稿不同，不能直接鎖定。請重新計算、確認新數字後再鎖定：\n' + stale.list.slice(0, 30).map(function (x) {

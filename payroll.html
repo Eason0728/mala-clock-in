@@ -866,7 +866,8 @@ async function bootRun(){
 async function autoCalc(){
   if(STATUS==='final' || RESULTS.length) return;
   const reqStore=STORE;   // 結果是這個單位的：等回應時畫面可能已切走，標題跟著結果走
-  const r=await post('payroll_calc',{ym:ym(),inputs:CALC_INPUTS()});
+  const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(cb[1].length) return;   // 未存的時數不合規則：不自動試算（外部審查第二輪擋項 2）
+  const r=await post('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]));
   if(r&&r.ok){setResults(r.results,reqStore);STATUS='draft';ELEC_STALE=false;asofFromCalc(r);CFG=r.config||CFG;NOT_IN_PAY=r.not_in_payroll||[];ZERO_RATIO=r.zero_ratio_with_data||[];LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];renderRun();renderSlipSel()}
 }
 /* ═════ 未儲存提醒（2026-08-23）═════
@@ -1047,11 +1048,21 @@ function attQtrOk(v){ const x=n(v); return Number.isInteger(x*4)&&x>=0&&x<=ATT_Q
 /** 這一格這次改成了不合規則的時數？ */
 function attQtrBad(A,A0,k){ return !!ATT_QTR_COLS[k]&&n((A||{})[k])!==n((A0||{})[k])&&!attQtrOk((A||{})[k]); }
 /** 手填支援列（打卡帶入的不算）這次多出來、又不合規則的時數 */
+/** 同後端 paySupQtrKey_：一家支援店一格（有代碼用代碼，舊列用店名）；既有值只認同一家店原有的時數（外部審查第二輪擋項 1） */
+function attSupKey(x){ const c=String(x.code==null?'':x.code).trim().toUpperCase(); return c?'C:'+c:'S:'+String(x.store==null?'':x.store).trim(); }
 function attSupQtrBad(A,A0){
-  const left=((A0||{}).support||[]).filter(x=>x&&!supIsAuto(x)).map(x=>n(x.hours)), out=[];
-  ((A||{}).support||[]).forEach(x=>{ if(!x||supIsAuto(x)) return; const v=n(x.hours), i=left.indexOf(v); if(i>=0){ left.splice(i,1); return; } if(!attQtrOk(v)) out.push(v); });
+  const left={}, out=[];
+  ((A0||{}).support||[]).forEach(x=>{ if(x&&typeof x==='object'&&!supIsAuto(x)) (left[attSupKey(x)]=left[attSupKey(x)]||[]).push(n(x.hours)); });
+  ((A||{}).support||[]).forEach(x=>{ if(!x||typeof x!=='object'||supIsAuto(x)) return; const v=n(x.hours), l=left[attSupKey(x)]||[], i=l.indexOf(v); if(i>=0){ l.splice(i,1); return; } if(!attQtrOk(v)) out.push(v); });
   return out;
 }
+/** 重算／鎖定要送的未存出勤值（CALC_INPUTS）：新版頁面先用存檔同一條規則擋；回 [送的欄位, 不合規則清單] */
+function attCalcBody(ci){
+  if(!attFw()||!ci||!Object.keys(ci).length) return [{},[]];
+  const ed={}; Object.keys(ci).forEach(id=>{ ed[id]=ATT_PUNCH_COLS.filter(k=>attFieldEdited(ci[id],ATT0[id],k)); });
+  return [{att_fmt:2,att_edit:ed}, attQtrList(ci,ATT0)];
+}
+function attQtrStop(qb){ if(!qb.length) return false; toast(qb[0]+'：時數只能填整數或 .25、.5、.75（例 8、8.25、8.5、8.75），請改正後再按「儲存工時」',true); return true; }
 function attQtrCell(id,label,v){ const nm=(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id; return nm+'「'+label+'」填 '+v; }
 function attQtrMsgCell(id,k){ return attQtrCell(id,ATT_QTR_COLS[k],n((ATT[id]||{})[k])); }
 /** 輸入當下提示（不改數字；存檔時會擋）。k＝'support'：手填支援時數 */
@@ -1354,7 +1365,8 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
   setBusy(true);
   try{
     const reqKey=STORE+'|'+ym();
-    const r=await wpost('payroll_calc',{ym:ym(),inputs:CALC_INPUTS()},{noToast:true});
+    const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(attQtrStop(cb[1])) return false;   // 未存的時數不合規則：不重算、不寫草稿（外部審查第二輪擋項 2）
+    const r=await wpost('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]),{noToast:true});
     if(STORE+'|'+ym()!==reqKey) return false;   // 等回應時切到別家店／別個月：不套用（Codex 複審 S5）
     if(ELEC_PEND[reqKey]&&ELEC_PEND[reqKey]!==pendSeq) return false;   // 這個店月的名單存檔／存後重算還沒確認：這份可能是舊名單算的，不套用（Codex 第四、五次）
     if(!r.ok){
@@ -2005,6 +2017,7 @@ async function toggleLock(){
   let reason='';
   if(!lock){reason=prompt('解鎖原因（會寫進稽核紀錄）：')||'';if(!reason)return}
   if(lock&&ASOF){ alert(ym()+' 還沒過完，現在的數字只算到昨天，不能鎖定。\n請等這個月過完、數字變成整月之後再鎖定。'); return; }
+  if(lock&&attQtrStop(attCalcBody(CALC_INPUTS())[1])) return;   // 畫面未存的時數不合規則：不鎖（外部審查第二輪擋項 2）
   /* 結轉要跑幾秒（後端要寫 run／item／audit 三張表），按鈕沒有回饋會讓人以為按了沒反應
      而連按好幾次（Eason 2026-09-03）。按下就 disable ＋ 顯示已經跑了幾秒。
      ⚠ 結束時的按鈕文字要依 STATUS 重算，不可還原成按下前的字串——成功時 STATUS 已經翻面，
@@ -2016,7 +2029,7 @@ async function toggleLock(){
   LOCK_BUSY=true;
   try{
     const body={ym:ym(),lock,reason,operator:'Eason'};
-    if(lock) body.inputs=CALC_INPUTS();   // 後端鎖定前重算要用和畫面相同的工時
+    if(lock){ body.inputs=CALC_INPUTS(); Object.assign(body,attCalcBody(body.inputs)[0]); }   // 後端鎖定前重算要用和畫面相同的工時（新版頁面另帶 att_fmt／att_edit，後端同一條時數規則）
     // 損益系統唯讀端點（T14）：只有在「鎖定」（不是解鎖）且畫面上已經有算好的結果時，
     // 才把 costStable() 的快照隨這次請求一起送出去；後端只存不算，見 costStable() 的註解。
     // 沒有 RESULTS（還沒按過計算）就不送，後端保持沒有這個月快照，pnlPayroll 端點

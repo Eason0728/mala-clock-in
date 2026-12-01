@@ -220,6 +220,21 @@ try:
                 th = pg.evaluate("(RESULTS.find(x=>String(x.emp_id)==='E2')||{}).total_hours")
                 ok(bname + ' G 存後重算的 E2 時數＝最新打卡（開頁後補核定的 8H 有算進去）', th == h2 + 8, (th, h2))
                 ok(bname + ' G 沒有頁面錯誤、● 已消失', not errs and '●' not in btn(), (btn(), errs[:3]))
+            # ── H 外部審查第二輪擋項 2：畫面未存的不合規則時數，「重新計算」「鎖定本月」不送 ──
+            if not ONLY or 'H' in ONLY:
+                openp()
+                h0 = att('E1', 'hours')
+                setf('E1', 'hours', h0 + 0.1)
+                k = len(seen); pg.evaluate("$('msg').textContent=''; doCalc(); 0"); pg.wait_for_timeout(1500)
+                ok(bname + ' H 未存 +0.1 按「重新計算」：不送 payroll_calc、紅字提示時數規則', not [x for x in seen[k:] if x.get('action') == 'payroll_calc'] and '時數只能填整數或 .25、.5、.75' in msg(), msg())
+                k = len(seen); pg.evaluate("$('msg').textContent=''; toggleLock(); 0"); pg.wait_for_timeout(1500)
+                ok(bname + ' H 未存 +0.1 按「鎖定本月」：不送 payroll_finalize、提示時數規則', not [x for x in seen[k:] if x.get('action') == 'payroll_finalize'] and '時數只能填整數或 .25、.5、.75' in msg(), msg())
+                setf('E1', 'hours', h0 + 0.25)
+                k = len(seen); pg.evaluate("doCalc(); 0"); pg.wait_for_timeout(3000)
+                calc = [x for x in seen[k:] if x.get('action') == 'payroll_calc']
+                ok(bname + ' H 改成 +0.25 再重算：送出（帶 att_fmt 2、att_edit 標 E1 時數）', calc and calc[0].get('att_fmt') == 2 and (calc[0].get('att_edit') or {}).get('E1') == ['hours'] and calc[0]['inputs']['E1']['hours'] == h0 + 0.25, [ (c.get('att_fmt'), (c.get('att_edit') or {}).get('E1')) for c in calc][:1])
+                ok(bname + ' H 沒有頁面錯誤', not errs, errs[:3])
+                pg.evaluate('ATT_DIRTY=false; 0')
             b.close()
 finally:
     try: proc.terminate(); proc.wait(timeout=10)

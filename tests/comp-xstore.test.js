@@ -638,14 +638,18 @@ const P_NEW8x = XOT.missing.length === XOT.n ? P_NEW : XOT.src;
 // 疊在上面的跨店請款固定費率第一輪審查擋項 1 防線（paySupFlatStale_ 與 payLockStale_ 兩行呼叫）也先逐字還原（範圍由 tests/sup-flat-rate.test.js 守）；沒有那幾處＝原樣
 const FG = require('./helpers/claim-legacy.js').revertFlatGuard(P_NEW8x);
 chk('請款防線那幾處：要嘛全部都在、要嘛全部都不在', FG.missing.length === 0 || FG.missing.length === FG.n, true);
-const P_NEW8 = FG.missing.length === FG.n ? P_NEW8x : FG.src;
+/* 存檔不凍結第三輪（外部審查第二輪擋項 2）：重算／鎖定前重算對新版頁面的未存時數套時數規則，在 handlePayrollCalc、payLockStale_、handlePayrollFinalize 各插一段；
+   這裡先把那三段拿掉再比（那幾段由 tests/att-save-no-freeze.test.js §8／§7 守）。 */
+const unQtr = (x) => x.replace(/\n  if \(body\.att_fmt === 2\) \{   \/\/ 新版薪資頁送來的未存出勤值[^\n]*\n[^\n]*\n[^\n]*\n  \}/, '')
+  .replace(/\n  if \(calc && calc\.error === 'att_qtr'\) return \{ qtr: calc \};[^\n]*/, '').replace(/\n    if \(stale\.qtr\) return stale\.qtr;/, '');
+const P_NEW8 = unQtr(FG.missing.length === FG.n ? P_NEW8x : FG.src);
 chk('補休抵加班那幾處：要嘛全部都在、要嘛全部都不在', XOT.missing.length === 0 || XOT.missing.length === XOT.n, true);
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW8);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
 /* 2026-12-01 疊上「出勤資料存檔不凍結」（fix/att-save-no-freeze-r7）：多改了工時存讀那幾支＋假別額度、特休讀工時列的地方（其中 payAnnualInfo、payLeaveUsedBefore 跟 r6-B 同一支）。
    那些改動只在新格式列（hours_manual='2'）或新版頁面（att_fmt:2）才有作用；本修正的改動範圍由 tests/att-save-no-freeze.test.js §7 守，這裡兩邊都先把那 13 支拿掉再比。 */
 const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
-  'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_'];
+  'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_', 'payAttQtrCalcBad_', 'paySupQtrBad_', 'paySupQtrKey_'];
 const notFw = (n) => ATT_FW_FNS.indexOf(n) < 0;
 chk('有改或新增的頂層函式只有這幾支（存檔不凍結那 13 支除外）', changed.filter(notFw), ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
   'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payHistRawKey_', 'payNextYm_', 'payReqVoided_'].concat(
