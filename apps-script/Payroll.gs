@@ -6226,6 +6226,15 @@ function handlePayrollCalc(body) {
       });
     } catch (err) { Logger.log('hol_gap in calc: ' + err); }
   }
+  /* 總監免打卡（2026-12-01 總監排班第一包）：只動認出來的總監的 ot_info 提醒與 dir_exempt（payDirApply_），金額不動。
+     沒有名單／讀不到／不是三個總部計薪單位＝整段不做事（跟改版前逐位元組相同）。放在請款逐筆前面：請款不看這幾個欄位。 */
+  if (payOtDailyOn(ym) && PAY_DIR_STORES_.indexOf(st) >= 0) {
+    const DIRL = payDirList_();
+    if (DIRL && DIRL.length) {
+      const dm = payDirMatch_(DIRL, masterAll);
+      results.forEach(function (r) { if (dm.byKey[st + '|' + String(r.emp_id).trim()]) payDirApply_(r); });
+    }
+  }
 
   /* r7：每人這次實際採計的請款逐筆存進 ot_info.xsup（跟 payroll.html costDetail 的 sup 同形狀、同取位），鎖月快照只從這裡來。
      2026-11 起、有支援列的人才有；沒有 ot_info（沒有逐日資料）的人只為它建一個 ot_info。 */
@@ -6536,6 +6545,7 @@ function handlePayrollMonth(body) {
   if (payElecOn_(ym)) resM.elec_vote_days = payElecVoteDaysOf_(ym);   // 本月投票日（可能是空陣列）；名單能用的月份才帶，前端說明行與確認框只讀這一份
   if (elecStale) resM.elec_stale = true;   // 草稿不是用現在的名單算的（只有這種情況才帶）
   if (payDupXacctShow_(ym, run ? run.results : null)) resM.dup_xacct_on = true;   // 跨帳號重複檢查開著才帶：關著時草稿上留著的舊 dup_xacct 畫面不顯示（Codex 第二輪），回應跟主線相同
+  { let dw = null; try { dw = payDirWarnView_(stM, ym); } catch (e) { dw = null; } if (dw) resM.dir_warn = dw; }   // 總監名單對不到唯一一位（2026-12-01 總監排班第一包）：總部三個計薪單位、有名單、有對不到的才帶
   { const hg = payHolGapView_(ym, run ? run.results : null); if (hg) resM.hol_sched_gap = hg; }   // 班表排國定假日假、清單沒有的日子：從草稿／鎖定列的 ot_info.hol_gap 彙總，不另讀班表（2026-12 起、有才帶；已鎖定月份照樣帶，同其他提醒）
   if (elecRecalc && !elecStale) resM.elec_recalc = true;   // 這次開頁因名單改過重算了草稿：前端丟掉先前預抓的趨勢（Codex 第四次 B3）
   if (heM && payElecOn_(ym)) { const od = payElecOtherDates_(payHolEmpRows_(), ym, stM); if (od.length) resM.hol_emp_other_dates = od; }   // 直接編表多出的日期（畫面提醒，Codex 複審 S3）
@@ -8085,7 +8095,9 @@ function handlePayrollXmapSet(body) {
   });
   if (!wrote) return PAY_BUSY_;
   if (staleSnap) return { ok: false, error: 'stale_snapshot', message: '對照快照比現有的舊，沒有寫入' };
-  return { ok: true, count: clean.length, dropped: dropped, synced_at: synced };
+  const res = { ok: true, count: clean.length, dropped: dropped, synced_at: synced };
+  if (Array.isArray(body.directors)) res.directors = payDirSave_(body.directors, synced, L);   // 總監名單（2026-12-01 總監排班第一包）：沒帶＝回應與改版前相同、名單不動
+  return res;
 }
 /** 打卡對照讀取：回 rows＋synced_at（最新一筆）。有 scope 時只回 pay_store 在負責門市的列（trim 另守一次）。 */
 function handlePayrollXmapGet(body) {
@@ -8104,6 +8116,96 @@ function handlePayrollXmapGet(body) {
   // acct_only 是別店同步留下的提醒列，不代表本店同步過（Fable 複審 #4：否則前端 6 小時內不會再同步本店對照）
   rows.forEach(function (r) { if (!r.acct_only && r.synced_at > synced) synced = r.synced_at; });
   return { ok: true, rows: rows, synced_at: synced };
+}
+
+/* ═══════════════════ 總監免打卡（2026-12-01 總監排班第一包，主管「甲，只顯示」）═══════════════════
+ * 總監以上（廚藝總監除外）不打卡、不產生時數。薪資頁對他們不列「有排班沒來」，沒有任何時數的正職「超時／不足」顯示「免打卡」。
+ * 只改提醒與顯示：金額、surplus_hours、鎖月檢查都不動。依據：~/加盟名單平台/_brain_out/director-sched-1201/proposal.md 第 551–568 行（做法 ④）。
+ *  ·名單來源：管理系統（dzy StaffClock.gs payDirBuild_）跟打卡對照同一條管道帶來（payroll_dzy_xmap → payroll_xmap_set 的 directors），
+ *    存在指令碼屬性 PAY_DIR_LIST（{synced_at, rows:[{emp_no,name,title,unit}]}）。薪資頁打開、對照超過 6 小時沒同步時更新一次。
+ *  ·認人：薪資主檔裡三個總部計薪單位（HQ／MZTHQ／SSLHQ）的列（在職、停用都算），姓名去頭尾空白後完全相同、而且只有一列（跟請假只有姓名時
+ *    payLeavePicker_ 同一個比法：String(name).trim()，不另做全形半形或中間空白的轉換）。同名兩列以上、兩位總監對到同一列＝不認，照現狀顯示並提醒。
+ *  ·名單沒同步過、讀不到、是空的，或正在算的不是三個總部計薪單位 → 全部照改版前（逐位元組相同）。 */
+var PAY_DIR_PROP_ = 'PAY_DIR_LIST';
+var PAY_DIR_STORES_ = ['HQ', 'MZTHQ', 'SSLHQ'];
+var PAY_DIR_MAX_ = 100;
+/** 讀名單：回 rows 陣列；沒同步過、壞掉、不是陣列 → null（＝沒有名單，呼叫端整段不做事） */
+function payDirList_() {
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(PAY_DIR_PROP_);
+    const o = raw ? JSON.parse(raw) : null;
+    return o && typeof o === 'object' && Array.isArray(o.rows) ? o.rows : null;
+  } catch (e) { return null; }
+}
+/** 存名單（payroll_xmap_set 帶 directors 時）。L＝負責門市（null＝全部）：負責範圍不含任何總部計薪單位 → 不存。
+ *  回 {saved:n} 或 {skipped:'scope'|'stale'|'too_big'}；skipped 時名單維持原樣。 */
+function payDirSave_(list, synced, L) {
+  if (L && !PAY_DIR_STORES_.some(function (c) { return L.indexOf(c) >= 0; })) return { skipped: 'scope' };
+  const s = function (v, max) { return String(v == null ? '' : v).trim().slice(0, max); };
+  const rows = [], seen = {};
+  list.forEach(function (d) {
+    if (!d || typeof d !== 'object' || rows.length >= PAY_DIR_MAX_) return;
+    const r = { emp_no: s(d.emp_no, 20), name: s(d.name, 40), title: s(d.title, 20), unit: s(d.unit, 20) };
+    if (!r.emp_no || !r.name || r.title === 'rdd' || seen[r.emp_no]) return;   // 廚藝總監不算（主管 2026-12-01「廚藝總監不用」；管理系統端也已排除）
+    seen[r.emp_no] = true;
+    rows.push(r);
+  });
+  const props = PropertiesService.getScriptProperties();
+  let old = null;
+  try { old = JSON.parse(props.getProperty(PAY_DIR_PROP_) || 'null'); } catch (e) { old = null; }
+  const tOld = old ? Date.parse(String(old.synced_at || '')) : NaN, tNew = Date.parse(String(synced || ''));
+  if (!isNaN(tOld) && !isNaN(tNew) && tNew < tOld) return { skipped: 'stale' };   // 舊快照不蓋新快照（同打卡對照）
+  const txt = JSON.stringify({ synced_at: String(synced || ''), rows: rows });
+  if (txt.length > 8500) return { skipped: 'too_big' };   // 屬性單格上限約 9KB
+  props.setProperty(PAY_DIR_PROP_, txt);
+  return { saved: rows.length };
+}
+/** 認人（純函式）：rows＝名單、master＝薪資主檔全部列。
+ *  回 { byKey:{'<計薪單位>|<主檔工號>': 管理系統工號}, warn:[{name, kind:'dup'|'dup_dir'|'loose'|'none', n}] }
+ *  kind：dup＝三個總部單位裡同名 n 列；dup_dir＝兩位以上總監對到同一列；loose＝去掉全形半形、中間空白後才對得到（寫法不同，不認）；none＝主檔沒有這個人。 */
+function payDirMatch_(rows, master) {
+  const out = { byKey: {}, warn: [] };
+  if (!Array.isArray(rows) || !rows.length) return out;
+  const byName = {}, loose = {};
+  (master || []).forEach(function (m) {
+    const st = payStore(m && m.store);
+    if (PAY_DIR_STORES_.indexOf(st) < 0) return;
+    const n = String((m && m.name) || '').trim();
+    if (!n) return;
+    (byName[n] = byName[n] || []).push(st + '|' + String(m.emp_id).trim());
+    loose[payKzNm_(n)] = true;
+  });
+  const hit = {};
+  rows.forEach(function (d) {
+    if (!d || String(d.title || '') === 'rdd') return;
+    const n = String(d.name || '').trim();
+    if (!n) return;
+    const list = byName[n] || [];
+    if (list.length === 1) (hit[list[0]] = hit[list[0]] || []).push(d);
+    else out.warn.push({ name: n, kind: list.length ? 'dup' : (loose[payKzNm_(n)] ? 'loose' : 'none'), n: list.length });
+  });
+  Object.keys(hit).forEach(function (k) {
+    if (hit[k].length === 1) out.byKey[k] = String(hit[k][0].emp_no || '');
+    else hit[k].forEach(function (d) { out.warn.push({ name: String(d.name || '').trim(), kind: 'dup_dir', n: hit[k].length }); });
+  });
+  return out;
+}
+/** 對一位認出來的總監改提醒與顯示（只動 ot_info 的 no_show／absent_alert／absent_streak／dir_exempt）。沒有逐日資料的列不動。 */
+function payDirApply_(r) {
+  const o = r && r.ot_info;
+  if (!o || o.ot_h === undefined) return false;
+  o.no_show = []; o.absent_alert = false; o.absent_streak = 0;
+  if (r.is_full_time === true && !(payNum(r.total_hours) > 0) && !(payNum(r.support_hours) > 0)) o.dir_exempt = true;
+  return true;
+}
+/** payroll_month 用：逐日算法的月份（免打卡只在這些月份生效）、三個總部計薪單位、有名單、有對不到唯一一位的 → 回 warn；否則 null（回應不帶）。
+ *  主檔用 payRead('master')（同一請求已讀過，有快取，不多讀分頁） */
+function payDirWarnView_(st, ym) {
+  if (!payOtDailyOn(ym) || PAY_DIR_STORES_.indexOf(payStore(st)) < 0) return null;
+  const rows = payDirList_();
+  if (!rows || !rows.length) return null;
+  const w = payDirMatch_(rows, payRead('master')).warn;
+  return w.length ? w : null;
 }
 /** 差異逐筆決定（spec §7-4）：{store, ym, emp_id, code, choice:'auto'|'keep', auto_h}。
  *  只改該員那一列 payroll_input 的 support 欄，不碰本店時數（不借道整份「儲存工時」，不會把歸集值凍結成手動列）。

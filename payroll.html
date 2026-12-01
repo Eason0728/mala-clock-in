@@ -701,6 +701,7 @@ let ASOF=null;   // 本月草稿算到哪一天（後端 asof：{as_of,days_elap
 let ROSTER_MISS=[];   // 主檔工號在打卡名冊找不到的人（payroll_month roster_mismatch，2026-11-06）
 let ZERO_RATIO=[];   // 本月在職天數 0 卻有一列薪資的人（payroll_month／payroll_calc 的 zero_ratio_with_data，2026-11-11）
 let DUPX_ON=false;   // 後端回 dup_xacct_on（跨帳號重複檢查開著）才顯示那類提醒；關著時草稿留著的舊提醒不顯示
+let DIR_WARN=[];   // 總監名單對不到唯一一位（payroll_month dir_warn，2026-12-01 總監排班第一包；只提示）
 let HOL_GAP=[];   // 班表排了國定假日假、薪資國定假日清單沒有的日子（payroll_month／payroll_calc 的 hol_sched_gap，2026-12 起；只提示）
 let LEAVE_MM=[];   // 請假單和請假登記對不上（payroll_calc 的 leave_mismatch，1113 紅燈 a1）：鎖定前要先處理
 let NOT_IN_PAY=[];   // 主檔已停用、離職日不在本月、本月卻有時數的人（payroll_month／payroll_calc 的 not_in_payroll，2026-11-11）
@@ -1316,6 +1317,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     HAS_CLOCK=(r.has_clock!==false);
     showClockMode();
     SAME_NAME=r.same_name||[];
+    DIR_WARN=r.dir_warn||[];
     NOT_IN_PAY=r.not_in_payroll||[];
     ZERO_RATIO=r.zero_ratio_with_data||[];
     LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];
@@ -1949,7 +1951,7 @@ function renderRun(){
       ${(r.is_full_time&&r.ratio<1)?`<span class="tag draft">折算${Math.round(r.ratio*100)}%</span>`:''}</td>
       <td style="text-align:left">${roleCell}</td>
       <td>${isMan?`<span class="bad">${r.total_hours}</span>`:r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):'—'}</td>
-      <td>${s==null?'—':(s>=0?'+'+r2(s)+' H':`<span class="bad">${r2(s)} H</span>`)}</td>
+      <td>${dirExempt(r)?'<span style="color:var(--muted)" title="總監以上不打卡（管理系統總監名單）；只是顯示，金額不變">免打卡</span>':(s==null?'—':(s>=0?'+'+r2(s)+' H':`<span class="bad">${r2(s)} H</span>`))}</td>
       <td>${r.ot_paid_hours==null?'—':(r.ot_info&&r.ot_info.over_cap?`<span class="bad" title="本月加班超過 ${OT_MONTH_CAP} 小時上限">${r2(r.ot_paid_hours)} H ⚠</span>`:r2(r.ot_paid_hours)+' H')}</td>
       <td>${nf(r.gross)}</td><td>${nf(r.deduction)}</td><td class="big">${nf(r.net)}</td></tr>`;
   });
@@ -1963,6 +1965,21 @@ function renderRun(){
    ①班表查不到（不能鎖定）②有排班沒核定也沒請假（只提醒、不扣）③例假出勤（要補假、24 小時內報主管機關）
    ④本月加班超過 54 小時（標紅、不擋）⑤手填支援沒有日期（沒算進逐日加班） */
 const OT_MONTH_CAP=54;
+/* 總監免打卡（2026-12-01 總監排班第一包）：後端認出總監、而且本月沒有任何時數的正職才帶 ot_info.dir_exempt。只改顯示，surplus_hours 數值照存 */
+function dirExempt(r){return !!(r&&r.ot_info&&r.ot_info.dir_exempt)}
+function surplusOut(r){return dirExempt(r)?'免打卡':(r.surplus_hours??'')}
+/** 總監名單對不到唯一一位的提醒列（只提示、不擋鎖定、不改金額）。主檔找不到的併成一行灰字（不在這裡發薪就不用處理） */
+function dirWarnRows(list){
+  const out=[],none=[];
+  (list||[]).forEach(x=>{const nm=esc(x.name),n=Number(x.n)||0;
+    if(x.kind==='none'){none.push(nm);return}
+    const why=x.kind==='dup'?`總部三個計薪單位的員工設定有 ${n} 位同名，分不出是哪一位`
+      :x.kind==='dup_dir'?`管理系統的總監名單有 ${n} 位同名，對到員工設定的同一個人`
+      :'員工設定的姓名寫法跟管理系統不同（空白或全形半形）';
+    out.push(`<li><b style="color:#b7791f">總監 ${nm}</b>：<span style="color:#b7791f">${why}，這位照一般同仁顯示（沒有「免打卡」）。請確認員工設定的姓名。這個提醒不會擋鎖定、不影響金額。</span></li>`)});
+  if(none.length) out.push(`<li style="color:var(--muted)">管理系統總監名單有 ${none.length} 位在總部三個計薪單位的員工設定找不到同名的人：${none.join('、')}（不在這裡發薪就不用處理）</li>`);
+  return out;
+}
 let OT_PERIOD={};   // 今天這一期（28 天）的加班時數，後端 ot_period
 function renderOtInfo(t){
   let box=$('otInfo');
@@ -1981,6 +1998,7 @@ function renderOtInfo(t){
   // 請假單和請假登記對不上（1113 紅燈 a1）：鎖定時會擋
   LEAVE_MM.forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>：${md(x.date)} ${esc(x.type)} ${x.side==='request'?'有已核准的請假單，請假登記沒有（請主管把那天重新核定一次）':'請假登記有，卻沒有已核准的請假單（請同仁補請假單，或主管重新核定改掉登記）'}——<b>處理前不能鎖定</b></li>`));
   SAME_NAME.forEach(x=>rows.push(`<li><b class="bad">${esc(x.name)}</b>：打卡名冊有同名的人（${x.emp_ids.map(esc).join('、')}），本月 ${x.rows} 筆請假只有姓名，系統依在職與到離職日算給 ${x.to.map(esc).join('、')}，請確認沒有歸錯人</li>`));
+  if(typeof DIR_WARN!=='undefined'&&DIR_WARN.length) rows.push(...dirWarnRows(DIR_WARN));   // 總監名單對不到唯一一位（typeof：既有測試只抽 renderOtInfo 出來跑，沒有這個變數）
   /* 班表排了「國定假日假」、薪資國定假日清單沒有那天（2026-12 起，後端 hol_sched_gap；只提示、不擋鎖定、不改金額）。
      提示文字＝2026-11-23 主管同意修正後的長版（逐字照定稿）。姓名照本區慣例列出，每天最多 5 位，超過時在姓名後加「等」（人數已寫在前面）。 */
   if(HOL_GAP.length){
@@ -2950,7 +2968,9 @@ async function syncXmap(){
     // 不在前端篩：管理系統已依負責門市回傳，薪資後端會把「發薪店不歸我管」的列存成只給打卡店看的提醒列（GPT #3）
     const rows=j.rows;
     if(WRITING>0) await writeIdle();   // 規則二：每一步都等前景寫入
-    const s=await post('payroll_xmap_set',{rows,synced_at:j.generated_at||new Date().toISOString()},{quiet:true,noToast:true});
+    const xb={rows,synced_at:j.generated_at||new Date().toISOString()};
+    if(Array.isArray(j.directors)) xb.directors=j.directors;   // 總監名單（2026-12-01 總監排班第一包）：管理系統有給才帶，沒給＝跟改版前送的一樣
+    const s=await post('payroll_xmap_set',xb,{quiet:true,noToast:true});
     if(s&&s.ok&&ym()>=XSUP_FROM&&!ATT_DIRTY) await loadMonth(undefined,undefined,undefined,{invalidate:'att'});   // 同步完重讀一次，讓帶入值反映新對照
   }catch(e){ /* 背景同步失敗不影響畫面 */ }
 }
@@ -3693,7 +3713,7 @@ function exportCSV(){
   if(!RESULTS.length||elecPending()){toast('請先計算',true);return}
   const head=['姓名','型態','核定時數','基本工時','超時/不足','計薪加班','應付','應收','實付'];
   const rows=RESULTS.map(r=>[r.name,r.is_full_time?'正職':'計時',r.total_hours,r.base_hours??'',
-    r.surplus_hours??'',r.ot_paid_hours??'',Math.round(r.gross),Math.round(r.deduction),Math.round(r.net)]);
+    surplusOut(r),r.ot_paid_hours??'',Math.round(r.gross),Math.round(r.deduction),Math.round(r.net)]);
   const csv='﻿'+[head,...rows].map(a=>a.map(v=>`"${v}"`).join(',')).join('\r\n');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
@@ -3736,7 +3756,7 @@ function exportExcel(){
   if(!RESULTS.length||elecPending()){toast('此月份尚無資料，請先計算',true);return}
   const esc=xlsText;
   let sum=`<table border="1"><tr><th>姓名</th><th>型態</th><th>核定時數</th><th>支援時數</th><th>基本工時</th><th>超時/不足</th><th>計薪加班</th><th>應收</th><th>應付</th><th>實付</th></tr>`;
-  RESULTS.forEach(r=>{sum+=`<tr><td>${esc(r.name)}</td><td>${r.is_full_time?'正職':'計時'}</td><td>${r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):''}</td><td>${r.base_hours??''}</td><td>${r.surplus_hours??''}</td><td>${r.ot_paid_hours?r2(r.ot_paid_hours):''}</td><td>${Math.round(r.gross)}</td><td>${Math.round(r.deduction)}</td><td>${Math.round(r.net)}</td></tr>`});
+  RESULTS.forEach(r=>{sum+=`<tr><td>${esc(r.name)}</td><td>${r.is_full_time?'正職':'計時'}</td><td>${r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):''}</td><td>${r.base_hours??''}</td><td>${surplusOut(r)}</td><td>${r.ot_paid_hours?r2(r.ot_paid_hours):''}</td><td>${Math.round(r.gross)}</td><td>${Math.round(r.deduction)}</td><td>${Math.round(r.net)}</td></tr>`});
   sum+='</table>';
   let det=`<table border="1"><tr><th>姓名</th><th>類別</th><th>項目</th><th>時數</th><th>費率</th><th>金額</th></tr>`;
   RESULTS.forEach(r=>{
