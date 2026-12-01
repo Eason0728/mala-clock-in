@@ -15,8 +15,8 @@
  *   {action:'payroll_mirror_status', admin_key, store, mode?, ticket?}（讀取，不寫任何表）
  *     mode 'probe'（預設）：這個單位能不能同步＋上次成功的時間 → {ok, available, last_ok:{at, auto}|null}
  *     mode 'status'：查那張單的結果。
- *   {action:'payroll_mirror_now', admin_key, store, ticket, operator}（寫入）：ticket＝前端產生的單號（16–64 個英數 _-）。
- *     同一張單重送＝回它現在的狀態，不會再跑一次。
+ *   {action:'payroll_mirror_now', admin_key, store, ticket, operator}（寫入）：ticket＝前端產生的冪等鍵（16–64 個英數 _-）；
+ *     表裡存、送給總部的單號是後端依「單位＋冪等鍵」雜湊出來的（mirrorNowTicketId_）。同一個冪等鍵重送＝回現況，不會再跑一次。
  *   兩支都在管理系統平台 Auth.gs PROXY_READ／WRITE_ACTIONS.payroll 與 platform/dryrun.js（dzy feat/payroll-mirror-now-proxy），都要 payroll.write。
  * 權限：管理金鑰（checkAdmin）＋負責門市範圍（payScopeWrap_ 包起來：store 要在範圍內）。
  * 能不能同步＝門市表該單位有 clock_ss_id、LINE 打卡店清單有同一份試算表的後端網址、那份打卡表的 events 表頭有 mirror_src 欄
@@ -33,6 +33,22 @@ var MIRROR_NOW_FRESH_MS = 10 * 60000;    // 與 Mirror.gs MIRROR_TICKET_FRESH_MS
    查單、重送都要核對單子的 store＝這次請求的 store（請求的 store 已經過負責門市範圍守門）；不符一律當查無此單（跟找不到同一個回應）。 */
 function mirrorNowOwn_(rec, store) {
   return !!rec && String(rec.store || '').trim().toUpperCase() === String(store || '').trim().toUpperCase();
+}
+
+/* 單號歸屬（外部審查第二輪）：前端帶來的值只當「冪等鍵」，表裡存的、送給總部的單號＝由後端依「單位＋冪等鍵」雜湊出來的值
+   （'m'＋SHA-256 前 40 個十六進位字）。每個單位有自己的命名空間：別的單位的單號（或別的單位用過的冪等鍵）在我的命名空間裡
+   根本不存在，查單（status）與執行（run）都會跟「不存在的單號」走同一條路（status 回 no_ticket；run 新開一張自己的單）。
+   兩條路徑都只用這一個函式找單。 */
+function mirrorNowTicketId_(store, key) {
+  var raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+    String(store || '').trim().toUpperCase() + '|' + String(key || ''), Utilities.Charset.UTF_8);
+  var hex = raw.map(function (b) { var v = (b + 256) % 256; return (v < 16 ? '0' : '') + v.toString(16); }).join('');
+  return 'm' + hex.slice(0, 40);
+}
+/** 這個單位、這個冪等鍵的單（沒有＝null）。status 與 run 共用。 */
+function mirrorNowFind_(recs, store, key) {
+  var id = mirrorNowTicketId_(store, key);
+  return recs.filter(function (r) { return r.ticket === id && mirrorNowOwn_(r, store); })[0] || null;
 }   // 3 分鐘內已經有一張單還沒結果：不再送第二張（回 running）
 
 /** 這個計薪單位要打哪個打卡後端：{ok, ss, api} 或 {ok:false, reason}。 */
@@ -149,8 +165,8 @@ function handlePayrollMirrorStatus(body) {
   var ticket = String(body.ticket || '').trim();
   if (!MIRROR_NOW_TICKET_RE.test(ticket)) return { ok: false, error: 'bad_ticket' };
   var sh = mirrorNowSheet_(tg.ss, false);
-  var mine = sh ? mirrorNowRows_(sh).filter(function (r) { return r.ticket === ticket; })[0] : null;
-  return mirrorNowOwn_(mine, store) ? mirrorNowStateOut_(mine) : { ok: false, error: 'no_ticket' };
+  var mine = sh ? mirrorNowFind_(mirrorNowRows_(sh), store, ticket) : null;
+  return mine ? mirrorNowStateOut_(mine) : { ok: false, error: 'no_ticket' };
 }
 
 /** 寫入：開單、敲總部。 */
@@ -160,13 +176,13 @@ function handlePayrollMirrorNow(body) {
   var tg;
   try { tg = mirrorNowTarget_(store); } catch (e) { return { ok: false, error: 'read_failed' }; }
   if (!tg.ok) return { ok: false, error: 'not_available' };
-  var ticket = String(body.ticket || '').trim();
-  if (!MIRROR_NOW_TICKET_RE.test(ticket)) return { ok: false, error: 'bad_ticket' };
+  var key = String(body.ticket || '').trim();   // 前端的冪等鍵（欄位名沿用 ticket）
+  if (!MIRROR_NOW_TICKET_RE.test(key)) return { ok: false, error: 'bad_ticket' };
   var sh = mirrorNowSheet_(tg.ss, true);
   var recs = mirrorNowRows_(sh);
-  var mine = recs.filter(function (r) { return r.ticket === ticket; })[0];
-  // 同一張單重送（回應斷掉後重問）：已經有結果或正在跑＝回現況、不再跑；還在等（總部沒收到）＝不再開新單，只再敲一次總部（總部只會認領一次）
-  if (mine && !mirrorNowOwn_(mine, store)) return { ok: false, error: 'no_ticket' };   // 別的單位開的單：當查無此單（也不再開一張同號的）
+  var ticket = mirrorNowTicketId_(store, key);   // 表裡存、送給總部的單號（只屬於這個單位）
+  var mine = mirrorNowFind_(recs, store, key);
+  // 同一個冪等鍵重送（回應斷掉後重問）：已經有結果或正在跑＝回現況、不再跑；還在等（總部沒收到）＝不再開新單，只再敲一次總部（總部只會認領一次）
   if (mine && mine.state !== '') return mirrorNowStateOut_(mine);
   if (mine && Date.now() - mirrorNowMs_(mine.requested_at) > MIRROR_NOW_FRESH_MS) return { ok: false, error: 'expired' };   // 總部不會收，不用再敲
   if (!mine) {
@@ -192,7 +208,7 @@ function handlePayrollMirrorNow(body) {
   } catch (e5) { j = null; }   // 逾時、連不上、回的不是 JSON：改讀單子
   var out = mirrorNowKickOut_(j);
   if (out) { if (!out.ok) mirrorNowMark_(sh, ticket, out); return out; }
-  var again = mirrorNowRows_(sh).filter(function (r) { return r.ticket === ticket; })[0];
+  var again = mirrorNowFind_(mirrorNowRows_(sh), store, key);
   if (again && again.state === '' && j && j.error === 'no_ticket') {   // 總部明說找不到、單子卻沒人動過＝總部真的讀不到它：標掉，回失敗
     var nf = { ok: false, error: 'failed', code: 'no_ticket' };
     mirrorNowMark_(sh, ticket, nf);
