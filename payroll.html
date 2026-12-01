@@ -1951,7 +1951,7 @@ function renderRun(){
       ${(r.is_full_time&&r.ratio<1)?`<span class="tag draft">折算${Math.round(r.ratio*100)}%</span>`:''}</td>
       <td style="text-align:left">${roleCell}</td>
       <td>${isMan?`<span class="bad">${r.total_hours}</span>`:r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):'—'}</td>
-      <td>${dirExempt(r)?'<span style="color:var(--muted)" title="總監以上不打卡（管理系統總監名單）；只是顯示，金額不變">免打卡</span>':(s==null?'—':(s>=0?'+'+r2(s)+' H':`<span class="bad">${r2(s)} H</span>`))}</td>
+      <td>${(r.ot_info&&r.ot_info.dir_exempt)?'<span style="color:var(--muted)" title="總監以上不打卡（管理系統總監名單）；只是顯示，金額不變">免打卡</span>':(s==null?'—':(s>=0?'+'+r2(s)+' H':`<span class="bad">${r2(s)} H</span>`))}</td>
       <td>${r.ot_paid_hours==null?'—':(r.ot_info&&r.ot_info.over_cap?`<span class="bad" title="本月加班超過 ${OT_MONTH_CAP} 小時上限">${r2(r.ot_paid_hours)} H ⚠</span>`:r2(r.ot_paid_hours)+' H')}</td>
       <td>${nf(r.gross)}</td><td>${nf(r.deduction)}</td><td class="big">${nf(r.net)}</td></tr>`;
   });
@@ -1965,9 +1965,7 @@ function renderRun(){
    ①班表查不到（不能鎖定）②有排班沒核定也沒請假（只提醒、不扣）③例假出勤（要補假、24 小時內報主管機關）
    ④本月加班超過 54 小時（標紅、不擋）⑤手填支援沒有日期（沒算進逐日加班） */
 const OT_MONTH_CAP=54;
-/* 總監免打卡（2026-12-01 總監排班第一包）：後端認出總監、而且本月沒有任何時數的正職才帶 ot_info.dir_exempt。只改顯示，surplus_hours 數值照存 */
-function dirExempt(r){return !!(r&&r.ot_info&&r.ot_info.dir_exempt)}
-function surplusOut(r){return dirExempt(r)?'免打卡':(r.surplus_hours??'')}
+/* 總監免打卡（2026-12-01 總監排班第一包）：後端認出總監、而且本月沒有任何時數的正職才帶 ot_info.dir_exempt；薪資表與 CSV／Excel 的「超時／不足」直接寫 (r.ot_info&&r.ot_info.dir_exempt) 判斷（不另包函式：既有測試會單獨抽出 renderRun／匯出函式來跑）。只改顯示，surplus_hours 數值照存 */
 /** 總監名單對不到唯一一位的提醒列（只提示、不擋鎖定、不改金額）。主檔找不到的併成一行灰字（不在這裡發薪就不用處理） */
 function dirWarnRows(list){
   const out=[],none=[];
@@ -3713,7 +3711,7 @@ function exportCSV(){
   if(!RESULTS.length||elecPending()){toast('請先計算',true);return}
   const head=['姓名','型態','核定時數','基本工時','超時/不足','計薪加班','應付','應收','實付'];
   const rows=RESULTS.map(r=>[r.name,r.is_full_time?'正職':'計時',r.total_hours,r.base_hours??'',
-    surplusOut(r),r.ot_paid_hours??'',Math.round(r.gross),Math.round(r.deduction),Math.round(r.net)]);
+    (r.ot_info&&r.ot_info.dir_exempt)?'免打卡':(r.surplus_hours??''),r.ot_paid_hours??'',Math.round(r.gross),Math.round(r.deduction),Math.round(r.net)]);
   const csv='﻿'+[head,...rows].map(a=>a.map(v=>`"${v}"`).join(',')).join('\r\n');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
@@ -3756,7 +3754,7 @@ function exportExcel(){
   if(!RESULTS.length||elecPending()){toast('此月份尚無資料，請先計算',true);return}
   const esc=xlsText;
   let sum=`<table border="1"><tr><th>姓名</th><th>型態</th><th>核定時數</th><th>支援時數</th><th>基本工時</th><th>超時/不足</th><th>計薪加班</th><th>應收</th><th>應付</th><th>實付</th></tr>`;
-  RESULTS.forEach(r=>{sum+=`<tr><td>${esc(r.name)}</td><td>${r.is_full_time?'正職':'計時'}</td><td>${r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):''}</td><td>${r.base_hours??''}</td><td>${surplusOut(r)}</td><td>${r.ot_paid_hours?r2(r.ot_paid_hours):''}</td><td>${Math.round(r.gross)}</td><td>${Math.round(r.deduction)}</td><td>${Math.round(r.net)}</td></tr>`});
+  RESULTS.forEach(r=>{sum+=`<tr><td>${esc(r.name)}</td><td>${r.is_full_time?'正職':'計時'}</td><td>${r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):''}</td><td>${r.base_hours??''}</td><td>${(r.ot_info&&r.ot_info.dir_exempt)?'免打卡':(r.surplus_hours??'')}</td><td>${r.ot_paid_hours?r2(r.ot_paid_hours):''}</td><td>${Math.round(r.gross)}</td><td>${Math.round(r.deduction)}</td><td>${Math.round(r.net)}</td></tr>`});
   sum+='</table>';
   let det=`<table border="1"><tr><th>姓名</th><th>類別</th><th>項目</th><th>時數</th><th>費率</th><th>金額</th></tr>`;
   RESULTS.forEach(r=>{

@@ -53,12 +53,14 @@ mala-clock-in
   - `handlePayrollMonth`：`hol_sched_gap` 那行前面加一行 `dir_warn`。
 - `payroll.html`
   - `syncXmap`：管理系統有給 `directors`（陣列）才一起送。
-  - `renderRun`：「超時／不足」那格 `dirExempt(r)` → 灰字「免打卡」。
-  - 新增 `dirExempt`、`surplusOut`、`dirWarnRows`（放在 `OT_MONTH_CAP` 宣告後）。
+  - `renderRun`：「超時／不足」那格 `(r.ot_info&&r.ot_info.dir_exempt)` → 灰字「免打卡」（直接寫判斷、不另包函式：既有測試會單獨抽 renderRun／匯出函式跑）。
+  - 新增 `dirWarnRows`（放在 `OT_MONTH_CAP` 宣告後）。
   - `renderOtInfo`：同名提醒後面加 `dirWarnRows(DIR_WARN)`。
-  - `exportCSV`、Excel 匯出：超時／不足欄改 `surplusOut(r)`。
+  - `exportCSV`、Excel 匯出：超時／不足欄 dir_exempt 時寫「免打卡」。
   - 全域 `DIR_WARN`；`loadMonth` 讀 `r.dir_warn`。
-- `tests/director-exempt.test.js`（新）。
+- `payroll-guide.html`：「不擋鎖定，但要看過的提醒」加一行總監免打卡說明。
+- `tests/director-exempt.test.js`（新）、`tests/helpers/dir-exempt-strip.js`（新：把本包在 Payroll.gs 加的 4 處拿掉＝6d760db 逐位元組相同）。
+- `tests/comp-xstore.test.js` 第 8 段、`tests/att-save-no-freeze.test.js` §7：改動範圍清點前先用 dir-exempt-strip 拿掉本包那 4 處（同既有 comp-ot-strip 的慣例）。
 
 dzy
 - `apps-script/platform/StaffClock.gs`：新增 `PAY_DIR_UNITS`、`PAY_DIR_TITLES`、`PAY_DIR_PAY_STORES`、`payDirBuild_`；`handlePayrollXmap_` 回應多 `directors`。
@@ -78,4 +80,7 @@ dzy
 2. **總監的「有打卡沒核定」（unapproved）等其他鎖月檢查要不要排除**：確認頁與 proposal 都沒寫 → 沒改，照舊。
 
 ## 驗收紀錄
-（見下方每次 commit 的測試輸出；最後一次完整跑寫在最後。）
+- 2026-12-01 23:xx 第一次全套 `node tests/run-all.js`：3/310 檔紅——①②comp-xstore、att-save-no-freeze 的「改動範圍清點」把本包新函式算成越界（已照慣例加 dir-exempt-strip 處理）③hol-sched-gap「跟 473c6cb 回應逐字相同」：在 6d760db 原樣（`~/dev/_wt/director-pay-1201-base`）也紅，是每月 1–5 號的已知日期問題，跟本包無關。
+- 中途發現：既有 payslip-unit-title 測試單獨抽出 Excel 匯出函式，另包的 `surplusOut` 會 ReferenceError → 改成直接寫判斷。
+- 變異測試（確認比對有效）：①payDirApply_ 偷加 1 元 → 8 項紅 ②payroll_month 永遠帶 dir_warn → 13 項紅 ③拿掉「只看三個總部計薪單位」→ 10 項以上紅。
+- dzy：`node test/payroll-xmap.test.mjs` 54 passed；`test/` 101 個檔全過。

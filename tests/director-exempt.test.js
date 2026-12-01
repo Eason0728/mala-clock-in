@@ -163,6 +163,10 @@ console.log('══ ① 純函式 ══');
 
 console.log('\n══ ② 名單沒有／讀不到／空的：跟 6d760db 逐位元組相同 ══');
 eq(OLDP !== NEWP, true, '基準與本版確實不同（比對有意義）');
+{
+  const DX = require('./helpers/dir-exempt-strip')(NEWP);
+  eq([DX.missing, DX.src === OLDP], [[], true], `改動範圍：Payroll.gs 只加了 ${DX.n} 處（對照寫入一行、函式區段、重算一段、開頁一行），全部拿掉後跟 6d760db 逐位元組相同`);
+}
 function sameAll(st, ym, props, label) {
   const sc = scene();
   const a = env(sc, { src: OLDP, props }), b = env(sc, { props });
@@ -304,11 +308,15 @@ console.log('\n══ ⑤ 畫面（payroll.html）══');
   const grab = (name) => { const i = H.indexOf('function ' + name + '('); if (i < 0) throw new Error('找不到 ' + name); let d = 0, j = H.indexOf('{', i); for (; j < H.length; j++) { if (H[j] === '{') d++; else if (H[j] === '}' && --d === 0) break; } return H.slice(i, j + 1); };
   const ctx = { esc: (x) => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;') };
   vm.createContext(ctx);
-  vm.runInContext(['dirExempt', 'surplusOut', 'dirWarnRows'].map(grab).join('\n'), ctx);
-  eq([ctx.surplusOut({ surplus_hours: -176, ot_info: { dir_exempt: true } }), ctx.surplusOut({ surplus_hours: -176, ot_info: {} }), ctx.surplusOut({ surplus_hours: null }), ctx.surplusOut({ surplus_hours: 0 })],
+  vm.runInContext(grab('dirWarnRows'), ctx);
+  // 匯出：抽出 CSV 那一列的寫法實跑（免打卡、一般、null、0）
+  const X = "(r.ot_info&&r.ot_info.dir_exempt)?'免打卡':(r.surplus_hours??'')";
+  const out = (r) => vm.runInContext('(function(r){return ' + X + '})', vm.createContext({}))(r);
+  eq([out({ surplus_hours: -176, ot_info: { dir_exempt: true } }), out({ surplus_hours: -176, ot_info: {} }), out({ surplus_hours: null }), out({ surplus_hours: 0 })],
     ['免打卡', -176, '', 0], '匯出用：免打卡的人寫「免打卡」，其他照原值（null→空白、0 照 0）');
-  eq(/<td>\$\{dirExempt\(r\)\?'<span[^']*>免打卡<\/span>':\(s==null\?'—':\(s>=0\?'\+'\+r2\(s\)\+' H':`<span class="bad">\$\{r2\(s\)\} H<\/span>`\)\)\}<\/td>/.test(H), true, '薪資表「超時／不足」：免打卡的人顯示灰字「免打卡」，其他照原本的紅字／正數');
-  eq([(H.match(/ {4}surplusOut\(r\),r\.ot_paid_hours/g) || []).length, (H.match(/<td>\$\{surplusOut\(r\)\}<\/td>/g) || []).length, (H.match(/r\.surplus_hours\?\?''/g) || []).length], [1, 1, 1], 'CSV、Excel 兩個匯出都改用 surplusOut（原本的 r.surplus_hours??\'\' 只剩 surplusOut 本身那一處）');
+  eq([H.split('    ' + X + ',r.ot_paid_hours').length - 1, H.split('<td>${' + X + '}</td>').length - 1, (H.match(/r\.surplus_hours\?\?''/g) || []).length], [1, 1, 2], 'CSV、Excel 兩個匯出都用同一個判斷（原本的 r.surplus_hours??\'\' 只出現在這兩處的後半）');
+  eq(H.indexOf("<td>${(r.ot_info&&r.ot_info.dir_exempt)?'<span style=\"color:var(--muted)\" title=\"總監以上不打卡（管理系統總監名單）；只是顯示，金額不變\">免打卡</span>':(s==null?'—':(s>=0?'+'+r2(s)+' H':`<span class=\"bad\">${r2(s)} H</span>`))}</td>") > 0, true, '薪資表「超時／不足」：免打卡的人顯示灰字「免打卡」，其他照原本的紅字／正數');
+  eq(/function (dirExempt|surplusOut)\(/.test(H), false, '不另包函式（既有測試會單獨抽 renderRun／匯出函式跑，多一個相依會壞）');
   const w = ctx.dirWarnRows([{ name: '董事長己', kind: 'none', n: 0 }, { name: '總監辛', kind: 'dup', n: 2 }, { name: '總 監甲', kind: 'loose', n: 0 }, { name: '總監<b>', kind: 'dup_dir', n: 2 }, { name: '董事長壬', kind: 'none', n: 0 }]);
   eq(w.length, 4, '提醒：同名、寫法不同、名單重複各一行；主檔找不到的併成一行');
   eq(w[0].indexOf('總部三個計薪單位的員工設定有 2 位同名，分不出是哪一位，這位照一般同仁顯示（沒有「免打卡」）') > 0 && w[0].indexOf('不會擋鎖定、不影響金額') > 0, true, '同名的提醒字');

@@ -645,7 +645,11 @@ console.log('\n── §7 改動範圍 ──');
     while ((mm = re.exec(src))) idx.push([mm[1], mm.index]);
     idx.forEach(([nm, i], k) => { o[nm] = src.slice(i, k + 1 < idx.length ? idx[k + 1][1] : src.length).replace(/\n\/\*[\s\S]*$/, ''); });
     return o; };
-  const FO = fnMap(BASE_SRC), FN = fnMap(NEW_SRC);
+  /* 疊在上面的「總監免打卡」（2026-12-01 總監排班第一包）加的幾處先拿掉再清點（tests/helpers/dir-exempt-strip.js；範圍由 tests/director-exempt.test.js 守）；沒有那幾處＝原樣 */
+  const DIRX = require('./helpers/dir-exempt-strip')(NEW_SRC);
+  ok(DIRX.missing.length === 0 || DIRX.missing.length === DIRX.n, '§7 總監免打卡那幾處：要嘛全部都在、要嘛全部都不在', DIRX.missing);
+  const NEW7 = DIRX.missing.length === DIRX.n ? NEW_SRC : DIRX.src;
+  const FO = fnMap(BASE_SRC), FN = fnMap(NEW7);
   const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
     'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_',   // payAttQtrOk_：時數只認 0.25 倍數（第二輪）
     'paySupQtrKey_', 'paySupQtrBad_', 'payAttQtrCalcBad_'];   // 第三輪（外部審查第二輪擋項 1、2）：支援時數逐店比對、重算／鎖定的未存時數
@@ -660,10 +664,10 @@ console.log('\n── §7 改動範圍 ──');
   const unFw = (x) => x.replace(/      if \(dedup && !payInputSupportOnly_\(r\)\) \{\n        if \(payInputFw_\(r\)\) \{[^\n]*\n[^\n]*\n[^\n]*\n        \} else manualM\[m\] = true;\n      \}\n/, '      if (dedup && !payInputSupportOnly_(r)) manualM[m] = true;\n')
     .replace(/        if \(dedup && st2 === stA && legacyCol\[code\] && \(manualM\[d\.slice\(0, 7\)\] === true \|\| \(manualM\[d\.slice\(0, 7\)\] && manualM\[d\.slice\(0, 7\)\]\[code\]\)\)\) return;/,
       '        if (dedup && st2 === stA && manualM[d.slice(0, 7)] && legacyCol[code]) return;');
-  ok(eng(NEW_SRC) !== eng(BASE_SRC) && unFw(eng(NEW_SRC)) === eng(BASE_SRC), '§7 薪資計算引擎區段（payR0～Handlers）：換回 payLeaveUsedBefore 兩處原句後跟基準逐位元組相同（其他引擎改動都會讓這項紅）');
+  ok(eng(NEW7) !== eng(BASE_SRC) && unFw(eng(NEW7)) === eng(BASE_SRC), '§7 薪資計算引擎區段（payR0～Handlers）：換回 payLeaveUsedBefore 兩處原句後跟基準逐位元組相同（其他引擎改動都會讓這項紅）');
   // 頂層（函式以外）只多了存檔不凍結的常數／var
   const top = (x) => x.split('\n').filter((l) => /^(var|const|let) /.test(l));
-  eq(top(NEW_SRC).filter((l) => top(BASE_SRC).indexOf(l) < 0).map((l) => l.split('=')[0].trim()), ['var PAY_ATT_FW_FROM', 'var PAY_ATT_PUNCH_COLS', 'var PAY_ATT_QTR_COLS', 'var PAY_ATT_QTR_MAX', 'var PAY_ATT_CONFLICT_MSG'], '§7 頂層只多五個存檔不凍結的常數');
+  eq(top(NEW7).filter((l) => top(BASE_SRC).indexOf(l) < 0).map((l) => l.split('=')[0].trim()), ['var PAY_ATT_FW_FROM', 'var PAY_ATT_PUNCH_COLS', 'var PAY_ATT_QTR_COLS', 'var PAY_ATT_QTR_MAX', 'var PAY_ATT_CONFLICT_MSG'], '§7 頂層只多五個存檔不凍結的常數');
 }
 
 /* ════════ §6 假別額度、特休已用（逐欄手填列沒填的假別照 leave 分頁） ════════ */
