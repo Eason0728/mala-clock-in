@@ -5970,7 +5970,7 @@ function handlePayrollCalc(body) {
         att.daily.dates = att.daily.dates.filter(function (d) { return d <= ASOF; });
       }
       if (KZ_FACTS) att.kz_scan = payKzScan_(att.daily, KZ_FACTS[id.trim()], KZF, st, att.kz_days);   // 曠職疑似清單（月中已照 as_of 截掉）
-      if (XSUP && payCompXotOn_(ym)) {   // 支援店帳號的補休也從加班抵（2026-11 起）；計時不抵、不讀（accts 先看正職才載入任何東西）
+      if (XSUP && payCompXotOn_(ym) && XSUP.byEmp[id.trim()] && (XSUP.byEmp[id.trim()].stores || []).length) {   // 支援店帳號的補休也從加班抵（2026-11 起；這次有自動帶入支援帳號的人才做，其他人一張表都不多讀）；計時不抵、不讀（accts 先看正職）
         const cx = payCompXotH_(CXS || (CXS = payCompXsup_()), e, st, ym, XSUP.byEmp[id.trim()], cxRows, cxBad, cxIn, CX_BYNAME);
         if (cx.h > 0) att.comp_xsup_h = cx.h;
         if (cx.err) att.comp_xerr = true;
@@ -6505,13 +6505,6 @@ function handlePayrollFinalize(body) {
     /* 支援店帳號那段沒讀全（2026-12-01，payCompXsup_）：讀不到的單不當 0（當 0 會把欠補休的人放過、或把有加班的人誤擋）→ 不鎖、請再按一次。
        只看這次檢查到的同仁裡有支援店帳號、而且那段讀不到的；沒有支援店帳號的店這段永遠是空的（跟改版前一樣）。 */
     const xErr = typeof bkF.xErrIds === 'function' ? bkF.xErrIds() : [];
-    /* 補休抵加班那邊（PAY_COMP_XOT_FROM 起才會有這個旗標）：草稿 ot_info.comp_xerr＝算薪水時支援店帳號的補休沒讀全 → 同一句擋（上面重算比對已確認草稿跟現在重算的這個旗標一致） */
-    payRead('run').forEach(function (r) {
-      if (String(r.ym) !== ym || payStore(r.store) !== stF) return;
-      let o = {}; try { o = JSON.parse(r.ot_info || '{}') || {}; } catch (e) { o = {}; }
-      const id = String(r.emp_id == null ? '' : r.emp_id).trim();
-      if (o.comp_xerr && xErr.indexOf(id) < 0) xErr.push(id);
-    });
     if (xErr.length) return { ok: false, error: 'recheck_failed', list: [],
       message: '有 ' + xErr.length + ' 位同仁在支援店帳號的加班單或補休沒讀到，補休帳檢查沒做完，這次沒有鎖定，請再按一次' };
     if (neg.length) return { ok: false, error: 'comp_negative', list: neg,
@@ -6526,10 +6519,14 @@ function handlePayrollFinalize(body) {
   payTmMark_('fin.comp');   // 補休帳
   /* 補休抵不掉不能鎖定（出勤規範 4-6、4-10）：休息日第 3 小時起、例假、國定假日的加班不能抵，多請的補休要改成其他假別。解鎖不擋。 */
   if (lock && payOtDailyOn(ym)) {
+    let xotErr = 0;   // 補休抵加班（PAY_COMP_XOT_FROM 起才會有）：草稿 ot_info.comp_xerr＝支援店帳號的補休沒讀全（上面重算比對已確認草稿跟現在重算的這個旗標一致）
     const over = payRead('run').filter(function (r) { return String(r.ym) === ym && payStore(r.store) === stF; }).map(function (r) {
       let o = {}; try { o = JSON.parse(r.ot_info || '{}') || {}; } catch (e) { o = {}; }
+      if (o.comp_xerr) xotErr++;
       return { name: r.name, h: payNum(o.comp_over_h) };
     }).filter(function (x) { return x.h > 0; });
+    if (xotErr) return { ok: false, error: 'recheck_failed', list: [],   // 讀不到不當 0：沿用補休帳（r7）支援店帳號讀不到的同一句，不鎖、請再按一次
+      message: '有 ' + xotErr + ' 位同仁在支援店帳號的加班單或補休沒讀到，補休帳檢查沒做完，這次沒有鎖定，請再按一次' };
     if (over.length) return { ok: false, error: 'comp_over', list: over,
       message: '下面的同仁補休比可以抵的加班多，不能鎖定（休息日第 3 小時起、例假、國定假日、選舉日的加班不能抵）。請把多請的補休改成其他假別：\n' +
         over.map(function (x) { return x.name + '：' + x.h + ' 小時'; }).join('\n') };
@@ -7052,7 +7049,8 @@ function payCompXsupRows_(list, rowsOf, bad, inRange, mOk, byName) {
  *    薪資這邊照姓名讀過的只有本店那份 leave 分頁（payCollect），歷任單位的表薪資本來就不讀。
  *  時數照本店（主管 2026-12-01「都照本店做法」）：本店抵加班只看 leave 分頁的補休（核定時寫入；審核中、已核准還沒核定的申請不抵，作廢時 leave 列會被搬走），
  *    支援帳號也只看那家 leave 分頁；認人照補休帳（payCompXsupBy_：那家名冊同名只有一列＝這個帳號；鏡像列不算，payCompUsedRows_）。同一份表內照日期合計，不同表相加。
- *  跟時數帶入同一批帳號：補休帳認到、這次自動帶入（entry＝XSUP.byEmp[工號]）卻沒有的帳號＝兩邊讀到的對照表不同（例：對照表第一次讀失敗）→ 不算、標 err。
+ *  跟時數帶入同一批帳號：補休帳認到、這次自動帶入（entry＝XSUP.byEmp[工號].stores）卻沒有的帳號＝兩邊讀到的對照表不同 → 不算、標 err。
+ *    （呼叫端只在 entry 有支援帳號時才叫；對照表讀不到時自動帶入本身就是空的、時數也沒帶，這裡不另外補抓，見進度檔。）
  *  rowsOf(code, sheet) 讀表；bad(code, sheet)＝讀不到或分頁不存在；inRange(d)＝本月（月中草稿到截止日）；byName＝payCompXsupBy_ 的快取。
  *  回 { h, err }；err＝有讀不到的（呼叫端記 att.comp_xerr，鎖月 recheck_failed，不當 0）。 */
 function payCompXotH_(XS, e, st, ym, entry, rowsOf, bad, inRange, byName) {
