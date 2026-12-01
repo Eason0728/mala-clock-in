@@ -1048,8 +1048,23 @@ function attQtrOk(v){ const x=n(v); return Number.isInteger(x*4)&&x>=0&&x<=ATT_Q
 /** 這一格這次改成了不合規則的時數？ */
 function attQtrBad(A,A0,k){ return !!ATT_QTR_COLS[k]&&n((A||{})[k])!==n((A0||{})[k])&&!attQtrOk((A||{})[k]); }
 /** 手填支援列（打卡帶入的不算）這次多出來、又不合規則的時數 */
-/** 同後端 paySupQtrKey_：一家支援店一格（有代碼用代碼，舊列用店名）；既有值只認同一家店原有的時數（外部審查第二輪擋項 1） */
-function attSupKey(x){ const c=String(x.code==null?'':x.code).trim().toUpperCase(); return c?'C:'+c:'S:'+String(x.store==null?'':x.store).trim(); }
+/** 同後端 paySupQtrKey_：一家支援店一格；既有值只認同一家店原有的時數（外部審查第二輪擋項 1）。
+    店名與代碼先照計薪同一套解析成同一家店（第三輪擋項：舊列「測試二店」重選成有代碼的同一家店仍是同一格）；店名對到兩家以上（同名）或解析不到＝維持原樣。
+    門市表＝STORE_LIST（後端給的、啟用中的門市）；別名表＝ATT_SUP_ALIAS（抄後端 PAY_SUPPORT_NAME_ALIAS，測試比兩邊一致）。 */
+const ATT_SUP_ALIAS={'小辛辣光復':'SSLGF','麻的小辛辣光復':'SSLGF','小辛辣新竹光復':'SSLGF','墨竹亭金山':'MZTJS','墨金':'MZTJS','墨竹亭光復':'MZTGF','墨復':'MZTGF','墨竹亭六張犁':'MZTLZL','央廚':'CF','中央廚房':'CF'};
+function attSupKey(x){
+  const c=String(x.code==null?'':x.code).trim().toUpperCase(), L=(STORE_LIST||[]).filter(y=>String(y.code||'').trim());
+  const has=k=>L.some(y=>String(y.code).trim().toUpperCase()===k);
+  if(c&&has(c)) return 'C:'+c;
+  const raw=String(x.store==null?'':x.store).replace(/\s+/g,'');
+  if(raw){
+    if(ATT_SUP_ALIAS[raw]) return 'C:'+ATT_SUP_ALIAS[raw];
+    if(has(raw.toUpperCase())) return 'C:'+raw.toUpperCase();
+    const hit=L.filter(y=>String(y.name||'').replace(/\s+/g,'')===raw);
+    if(hit.length===1) return 'C:'+String(hit[0].code).trim().toUpperCase();
+  }
+  return c?'C:'+c:'S:'+raw;
+}
 function attSupQtrBad(A,A0){
   const left={}, out=[];
   ((A0||{}).support||[]).forEach(x=>{ if(x&&typeof x==='object'&&!supIsAuto(x)) (left[attSupKey(x)]=left[attSupKey(x)]||[]).push(n(x.hours)); });

@@ -5063,16 +5063,32 @@ var PAY_ATT_QTR_COLS = { hours: '本店核定時數', personal_h: '事假 H', si
 var PAY_ATT_QTR_MAX = 744;   // 單格上限（主管 2026-12-01）
 /** 時數合規則：0.25 的倍數（整數或 .25、.5、.75；0.25 的倍數在浮點數裡是精確值）、不是負數、不超過 744 */
 function payAttQtrOk_(v) { const x = payNum(v); return Number.isInteger(x * 4) && x >= 0 && x <= PAY_ATT_QTR_MAX; }
-/** 手填支援列的「格」＝同一家支援店（有代碼用代碼，舊列只有店名用店名）。外部審查第二輪擋項 1：既有值例外只認同一家店原有的時數，
- *  不可拿別家店的舊值放行（例：A 店 3.3、B 店 4 對調）。同一家店多列：照值一對一配（列順序、刪一列再加回同值都算原值）。打卡帶入的列不算。 */
-function paySupQtrKey_(x) { const c = String(x.code == null ? '' : x.code).trim().toUpperCase(); return c ? 'C:' + c : 'S:' + String(x.store == null ? '' : x.store).trim(); }
+/** 手填支援列的「格」＝同一家支援店。外部審查第二輪擋項 1：既有值例外只認同一家店原有的時數，不可拿別家店的舊值放行（例：A 店 3.3、B 店 4 對調）。
+ *  同一家店多列：照值一對一配（列順序、刪一列再加回同值都算原值）。打卡帶入的列不算。
+ *  第三輪擋項：店名與代碼先照計薪同一套（paySupportCode_：代碼在門市表→代碼；否則店名去空白→別名表→當代碼→門市表名稱）解析成同一家店，
+ *  舊列只有店名「測試二店」、重選成有代碼的同一家店時仍是同一格。保守：店名對到兩家以上門市（同名）就不合併，維持原樣（店名或原代碼當鍵）；
+ *  解析不到的舊列也維持原樣。storeBy＝payXsupStoreBy_(門市表)。前端 attSupKey 同一套（別名表抄一份，tests/att-save-no-freeze.test.js 比兩邊一致）。 */
+function paySupQtrKey_(x, storeBy) {
+  const c = payXsupCode_(x.code), B = storeBy || {};
+  if (c && B[c]) return 'C:' + c;
+  const raw = String(x.store == null ? '' : x.store).replace(/\s+/g, '');
+  if (raw) {
+    if (PAY_SUPPORT_NAME_ALIAS[raw]) return 'C:' + PAY_SUPPORT_NAME_ALIAS[raw];
+    if (B[raw.toUpperCase()]) return 'C:' + raw.toUpperCase();
+    const hit = Object.keys(B).filter(function (k) { return String(B[k].name || '').replace(/\s+/g, '') === raw; });
+    if (hit.length === 1) return 'C:' + hit[0];
+  }
+  return c ? 'C:' + c : 'S:' + raw;
+}
 /** newList 裡這次多出來（同一家店原本沒有這個值）又不合規則的支援時數 */
 function paySupQtrBad_(newList, oldList) {
   const left = {}, out = [];
-  (Array.isArray(oldList) ? oldList : []).forEach(function (x) { if (x && typeof x === 'object' && !payXsupIsAuto_(x)) (left[paySupQtrKey_(x)] = left[paySupQtrKey_(x)] || []).push(payNum(x.hours)); });
+  let B = null;
+  const key = function (x) { if (B === null) { try { B = payXsupStoreBy_(payRead('store')); } catch (e) { B = {}; } } return paySupQtrKey_(x, B); };
+  (Array.isArray(oldList) ? oldList : []).forEach(function (x) { if (x && typeof x === 'object' && !payXsupIsAuto_(x)) (left[key(x)] = left[key(x)] || []).push(payNum(x.hours)); });
   (Array.isArray(newList) ? newList : []).forEach(function (x) {
     if (!x || typeof x !== 'object' || payXsupIsAuto_(x)) return;
-    const v = payNum(x.hours), l = left[paySupQtrKey_(x)] || [], i = l.indexOf(v);
+    const v = payNum(x.hours), l = left[key(x)] || [], i = l.indexOf(v);
     if (i >= 0) { l.splice(i, 1); return; }
     if (!payAttQtrOk_(v)) out.push(v);
   });

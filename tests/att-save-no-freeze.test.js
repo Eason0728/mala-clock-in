@@ -125,11 +125,11 @@ function front(html, isNew) {
       grabFn(html, 'function attIsManual(A,k)'), grabFn(html, 'function attFieldEdited(A,A0,k)'), grabFn(html, 'function attHumanSet(A)'),
       grabFn(html, 'function attSavePayload(att,att0)'), grabFn(html, 'function attAfterSave(sent,ver)'), grabFn(html, 'function attRevert(id)'));
     if (html.indexOf('function attQtrOk(v)') >= 0) parts.push(grabLine(html, 'const supIsAuto='), grabLine(html, 'const ATT_QTR_COLS='), grabLine(html, 'const ATT_QTR_MAX='), grabFn(html, 'function attQtrOk(v)'), grabFn(html, 'function attQtrBad(A,A0,k)'),
-      grabFn(html, 'function attSupKey(x)'), grabFn(html, 'function attSupQtrBad(A,A0)'), grabFn(html, 'function attCalcBody(ci)'), grabFn(html, 'function attQtrStop(qb)'), grabFn(html, 'function attQtrCell(id,label,v)'),
+      (html.indexOf('const ATT_SUP_ALIAS=') >= 0 ? grabLine(html, 'const ATT_SUP_ALIAS=') : ''), grabFn(html, 'function attSupKey(x)'), grabFn(html, 'function attSupQtrBad(A,A0)'), grabFn(html, 'function attCalcBody(ci)'), grabFn(html, 'function attQtrStop(qb)'), grabFn(html, 'function attQtrCell(id,label,v)'),
       grabFn(html, 'function attQtrMsgCell(id,k)'), grabFn(html, 'function attQtrHint(id,k)'), grabFn(html, 'function attQtrList(att,att0)'));
   }
   const ctx = { console, JSON, Math, Object, Array, String, Number, parseFloat, isNaN, ATT: {}, MASTER: MASTER, STATUS: 'draft',
-    attForeign: () => false, toast: (t, bad) => { ctx.__toasts.push([t, !!bad]); }, __toasts: [], markAttDirty: () => {}, renderAtt: () => {}, ym: () => '2026-11' };
+    attForeign: () => false, toast: (t, bad) => { ctx.__toasts.push([t, !!bad]); }, __toasts: [], STORE_LIST: STORES.map((x) => ({ code: x.code, name: x.name })), markAttDirty: () => {}, renderAtt: () => {}, ym: () => '2026-11' };
   vm.createContext(ctx);
   vm.runInContext(parts.join('\n') + '\nglobalThis.__get=()=>({ATT,ATT0:typeof ATT0==="undefined"?null:ATT0,ATT_FMT:typeof ATT_FMT==="undefined"?null:ATT_FMT,ATT_VER:typeof ATT_VER==="undefined"?null:ATT_VER});', ctx);
   return ctx;
@@ -599,6 +599,44 @@ console.log('\n── §9 外部審查第二輪兩項 ──');
   const L = post(m5, Object.assign({ action: 'payroll_finalize', ym: '2026-11', store: 'SSLGF', lock: true, operator: '會計', inputs: vm.runInContext('ATT', pg5.f) }, cb5[0]));
   const st5 = post(m5, { action: 'payroll_month', ym: '2026-11', store: 'SSLGF', inputs: {} }).status;
   ok(c5.ok && L.ok === false && L.error === 'att_qtr' && st5 !== 'final', '擋項 2 鎖定：帶未存 8.1 鎖定 → 後端 att_qtr、這個月沒鎖', [c5.error, L.error, L.message && L.message.slice(0, 80), st5]);
+}
+/* ════════ §10 外部審查第三輪：舊支援列（只有店名）重選成同一家店（有代碼）＝同一格 ════════ */
+console.log('\n── §10 支援店名與代碼正規化 ──');
+{
+  const month = (m) => post(m, { action: 'payroll_month', ym: '2026-11', store: 'SSLGF', inputs: {}, att_fmt: 2 });
+  const qList = (pg) => vm.runInContext('attQtrList(ATT,ATT0)', pg.f);
+  const SUP = (rows) => ({ ym: '2026-11', emp_id: 'E2', store: 'SSLGF', hours: '', extra_ot: 0, personal_h: '', sick_h: '', annual_h: '', deduct_days: '', updated_at: '2026-11-21T10:00:00+08:00', menstrual_h: '', disaster_h: '',
+    full_attend: 0, work_days: '', wage_override: 0, dorm_override: '', meal_on: 0, custom_add_label: '', custom_add_amt: 0, custom_ded_label: '', custom_ded_amt: 0, holiday_h: '', custom_add_more: '[]', hours_manual: '2',
+    support: JSON.stringify(rows) });
+  const supCase = (orig, edit) => {
+    const m = mkWorld(NEW_SRC, { input: [SUP(orig)] }), pg = newPage(month(m));
+    pg.f.__e = edit; vm.runInContext('ATT.E2.support=globalThis.__e(ATT.E2.support);', pg.f);
+    const res = post(m, Object.assign({ action: 'payroll_input_set' }, pg.body()));
+    return [qList(pg).length, res.ok === true ? true : res.error];
+  };
+  const C = (fn) => (s0) => fn(JSON.parse(JSON.stringify(s0)));
+  const OLDN = (h, name) => ({ store: name || '測試二店', hours: h, rate: 200, amount: '' });   // 舊列：只有店名、沒有代碼
+  eq(supCase([OLDN(3.3)], C((s0) => { s0[0].code = 'SSLHQ'; s0[0].store = '測試二店'; return s0; })), [0, true], '第三輪擋項重現：舊列「測試二店」3.3 重選成同一家（SSLHQ）、時數不動 → 照存');
+  eq(supCase([OLDN(3.3)], C((s0) => { s0[0].code = 'SSLGF'; s0[0].store = '測試本店'; return s0; })), [1, 'att_qtr'], '舊列「測試二店」3.3 重選成另一家（SSLGF）→ 擋');
+  eq(supCase([OLDN(3.3, 'B店')], C((s0) => s0)), [0, true], '店名解析不到任何代碼的舊列（B店）沒動 → 照存（維持原行為）');
+  eq(supCase([OLDN(3.3, 'B店')], C((s0) => { s0[0].code = 'SSLHQ'; s0[0].store = '測試二店'; return s0; })), [1, 'att_qtr'], '解析不到的舊列（B店）改選 SSLHQ → 不同一家 → 擋');
+  eq(supCase([OLDN(3.3, ' 測試 二店 ')], C((s0) => { s0[0].code = 'SSLHQ'; s0[0].store = '測試二店'; return s0; })), [0, true], '店名有空白（同計薪：去空白再比）重選同一家 → 照存');
+  eq(supCase([OLDN(3.3, '墨竹亭金山')], C((s0) => { s0[0].code = 'MZTJS'; s0[0].store = '墨竹亭金山'; return s0; })), [0, true], '店名是別名表裡的舊稱（墨竹亭金山→MZTJS）重選成 MZTJS → 照存');
+  eq(supCase([OLDN(3.3), { store: '測試本店', code: 'SSLGF', hours: 4, rate: 200, amount: '' }], C((s0) => { s0[0].hours = 4; s0[1].hours = 3.3; s0[0].code = 'SSLHQ'; return s0; })), [1, 'att_qtr'], '舊列 A（店名）3.3、B（代碼）4 對調 → 仍擋');
+  eq(supCase([OLDN(3.3), OLDN(4)], C((s0) => { s0[0].code = 'SSLHQ'; s0[1].hours = 3.3; s0[0].hours = 4; return s0; })), [0, true], '同店兩列（都是舊店名）一列重選成代碼、兩列互換 → 同店原有的值，照存');
+  eq(supCase([OLDN(3.3)], C((s0) => s0.concat([{ store: '測試二店', code: 'SSLHQ', hours: 3.3, rate: 200, amount: '' }]))), [1, 'att_qtr'], '舊列 3.3 沒動、同店再加一列 3.3（代碼）→ 多出來那列擋');
+  // 前後端鍵一致：同一份門市表（含同名兩家）＋各種列
+  const ST = [{ code: 'SSLGF', name: '測試本店' }, { code: 'SSLHQ', name: '測試二店' }, { code: 'X1', name: '同名店' }, { code: 'X2', name: '同名店' }];
+  const ROWS = [{ store: '測試二店' }, { store: ' 測試 二店' }, { code: 'sslhq', store: '' }, { code: 'SSLHQ', store: '別的字' }, { store: 'SSLHQ' }, { store: '同名店' }, { code: 'X1', store: '同名店' },
+    { store: '墨金' }, { store: 'B店' }, { code: 'ZZ9', store: '' }, { code: 'ZZ9', store: '測試本店' }, { store: '' }];
+  const m = mkWorld(NEW_SRC); m.run(RESET);
+  const back = JSON.parse(m.run('JSON.stringify(' + JSON.stringify(ROWS) + '.map(function (x) { return paySupQtrKey_(x, payXsupStoreBy_(' + JSON.stringify(ST) + ')); }))'));
+  const pg = newPage(month(m)); pg.f.STORE_LIST = ST;
+  const front = ROWS.map((x) => { pg.f.__x = x; return vm.runInContext('attSupKey(globalThis.__x)', pg.f); });
+  eq(front, back, '前後端支援店鍵逐列相同（同名兩家「同名店」不合併＝S:同名店；代碼不在門市表時看店名）');
+  eq(back.slice(5, 7), ['S:同名店', 'C:X1'], '同名兩家：舊列「同名店」不合併到任一家（保守）→ 重選成 X1 算新的一格、照規則驗');
+  const aliasBack = m.run('JSON.stringify(PAY_SUPPORT_NAME_ALIAS)'), aliasFront = JSON.stringify(vm.runInContext('ATT_SUP_ALIAS', pg.f));
+  eq(aliasFront, aliasBack, '前端別名表 ATT_SUP_ALIAS ＝ 後端 PAY_SUPPORT_NAME_ALIAS（逐字）');
 }
 /* ════════ §7 改動範圍（驗收 A）：跟本分支的比對基準比，Payroll.gs 只動了存檔不凍結那幾支；引擎區段只動 payLeaveUsedBefore 兩處 ════════ */
 console.log('\n── §7 改動範圍 ──');
