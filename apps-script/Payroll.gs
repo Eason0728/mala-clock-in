@@ -9272,15 +9272,13 @@ var PNL_INS_SELF_KEYS = ['labor_ins', 'health_ins', 'group_ins', 'pension'];
  *  ⚠ costRows()/costStable() 口徑改了，這裡要一起改——三處同一份規則正本
  *  （見 mala-payroll skill「人事成本分類」那節，2026-09-03 已經改過三次）。
  *  刻意不含 custom_add／custom_ded／宿舍收入 g.dorm，與 costStable() 對齊。 */
-/** 跨店請款時薪：payroll.html supClaimRate 的逐字 port（2026-11-17）。2026-10 以前回 null＝照舊兩段式。 */
+/** 跨店請款時薪：payroll.html supClaimRate 的逐字 port。2026-10 以前回 null＝照舊兩段式。
+ *  2026-11 起（主管 2026-12-01 定案，取代 2026-11-17 的「支援同仁時薪」）：只看同仁原單位（薪資主檔所在計薪單位 m.store），
+ *  總部 HQ／MZTHQ／SSLHQ＝300、其餘（門市、央廚）＝250；不看職級、不分正職計時。不分加班、金額欄手填不採用見 paySupClaimRows_。 */
+var PAY_SUP_FLAT_HQ = ['HQ', 'MZTHQ', 'SSLHQ'];
 function pnlSupClaimRate_(ym, r, m, cfg) {
   if (!(String(ym || '') >= '2026-11')) return null;
-  if (r.is_full_time) {
-    var meal = (cfg && cfg.ot_meal_fixed !== '' && cfg.ot_meal_fixed != null) ? payNum(cfg.ot_meal_fixed) : 2000;
-    return (payNum(m.base) + payNum(m.skill_allow) + payNum(m.night_allow) + payNum(m.mgr_allow) + payNum(m.editor_allow) + payNum(m.attend_cap) + meal) / 240;
-  }
-  return (r.earn || []).filter(function (x) { return x.item_key === 'hourly_wage' || x.item_key === 'pt_attend_plus' || x.item_key === 'pt_tenure_plus'; })
-    .reduce(function (s, x) { return s + payNum(x.rate); }, 0);
+  return PAY_SUP_FLAT_HQ.indexOf(payXsupRowStore_(m && m.store)) >= 0 ? 300 : 250;
 }
 /** 跨店請款加成：payroll.html supXAddAll 的逐字 port（2026-11-22；r3 Codex 擋項 1）。有 xr 戳記用 xclaim（含休息日／例假／國定假日／選舉日），沒有照舊 cross_ot。
  *  引擎的 xclaim／cross_ot 已經是「這個人、這家店、整月」的合計 → 每家店只入帳一次：給同一家店「沒有指定金額」的支援列（有門市代碼的優先，r4）；
@@ -9323,14 +9321,16 @@ function paySupClaimRows_(ym, results, master, supBy, cfg) {
     var gapH = r.base_hours != null ? Math.max(0, payNum(r.base_hours) - payNum(r.total_hours)) : 0;
     var alloc = pnlAllocGapHours_(sup.map(function (x) { return payNum(x.hours); }), gapH);
     var cr = pnlSupClaimRate_(ym, r, mEmp, cfg);
-    var xadd = pnlSupXAddAll_(r, sup, sup.map(function (x) { return cr != null ? cr : payNum(x.rate); }));
+    // 2026-11 起（cr 有值）：不分加班（加成歸 0）、金額欄手填不採用＝一律時數×固定費率（主管 2026-12-01 定案）；2026-10 以前照舊
+    var xadd = cr != null ? sup.map(function () { return { h: 0, add: 0 }; }) : pnlSupXAddAll_(r, sup, sup.map(function (x) { return payNum(x.rate); }));
     sup.forEach(function (x, i) {
       var h = payNum(x.hours), rt = cr != null ? cr : payNum(x.rate);
       var t1 = (cr == null && gapRate > 0) ? alloc[i] : 0, t2 = h - t1;
       var otAdd = xadd[i].add;
-      var amt = payNum(x.amount) || (t1 * gapRate + t2 * rt + otAdd);
+      var fx = cr == null && !!payNum(x.amount);
+      var amt = cr != null ? h * rt : (payNum(x.amount) || (t1 * gapRate + t2 * rt + otAdd));
       out.push({ emp_id: String(r.emp_id), ft: !!r.is_full_time, store: x.store || '（未指定）', code: String(x.code || ''),
-                 hours: h, rate: rt, gapH: t1, gapRate: gapRate, otH: xadd[i].h, otAdd: otAdd, amount: amt, fixed: !!payNum(x.amount) });
+                 hours: h, rate: rt, gapH: t1, gapRate: gapRate, otH: xadd[i].h, otAdd: otAdd, amount: amt, fixed: fx });
     });
   });
   return out;

@@ -1299,17 +1299,15 @@ function allocGapHours(hoursArr, gap){
   }
   return alloc;
 }
-/* 跨店請款時薪（2026-11-17 Eason，2026-11 薪資起）：請款＝支援時數 × 支援同仁時薪。
- *   正職＝月工資÷240（本薪＋職能＋夜間＋店長＋小編＋績效上限＋伙食費，同加班時薪）；計時＝當月實際時薪（基本＋滿勤＋年資）。
+/* 跨店請款時薪（2026-11 薪資起；主管 2026-12-01 定案，取代 2026-11-17 的「支援同仁時薪」）：
+ *   只看同仁原單位（薪資主檔所在計薪單位）：總部 HQ／MZTHQ／SSLHQ＝300、其餘（門市、央廚）＝250；不看職級、不分正職計時。
+ *   不分加班（加成歸 0）、金額欄手填不採用，見 costTotals。
  *   2026-10 以前回 null＝照舊兩段式（缺口×差額費率＋其餘×支援門市費率）。後端 pnlSupClaimRate_ 逐字同一套。 */
 const SUP_CLAIM_FROM='2026-11';
+const SUP_FLAT_HQ=['HQ','MZTHQ','SSLHQ'];
 function supClaimRate(ymv, r, m, cfg){
   if(!(String(ymv||'')>=SUP_CLAIM_FROM)) return null;
-  if(r.is_full_time){
-    const meal=(cfg&&cfg.ot_meal_fixed!==''&&cfg.ot_meal_fixed!=null)?n(cfg.ot_meal_fixed):2000;
-    return (n(m.base)+n(m.skill_allow)+n(m.night_allow)+n(m.mgr_allow)+n(m.editor_allow)+n(m.attend_cap)+meal)/240;
-  }
-  return (r.earn||[]).filter(x=>x.item_key==='hourly_wage'||x.item_key==='pt_attend_plus'||x.item_key==='pt_tenure_plus').reduce((s,x)=>s+n(x.rate),0);
+  return SUP_FLAT_HQ.indexOf(String((m&&m.store)==null?'':m.store).trim().toUpperCase())>=0?300:250;
 }
 /* 跨店請款的加成（2026-11-22 N4、定案 D1–D4）：引擎 ot_info 有 xr 戳記才用新公式——xclaim 每家店的
    平日 1.34／1.67 段（現行）＋休息日三段、例假／國定假日／選舉日超過 8 小時那段、正職加發（d8）、計時加倍（hx）；
@@ -1374,15 +1372,17 @@ function costTotals(){
       const gapH=r.base_hours!=null?Math.max(0,n(r.base_hours)-n(r.total_hours)):0;
       const alloc=allocGapHours(sup.map(x=>n(x.hours)), gapH);
       const cr=supClaimRate(typeof ym==='function'?ym():'', r, MASTER.find(m=>String(m.emp_id)===String(r.emp_id))||{}, CFG);
-      const xadd=supXAddAll(r, sup, sup.map(x=>cr!=null?cr:n(x.rate)));
+      // 2026-11 起（cr 有值）：不分加班（加成歸 0）、金額欄手填不採用＝一律時數×固定費率（主管 2026-12-01 定案）；2026-10 以前照舊
+      const xadd=cr!=null?sup.map(()=>({h:0,add:0})):supXAddAll(r, sup, sup.map(x=>n(x.rate)));
       sup.forEach((x,i)=>{
         const h=n(x.hours), rt=cr!=null?cr:n(x.rate);
         const t1=(cr==null&&gapRate>0)?alloc[i]:0, t2=h-t1;
-        // 跨店加班加成（2026-11-18 平日；2026-11-22 加休息日／例假／國定假日／選舉日）：只加加成那段、補休抵掉的不加；每家店只入帳一次，見 supXAddAll
+        // 跨店加班加成（2026-10 以前的舊公式才有；見 supXAddAll）
         const otH=xadd[i].h, otAdd=xadd[i].add;
-        const amt=n(x.amount)||(t1*gapRate+t2*rt+otAdd);   // 金額欄有填＝以填的為準（特殊協議）
+        const fx=cr==null&&!!n(x.amount);
+        const amt=cr!=null?h*rt:(n(x.amount)||(t1*gapRate+t2*rt+otAdd));   // 2026-10 以前：金額欄有填＝以填的為準（特殊協議）
         g.sup.push({emp_id:String(r.emp_id),name:r.name,ft:r.is_full_time,store:x.store||'（未指定）',code:String(x.code||''),
-                    hours:h,rate:rt,gapH:t1,gapRate:gapRate,otH:otH,otAdd:otAdd,amount:amt,fixed:!!n(x.amount)});
+                    hours:h,rate:rt,gapH:t1,gapRate:gapRate,otH:otH,otAdd:otAdd,amount:amt,fixed:fx});
         g.supTotal+=amt;
       });
     }
