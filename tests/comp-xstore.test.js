@@ -645,7 +645,7 @@ const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
 /* 2026-12-01 疊上「出勤資料存檔不凍結」（fix/att-save-no-freeze-r7）：多改了工時存讀那幾支＋假別額度、特休讀工時列的地方（其中 payAnnualInfo、payLeaveUsedBefore 跟 r6-B 同一支）。
    那些改動只在新格式列（hours_manual='2'）或新版頁面（att_fmt:2）才有作用；本修正的改動範圍由 tests/att-save-no-freeze.test.js §7 守，這裡兩邊都先把那 13 支拿掉再比。 */
 const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
-  'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs'];
+  'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_'];
 const notFw = (n) => ATT_FW_FNS.indexOf(n) < 0;
 chk('有改或新增的頂層函式只有這幾支（存檔不凍結那 13 支除外）', changed.filter(notFw), ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
   'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payHistRawKey_', 'payNextYm_', 'payReqVoided_'].concat(

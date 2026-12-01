@@ -1030,11 +1030,31 @@ function attFw(){ return ATT_FMT===2; }
 function attLegacyRow(A){ return !!(A&&A._manual&&A._fmt!==2); }
 /** 這一格現在是不是手填（畫面標示用） */
 function attIsManual(A,k){ A=A||{}; return attLegacyRow(A)||(A._fmt===2&&(A._hm||[]).indexOf(k)>=0); }
-/** 存檔時這一格要不要存成手填：已經是手填的照舊；跟著打卡的格子改成跟讀進來時不一樣才算 */
+/** 存檔時這一格要不要存成手填：已經是手填的照舊；跟著打卡的格子改成跟讀進來時不一樣才算。
+    精確比較（外部審查第一輪擋項 1：原本差 0.005 以內當沒改，8→8.004 會漏存）：後端照收到的數字原樣存、讀回原樣；
+    沒動的格子 A[k] 就是讀進來的同一個數字（含打卡逐日相加的浮點雜訊），不會被當成改過；改了又改回原值＝同一個數字＝沒改。 */
 function attFieldEdited(A,A0,k){
   A0=A0||{};
   if(A0._fmt===2&&(A0._hm||[]).indexOf(k)>=0) return true;
-  return Math.abs(n(A[k])-n(A0[k]))>=0.005;
+  return n(A[k])!==n(A0[k]);
+}
+/* 時數只認整數或 .25、.5、.75（主管 2026-12-01，外部審查第一輪）：只驗「這次真的改過」的時數格（跟讀進來時不同的數字）；
+   打卡歸集來沒動的格子、既有手填值、出勤天數、全勤扣減天數、額外加班、手填支援不驗。後端 payroll_input_set（att_fmt 2）同一條規則再驗一次（payAttQtrOk_）。 */
+const ATT_QTR_COLS={hours:'本店核定時數',personal_h:'事假 H',sick_h:'病假 H',menstrual_h:'生理假 H',disaster_h:'天災假 H',annual_h:'特休 H',holiday_h:'國定假日時數'};
+function attQtrOk(v){ return Number.isInteger(n(v)*4); }
+/** 這一格這次改成了不合規則的時數？ */
+function attQtrBad(A,A0,k){ return !!ATT_QTR_COLS[k]&&n((A||{})[k])!==n((A0||{})[k])&&!attQtrOk((A||{})[k]); }
+function attQtrMsgCell(id,k){ const nm=(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id; return nm+'「'+ATT_QTR_COLS[k]+'」填 '+n((ATT[id]||{})[k]); }
+/** 輸入當下提示（不改數字；存檔時會擋） */
+function attQtrHint(id,k){
+  if(!attFw()||!attQtrBad(ATT[id],ATT0[id],k)) return;
+  toast(attQtrMsgCell(id,k)+'：時數只能填整數或 .25、.5、.75（例 8、8.25、8.5、8.75），請改正後再按「儲存工時」',true);
+}
+/** 存檔前檢查：回不合規則的格子清單 */
+function attQtrList(att,att0){
+  const out=[];
+  Object.keys(att||{}).forEach(id=>{ Object.keys(ATT_QTR_COLS).forEach(k=>{ if(attQtrBad(att[id],(att0||{})[id],k)) out.push(attQtrMsgCell(id,k)); }); });
+  return out;
 }
 /** 只能人填的欄位有沒有東西（有＝這個人要存一列） */
 function attHumanSet(A){
@@ -1107,13 +1127,14 @@ async function saveAtt(){
   if(scopeLimited()){ const own={}; MASTER.forEach(m=>{own[String(m.emp_id).trim()]=1}); sendAtt={};
     Object.keys(ATT||{}).forEach(k=>{ if(own[String(k).trim()]) sendAtt[k]=ATT[k]; }); }
   const fw=attFw();   // 後端看得懂逐欄手填（2026-12-01）：只送有手填東西的人、只把改過的格子存成手填
+  if(fw){ const qb=attQtrList(sendAtt,ATT0); if(qb.length){ attBtnIdle(b); toast('無法儲存：時數只能填整數或 .25、.5、.75。請改正這幾格：'+qb.join('、'),true); return; } }   // 時數規則（主管 2026-12-01）：一格不送
   if(fw) sendAtt=attSavePayload(sendAtt,ATT0);
   else if(ym()>=XSUP_FROM){ const t={}; Object.keys(sendAtt||{}).forEach(k=>{ if(attSendable(sendAtt[k])) t[k]=sendAtt[k]; }); sendAtt=t; }
   const wk=STORE+'|'+ym(); writeFence(wk);   // 寫入柵欄（送出時）：寫入前發出的月資料讀取回來不套用（2026-11-23）
   const r=await wpost('payroll_input_set',fw?{ym:ym(),inputs:sendAtt,att_fmt:2,att_ver:ATT_VER}:{ym:ym(),inputs:sendAtt});
   if(!r.ok){attBtnIdle(b);toast('儲存失敗：'+(r.message||r.error||''),true);return}
   writeFence(wk);   // 寫入柵欄（成功時）   // 沒存成：編輯還在，圓點跟著回來（2026-11-23）
-  if(fw&&STORE+'|'+ym()===wk){ attAfterSave(sendAtt,r.att_ver); renderAtt(); }   // 畫面標示跟著存好的內容（哪幾格是手填）
+  if(fw&&STORE+'|'+ym()===wk){ attAfterSave(sendAtt,r.att_ver); renderAtt(); ATT_DIRTY=false; }   // 畫面標示跟著存好的內容（哪幾格是手填）；試算表已是正本→存後重算送 {}（CALC_INPUTS），沒手填的格子用最新打卡、不拿畫面上開頁時的值蓋掉（外部審查第一輪觀察 2）
   await doCalc(undefined,true);   // 存完用新工時重算帶出數字（true＝工時已存：這個月讀取失敗時重算後可以重新載入）
   ATT_DIRTY=false;   // 存好了，解除未儲存提醒
   b.classList.add('done'); b.textContent='✓ 存檔完成';
@@ -2124,7 +2145,7 @@ function renderAtt(){
     // 國定假日時數（計時）：當天出勤時薪雙倍；有填國定假日日期就自動帶出，也可手改
     { const mk=isFT(e)?['','']:attMark(A,'holiday_h');
     h+=`<td${mk[0]}>${isFT(e)?'—':`<input type="number" step="0.25" value="${esc(n(A.holiday_h)||0)}"
-        onchange="ATT[${jsa(e.emp_id)}].holiday_h=n(this.value)">${mk[1]}`}</td>`; }
+        onchange="ATT[${jsa(e.emp_id)}].holiday_h=n(this.value);attQtrHint(${jsa(e.emp_id)},'holiday_h')">${mk[1]}`}</td>`; }
     // 出勤天數（正職）：餐費補助用，自動帶打卡有核定的天數、可手改。計時—
     { const mk=!isFT(e)?['','']:attMark(A,'work_days');
     h+=`<td${mk[0]}>${!isFT(e)?'—':`<input type="number" step="1" value="${esc(A.work_days??0)}"
@@ -2137,7 +2158,7 @@ function renderAtt(){
       const dis=!isFT(e)&&(k==='extra_ot'||k==='deduct_days');
       const mk=(dis||k==='extra_ot')?['','']:attMark(A,k);   // 額外加班只能人填，不標
       h+=`<td${mk[0]}>${dis?'—':`<input type="number" step="0.25" value="${esc(A[k]??0)}"
-        onchange="ATT[${jsa(e.emp_id)}]['${k}']=n(this.value)">${mk[1]}`}</td>`;
+        onchange="ATT[${jsa(e.emp_id)}]['${k}']=n(this.value);attQtrHint(${jsa(e.emp_id)},'${k}')">${mk[1]}`}</td>`;
     });
     // 支援時數讀取失敗（後端 JSON 解析不了）要看得見——不然會靜靜當成 0，
     // 而且一旦按了儲存就把空值寫回去、原始資料永久消失（2026-08-24 加）

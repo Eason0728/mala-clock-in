@@ -200,6 +200,26 @@ try:
                 cl = [x for x in seen[k:] if x.get('action') == 'payroll_input_set']
                 ok(bname + ' F 整批清除：確認框講清楚會一起刪自訂加扣、可改按「改回打卡」', dialogs and '自訂加薪、自訂扣款' in dialogs[0] and '改回打卡' in dialogs[0], dialogs[:1])
                 ok(bname + ' F 確認後：送空的工時（帶版本）、11 月工時列清光', cl and cl[0].get('inputs') == {} and cl[0].get('att_ver') and rows11() == [], (cl[:1], rows11()))
+            # ── G 外部審查第一輪擋項 1＋主管規則「時數只認整數或 .25、.5、.75」（第二輪）；存後重算不送畫面舊值 ──
+            if not ONLY or 'G' in ONLY:
+                openp()
+                h0 = att('E1', 'hours'); h2 = att('E2', 'hours')
+                setf('E1', 'hours', round(h0 + 0.004, 3))
+                ok(bname + ' G 改成 +0.004：輸入當下紅色提示時數規則', '時數只能填整數或 .25、.5、.75' in msg(), msg())
+                setf('E1', 'custom_add_label', '加給'); setf('E1', 'custom_add_amt', 500)
+                sv = save()
+                ok(bname + ' G 按儲存：不送、提示「無法儲存」並點名那一格、沒有「存檔完成」、● 還在、工時表沒動', not sv and '無法儲存：時數只能填整數或 .25、.5、.75' in msg() and '本店核定時數' in msg() and '存檔完成' not in btn() and '●' in btn() and rows11() == [],
+                   (msg(), btn(), rows11()))
+                t('approve', d='2026-11-23', id='E2', h=8)   # 開頁之後 E2 補核定 8H（畫面上還是舊值）
+                setf('E1', 'hours', h0 + 0.25)
+                k = len(seen); sv = save()
+                calc = [x for x in seen[k:] if x.get('action') == 'payroll_calc']
+                r = rows11()
+                ok(bname + ' G 改成 +0.25：照存，工時表 E1 時數＝畫面上的值（手填）、加薪 500', sv and sv[0]['inputs']['E1'].get('_edit') == ['hours'] and [(x['emp_id'], x['hours'], x['custom_add_amt']) for x in r] == [('E1', h0 + 0.25, 500)], r)
+                ok(bname + ' G 存後重算送 {}（試算表是正本，不拿畫面上開頁時的出勤值去算）', calc and calc[0].get('inputs') == {}, [c.get('inputs') for c in calc][:1])
+                th = pg.evaluate("(RESULTS.find(x=>String(x.emp_id)==='E2')||{}).total_hours")
+                ok(bname + ' G 存後重算的 E2 時數＝最新打卡（開頁後補核定的 8H 有算進去）', th == h2 + 8, (th, h2))
+                ok(bname + ' G 沒有頁面錯誤、● 已消失', not errs and '●' not in btn(), (btn(), errs[:3]))
             b.close()
 finally:
     try: proc.terminate(); proc.wait(timeout=10)
