@@ -1,7 +1,9 @@
 /* 跨店請款 N4（2026-11-22 Eason 定案 D1–D7）：休息日／例假／國定假日／選舉日的加成也向被支援單位請款，
  * 超過 8 小時那段照平日現行吸收規則（有上限）、8 小時以內照兩邊時數比例（PAY_XCLAIM_SHARE）；補休抵掉的不請。
  * 只動請款與 D5 加班單檢查，任何人的應發扣款不可以變（V2 由這支的「有沒有跨店資料同一人逐欄相同」＋engine-diff 守）。
- * 全部虛構姓名與金額。加班時薪（月工資÷240）＝200、計時時薪＝200。 */
+ * 全部虛構姓名與金額。加班時薪（月工資÷240）＝200、計時時薪＝200。
+ * 2026-12-01 主管定案：2026-11 起請款改「時數×固定費率（原單位總部 300、其餘 250）」、不加成、手填金額不採用 → 下面經過 costTotals／paySupClaimRows_ 的 2026-11 情境改成新預期；
+ * 直接呼叫 pnlSupXAddAll_／payOtCrossClaim_ 的加成分配測試不變（函式還在，2026-10 以前的月份照用）。 */
 'use strict';
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const H = require('./helpers/payroll-vm.js');
@@ -237,10 +239,10 @@ function randomCase() {
   vm.runInContext('RESULTS=' + JSON.stringify(results) + ';MASTER=' + JSON.stringify(master) + ';ATT=' + JSON.stringify(att) + ';CFG=' + JSON.stringify(H.cfg) + ';STATUS="draft";COST_SNAP=null;', sbF);
   const front = J(vm.runInContext('costStable(costTotals())', sbF));
   chk('V4 前端 costStable vs 後端 pnlEstimateClassify_ 逐鍵相同', front, back);
-  chk('V4 請款確實含新加成（金山 > 舊公式）', back.support['金山'] > 2 * (5 * 200) + 200, true);
+  chk('V4 2026-11 起（主管 12/1 定案）請款＝時數×250（原單位 MZTGF）、不加成：金山 16H、六張犁 6H', [back.support['金山'], back.support['六張犁']], [16 * 250, 6 * 250]);
   const sup9 = J(vm.runInContext('costTotals().sup.filter(x=>x.emp_id==="X9")', sbF));
   const oldAdd = (results[0].ot_info.cross_ot || []).reduce((a, c) => a + (c.h43 * 0.34 + c.h53 * 0.67) * 200, 0);
-  chk('V5 已鎖沒快照（ot_info 沒 xr）：照舊公式', r2(sup9.reduce((a, x) => a + x.amount, 0)), r2(6 * 200 + oldAdd));
+  chk('V5 已鎖沒快照（ot_info 沒 xr）：2026-11 起有沒有 xr 都一樣＝時數×250、不加成（12/1 定案前是照舊公式）', [r2(sup9.reduce((a, x) => a + x.amount, 0)), oldAdd > 0], [6 * 250, true]);
   // 已鎖定有快照：讀快照，新程式碰不到
   vm.runInContext('STATUS="final";COST_SNAP={support:{"金山":123},detail:{sup:[{emp_id:"X0",store:"金山",hours:6,rate:200,amount:123}]}};', sbF);
   chk('V5 已鎖有快照：請款＝快照金額', J(vm.runInContext('costTotals().sup.map(x=>x.amount)', sbF)), [123]);
@@ -369,31 +371,32 @@ function randomCase() {
   const row = (code, store, hours, amount) => ({ code, store, hours, rate: 200, amount: amount == null ? '' : amount, auto: false });
   // 擋項 1：同一人同一店拆成好幾筆 → 加成只入帳一次
   const one = cost(RD, [row('MZTJS', '金山', 5)]);
-  chk('r3-1 一筆 5h：前端＝後端＝2,020.5', [one.front, one.back], [2020.5, 2020.5]);
+  // 2026-11 起（主管 12/1 定案）：請款＝時數×250（原單位 MZTGF）、不加成、金額欄不採用；下面 r3／r4／r5 的同一批情境改驗「不重複、前端＝後端、指定金額被忽略」
+  chk('r3-1 一筆 5h：前端＝後端＝1,250', [one.front, one.back], [1250, 1250]);
   const two = cost(RD, [row('MZTJS', '金山', 2), row('MZTJS', '金山', 3)]);
-  chk('r3-1 同店拆 2＋3：前端＝後端＝2,020.5（修正前 3,041）', [two.front, two.back], [2020.5, 2020.5]);
+  chk('r3-1 同店拆 2＋3：前端＝後端＝1,250', [two.front, two.back], [1250, 1250]);
   const three = cost(RD, [row('MZTJS', '金山', 1), row('MZTJS', '金山', 1), row('MZTJS', '金山', 3)]);
-  chk('r3-1 同店拆 1＋1＋3：2,020.5', [three.front, three.back], [2020.5, 2020.5]);
+  chk('r3-1 同店拆 1＋1＋3：1,250', [three.front, three.back], [1250, 1250]);
   const mix = cost(RD, [Object.assign(row('MZTJS', '金山', 3), { auto: true }), row('MZTJS', '金山', 2)]);
-  chk('r3-1 自動帶入 3＋手填 2（同店）：2,020.5，加成在第一筆', [mix.front, mix.back, mix.sup.map((x) => r2(x.otAdd))], [2020.5, 2020.5, [1020.5, 0]]);
+  chk('r3-1 自動帶入 3＋手填 2（同店）：1,250，沒有加成', [mix.front, mix.back, mix.sup.map((x) => r2(x.otAdd))], [1250, 1250, [0, 0]]);
   const sameName = cost(RD, [row('MZTJS', '金山', 5), row('MZTLZL', '金山', 1)]);
-  chk('r3-1 兩邊都有代碼只比代碼：同名不同代碼那筆不加', [sameName.front, sameName.back, sameName.sup.map((x) => r2(x.otAdd))], [2220.5, 2220.5, [1020.5, 0]]);
+  chk('r3-1 同名不同代碼兩筆 5＋1：1,500，沒有加成', [sameName.front, sameName.back, sameName.sup.map((x) => r2(x.otAdd))], [1500, 1500, [0, 0]]);
   const noCode = cost(RD, [row('', '金山', 5)]);
-  chk('r3-1 手填沒有代碼：照店名對到（同正式版）', [noCode.front, noCode.back], [2020.5, 2020.5]);
+  chk('r3-1 手填沒有代碼：一樣時數×250', [noCode.front, noCode.back], [1250, 1250]);
   // 擋項 2：金額指定＝整筆以填的為準，不另加加成（既有語意，不改）；前端、後端（月中估算同一支）、快照一致
   const fx = cost(RD, [row('MZTJS', '金山', 5, 1600)]);
-  chk('r3-2 只有指定金額 1,600：請款＝1,600（不加不重複），前端＝後端', [fx.front, fx.back], [1600, 1600]);
-  chk('r3-2 快照逐筆＝1,600、fixed、沒有加成', fx.detail.sup.map((x) => [x.amount, x.fixed, x.otAdd]), [[1600, true, 0]]);
-  chk('r3-2 明細文字「（金額指定）」不帶加成', fx.text.map((x) => /金額指定/.test(x[0]) && !/加成/.test(x[0])), [true]);
+  chk('r3-2 填了指定金額 1,600：2026-11 起不採用，請款＝5H×250＝1,250，前端＝後端', [fx.front, fx.back], [1250, 1250]);
+  chk('r3-2 快照逐筆＝1,250、不是 fixed、沒有加成', fx.detail.sup.map((x) => [x.amount, x.fixed, x.otAdd]), [[1250, false, 0]]);
+  chk('r3-2 明細文字不再顯示「（金額指定）」、也沒有加成', fx.text.map((x) => /金額指定/.test(x[0]) || /加成/.test(x[0])), [false]);
   const fx2 = cost(RD, [row('MZTJS', '金山', 2, 1600), row('MZTJS', '金山', 3)]);
-  chk('r3-2 同店 指定 1,600＋一般 3h：1,600＋600＋加成 1,020.5（加成給沒指定那筆、只一次）', [fx2.front, fx2.back], [3220.5, 3220.5]);
+  chk('r3-2 同店 指定 1,600（2H）＋一般 3H：指定金額不採用＝5H×250＝1,250', [fx2.front, fx2.back], [1250, 1250]);
   // 擋項 5：鎖定後（快照）明細與草稿逐字相同；舊快照（沒有 otH／otAdd）照正式版讀法
   const draftText = two.text;
   const snapDet = J(S.call('paySnapDetailSanitize_', two.detail));
   vm.runInContext('RESULTS=' + JSON.stringify([two.r]) + ';ATT=' + JSON.stringify(two.att) + ';STATUS="final";COST_SNAP={support:{"金山":2020.5},detail:' + JSON.stringify(snapDet) + '};', sbF);
   const lockText = J(vm.runInContext('costRows(costTotals()).filter(x=>/→/.test(String(x[0]))).map(x=>[x[0],Math.round(x[1]*100)/100])', sbF));
   chk('r3-5 鎖定前後請款明細（含「＋加班／假日加成」）逐字相同（匯出共用 costRows）', lockText, draftText);
-  chk('r3-5 草稿明細確實有加成文字', draftText.some((x) => /假日加成/.test(x[0])), true);
+  chk('r3-5 2026-11 起草稿明細沒有加成文字', draftText.some((x) => /假日加成/.test(x[0])), false);
   const oldDet = J(snapDet); oldDet.sup.forEach((x) => { delete x.otH; delete x.otAdd; });
   vm.runInContext('COST_SNAP={support:{"金山":2020.5},detail:' + JSON.stringify(oldDet) + '};', sbF);
   chk('r3-5 舊快照（沒有 otH／otAdd）：照正式版讀法、不顯示加成', J(vm.runInContext('costRows(costTotals()).filter(x=>/→/.test(String(x[0]))).map(x=>x[0])', sbF)).every((t) => !/加成/.test(t)), true);
@@ -422,20 +425,20 @@ function randomCase() {
   // 兩天互換支援店（休息日 A／平日 B → 休息日 B／平日 A）：每店總時數、實領都一樣，請款結果不同
   const swB = (a1, a2) => { const b = build({ ft: true, days: [{ date: D, cell: 'H', home: 0, sups: [{ code: a1, h: 8, s: 600 }] }, { date: D2, home: 0, sups: [{ code: a2, h: 8, s: 600 }] }] }); return withXs(b, J(calc(b))); };
   const sw1 = swB('MZTJS', 'MZTLZL'), sw2 = swB('MZTLZL', 'MZTJS');
-  chk('r3-3 兩天互換支援店：實領相同、請款結果不同', [sw1.net === sw2.net, S.call('payXclaimSame_', '2026-11', sw1.ot_info, sw2.ot_info)], [true, false]);
+  chk('r3-3 兩天互換支援店：實領相同；2026-11 起不分日別（兩店各 8H×250）請款結果也相同', [sw1.net === sw2.net, S.call('payXclaimSame_', '2026-11', sw1.ot_info, sw2.ot_info)], [true, true]);
   // r9（Codex 第六次）：指定金額照填、沒被用到的請款時薪變了 → 結果相同、不擋；按時數計價時請款時薪變了 → 金額變了、擋
   {
     const ftE2 = (cap) => H.ftEmp({ store: 'MZTGF', base: 40000, skill_allow: 0, night_allow: 0, mgr_allow: 0, attend_cap: cap, ot_rate: 200 });
     const xsOf = (cap, rows) => { const b = build({ ft: true, days: [{ date: D, home: 0, sups: [{ code: 'MZTJS', h: 8, s: 600 }] }, { date: D2, home: 8 }] }); b.e = ftE2(cap); b.att.support = rows; const r = J(calc(b)); return withXs(b, r).ot_info; };
     const fixedRow = [Object.assign(row('MZTJS', '金山', 8, 2600), { auto: true })], hourRow = [Object.assign(row('MZTJS', '金山', 8), { auto: true })];
     chk('r9-1 指定金額 2,600、主檔改了只影響請款時薪的欄位（全勤上限 6,000→6,100）→ 請款結果相同、不擋', S.call('payXclaimSame_', '2026-11', xsOf(6000, fixedRow), xsOf(6100, fixedRow)), true);
-    chk('r9-2 同例但按時數計價 → 請款金額真的變了、擋', S.call('payXclaimSame_', '2026-11', xsOf(6000, hourRow), xsOf(6100, hourRow)), false);
+    chk('r9-2 同例但按時數計價：2026-11 起費率只看原單位，主檔改全勤上限不影響請款 → 不擋', S.call('payXclaimSame_', '2026-11', xsOf(6000, hourRow), xsOf(6100, hourRow)), true);
     const allFixed = [Object.assign(row('MZTJS', '金山', 5, 1600), { auto: true }), row('MZTLZL', '六張犁', 3, 900)];
     chk('r9-3 全店支援列都是指定金額，改只影響請款時薪的欄位 → 不擋', S.call('payXclaimSame_', '2026-11', xsOf(6000, allFixed), xsOf(6800, allFixed)), true);
     // 合併列（一人超過 2 萬字）混合指定＋按時數：合併前後比對結果相同、快照合計相同
     const mixed = [Object.assign(row('MZTJS', '金山', 3, 1600), { auto: true }), row('MZTJS', '金山', 5)];
     const raw = xsOf(6000, mixed).xsup, merged = J(S.call('paySupRowsFit_', raw.concat(Array(300).fill(0).map(() => Object.assign({}, raw[1], { hours: 0, amount: 0, otH: 0, otAdd: 0 })))));
-    chk('r9 混合的合併列：比對結果同未合併、金額合計相同、fixedAmt＝指定的 1,600', [merged.length, S.call('payXclaimSame_', '2026-11', { xsup: raw }, { xsup: merged }), r2(merged.reduce((t, x) => t + x.amount, 0)) === r2(raw.reduce((t, x) => t + x.amount, 0)), merged[0].fixedAmt], [1, true, true, 1600]);
+    chk('r9 混合的合併列：比對結果同未合併、金額合計相同、2026-11 起沒有指定金額（fixedAmt 0）', [merged.length, S.call('payXclaimSame_', '2026-11', { xsup: raw }, { xsup: merged }), r2(merged.reduce((t, x) => t + x.amount, 0)) === r2(raw.reduce((t, x) => t + x.amount, 0)), merged[0].fixedAmt], [1, true, true, 0]);
     // 同店多筆按時數計價、加成換掛另一筆：逐筆取兩位加總差 0.01 也不擋
     chk('r9 同店兩筆換順序（加成換掛、逐筆取位差一分）→ 不擋', S.call('payXclaimSame_', '2026-11', { xsup: [{ code: 'MZTJS', hours: 3, amount: 666.67, otH: 1, otAdd: 66.67 }, { code: 'MZTJS', hours: 5, amount: 1000, otH: 0, otAdd: 0 }] }, { xsup: [{ code: 'MZTJS', hours: 3, amount: 600, otH: 0, otAdd: 0 }, { code: 'MZTJS', hours: 5, amount: 1066.66, otH: 1, otAdd: 66.66 }] }), true);
   }
@@ -443,13 +446,13 @@ function randomCase() {
   const supCodeOf = (c) => J(S.call('paySnapDetailSanitize_', c.detail)).sup_code || {};
   const codedSum = (c) => r2(c.sup.filter((x) => String(x.code || '').trim()).reduce((a, x) => a + x.amount, 0));
   const nc1 = cost(RD, [row('', '金山', 2), Object.assign(row('MZTJS', '金山', 3), { auto: true })]);
-  chk('r4-1 沒代碼在前＋自動帶入有代碼：合計 2,020.5 不變、加成在有代碼那筆、sup_code 1,620.5＝有代碼部分（修正前 600）', [nc1.front, nc1.back, nc1.sup.map((x) => r2(x.otAdd)), supCodeOf(nc1), codedSum(nc1)], [2020.5, 2020.5, [0, 1020.5], { MZTJS: 1620.5 }, 1620.5]);
+  chk('r4-1 沒代碼在前＋自動帶入有代碼：合計 1,250、沒有加成、sup_code 750＝有代碼那筆 3H×250', [nc1.front, nc1.back, nc1.sup.map((x) => r2(x.otAdd)), supCodeOf(nc1), codedSum(nc1)], [1250, 1250, [0, 0], { MZTJS: 750 }, 750]);
   const nc2 = cost(RD, [Object.assign(row('MZTJS', '金山', 3), { auto: true }), row('', '金山', 2)]);
-  chk('r4-1 有代碼在前＋沒代碼在後：一樣', [nc2.front, nc2.back, supCodeOf(nc2), codedSum(nc2)], [2020.5, 2020.5, { MZTJS: 1620.5 }, 1620.5]);
+  chk('r4-1 有代碼在前＋沒代碼在後：一樣', [nc2.front, nc2.back, supCodeOf(nc2), codedSum(nc2)], [1250, 1250, { MZTJS: 750 }, 750]);
   const nc3 = cost(RD, [row('MZTJS', '金山', 2), row('MZTJS', '金山', 3)]);
-  chk('r4-1 兩筆都有代碼：sup_code＝合計 2,020.5', [nc3.front, supCodeOf(nc3)], [2020.5, { MZTJS: 2020.5 }]);
+  chk('r4-1 兩筆都有代碼：sup_code＝合計 1,250', [nc3.front, supCodeOf(nc3)], [1250, { MZTJS: 1250 }]);
   const nc4 = cost(RD, [row('', '金山', 2), row('', '金山', 3)]);
-  chk('r4-1 兩筆都沒代碼：合計 2,020.5（照店名）、沒有門市彙總', [nc4.front, nc4.back, supCodeOf(nc4)], [2020.5, 2020.5, {}]);
+  chk('r4-1 兩筆都沒代碼：合計 1,250、沒有門市彙總', [nc4.front, nc4.back, supCodeOf(nc4)], [1250, 1250, {}]);
   // r4-2：快照一格字數上限（Google 試算表一格 5 萬字；payReplaceAll 先清整張再寫）
   {
     const long = []; for (let i = 0; i < 400; i++) long.push({ emp_id: 'EMP' + String(i).padStart(5, '0'), ft: true, store: '某某某某某某某某支援門市' + (i % 7), code: i % 2 ? 'MZTGF' : 'MZTJS', hours: 12.25, rate: 213.33, gapH: 0, gapRate: 0, otH: 3.75, otAdd: 1234.56, amount: 3851.11, fixed: false });
@@ -531,7 +534,7 @@ function randomCase() {
   {
     const c = cost(RD, [row('MZTJS', '金山', 3, 1600), row('', '金山', 2)]);
     vm.runInContext('RESULTS=' + JSON.stringify([c.r]) + ';ATT=' + JSON.stringify(c.att) + ';STATUS="draft";COST_SNAP=null;', sbF);
-    chk('r5-4 加成給沒代碼的一般列、提醒「有 1 筆支援列沒有門市代碼…」', [c.sup.map((x) => r2(x.otAdd)), vm.runInContext('supNoCodeN(costTotals())', sbF), vm.runInContext('costRows(costTotals()).some(r=>r[0]==="h"&&/^有 1 筆支援列沒有門市代碼/.test(r[1]))', sbF)], [[0, 1020.5], 1, true]);
+    chk('r5-4 2026-11 起沒有加成；提醒「有 1 筆支援列沒有門市代碼…」照舊', [c.sup.map((x) => r2(x.otAdd)), vm.runInContext('supNoCodeN(costTotals())', sbF), vm.runInContext('costRows(costTotals()).some(r=>r[0]==="h"&&/^有 1 筆支援列沒有門市代碼/.test(r[1]))', sbF)], [[0, 0], 1, true]);
   }
   // r5-5（殘餘 5）：逐筆被截斷時，畫面請款合計用快照的 sup_total（不受 support_json 50 個門市名稱上限影響）
   {
@@ -618,13 +621,16 @@ function randomCase() {
       vm.runInContext('__DATA.run=' + JSON.stringify(runs) + ';__CALC=' + JSON.stringify(calcR) + ';', W);
       return J(W.call('payLockStale_', { admin_key: 'x' }, '2026-11', 'MZTGF')).claim;
     };
-    const one = (amt, extra) => [Object.assign({ code: 'MZTJS', store: '金山', hours: 5, amount: amt, otH: 0, otAdd: 0 }, extra || {})];
+    // 固定費率（12/1 定案）第一輪審查擋項 1：2026-11 起草稿請款列不是新規則算的（費率≠固定費率、有加成、有指定）一律過期。
+    // 這段只驗容差機制 → 假資料的列帶上這個情境的固定費率 250（主檔空＝原單位預設＝250），讓容差那道照舊被測到。
+    const one = (amt, extra) => [Object.assign({ code: 'MZTJS', store: '金山', hours: 5, rate: 250, amount: amt, otH: 0, otAdd: 0 }, extra || {})];
     const rep = (n, f) => Array(n).fill(0).map((_, i) => f(i));
     chk('r10-1 Codex 例子：26 人各 755.00→755.04（每人差 4 分 > 2 分）→ 擋', lockClaim(rep(26, () => [one(755), one(755.04)])), true);
     chk('r10-2 30 人各差 2 分同向（逐人都過）→ 金山累計 60 分 > 50 → 擋', lockClaim(rep(30, () => [one(755), one(755.02)])), true);
     chk('r10-2b 25 人各差 2 分同向（累計 50 分，不超過）→ 不擋', lockClaim(rep(25, () => [one(755), one(755.02)])), false);
     chk('r10-3 30 人各差 2 分、一半正一半負（累計 0）→ 不擋', lockClaim(rep(30, (i) => [one(755), one(i % 2 ? 755.02 : 754.98)])), false);
-    chk('r10-4 單人同店兩筆換掛加成、逐筆取位差 1 分 → 不擋', lockClaim([[[{ code: 'MZTJS', hours: 3, amount: 666.67, otH: 1, otAdd: 66.67 }, { code: 'MZTJS', hours: 5, amount: 1000 }], [{ code: 'MZTJS', hours: 3, amount: 600 }, { code: 'MZTJS', hours: 5, amount: 1066.66, otH: 1, otAdd: 66.66 }]]]), false);
+    // r10-4 原本「不擋」：2026-11 起不分加班（加成一律 0），草稿裡有加成的列不可能是新規則算的 → 第一輪審查擋項 1 的防線擋下要求重算（比原本嚴）
+    chk('r10-4 單人同店兩筆換掛加成、逐筆取位差 1 分 → 2026-11 起草稿有加成＝舊算法 → 擋', lockClaim([[[{ code: 'MZTJS', hours: 3, rate: 250, amount: 666.67, otH: 1, otAdd: 66.67 }, { code: 'MZTJS', hours: 5, rate: 250, amount: 1000 }], [{ code: 'MZTJS', hours: 3, rate: 250, amount: 600 }, { code: 'MZTJS', hours: 5, rate: 250, amount: 1066.66, otH: 1, otAdd: 66.66 }]]]), true);
     chk('r10-5 整數分邊界：10.00 對 10.02 不擋、10.00 對 10.03 擋、10.00 對 10.05 擋（浮點數相減會飄）', [lockClaim([[one(10), one(10.02)]]), lockClaim([[one(10), one(10.03)]]), lockClaim([[one(10), one(10.05)]])], [false, true, true]);
     chk('r10 指定金額合計各自正負抵銷、最終金額不變：各店累計也看指定金額（30 人各 +2 分指定）→ 擋', lockClaim(rep(30, () => [one(755, { fixed: true }), one(755.02, { fixed: true })])), true);
     chk('r10 時數差 0.01 小時（不同）→ 擋', lockClaim([[one(755), one(755, { hours: 5.01 })]]), true);
