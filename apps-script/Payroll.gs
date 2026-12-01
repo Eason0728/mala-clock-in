@@ -5987,16 +5987,18 @@ function handlePayrollCalc(body) {
         att.daily.dates = att.daily.dates.filter(function (d) { return d <= ASOF; });
       }
       if (KZ_FACTS) att.kz_scan = payKzScan_(att.daily, KZ_FACTS[id.trim()], KZF, st, att.kz_days);   // 曠職疑似清單（月中已照 as_of 截掉）
+      let cxUsed = null;   // 支援店補休真的抵了哪幾列（支援店記的假提醒用）
       if (XSUP && payCompXotOn_(ym) && XSUP.byEmp[id.trim()] && (XSUP.byEmp[id.trim()].stores || []).length) {   // 支援店帳號的補休也從加班抵（2026-11 起；這次有自動帶入支援帳號的人才做，其他人一張表都不多讀）；計時不抵、不讀（accts 先看正職）
         const cx = payCompXotH_(CXS || (CXS = payCompXsup_()), e, st, ym, XSUP.byEmp[id.trim()], cxRows, cxBad, cxIn, CX_BYNAME);
         if (cx.h > 0) att.comp_xsup_h = cx.h;
         if (cx.err) att.comp_xerr = true;
+        else if (cx.h > 0) cxUsed = cx.used;
       }
       const HS = PTN ? payHolKeep_(HL, MV) : HOLD;   // 計時去別店支援的加倍：節日當天、抵掉的那天不補發（正職照舊 HOLD）
       if (XSUP) att.sup_hol = ASOF ? paySupportHolDouble_(att.support, XSUP.byEmp[id.trim()], HS, XCTX.storeBy, ASOF)
                                    : paySupportHolDouble_(att.support, XSUP.byEmp[id.trim()], HS, XCTX.storeBy);
       if (XSUP && XSUP.byEmp[id.trim()]) {
-        const sl = paySupportLeaveList_(XSUP.byEmp[id.trim()], e.name, SUP_LEAVE_ROWS, ym);
+        const sl = payCompXotRest_(paySupportLeaveList_(XSUP.byEmp[id.trim()], e.name, SUP_LEAVE_ROWS, ym), cxUsed, CXS, e.name);   // 補休已抵加班的不再提醒（甲案）
         if (sl.length) att.support_leave = sl;
       }
       /* 跨店逐日（2026-11-22 a5）：只要有同單位支援就算——請款用的是核定時數，跟讀不讀得到加班單無關；
@@ -7078,7 +7080,7 @@ function payCompXotH_(XS, e, st, ym, entry, rowsOf, bad, inRange, byName) {
   if (!xs.list.length) return { h: 0, err: err };
   const inAuto = {};
   ((entry && entry.stores) || []).forEach(function (s) { inAuto[payXsupCode_(s.code) + '|' + payXsupId_(s.acct)] = true; });
-  const groups = {};
+  const groups = {}, used = {};   // used＝真的被算進補休時數的 leave 列 {表識別|日期|姓名: true}（支援店記的假提醒用，payCompXotRest_）
   let mir = null;   // 本店 leave 分頁的鏡像補休列：支援店有補休列才整理（同一請求讀過，payClockRead 快取）
   const isComp = function (l) { return String(l['假別'] || '').trim() === PAY_COMP_NAME; };
   const dk = function (l) { return String(l['姓名'] || '').trim() + '|' + normCellDate(l['日期']); };
@@ -7095,11 +7097,25 @@ function payCompXotH_(XS, e, st, ym, entry, rowsOf, bad, inRange, byName) {
       lv = lv.filter(function (l) { return !done[dk(l)]; });
     }
     const g = groups[a.key] = groups[a.key] || payCompUsedRows_('', inRange);
-    g.take([], lv, payCompXsupBy_(a, function () { return true; }, function () { const ro = rowsOf(a.code, 'roster'); if (bad(a.code, 'roster')) err = true; return ro; }, byName));
+    const by = payCompXsupBy_(a, function () { return true; }, function () { const ro = rowsOf(a.code, 'roster'); if (bad(a.code, 'roster')) err = true; return ro; }, byName), lvOk = by.leave;
+    by.leave = function (l, d) { const ok = lvOk(l, d); if (ok) used[a.key + '|' + d + '|' + String(l['姓名'] || '').trim()] = true; return ok; };   // take 只在其他條件都過了才問這一句＝true 的就是算進去的列
+    g.take([], lv, by);
   });
   let h = 0;
   Object.keys(groups).forEach(function (k) { h = payR2(h + payCompMonthCalc([], groups[k].leaves, [], null).used_h); });
-  return { h: h, err: err };
+  return { h: h, err: err, used: used };
+}
+/** 支援店記的假提醒（paySupportLeaveList_）拿掉「補休、而且已經被 payCompXotH_ 算進抵加班」的列（主管 2026-12-01 甲案：補休不再提醒，其他假別照舊）。
+ *  used＝payCompXotH_ 回的 used；null＝這人這次沒有抵支援補休（沒有支援帳號、計時、補休讀不全 comp_xerr、時數 0）＝原樣回傳。
+ *  跟抵扣同一個判斷：payCompXotH_ 沒算進去的補休列（名冊同名兩列、帳號不在帶入名單、本店已有鏡像列、不在本月／截止日內）都會留著。 */
+function payCompXotRest_(list, used, XS, name) {
+  if (!used) return list;
+  const nm = String(name || '').trim();
+  return list.filter(function (x) {
+    if (x.type !== PAY_COMP_NAME) return true;
+    const k = XS.sheetKey(payXsupCode_(x.store));
+    return !(k && used[k + '|' + x.date + '|' + nm]);
+  });
 }
 /** 申請單有沒有作廢標記（voided_at 有值；Sheets 可能轉成 Date）。支援帳號那段用（同 payDupXacctCore_ 的判斷）；歷任單位舊路不看（改版前就這樣，另案）。 */
 function payReqVoided_(r) { const v = r && r.voided_at; return !(v === null || v === undefined || String(v).trim() === ''); }
