@@ -14,7 +14,8 @@ const RULES = [
   ['handlePayrollFinalize 補休抵不掉那段：comp_xerr 計數宣告', /\n    let xotErr = 0;[^\n]*/, ''],
   ['handlePayrollFinalize comp_xerr 計數', /\n      if \(o\.comp_xerr\) xotErr\+\+;/, ''],
   ['handlePayrollFinalize comp_xerr → recheck_failed', /\n    if \(xotErr\) return \{[^\n]*\n      message: [^\n]*/, ''],
-  ['payCompXotH_', /\n\/\*\* 薪資計算（補休抵加班，PAY_COMP_XOT_FROM 起）[\s\S]*?\nfunction payCompXotH_\([\s\S]*?\n  return \{ h: h, err: err \};\n\}/, ''],
+  ['payCompXsup_ 加 sheetKey（payCompXotH_ 比鏡像列來源用）', /\n    \/\*\* 門市代碼 → 正規化後的打卡表識別（同 accts 的 key；payCompXotH_ 比鏡像列來源用）[^\n]*\n    sheetKey: function \(code\) \{[^\n]*\},/, ''],
+  ['payCompXotH_',/\n\/\*\* 薪資計算（補休抵加班，PAY_COMP_XOT_FROM 起）[\s\S]*?\nfunction payCompXotH_\([\s\S]*?\n  return \{ h: h, err: err \};\n\}/, ''],
 ];
 module.exports = function strip(src) {
   const missing = [];
