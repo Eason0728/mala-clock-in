@@ -7,7 +7,7 @@
  *   這段是刻意改的：改完重新算 sha1 更新下面的值（node -e 印法見 tests/director-exempt.test.js 第 ② 段註解），並在 commit 說明為什麼改。 */
 'use strict';
 const crypto = require('crypto');
-const SECTION_SHA1 = '44eea08c8d8a4140';   // 2026-12-02 第四輪：區段加 payDirSchedSkip_（鎖月班表查不到略過正職總監）；前一版 622e05c36a466f70＝第二輪沒有原型的物件
+const SECTION_SHA1 = '89ced4270c773690';   // 2026-12-02 第五輪：payDirSave_ 加稽核、拒收未來時間；前一版 44eea08c8d8a4140＝第四輪 payDirSchedSkip_、622e05c36a466f70＝第二輪
 const SECTION_RE = /\n\n\/\* ═+ 總監免打卡（2026-12-01 總監排班第一包[\s\S]*?\nfunction payDirWarnView_\(st, ym\) \{[\s\S]*?\n  return w\.length \? w : null;\n\}\n\/\*\* 鎖月「班表查不到」[\s\S]*?\nfunction payDirSchedSkip_\(ym, st, miss\) \{[\s\S]*?\n  return miss\.filter\([^\n]*\n\}/;
 const RULES = [
   ['handlePayrollXmapSet 帶名單時存',

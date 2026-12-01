@@ -8096,7 +8096,7 @@ function handlePayrollXmapSet(body) {
   if (!wrote) return PAY_BUSY_;
   if (staleSnap) return { ok: false, error: 'stale_snapshot', message: '對照快照比現有的舊，沒有寫入' };
   const res = { ok: true, count: clean.length, dropped: dropped, synced_at: synced };
-  if (Array.isArray(body.directors)) res.directors = payDirSave_(body.directors, synced, L);   // 總監名單（2026-12-01 總監排班第一包）：沒帶＝回應與改版前相同、名單不動
+  if (Array.isArray(body.directors)) res.directors = payDirSave_(body.directors, synced, L, body.operator);   // 總監名單（2026-12-01 總監排班第一包）：沒帶＝回應與改版前相同、名單不動
   return res;
 }
 /** 打卡對照讀取：回 rows＋synced_at（最新一筆）。有 scope 時只回 pay_store 在負責門市的列（trim 另守一次）。 */
@@ -8138,9 +8138,13 @@ function payDirList_() {
   } catch (e) { return null; }
 }
 /** 存名單（payroll_xmap_set 帶 directors 時）。L＝負責門市（null＝全部）：負責範圍不含任何總部計薪單位 → 不存。
- *  回 {saved:n} 或 {skipped:'scope'|'stale'|'too_big'}；skipped 時名單維持原樣。 */
-function payDirSave_(list, synced, L) {
+ *  回 {saved:n} 或 {skipped:'scope'|'future'|'stale'|'too_big'}；skipped 時名單維持原樣。
+ *  ·synced_at 比「現在＋10 分鐘」還晚 → 拒收（不然之後每次正常同步都會被當成舊快照）；已存的若是這種未來時間，不拿來擋（下一次正常同步可以蓋掉）。
+ *  ·內容（工號、姓名、職稱、單位）有變才寫一筆稽核 dir_list_set（筆數變化、新增／移除／改了哪些工號；不記姓名）；內容沒變的例行同步只更新屬性、不寫稽核。 */
+function payDirSave_(list, synced, L, operator) {
   if (L && !PAY_DIR_STORES_.some(function (c) { return L.indexOf(c) >= 0; })) return { skipped: 'scope' };
+  const nowMs = Date.now(), tNew = Date.parse(String(synced || ''));
+  if (!isNaN(tNew) && tNew > nowMs + 10 * 60000) return { skipped: 'future', message: '名單的同步時間比現在晚超過 10 分鐘，沒有寫入' };
   const s = function (v, max) { return String(v == null ? '' : v).trim().slice(0, max); };
   const rows = [], seen = Object.create(null);   // 用工號／姓名當鍵的物件一律沒有原型（工號或姓名剛好是 constructor、__proto__ 也不會出錯）
   list.forEach(function (d) {
@@ -8153,11 +8157,26 @@ function payDirSave_(list, synced, L) {
   const props = PropertiesService.getScriptProperties();
   let old = null;
   try { old = JSON.parse(props.getProperty(PAY_DIR_PROP_) || 'null'); } catch (e) { old = null; }
-  const tOld = old ? Date.parse(String(old.synced_at || '')) : NaN, tNew = Date.parse(String(synced || ''));
-  if (!isNaN(tOld) && !isNaN(tNew) && tNew < tOld) return { skipped: 'stale' };   // 舊快照不蓋新快照（同打卡對照）
+  const tOld = old ? Date.parse(String(old.synced_at || '')) : NaN;
+  if (!isNaN(tOld) && tOld <= nowMs + 10 * 60000 && !isNaN(tNew) && tNew < tOld) return { skipped: 'stale' };   // 舊快照不蓋新快照（同打卡對照）；已存的是未來時間＝不算
   const txt = JSON.stringify({ synced_at: String(synced || ''), rows: rows });
   if (txt.length > 8500) return { skipped: 'too_big' };   // 屬性單格上限約 9KB
   props.setProperty(PAY_DIR_PROP_, txt);
+  const oldRows = old && Array.isArray(old.rows) ? old.rows : [];
+  const key = function (r) { return [r.emp_no, r.name, r.title, r.unit].map(function (v) { return String(v == null ? '' : v); }).join('\u0001'); };
+  const byOld = Object.create(null), byNew = Object.create(null);
+  oldRows.forEach(function (r) { if (r && r.emp_no != null) byOld[String(r.emp_no)] = key(r); });
+  rows.forEach(function (r) { byNew[r.emp_no] = key(r); });
+  const add = Object.keys(byNew).filter(function (k) { return !(k in byOld); }).sort();
+  const del = Object.keys(byOld).filter(function (k) { return !(k in byNew); }).sort();
+  const chg = Object.keys(byNew).filter(function (k) { return (k in byOld) && byOld[k] !== byNew[k]; }).sort();
+  if (!old || add.length || del.length || chg.length) {
+    const part = function (lb, a) { return a.length ? '、' + lb + ' ' + a.length + '（' + a.slice(0, 20).join('、') + (a.length > 20 ? ' 等' : '') + '）' : ''; };
+    try {
+      payAppend('audit', [{ ts: nowTaipeiIso(), ym: '', action: 'dir_list_set', operator: String(operator || 'admin'),
+        reason: ('總監名單 ' + (old ? oldRows.length : '（第一次）') + '→' + rows.length + ' 筆' + part('新增', add) + part('移除', del) + part('改', chg)).slice(0, 300), store: '' }]);
+    } catch (e) { Logger.log('dir_list_set audit: ' + e); }   // 稽核寫不進去不擋名單（名單已存好）
+  }
   return { saved: rows.length };
 }
 /** 認人（純函式）：rows＝名單、master＝薪資主檔全部列。
