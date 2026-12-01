@@ -4963,6 +4963,25 @@ function handlePayrollInputSet(body) {
   const verIn = body.att_fmt === 2 ? body.att_ver : null;
   if (body.att_fmt === 2 && !(typeof verIn === 'string' && /^\d+-[0-9a-f]{1,8}$/.test(verIn))) return { ok: false, error: 'att_ver_bad', message: PAY_ATT_CONFLICT_MSG };
   if (body.att_fmt === 2 && Object.keys(inputs).some(function (emp) { const a = inputs[emp]; return a && a._edit !== undefined && !Array.isArray(a._edit); })) return { ok: false, error: 'bad_edit', message: PAY_ATT_CONFLICT_MSG };
+  /* 時數只認整數或 .25、.5、.75（主管 2026-12-01，外部審查第一輪；前端 attQtrOk 同一條規則）：新版頁面送的手填清單（_edit）裡的時數格，
+     跟工時表現有那一格的值不同（＝這次改的）就要是 0.25 的倍數；不符合 → 一格不寫。既有值、出勤天數、全勤扣減天數、額外加班、支援、沒帶 _edit 的舊格式列不驗。 */
+  if (FW) {
+    const cur = {};
+    payRead('input').forEach(function (r) { if (String(r.ym) === ym && payStore(r.store) === st) cur[String(r.emp_id)] = r; });
+    const qBad = [];
+    Object.keys(inputs).forEach(function (emp) {
+      const a = inputs[emp];
+      if (!a || !Array.isArray(a._edit)) return;
+      a._edit.forEach(function (k) {
+        k = String(k);
+        if (!PAY_ATT_QTR_COLS[k]) return;
+        const v = payNum(a[k]), old = cur[emp] ? cur[emp][k] : '';
+        if (!payCellBlank_(old) && payNum(old) === v) return;
+        if (!payAttQtrOk_(v)) qBad.push(emp + ' ' + PAY_ATT_QTR_COLS[k] + ' ' + v);
+      });
+    });
+    if (qBad.length) return { ok: false, error: 'att_qtr', message: '時數只能填整數或 .25、.5、.75，這次沒有儲存。不符合的格子：' + qBad.join('、') };
+  }
   const fwEd = {};   // 逐欄手填列：工號 → 有幾個手填的打卡欄位
   const rows = Object.keys(inputs).map(function (emp) {
     const a = inputs[emp] || {};
@@ -5016,6 +5035,9 @@ function handlePayrollInputSet(body) {
   if (FW) return { ok: true, ym: ym, store: st, count: rows.length, att_ver: verOut };
   return { ok: true, ym: ym, store: st, count: rows.length };
 }
+var PAY_ATT_QTR_COLS = { hours: '本店核定時數', personal_h: '事假 H', sick_h: '病假 H', menstrual_h: '生理假 H', disaster_h: '天災假 H', annual_h: '特休 H', holiday_h: '國定假日時數' };
+/** 時數是 0.25 的倍數（整數或 .25、.5、.75；0.25 的倍數在浮點數裡是精確值） */
+function payAttQtrOk_(v) { return Number.isInteger(payNum(v) * 4); }
 var PAY_ATT_CONFLICT_MSG = '你打開這一頁之後，有人改過這個月的出勤資料（或按了清除），為了不蓋掉別人的修改，這次沒有儲存。請先記下你剛改的數字，重新整理頁面後再改一次。';
 
 /* ═══════════════════ 加班費新算法：班表與逐日資料（2026-11 起）═══════════════════
