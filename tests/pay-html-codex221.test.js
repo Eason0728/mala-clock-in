@@ -37,10 +37,10 @@ const tick = () => new Promise(r => setImmediate(r));
   {
     const mk = (over) => {
       const log = { posts: [], confirms: 0, toasts: [], loads: 0 };
-      const ctx = Object.assign({ WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, STATUS: 'draft', ATT_KEY: 'S|2026-11', STORE: 'S', ym: () => '2026-11', LOAD_INFLIGHT: null, ATT_FOREIGN_MSG: 'F', ATT: {},
+      const ctx = Object.assign({ WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, STATUS: 'draft', ATT_KEY: 'S|2026-11', STORE: 'S', ym: () => '2026-11', LOAD_INFLIGHT: null, ATT_FOREIGN_MSG: 'F', ATT: {}, ATT_FMT: 0, ATT_VER: '',
         confirm: () => { log.confirms++; return true; }, toast: (t) => log.toasts.push(t), post: async (a) => { log.posts.push(a); return { ok: true }; }, loadMonth: async () => { log.loads++; } }, over);
       vm.createContext(ctx);
-      vm.runInContext(['attForeign', 'dataStop', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'clearAtt'].map(fnSrc).join('\n'), ctx);
+      vm.runInContext(['attForeign', 'dataStop', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'clearAtt', 'attFw', 'attClearConfirm'].map(fnSrc).join('\n'), ctx);   // attFw／attClearConfirm：存檔不凍結（2026-12-01），舊後端（ATT_FMT 0）照舊送
       return { ctx, log };
     };
     for (const [lab, over, want] of [
@@ -123,10 +123,10 @@ const tick = () => new Promise(r => setImmediate(r));
       const log = { posts: [], prompts: 0, toasts: [], alerts: 0 };
       const ctx = Object.assign({ WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, STATUS: 'final', ASOF: null, RESULTS: [], STORE: 'S', ym: () => '2026-10', LOAD_INFLIGHT: null, MON_UNSURE: {}, ELEC_PEND: {}, LOCK_BUSY: false, ATT_DIRTY: false, RES_GEN: {},
         $: () => null, toast: (t) => log.toasts.push(t), prompt: () => { log.prompts++; return '測試原因'; }, alert: () => { log.alerts++; }, confirm: () => true,
-        setBusy() {}, supCrossBlock: () => false, CALC_INPUTS: () => ({}), elecBtns() {}, costTotals() { return {}; }, costStable() { return {}; }, costDetail() { return {}; },
+        setBusy() {}, supCrossBlock: () => false, CALC_INPUTS: () => ({}), ATT_FMT: 0, elecBtns() {}, costTotals() { return {}; }, costStable() { return {}; }, costDetail() { return {}; },
         post: async (a) => { log.posts.push(a); return { ok: false, error: 'x', message: 'x' }; } }, over);
       vm.createContext(ctx);
-      vm.runInContext(['elecPending', 'monUnsure', 'monBlocked', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'toggleLock', 'doCalc'].map(fnSrc).join('\n'), ctx);
+      vm.runInContext(['elecPending', 'monUnsure', 'monBlocked', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'toggleLock', 'doCalc', 'attFw', 'attCalcBody', 'attQtrStop'].map(fnSrc).join('\n'), ctx);   // attFw＋attCalcBody／attQtrStop（第三輪）：ATT_FMT 0＝舊後端，不擋、不加欄位
       return { ctx, log };
     };
     const run = async (fn, c) => { try { await fn(c); } catch (e) { /* 回應之後的畫面更新缺 helper：不影響「有沒有送出」的判斷 */ } };
