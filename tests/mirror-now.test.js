@@ -1,4 +1,4 @@
-/* 立刻同步（2026-12-01 主管定案甲案）：總部 Mirror.gs（就地覆寫、記變動、單子 mirror_kick、3 支觸發器）
+/* 立刻同步（2026-12-01 主管定案甲案）：總部 Mirror.gs（就地覆寫、記變動、單子 mirror_kick、4 支觸發器：04、12、18、23）
  * ＋光復 MirrorNow.gs（payroll_mirror_now：權限、單子、等不到結果改讀單子）＋兩邊接起來跑一次。
  * 從真檔載入 Code.gs＋Mirror.gs／MirrorNow.gs 進 vm，試算表用假的記憶體版本。假資料全部虛構（測試甲～丙），不含真實姓名／ID。
  */
@@ -305,13 +305,14 @@ console.log('\n══ 五、觸發器 ══');
   const r = w.call('setupMirrorTrigger');
   w.call('setupMirrorTrigger');
   const mine = w.triggers().filter(t => t.fn === 'mirrorFromSources').map(t => t.hour);
-  chk('跑兩次：mirrorFromSources 剛好 3 支（04、12、18）', [r.ok, r.hours, mine], [true, [4, 12, 18], [4, 12, 18]]);
+  chk('跑兩次：mirrorFromSources 剛好 4 支（04、12、18、23；23 點是 12/01 晚主管定案加的）', [r.ok, r.hours, mine], [true, [4, 12, 18, 23], [4, 12, 18, 23]]);
+  chk('每個時段都避開 19:50–22:00 打烊尖峰（atHour(h) 在 h:00–h+1:00 間跑：h 不可是 19、20、21）', r.hours.filter(h => h >= 19 && h <= 21), []);
   chk('別的觸發器不動', w.triggers().filter(t => t.fn === 'dailyMonthlyRebuild').length, 1);
   w.failTriggerAt(1);
   const bad = w.call('setupMirrorTrigger');
   chk('建到一半失敗→ok:false、說只建出幾支', [bad.ok, bad.error, w.triggers().filter(t => t.fn === 'mirrorFromSources').length], [false, 'trigger_create_failed', 1]);
   w.failTriggerAt(null);
-  chk('再跑一次就補齊 3 支', [w.call('setupMirrorTrigger').ok, w.triggers().filter(t => t.fn === 'mirrorFromSources').length], [true, 3]);
+  chk('再跑一次就補齊 4 支', [w.call('setupMirrorTrigger').ok, w.triggers().filter(t => t.fn === 'mirrorFromSources').length], [true, 4]);
   chk('mirror_setup_trigger 仍要管理金鑰', w.call('handleMirrorSetupTrigger', { admin_key: 'x' }).error, 'unauthorized');
 }
 

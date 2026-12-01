@@ -23,7 +23,8 @@
  * 回退：刪 Mirror.js／MirrorConfig.js、刪觸發器 mirrorFromSources；已鏡像的列用 mirror_src 篩選即可整批刪除。
  *
  * 2026-12-01 主管定案「立刻同步」甲案（mala-clock-in feat/mirror-now）：
- *   ‧自動同步每天 3 次（MIRROR_HOURS：04、12、18 點；setupMirrorTrigger 冪等，先刪光同名再建 3 支）。
+ *   ‧自動同步每天 4 次（MIRROR_HOURS：04、12、18、23 點；setupMirrorTrigger 冪等，先刪光同名再依 MIRROR_HOURS 各建一支）。
+ *     23 點是 2026-12-01 晚主管定案加的夜間時段（18→23、23→04 各約 5 小時；atHour(23) 在 23:00–24:00 間跑，避開 19:50–22:00 打烊尖峰）。
  *   ‧薪資頁「立刻同步」：光復薪資後端（MirrorNow.gs）先在本試算表的 mirror_req 分頁寫一張單（ticket），
  *     再打本後端的 mirror_kick；這裡只認「本試算表裡真的有這張單、還沒用過、10 分鐘內開的」（不收任何金鑰，
  *     能寫這份試算表的只有擁有者帳號＝跟光復寫各店 ot_month 分頁同一個前提）。一張單只能跑一次。
@@ -36,7 +37,7 @@
  */
 
 var MIRROR_COL = 'mirror_src';
-var MIRROR_HOURS = [4, 12, 18];            // 每天自動同步的整點（atHour：Google 在該小時內某一刻執行，不保證準點）
+var MIRROR_HOURS = [4, 12, 18, 23];        // 每天自動同步的整點（atHour：Google 在該小時內某一刻執行，不保證準點）；23＝2026-12-01 晚主管定案加的夜間時段
 var MIRROR_REQ_SHEET = 'mirror_req';        // 「立刻同步」的單子與每次同步結果（光復 MirrorNow.gs 用同名常數，兩邊要一致）
 var MIRROR_REQ_HEADERS = ['ticket', 'requested_at', 'store', 'operator', 'state', 'done_at', 'detail'];
 var MIRROR_TICKET_RE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -504,7 +505,7 @@ function mirrorKickOut_(res) {
   return out;
 }
 
-/** 時間觸發器呼叫（每天 04、12、18 點）。忽略觸發事件參數；失敗就丟錯，讓 Apps Script 的執行紀錄與失敗通知看得到。 */
+/** 時間觸發器呼叫（每天 04、12、18、23 點）。忽略觸發事件參數；失敗就丟錯，讓 Apps Script 的執行紀錄與失敗通知看得到。 */
 function mirrorFromSources() {
   var r;
   try { r = mirrorCore_(true); }
@@ -554,7 +555,7 @@ function handleMirrorRun(body) {
   return mirrorCore_(body.apply === true);
 }
 
-/** API：{action:'mirror_setup_trigger', admin_key} — 建每日 04、12、18 點觸發器（不必進編輯器）。 */
+/** API：{action:'mirror_setup_trigger', admin_key} — 建每日 04、12、18、23 點觸發器（不必進編輯器）。 */
 function handleMirrorSetupTrigger(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   body.dry_run = true;   // 只改觸發器、不動考勤資料：不記變動
