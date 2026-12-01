@@ -176,6 +176,8 @@ eq(OLDP !== NEWP, true, '基準與本版確實不同（比對有意義）');
   eq(require('./helpers/dir-exempt-strip').sectionSha(NEWP), require('./helpers/dir-exempt-strip').SECTION_SHA1, '總監免打卡函式區段跟釘住的 sha1 相同（區段內改一行，清點測試就會紅）');
   eq([DX.missing, DX.src === OLDP], [[], true], `改動範圍：Payroll.gs 只加了 ${DX.n} 處（對照寫入一行、函式區段、重算一段、鎖月一行、開頁一行），全部拿掉後跟 6d760db 逐位元組相同`);
 }
+/** 目前有效名單是不是空的（沒有屬性、空陣列、壞掉、rows 不是陣列都算空） */
+const effEmpty = (props) => { try { const o = JSON.parse((props || {}).PAY_DIR_LIST || 'null'); return !(o && Array.isArray(o.rows) && o.rows.length); } catch (e) { return true; } };
 function sameAll(st, ym, props, label) {
   const sc = scene();
   const a = env(sc, { src: OLDP, props }), b = env(sc, { props });
@@ -190,9 +192,9 @@ function sameAll(st, ym, props, label) {
     ['解鎖', (s) => s.post('handlePayrollFinalize', { ym, store: st, lock: false, reason: '測試', operator: '測試' })],
     ['打卡對照讀取', (s) => s.post('handlePayrollXmapGet', {})],
     ['打卡對照寫入（沒帶名單）', (s) => s.post('handlePayrollXmapSet', { rows: [{ emp_no: 'DZY003', pay_store: 'MZTHQ', acct_store: 'HQ', emp_id: 'HQ-30', state: 'confirmed' }], synced_at: '2026-12-01T10:00:00.000Z' })],
-  ].concat(props && props.PAY_DIR_LIST != null ? [] : [   // 正常路徑：平台回 directors: []（從來沒有名單時要零寫入，Codex 擋項 2）
+  ].concat(effEmpty(props) ? [   // 正常路徑：平台回 directors: []（有效名單是空的時候要零寫入，Codex 第一、二輪擋項）
     ['打卡對照寫入（帶空名單）', (s) => s.post('handlePayrollXmapSet', { rows: [{ emp_no: 'DZY003', pay_store: 'MZTHQ', acct_store: 'HQ', emp_id: 'HQ-31', state: 'confirmed' }], synced_at: '2026-12-01T11:00:00.000Z', directors: [] })],
-  ]);
+  ] : []);
   const diff = [], info = [];
   for (const [nm, f] of steps) {
     const ra = f(a), rb = f(b);
@@ -360,6 +362,30 @@ console.log('\n══ ④ 打卡對照寫入帶名單 ══');
     const t3 = env(sc, Object.assign({ props: { PAY_DIR_LIST: JSON.stringify({ synced_at: '2030-01-01T00:00:00.000Z', rows: DIRS() }) } }, NOW));
     const r3 = t3.post('handlePayrollXmapSet', { rows: [], synced_at: '2026-12-04T23:00:00.000Z', directors: DIRS().slice(0, 2) });
     eq([r3.directors, JSON.parse(t3.__PROPS.PAY_DIR_LIST).rows.length, JSON.parse(t3.__PROPS.PAY_DIR_LIST).synced_at], [{ saved: 2 }, 2, '2026-12-04T23:00:00.000Z'], '已存的是未來時間（2030）：下一次正常同步照樣蓋掉');
+  }
+  // 空對空（Codex 第二輪擋項）：有效名單是空的（沒有屬性／已存空名單／壞 JSON／rows 不是陣列）而且這次也是空的 → 跟 6d760db 逐位元組相同，連續三次都零寫入
+  {
+    const STORED = [['沒有屬性', null], ['已存空名單', PROP([])], ['已存壞 JSON', '{壞'], ['已存 rows 不是陣列', '{"synced_at":"2026-12-01T00:00:00.000Z","rows":"x"}']];
+    const INPUT = [['directors: []', {}, []], ['只有無效列', {}, [{ emp_no: '', name: '沒工號' }, { emp_no: 'DZY090', name: '廚藝庚', title: 'rdd' }, null, 'x']], ['範圍不含總部', { scope: ['SSLGF'] }, []]];
+    for (const [sl, sv] of STORED) for (const [il, extra, dirs] of INPUT) {
+      const props = sv == null ? {} : { PAY_DIR_LIST: sv };
+      const a = env(sc, Object.assign({ src: OLDP, props }, NOW)), b = env(sc, Object.assign({ props }, NOW));
+      const diff = [];
+      for (let k = 0; k < 3; k++) {
+        const body = Object.assign({ rows: XR, synced_at: '2026-12-0' + (2 + k) + 'T10:00:00.000Z', operator: '會計甲', directors: dirs }, extra);
+        const ra = a.post('handlePayrollXmapSet', body), rb = b.post('handlePayrollXmapSet', body);
+        if (JSON.stringify(ra) !== JSON.stringify(rb)) diff.push('第' + (k + 1) + '次回應');
+      }
+      eq([diff, b.__PSET, JSON.stringify(b.__PROPS) === JSON.stringify(props), b.__DATA.audit.length, JSON.stringify(b.__DATA.xmap) === JSON.stringify(a.__DATA.xmap)], [[], 0, true, 0, true],
+        `空對空：${sl} × ${il}，連續同步 3 次：回應、屬性、稽核、對照都跟 6d760db 相同（零寫入、沒有 directors 欄）`);
+    }
+    // 清空那一次照舊寫入＋稽核；之後的例行空同步零寫入
+    const c = env(sc, Object.assign({ props: { PAY_DIR_LIST: PROP(DIRS().slice(0, 1)) } }, NOW));
+    const r1 = c.post('handlePayrollXmapSet', { rows: XR, synced_at: '2026-12-02T10:00:00.000Z', directors: [] });
+    const p1 = c.__PROPS.PAY_DIR_LIST, n1 = c.__PSET;
+    const r2 = c.post('handlePayrollXmapSet', { rows: XR, synced_at: '2026-12-02T16:00:00.000Z', directors: [] });
+    const r3 = c.post('handlePayrollXmapSet', { rows: XR, synced_at: '2026-12-03T10:00:00.000Z', directors: [] });
+    eq([r1.directors, c.__DATA.audit.length, 'directors' in r2, 'directors' in r3, c.__PSET === n1, c.__PROPS.PAY_DIR_LIST === p1], [{ saved: 0 }, 1, false, false, true, true], '非空→空那一次寫入＋稽核；之後兩次例行空同步零寫入、回應沒有 directors 欄');
   }
   // 看不懂的同步時間：拒收、名單不動（Codex 殘餘 b）
   {

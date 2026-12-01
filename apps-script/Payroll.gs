@@ -8139,7 +8139,8 @@ function payDirList_() {
 }
 /** 存名單（payroll_xmap_set 帶 directors 時）。L＝負責門市（null＝全部）：負責範圍不含任何總部計薪單位 → 不存。
  *  回 {saved:n} 或 {skipped:'scope'|'bad_synced_at'|'future'|'too_many'|'stale'|'too_big'}；skipped 時名單維持原樣。
- *  回 null＝從來沒有名單、這次也是空的：不寫、呼叫端回應不帶 directors（跟改版前逐位元組相同）。已有名單再收到空名單＝清空（寫入＋稽核）。
+ *  回 null＝目前有效名單是空的（沒有屬性、已存空名單、已存內容壞掉）而且這次也是空的：不寫、呼叫端回應不帶 directors（跟改版前逐位元組相同）。
+ *  非空名單再收到空名單＝清空（寫入＋稽核）。
  *  ·synced_at 比「現在＋10 分鐘」還晚 → 拒收（不然之後每次正常同步都會被當成舊快照）；已存的若是這種未來時間，不拿來擋（下一次正常同步可以蓋掉）。
  *  ·內容（工號、姓名、職稱、單位）有變才寫一筆稽核 dir_list_set（筆數變化、新增／移除／改了哪些工號；不記姓名）；內容沒變的例行同步只更新屬性、不寫稽核。 */
 function payDirSave_(list, synced, L, operator) {
@@ -8154,20 +8155,20 @@ function payDirSave_(list, synced, L, operator) {
     seen[r.emp_no] = true;
     rows.push(r);
   });
-  if (raw == null && !rows.length) return null;   // 從來沒有名單、這次也是空的＝什麼都不做、回應不多欄位（跟改版前逐位元組相同；Codex 第一輪擋項 2）
+  let old = null;
+  try { old = JSON.parse(raw || 'null'); } catch (e) { old = null; }
+  const oldRows = old && typeof old === 'object' && Array.isArray(old.rows) ? old.rows : [];   // 目前有效名單（沒有屬性、壞掉、不是陣列＝空）
+  if (!oldRows.length && !rows.length) return null;   // 有效名單是空的、這次也是空的＝什麼都不做、回應不多欄位（跟改版前逐位元組相同；Codex 第一、二輪擋項）
   if (L && !PAY_DIR_STORES_.some(function (c) { return L.indexOf(c) >= 0; })) return { skipped: 'scope' };
   const nowMs = Date.now(), tNew = Date.parse(String(synced || ''));
   if (isNaN(tNew)) return { skipped: 'bad_synced_at', message: '名單的同步時間看不懂，沒有寫入' };   // 看不懂的時間不能拿來比先後（Codex 殘餘 b）
   if (tNew > nowMs + 10 * 60000) return { skipped: 'future', message: '名單的同步時間比現在晚超過 10 分鐘，沒有寫入' };
   if (rows.length > PAY_DIR_MAX_) return { skipped: 'too_many', message: '名單超過 ' + PAY_DIR_MAX_ + ' 筆，整份沒有寫入' };   // 不存前 N 筆當完整名單
-  let old = null;
-  try { old = JSON.parse(raw || 'null'); } catch (e) { old = null; }
   const tOld = old ? Date.parse(String(old.synced_at || '')) : NaN;
   if (!isNaN(tOld) && tOld <= nowMs + 10 * 60000 && tNew < tOld) return { skipped: 'stale' };   // 舊快照不蓋新快照（同打卡對照）；已存的是未來時間＝不算
   const txt = JSON.stringify({ synced_at: String(synced || ''), rows: rows });
   if (txt.length > 8500) return { skipped: 'too_big' };   // 屬性單格上限約 9KB
   props.setProperty(PAY_DIR_PROP_, txt);
-  const oldRows = old && Array.isArray(old.rows) ? old.rows : [];
   const key = function (r) { return [r.emp_no, r.name, r.title, r.unit].map(function (v) { return String(v == null ? '' : v); }).join('\u0001'); };
   const byOld = Object.create(null), byNew = Object.create(null);
   oldRows.forEach(function (r) { if (r && r.emp_no != null) byOld[String(r.emp_no)] = key(r); });
