@@ -165,6 +165,9 @@ console.log('\n══ ② 名單沒有／讀不到／空的：跟 6d760db 逐位
 eq(OLDP !== NEWP, true, '基準與本版確實不同（比對有意義）');
 {
   const DX = require('./helpers/dir-exempt-strip')(NEWP);
+  // 區段 sha1 釘在 tests/helpers/dir-exempt-strip.js 的 SECTION_SHA1；刻意改了 payDirList_～payDirWarnView_ 要重算：
+  // node -e "console.log(require('./tests/helpers/dir-exempt-strip').sectionSha(require('fs').readFileSync('apps-script/Payroll.gs','utf8')))"
+  eq(require('./helpers/dir-exempt-strip').sectionSha(NEWP), require('./helpers/dir-exempt-strip').SECTION_SHA1, '總監免打卡函式區段跟釘住的 sha1 相同（區段內改一行，清點測試就會紅）');
   eq([DX.missing, DX.src === OLDP], [[], true], `改動範圍：Payroll.gs 只加了 ${DX.n} 處（對照寫入一行、函式區段、重算一段、開頁一行），全部拿掉後跟 6d760db 逐位元組相同`);
 }
 function sameAll(st, ym, props, label) {
@@ -230,6 +233,24 @@ function pair(sc, st, ym) {
   eq([mb.dir_warn, JSON.stringify(strip(mb)) === JSON.stringify(strip(ma))], [[{ name: '董事長己', kind: 'none', n: 0 }, { name: '總監辛', kind: 'dup', n: 2 }], true], '已鎖定 payroll_month：多帶 dir_warn（己不在主檔、辛同名），其他逐字相同');
   const mg = b.post('handlePayrollGet', { ym: '2026-12' });
   eq(mg.dir_warn, undefined, 'payroll_get 不加欄位');
+}
+// 主檔姓名剛好是物件內建屬性名（constructor／__proto__／toString）：名單非空時計算不能掛、金額照舊。
+// 那幾列放在 SSLHQ、算 MZTHQ：認人會掃三個總部單位的主檔（走到本包的程式），但不進 MZTHQ 的引擎——
+// 現行引擎本身遇到「正在算的店」有這種姓名就會在 payOtFormCheck_ 掛掉（6d760db 原樣也掛，範圍外，另報）。
+{
+  const base = scene();
+  const odd = ['constructor', '__proto__', 'toString', 'hasOwnProperty'].map((nm, i) => ftEmp({ emp_id: 'Z0' + i, name: nm, store: 'SSLHQ' }));
+  const sc = scene({ master: base.data.master.concat(odd) });
+  const dirs = DIRS().concat([{ emp_no: 'DZY201', name: 'toString', title: 'hm', unit: 'dzy-hq' }, { emp_no: 'DZY202', name: 'valueOf', title: 'hm', unit: 'dzy-hq' }]);
+  const a = env(sc, { src: OLDP, props: { PAY_DIR_LIST: PROP(dirs) } }), b = env(sc, { props: { PAY_DIR_LIST: PROP(dirs) } });
+  const ra = calc(a, '2026-12'), rb = calc(b, '2026-12');
+  eq([ra.ok, rb.ok, (rb.results || []).length], [true, true, 6], '總部主檔有 constructor／__proto__／toString／hasOwnProperty 四個姓名、名單非空：MZTHQ 計算照常成功（6 人）');
+  eq(JSON.stringify(strip(rb)) === JSON.stringify(strip(ra)) && JSON.stringify(b.__DATA.item) === JSON.stringify(a.__DATA.item), true, '金額、明細跟改版前逐字相同');
+  eq([J(b.call('payDirMatch_', dirs, sc.data.master)).byKey['SSLHQ|Z02'], byId(rb, 'D01').ot_info.dir_exempt], ['DZY201', true], '名單上的「toString」對到主檔那一列（照一般姓名處理）；其他總監照常標免打卡');
+  const m = J(b.call('payDirMatch_', [{ emp_no: 'X', name: 'constructor', title: 'hm' }, { emp_no: 'Y', name: 'valueOf', title: 'hm' }, { emp_no: 'Z', name: '__proto__', title: 'hm' }], [ftEmp({ emp_id: 'Q1', name: 'toString', store: 'HQ' })]));
+  eq(m.warn.map((x) => x.kind), ['none', 'none', 'none'], '名單姓名是內建屬性名、主檔沒有 → 一律「主檔沒有」，不會誤認、不報錯');
+  const t = env(sc); const r = t.post('handlePayrollXmapSet', { rows: [], synced_at: '2026-12-01T10:00:00.000Z', directors: [{ emp_no: 'constructor', name: '甲' }, { emp_no: '__proto__', name: '乙' }, { emp_no: 'toString', name: '丙' }] });
+  eq(r.directors, { saved: 3 }, '存名單：工號是內建屬性名也照存（去重用的物件沒有原型）');
 }
 // 撞號：主檔 HQ-13（總監丁）名下有別人的核定（週六 8 小時）
 {

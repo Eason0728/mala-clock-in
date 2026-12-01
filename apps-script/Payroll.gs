@@ -8142,7 +8142,7 @@ function payDirList_() {
 function payDirSave_(list, synced, L) {
   if (L && !PAY_DIR_STORES_.some(function (c) { return L.indexOf(c) >= 0; })) return { skipped: 'scope' };
   const s = function (v, max) { return String(v == null ? '' : v).trim().slice(0, max); };
-  const rows = [], seen = {};
+  const rows = [], seen = Object.create(null);   // 用工號／姓名當鍵的物件一律沒有原型（工號或姓名剛好是 constructor、__proto__ 也不會出錯）
   list.forEach(function (d) {
     if (!d || typeof d !== 'object' || rows.length >= PAY_DIR_MAX_) return;
     const r = { emp_no: s(d.emp_no, 20), name: s(d.name, 40), title: s(d.title, 20), unit: s(d.unit, 20) };
@@ -8164,9 +8164,9 @@ function payDirSave_(list, synced, L) {
  *  回 { byKey:{'<計薪單位>|<主檔工號>': 管理系統工號}, warn:[{name, kind:'dup'|'dup_dir'|'loose'|'none', n}] }
  *  kind：dup＝三個總部單位裡同名 n 列；dup_dir＝兩位以上總監對到同一列；loose＝去掉全形半形、中間空白後才對得到（寫法不同，不認）；none＝主檔沒有這個人。 */
 function payDirMatch_(rows, master) {
-  const out = { byKey: {}, warn: [] };
+  const out = { byKey: Object.create(null), warn: [] };
   if (!Array.isArray(rows) || !rows.length) return out;
-  const byName = {}, loose = {};
+  const byName = Object.create(null), loose = Object.create(null);   // 姓名當鍵：沒有原型（主檔姓名是 constructor、toString、__proto__ 也不會拿到內建屬性）
   (master || []).forEach(function (m) {
     const st = payStore(m && m.store);
     if (PAY_DIR_STORES_.indexOf(st) < 0) return;
@@ -8175,7 +8175,7 @@ function payDirMatch_(rows, master) {
     (byName[n] = byName[n] || []).push(st + '|' + String(m.emp_id).trim());
     loose[payKzNm_(n)] = true;
   });
-  const hit = {};
+  const hit = Object.create(null);
   rows.forEach(function (d) {
     if (!d || String(d.title || '') === 'rdd') return;
     const n = String(d.name || '').trim();
