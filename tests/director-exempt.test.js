@@ -102,13 +102,14 @@ function scene(over) {
 function env(sc, opt) {
   opt = opt || {};
   const s = load({ data: J(sc.data), clock: J(sc.clock), today: opt.today || '2027-01-05', payrollSrc: (opt.src || NEWP) + '\n' + SP });
-  s.__PUB = J(sc.pub || {}); s.__PROPS = Object.assign({}, opt.props || {}); s.__PSET = 0;
+  s.__PUB = J(sc.pub || {}); s.__PROPS = Object.assign({}, opt.props || {}); s.__PSET = 0; s.__UNAPPR = J(opt.unappr || []);
   vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)};
     PropertiesService = { getScriptProperties: function () { return {
       getProperty: function (k) { return Object.prototype.hasOwnProperty.call(__PROPS, k) ? __PROPS[k] : null; },
       setProperty: function (k, v) { __PSET++; __PROPS[k] = String(v); } }; } };
     schedPubLoad_ = function () { return JSON.parse(JSON.stringify(__PUB)); };
-    paySchedMissingAll_=function(){return [];};payUnapprovedAll_=function(){return [];};payCompNegatives=function(){return [];};payLeaveMismatch_=function(){return [];};`, s);
+    ${opt.realSched ? '' : 'paySchedMissingAll_=function(){return [];};'}payUnapprovedAll_=function(){return __UNAPPR;};payCompNegatives=function(){return [];};payLeaveMismatch_=function(){return [];};`, s);
+  s.__UNAPPR = J(opt.unappr || []);
   s.post = (fn, body) => J(s.call(fn, Object.assign({ admin_key: KEY }, body)));
   return s;
 }
@@ -168,7 +169,7 @@ eq(OLDP !== NEWP, true, '基準與本版確實不同（比對有意義）');
   // 區段 sha1 釘在 tests/helpers/dir-exempt-strip.js 的 SECTION_SHA1；刻意改了 payDirList_～payDirWarnView_ 要重算：
   // node -e "console.log(require('./tests/helpers/dir-exempt-strip').sectionSha(require('fs').readFileSync('apps-script/Payroll.gs','utf8')))"
   eq(require('./helpers/dir-exempt-strip').sectionSha(NEWP), require('./helpers/dir-exempt-strip').SECTION_SHA1, '總監免打卡函式區段跟釘住的 sha1 相同（區段內改一行，清點測試就會紅）');
-  eq([DX.missing, DX.src === OLDP], [[], true], `改動範圍：Payroll.gs 只加了 ${DX.n} 處（對照寫入一行、函式區段、重算一段、開頁一行），全部拿掉後跟 6d760db 逐位元組相同`);
+  eq([DX.missing, DX.src === OLDP], [[], true], `改動範圍：Payroll.gs 只加了 ${DX.n} 處（對照寫入一行、函式區段、重算一段、鎖月一行、開頁一行），全部拿掉後跟 6d760db 逐位元組相同`);
 }
 function sameAll(st, ym, props, label) {
   const sc = scene();
@@ -323,6 +324,76 @@ console.log('\n══ ④ 打卡對照寫入帶名單 ══');
   eq([r6.ok, r6.directors], [true, { saved: 1 }], '負責範圍含 MZTHQ：可以存');
   const r7 = s2.post('handlePayrollXmapSet', { rows: [], synced_at: '2026-12-04T10:00:00.000Z', directors: Array.from({ length: 300 }, (_, i) => ({ emp_no: 'DZY' + (1000 + i), name: '假名' + i + 'x'.repeat(30), title: 'hm', unit: 'dzy-hq' })) });
   eq([r7.ok, JSON.parse(s2.__PROPS.PAY_DIR_LIST).rows.length <= 100], [true, true], '名單很長：最多存 100 筆／太大就不存（屬性上限）');
+}
+
+console.log('\n══ ⑥ 鎖月「班表查不到」：名單認出的正職總監不檢查（2026-12-02 主管「都照推薦」甲）══');
+{
+  /* 班表只發布「總監辛、計時丙、別人（HQ-13 那列，姓名不同）」：總監甲 D01（0 小時）、總監戊 D02（有 16 小時）、總監丁 HQ-13（撞號）、同仁乙 N01 都查不到 */
+  const PUB0 = [{ id: 'S01', name: '總監辛' }, { id: 'P01', name: '計時丙' }, { id: 'HQ-13', name: '別人', marks: { '2026-12-05': { t: 'W', s: 'S1' } } }];
+  const DIRP = { PAY_DIR_LIST: PROP(DIRS()) };
+  const ids = (r) => (r.list || []).map((x) => x.emp_id);
+  /** 基準＝6d760db，但「班表查不到」先拿掉 skip 裡的人（模擬「只放寬這一個擋項」）；用來證明其他一切都相同 */
+  const baseSkip = (sc, skip, opt) => { const a = env(sc, Object.assign({ src: OLDP, realSched: true, props: DIRP }, opt || {}));
+    a.__SKIP = skip; vm.runInContext('var __origMiss = paySchedMissingAll_; paySchedMissingAll_ = function (ym, st) { return __origMiss(ym, st).filter(function (x) { return __SKIP.indexOf(String(x.emp_id)) < 0; }); };', a); return a; };
+  const lockAll = (s) => { calc(s, '2026-12'); const r = lock(s, '2026-12'); return { r, run: strip(s.__DATA.run), item: s.__DATA.item, audit: s.__DATA.audit, snap: s.__DATA.cost_snapshot }; };
+
+  // ① 名單沒有／空／壞：鎖月結果跟 6d760db 逐位元組相同（3beb3f6 的鎖月路徑跟 6d760db 相同，見第 ② 段）
+  for (const [lb, props] of [['沒同步過', {}], ['空的', { PAY_DIR_LIST: PROP([]) }], ['壞掉', { PAY_DIR_LIST: '{壞' }]]) {
+    const sc = scene({ pubPeople: PUB0 });
+    const a = env(sc, { src: OLDP, realSched: true, props }), b = env(sc, { realSched: true, props });
+    const A = lockAll(a), B = lockAll(b);
+    eq([B.r.error, ids(B.r), JSON.stringify(B) === JSON.stringify(A)], ['sched_missing', ['D01', 'D02', 'HQ-13', 'N01'], true], `①名單${lb}：鎖月照舊擋四位（回應、run、item、稽核、快照逐字相同）`);
+  }
+  // ③ 總監以外的人缺班表照樣擋；認出的正職總監（甲、戊、丁）不列
+  {
+    const sc = scene({ pubPeople: PUB0 });
+    const a = env(sc, { src: OLDP, realSched: true, props: DIRP }), b = env(sc, { realSched: true, props: DIRP });
+    const A = lockAll(a), B = lockAll(b);
+    eq([A.r.error, ids(A.r)], ['sched_missing', ['D01', 'D02', 'HQ-13', 'N01']], '前提（改版前）：四位查不到');
+    eq([B.r.ok, B.r.error, ids(B.r), B.r.message.indexOf('同仁乙') > 0 && B.r.message.indexOf('總監甲') < 0], [false, 'sched_missing', ['N01'], true], '③同仁乙（不是總監）缺班表照樣擋；清單只剩他（總監甲、戊、丁略過）');
+    const C = lockAll(baseSkip(sc, ['D01', 'D02', 'HQ-13']));
+    eq(JSON.stringify(B) === JSON.stringify(C), true, '③回應、run、item、稽核、快照＝改版前「把那三位從班表查不到拿掉」的結果（只少了這三位，其他逐字相同）');
+  }
+  // ② 只差 sched_missing：全部人都排了班、只有總監缺 → 本版鎖得下去；跟「改版前拿掉總監的班表查不到」逐字相同（金額、明細、快照）
+  {
+    const sc = scene({ pubPeople: PUB0.concat([{ id: 'N01', name: '同仁乙' }]) });
+    const a = env(sc, { src: OLDP, realSched: true, props: DIRP }), b = env(sc, { realSched: true, props: DIRP });
+    const A = lockAll(a), B = lockAll(b), C = lockAll(baseSkip(sc, ['D01', 'D02', 'HQ-13']));
+    eq([A.r.error, ids(A.r)], ['sched_missing', ['D01', 'D02', 'HQ-13']], '前提（改版前）：只剩三位總監查不到，照樣擋');
+    eq([B.r.ok, B.r.error], [true, undefined], '②本版：三位都是認出的正職總監 → 鎖定成功');
+    eq([JSON.stringify(B.r) === JSON.stringify(C.r), JSON.stringify(B.run) === JSON.stringify(C.run), JSON.stringify(B.item) === JSON.stringify(C.item), JSON.stringify(B.audit) === JSON.stringify(C.audit), JSON.stringify(B.snap) === JSON.stringify(C.snap)],
+      [true, true, true, true, true], '②鎖定回應、定案 run（拿掉顯示欄位）、薪資明細、稽核、成本快照＝改版前只拿掉這個擋項的結果，逐字相同');
+    const t = B.run.find((x) => x.emp_id === 'HQ-13'), t0 = C.run.find((x) => x.emp_id === 'HQ-13');
+    eq([t.status, t.gross, t.net, t.gross === t0.gross && t.net === t0.net], ['final', t0.gross, t0.net, true], `⑤撞號（HQ-13 名下有別人週六 8 小時、別人那列班表不拿來用）：定案應發 ${t0.gross}、實付 ${t0.net}，跟改版前相同`);
+  }
+  // ④ 有核定時數的總監（戊 16 小時）：仍略過班表檢查，但其他檢查照舊（例：有打卡沒核定照擋）
+  {
+    const sc = scene({ pubPeople: PUB0.concat([{ id: 'N01', name: '同仁乙' }]) });
+    const U = [{ emp_id: 'D02', name: '總監戊', date: '2026-12-03' }];
+    const b = env(sc, { realSched: true, props: DIRP, unappr: U }), C = baseSkip(sc, ['D01', 'D02', 'HQ-13'], { unappr: U });
+    const B = lockAll(b), CC = lockAll(C);
+    eq([B.r.error, (B.r.list || []).map((x) => x.name), JSON.stringify(B) === JSON.stringify(CC)], ['unapproved', ['總監戊'], true], '④總監戊有打卡沒核定：班表檢查略過，但「有打卡沒核定」照擋（跟改版前只拿掉班表擋項相同）');
+  }
+  // 認不準一律照舊擋：計時同名、同名兩列、主檔沒有、廚藝總監、不是總部計薪單位、月份 2026-10
+  {
+    const base = scene({ pubPeople: PUB0.concat([{ id: 'N01', name: '同仁乙' }]) });
+    const mPt = base.data.master.map((x) => x.emp_id === 'D01' ? ptEmp({ emp_id: 'D01', name: '總監甲', store: 'MZTHQ' }) : x);
+    const sc = scene({ master: mPt, pubPeople: PUB0.concat([{ id: 'N01', name: '同仁乙' }]) });
+    const r = lockAll(env(sc, { realSched: true, props: DIRP })).r;
+    eq([r.error, ids(r)], ['sched_missing', ['D01']], '計時的總監甲（名單認得出、但計時）：照舊擋（保守，只放寬正職）');
+    const sc2 = scene({ pubPeople: [{ id: 'D01', name: '總監甲' }, { id: 'D02', name: '總監戊' }, { id: 'N01', name: '同仁乙' }, { id: 'P01', name: '計時丙' }, { id: 'HQ-13', name: '總監丁' }], approved: base.clock.MZTHQ.approved.filter((x) => x.emp_id !== 'HQ-13') });   // 拿掉撞號那筆週六核定（不然先被「缺加班單」擋）
+    const r2 = lockAll(env(sc2, { realSched: true, props: DIRP })).r;
+    eq([r2.error, ids(r2)], ['sched_missing', ['S01']], '同名兩列的總監辛（認不出）：照舊擋');
+    const sc3 = scene({ master: base.data.master.concat([ftEmp({ emp_id: 'K01', name: '廚藝庚', store: 'MZTHQ' }), ftEmp({ emp_id: 'K02', name: '董事長己 ', store: 'MZTHQ' })]), pubPeople: PUB0.concat([{ id: 'N01', name: '同仁乙' }]) });
+    const r3 = lockAll(env(sc3, { realSched: true, props: { PAY_DIR_LIST: PROP(DIRS().map((d) => d.name === '董事長己' ? Object.assign({}, d, { name: '董事長　己' }) : d)) } })).r;
+    eq([r3.error, ids(r3)], ['sched_missing', ['K01', 'K02']], '廚藝總監（職稱 rdd）、姓名寫法不同（全形空白）：照舊擋');
+    const g = scene({ master: [ftEmp({ emp_id: 'G01', name: '總監甲', store: 'SSLGF' })], pubPeople: [] });
+    g.clock = { SSLGF: { roster: [], events: [], leave: [], requests: [], approved: [] } };
+    const rg = (() => { const s = env(g, { realSched: true, props: DIRP }); calc(s, '2026-12', 'SSLGF'); return lock(s, '2026-12', 'SSLGF'); })();
+    eq([rg.error, ids(rg)], ['sched_missing', ['G01']], '光復（不是總部計薪單位）同名的總監甲：照舊擋');
+    eq(J(env(base, { props: DIRP }).call('payDirSchedSkip_', '2026-10', 'MZTHQ', [{ emp_id: 'D01' }])), [{ emp_id: 'D01' }], '逐日算法以前的月份（2026-10）：不放寬');
+    eq(J(env(base, { props: DIRP }).call('payDirSchedSkip_', '2026-12', 'MZTHQ', [{ emp_id: ' D01 ' }, { emp_id: 'N01' }])), [{ emp_id: 'N01' }], '工號前後空白照樣認（同 payDirMatch_ 的 trim）');
+  }
 }
 
 console.log('\n══ ⑤ 畫面（payroll.html）══');

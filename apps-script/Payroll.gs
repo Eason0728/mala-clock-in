@@ -6767,7 +6767,7 @@ function handlePayrollFinalize(body) {
   /* 班表查不到不能鎖定（Eason 2026-11-06）：2026-11 起加班看班表判斷休息日／例假，
      某人某月有任何一天在排班管理發布的班表上查不到，就要先去補發布班表。解鎖不擋。 */
   if (lock && payOtDailyOn(ym)) {
-    const miss = paySchedMissingAll_(ym, stF);
+    const miss = payDirSchedSkip_(ym, stF, paySchedMissingAll_(ym, stF));   // 名單上的正職總監不檢查班表（2026-12-02 主管「都照推薦」甲）
     if (miss.length) return { ok: false, error: 'sched_missing', list: miss,
       message: '下面的同仁有日子在排班管理發布的班表上查不到，不能鎖定（加班要看班表判斷休息日、例假）。請先到排班管理把那幾天排好並發布：\n' +
         miss.map(function (x) { return x.name + '：' + x.days + ' 天查不到（' + x.first.slice(5) + (x.days > 1 ? '～' + x.last.slice(5) : '') + '）'; }).join('\n') };
@@ -8206,6 +8206,18 @@ function payDirWarnView_(st, ym) {
   if (!rows || !rows.length) return null;
   const w = payDirMatch_(rows, payRead('master')).warn;
   return w.length ? w : null;
+}
+/** 鎖月「班表查不到」（handlePayrollFinalize）：名單認出的正職總監不檢查班表（2026-12-02 主管「都照推薦」第 1 題甲：
+ *  「名單上的總監鎖月時不檢查班表。只放寬擋項，不換班表來源」）。只從 miss 拿掉那幾位，班表來源、paySchedMonth_、任何計算都不動。
+ *  放寬性規則，認不準一律照舊擋：名單沒有／讀不到／空的、不是三個總部計薪單位、payDirMatch_ 沒認出（同名、寫法不同、主檔沒有、廚藝總監），
+ *  以及計時（計時照時數計薪，班表日別會影響加成，保守起見只放寬正職）。認人用 payDirMatch_ 同一套、同一份主檔。 */
+function payDirSchedSkip_(ym, st, miss) {
+  if (!miss || !miss.length || !payOtDailyOn(ym) || PAY_DIR_STORES_.indexOf(payStore(st)) < 0) return miss;
+  const rows = payDirList_();
+  if (!rows || !rows.length) return miss;
+  const master = payRead('master'), dm = payDirMatch_(rows, master), ft = Object.create(null);
+  master.forEach(function (m) { if (payStore(m && m.store) === payStore(st) && payIsFt(m)) ft[String(m.emp_id).trim()] = true; });
+  return miss.filter(function (x) { const id = String(x.emp_id).trim(); return !(dm.byKey[payStore(st) + '|' + id] && ft[id]); });
 }
 /** 差異逐筆決定（spec §7-4）：{store, ym, emp_id, code, choice:'auto'|'keep', auto_h}。
  *  只改該員那一列 payroll_input 的 support 欄，不碰本店時數（不借道整份「儲存工時」，不會把歸集值凍結成手動列）。
