@@ -26,7 +26,7 @@ const noop = () => {};
 
 const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'writeFence', 'doCalcAfterLoad', 'doCalc', 'loadMonth', 'monUnsure', 'elecPending', 'monBlocked', 'dataStop', 'bonusForeign', 'attForeign', 'saveFX',
   'saveBonus', 'saveMaster', 'saveCfg', 'setMode', 'saveStores', 'saveAtt', 'clearAtt', 'toggleLock', 'syncWrite', 'syncXmap', 'syncHol', 'onceFor', 'loadLeaveTypes', 'loadLeaveTypes1', 'loadLeaveEvents', 'loadLeaveEvents1', 'saveLeaveTypes', 'resetLeaveTypes', 'saveLeaveEvents', 'supDecide', 'bootstrapFromRoster', 'cfgShown',
-  'attFmtFrom', 'attClone', 'attFw', 'attSavePayload', 'attAfterSave', 'attLegacyRow', 'attIsManual', 'attFieldEdited', 'attHumanSet', 'attClearConfirm'];   // 存檔不凍結（2026-12-01）：假後端不回 att_fmt＝舊存法，互斥規則照舊   // cfgShown：假別設定／事件日只在「2 參數設定」開著時讀（2026-11-30）
+  'attFmtFrom', 'attClone', 'attFw', 'attSavePayload', 'attAfterSave', 'attLegacyRow', 'attIsManual', 'attFieldEdited', 'attHumanSet', 'attClearConfirm', 'attCalcBody', 'attQtrStop'];   // attCalcBody／attQtrStop：重算／鎖定的未存時數（第三輪；假後端不回 att_fmt＝不擋、不加欄位）   // 存檔不凍結（2026-12-01）：假後端不回 att_fmt＝舊存法，互斥規則照舊   // cfgShown：假別設定／事件日只在「2 參數設定」開著時讀（2026-11-30）
 
 /* 假後端＋假畫面。hold：這些動作先不回，等 release；failWrites：寫入回 ok:false；holdMonth：月資料讀取先不回（回應內容是「發出當下」的後端）。 */
 function mk(Htxt, opt) {
