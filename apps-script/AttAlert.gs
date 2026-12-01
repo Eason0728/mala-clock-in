@@ -33,6 +33,11 @@
  * 精簡版面（2026-11-25，mini 開關 ATT_DIGEST_FMT=compact）：payload.fmt==='compact' 的批次，寄放時每列多寫第 13 欄 fmt='compact'（分頁只有 12 欄會補欄；其他值＝12 欄＝舊版面）；
  *   帶出時每批各照自己的 fmt：有內容的批次全部精簡才「不加結尾句、標題日期去前導 0」，有一批舊版就整則照舊；店序表認簡稱（ATT_ALERT_SHORT_FULL）。
  *   對照 fixture tests/fixtures/att-alert-compact-v1.json（mala-store-ops test/fixtures 同名檔逐字相同）。
+ * 圖片（2026-12-01，月結附核定逾期次數整理表；mini server/att-overdue.js）：payload.image＝[https 網址]，寫成 section='image' 的列（line＝網址）。
+ *   只收：指令碼屬性 ATT_IMG_URL_PREFIX（https:// 開頭）開頭、檔名 32 碼小寫 hex＋.png、整串 ≤ 2000 字、每批最多 1 張；不合格的圖丟掉（console.warn、回 image_dropped），文字照收，不讓整批失敗。
+ *   image 跟 notice／comp 一樣是旁支（不取代考勤異常、不被考勤批次取代、不改當天狀態機）。帶出時排在同一批 notice 文字之後，
+ *   順序：公告（含月結文字＋它的圖）→ 本期加班補休 → 考勤異常，一次最多 5 則，超過的從最後面截（被截的列記 truncated，不重發）。
+ *   舊版 AttAlert.gs 不認 image 欄位（寄放時忽略）、讀到 image 列也不會出錯（只當沒內容），所以可以直接退回。對照 fixture tests/fixtures/att-alert-image-v1.json（mala-store-ops 同名檔逐字相同）。
  * 訊息版面（attAlertRenderMessage_）是 mini 端 server/att-digest-rules.js renderMessage 的逐行移植，
  * 同一份資料必須產生一樣的字串（tests/att-alert.test.js 把 mini 的輸出寫死在測試裡比對）。
  */
@@ -55,12 +60,35 @@ var ATT_ALERT_MAX_ROWS = 3000;        // 單批上限
 var ATT_ALERT_GUARD_TEXT = '今天考勤資料查不到，請到考勤管理查看';
 var ATT_ALERT_GUARD_HM = '09:30';
 var ATT_ALERT_LOOSE = ['state', 'sched', 'failed', 'notes', 'guard'];   // 新批次寫入時，舊的 pending 改 superseded
-var ATT_ALERT_SECTIONS = ['daily', 'state', 'sched', 'failed', 'notes', 'guard', 'notice', 'comp'];
+var ATT_ALERT_SECTIONS = ['daily', 'state', 'sched', 'failed', 'notes', 'guard', 'notice', 'comp', 'image'];
 // notice（2026-11-14）：一次性公告。帶出時自成一則、不加「【考勤異常】」標題與結尾，也不會被之後的批次取代（不在 LOOSE），帶出過一次就結束。
 // comp（2026-11-14）：班表截止前 15／10／5 天的「本期加班補休」。mini 組好每一行，帶出時自成一則（「▍」「※」開頭的行前面空一行）；
 //   新的 comp 批只取代舊的 pending comp，不碰考勤異常；考勤批也不取代 comp。
 // 只有 notice／comp 的批次（旁支批次）：不取代當天考勤異常列、不改當天狀態機（ATT_STATE_RUN）（09:30 保底照常判斷 mini 今天有沒有送考勤）。
-var ATT_ALERT_SIDE = ['notice', 'comp'];
+var ATT_ALERT_SIDE = ['notice', 'comp', 'image'];
+var ATT_ALERT_IMG_MAX = 1;            // 每批最多幾張圖（2026-12-01）
+var ATT_ALERT_IMG_NAME_RE = /^[0-9a-f]{32}\.png$/;
+/** 圖片網址白名單前綴（指令碼屬性 ATT_IMG_URL_PREFIX）：沒設或不是 https:// 開頭＝不收任何圖 */
+function attAlertImgPrefix_() {
+  var v = String(attAlertProps_().getProperty('ATT_IMG_URL_PREFIX') || '').trim();
+  return /^https:\/\/[^\s"'<>?#\\]+\/$/.test(v) ? v : '';
+}
+/** 一個網址是否合格：前綴相符、剩下的剛好是 32 碼小寫 hex＋.png、≤ 2000 字 */
+function attAlertImgOk_(u, prefix) {
+  return typeof u === 'string' && !!prefix && u.length <= 2000 && u.indexOf(prefix) === 0 && ATT_ALERT_IMG_NAME_RE.test(u.slice(prefix.length));
+}
+/** payload.image → { list:[合格網址], dropped:丟掉幾個 }（沒帶＝空；形狀不對＝全丟，不讓整批失敗） */
+function attAlertImages_(x) {
+  if (x === undefined || x === null) return { list: [], dropped: 0 };
+  if (!Array.isArray(x)) return { list: [], dropped: 1 };
+  var prefix = attAlertImgPrefix_(), list = [], dropped = 0;
+  for (var i = 0; i < x.length; i++) {
+    if (list.length < ATT_ALERT_IMG_MAX && attAlertImgOk_(x[i], prefix)) list.push(x[i]); else dropped++;
+  }
+  return { list: list, dropped: dropped };
+}
+/** LINE 圖片訊息物件（原圖與預覽用同一張；mini 產的 PNG 約 100KB） */
+function attAlertImgMsg_(u) { return { type: 'image', originalContentUrl: u, previewImageUrl: u }; }
 
 // 精簡版面的簡稱表（2026-11-25）：跟 mini server/att-digest-compact.js 同一份對照（去掉「墨竹亭」；小辛辣光復、央廚、總部保留全名）；
 // 順序＝mini 的 STORE_ORDER（九單位）。測試 tests/att-alert-compact.test.js 把九單位的簡稱逐一寫死比對。
@@ -274,6 +302,7 @@ function handleAttAlertEnqueue(b) {
   if (bad) return bad;
   if (!attAlertRunDateOk_(b.run_date) || typeof b.batch_id !== 'string' || !/^[0-9A-Za-z-]{1,64}$/.test(b.batch_id)) return { ok: false, error: 'bad_input' };
   var empty = b.empty === true;
+  var imgDropped = 0;
   var spec = []; // [section, store, line]
   if (!empty) {
     var daily = attAlertEntries_(b.daily), state = attAlertEntries_(b.state);
@@ -296,6 +325,9 @@ function handleAttAlertEnqueue(b) {
     notes.forEach(function (l) { spec.push(['notes', '', l]); });
     notice.forEach(function (l) { spec.push(['notice', '', l]); });
     comp.forEach(function (l) { spec.push(['comp', '', l]); });
+    var imgs = attAlertImages_(b.image);
+    if (imgs.dropped) { imgDropped = imgs.dropped; console.warn('att-alert 圖片網址不合格或沒設 ATT_IMG_URL_PREFIX，丟掉 ' + imgs.dropped + ' 張（文字照收）'); }
+    imgs.list.forEach(function (u) { spec.push(['image', '', u]); });
     if (spec.length > ATT_ALERT_MAX_ROWS) return { ok: false, error: 'too_big' };
     // 沒有任何可組字內容（只有 notes、或全空但沒帶 empty 旗標）→ 當 empty 處理：只 supersede、不寫列、不設旗標
     if (!spec.some(function (x) { return x[0] !== 'notes'; })) { empty = true; spec = []; }
@@ -341,7 +373,7 @@ function handleAttAlertEnqueue(b) {
     if (matrix.length) p.setProperty('ATT_HAS_PENDING', '1');
     if (!side) setRun(empty ? 'empty' : 'received');
     setBatch();
-    return { ok: true };
+    return imgDropped ? { ok: true, image_dropped: imgDropped } : { ok: true };
   } finally {
     lock.releaseLock();
     if (bad) attAlertStateBad_('enqueue');
@@ -568,19 +600,27 @@ function attAlertRowsToBatches_(rows) {
 /** 本次要帶出的列 → 訊息陣列（或 {error}）。today＝max(佇列最大 run_date, 台北今天)（P4-2）。info 選填：回填 {latest, recentFrom} */
 function attAlertCompose_(rows, info) {
   // 一次性公告（notice）自成一則、放最前面；其他列照原本的版面
-  var noticeMsgs = attAlertNoticeMsgs_(rows.filter(function (r) { return r.section === 'notice'; }))
+  var noticeMsgs = attAlertNoticeMsgs_(rows.filter(function (r) { return r.section === 'notice'; }), rows.filter(function (r) { return r.section === 'image'; }))
     .concat(attAlertCompMsgs_(rows.filter(function (r) { return r.section === 'comp'; })));   // 本期加班補休：排在公告後、考勤異常前
-  rows = rows.filter(function (r) { return r.section !== 'notice' && r.section !== 'comp'; });
+  rows = rows.filter(function (r) { return r.section !== 'notice' && r.section !== 'comp' && r.section !== 'image'; });
   if (!rows.length) return noticeMsgs.slice(0, ATT_ALERT_MAX_MESSAGES);
   var rest = attAlertComposeAlerts_(rows, info);
   if (!Array.isArray(rest)) return noticeMsgs.length ? noticeMsgs : rest;
   return noticeMsgs.concat(rest).slice(0, ATT_ALERT_MAX_MESSAGES);
 }
-/** notice 列 → 每一批一則：「▍」開頭的行是段落標題（前面空一行），其他行加「・」。超過 LINE 單則字數就切成多則。 */
-function attAlertNoticeMsgs_(rows) {
+/** notice 列 → 每一批一則：「▍」開頭的行是段落標題（前面空一行），其他行加「・」。超過 LINE 單則字數就切成多則。
+ *  imgRows（選填，2026-12-01）：image 列；同一批的圖接在那批文字後面，沒有文字的批的圖放在所有公告之後；寄放後被改壞（不合格）的網址不送 */
+function attAlertNoticeMsgs_(rows, imgRows) {
   var by = {}, order = [];
   rows.forEach(function (r) { if (!by[r.batch_id]) { by[r.batch_id] = []; order.push(r.batch_id); } by[r.batch_id].push(r); });
+  var imgBy = {}, imgOrder = [], prefix = (imgRows && imgRows.length) ? attAlertImgPrefix_() : '';
+  (imgRows || []).forEach(function (r) {
+    if (!attAlertImgOk_(String(r.line), prefix)) return;
+    if (!imgBy[r.batch_id]) { imgBy[r.batch_id] = []; imgOrder.push(r.batch_id); }
+    imgBy[r.batch_id].push(attAlertImgMsg_(String(r.line)));
+  });
   var out = [];
+  var pushImgs = function (bid) { (imgBy[bid] || []).forEach(function (m) { out.push(m); }); delete imgBy[bid]; };
   order.forEach(function (bid) {
     var cur = '';
     by[bid].forEach(function (r) {
@@ -589,7 +629,9 @@ function attAlertNoticeMsgs_(rows) {
       else cur += piece;
     });
     if (cur) out.push(cur);
+    pushImgs(bid);
   });
+  imgOrder.forEach(pushImgs);
   return out;
 }
 /** comp 列 → 只取最新一批（seq 最大），行原樣印、「▍」「※」開頭的行前面空一行；超過 LINE 單則字數就切成多則。 */
@@ -639,13 +681,15 @@ function attAlertComposeAlerts_(rows, info) {
 function attAlertHiddenIds_(claimed, msgs, info) {
   var seen = {}, shown = [];
   var heads = {};   // 印出的段落標題行（「▍」開頭）原樣
-  msgs.forEach(function (m) { String(m).split('\n').forEach(function (l) {
+  var imgShown = {};   // 送出的圖片網址（2026-12-01）
+  msgs.forEach(function (m) { if (m && typeof m === 'object' && m.type === 'image') { imgShown[m.originalContentUrl] = (imgShown[m.originalContentUrl] || 0) + 1; return; } String(m).split('\n').forEach(function (l) {
     if (l.indexOf('・') === 0) { shown.push(l.slice(1)); seen[l.slice(1)] = (seen[l.slice(1)] || 0) + 1; }
     else if (l.indexOf('▍') === 0) heads[l] = true;
   }); });
   var hidden = [];
   claimed.forEach(function (r) {
     var t;
+    if (r.section === 'image') { if (imgShown[r.line] > 0) imgShown[r.line]--; else hidden.push(r.id); return; }   // 圖片被 5 則上限截掉或網址不合格沒送＝truncated
     if (r.section === 'daily') t = (r.run_date === info.latest || r.run_date >= info.recentFrom) ? r.line : attAlertStoreLabel_(r.store) + ' ' + r.line;
     else if (r.section === 'state' || r.section === 'sched') {
       // sched 段標題（「▍」開頭）在版面上是標題行不是「・」行：以標題原樣比對，印出了就算 delivered
@@ -797,7 +841,8 @@ function attAlertReply_(replyToken, texts) {
   var resp = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + token },
-    payload: JSON.stringify({ replyToken: replyToken, messages: texts.slice(0, ATT_ALERT_MAX_MESSAGES).map(function (t) { return { type: 'text', text: String(t) }; }) }),
+    // 文字照舊；圖片（attAlertImgMsg_ 組的物件，2026-12-01）原樣送 image message
+    payload: JSON.stringify({ replyToken: replyToken, messages: texts.slice(0, ATT_ALERT_MAX_MESSAGES).map(function (t) { return (t && typeof t === 'object' && t.type === 'image') ? attAlertImgMsg_(String(t.originalContentUrl)) : { type: 'text', text: String(t) }; }) }),
   });
   return resp && resp.getResponseCode ? resp.getResponseCode() : 0;
 }
