@@ -26,7 +26,14 @@
 var MIRROR_NOW_SHEET = 'mirror_req';   // 與 Mirror.gs 的 MIRROR_REQ_SHEET 相同
 var MIRROR_NOW_HEADERS = ['ticket', 'requested_at', 'store', 'operator', 'state', 'done_at', 'detail'];   // 與 Mirror.gs MIRROR_REQ_HEADERS 相同
 var MIRROR_NOW_TICKET_RE = /^[A-Za-z0-9_-]{16,64}$/;
-var MIRROR_NOW_RUNNING_MS = 3 * 60000;   // 3 分鐘內已經有一張單還沒結果：不再送第二張（回 running）
+var MIRROR_NOW_RUNNING_MS = 3 * 60000;
+var MIRROR_NOW_FRESH_MS = 10 * 60000;    // 與 Mirror.gs MIRROR_TICKET_FRESH_MS 相同：超過就當過期（總部不收，光復只在回應裡說過期、不寫表）
+
+/* 一張單屬於哪個計薪單位（外部審查第一輪擋項 2）：共用同一份總部打卡表的單位（例 HQ／SSLHQ／MZTHQ）看得到同一張 mirror_req，
+   查單、重送都要核對單子的 store＝這次請求的 store（請求的 store 已經過負責門市範圍守門）；不符一律當查無此單（跟找不到同一個回應）。 */
+function mirrorNowOwn_(rec, store) {
+  return !!rec && String(rec.store || '').trim().toUpperCase() === String(store || '').trim().toUpperCase();
+}   // 3 分鐘內已經有一張單還沒結果：不再送第二張（回 running）
 
 /** 這個計薪單位要打哪個打卡後端：{ok, ss, api} 或 {ok:false, reason}。 */
 function mirrorNowTarget_(store) {
@@ -69,7 +76,9 @@ function mirrorNowRows_(sh) {
 }
 function mirrorNowMs_(iso) { var t = new Date(String(iso || '')).getTime(); return isFinite(t) ? t : NaN; }
 
-/** 最近一次成功（手動或自動）：{at, auto} 或 null */
+/** 最近一次成功（手動或自動）：{at, auto} 或 null。
+ *  刻意不分單位（外部審查第一輪擋項 2 順查）：同步的對象是「那份打卡表」，不論哪個單位按、或自動同步，共用這份表的單位看到的出勤都一起更新了，
+ *  所以「這份表上次同步是幾點」對每個共用單位都是真的、也都需要；只回時間與手動／自動，不回誰按的、哪個單位、變了幾天。 */
 function mirrorNowLast_(recs) {
   var best = null;
   recs.forEach(function (r) {
@@ -89,6 +98,7 @@ function mirrorNowStateOut_(rec) {
     try { var d = JSON.parse(rec.detail || '{}'); n = typeof d.changed_days === 'number' ? d.changed_days : null; } catch (e) { n = null; }
     return { ok: true, state: 'ok', done_at: rec.done_at, changed_n: n };
   }
+  if (st === '' && Date.now() - mirrorNowMs_(rec.requested_at) > MIRROR_NOW_FRESH_MS) return { ok: false, error: 'expired' };   // 總部已不會收它（不寫表）
   if (st === '' || st === 'running') return { ok: false, error: 'pending', state: st === '' ? 'waiting' : 'running' };
   if (st === 'busy') return { ok: false, error: 'busy' };
   if (st === 'expired') return { ok: false, error: 'expired' };
@@ -140,7 +150,7 @@ function handlePayrollMirrorStatus(body) {
   if (!MIRROR_NOW_TICKET_RE.test(ticket)) return { ok: false, error: 'bad_ticket' };
   var sh = mirrorNowSheet_(tg.ss, false);
   var mine = sh ? mirrorNowRows_(sh).filter(function (r) { return r.ticket === ticket; })[0] : null;
-  return mine ? mirrorNowStateOut_(mine) : { ok: false, error: 'no_ticket' };
+  return mirrorNowOwn_(mine, store) ? mirrorNowStateOut_(mine) : { ok: false, error: 'no_ticket' };
 }
 
 /** 寫入：開單、敲總部。 */
@@ -156,7 +166,9 @@ function handlePayrollMirrorNow(body) {
   var recs = mirrorNowRows_(sh);
   var mine = recs.filter(function (r) { return r.ticket === ticket; })[0];
   // 同一張單重送（回應斷掉後重問）：已經有結果或正在跑＝回現況、不再跑；還在等（總部沒收到）＝不再開新單，只再敲一次總部（總部只會認領一次）
+  if (mine && !mirrorNowOwn_(mine, store)) return { ok: false, error: 'no_ticket' };   // 別的單位開的單：當查無此單（也不再開一張同號的）
   if (mine && mine.state !== '') return mirrorNowStateOut_(mine);
+  if (mine && Date.now() - mirrorNowMs_(mine.requested_at) > MIRROR_NOW_FRESH_MS) return { ok: false, error: 'expired' };   // 總部不會收，不用再敲
   if (!mine) {
     var now = Date.now();
     var other = recs.filter(function (r) {

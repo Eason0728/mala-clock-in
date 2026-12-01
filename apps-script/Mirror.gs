@@ -41,7 +41,12 @@ var MIRROR_REQ_SHEET = 'mirror_req';        // 「立刻同步」的單子與每
 var MIRROR_REQ_HEADERS = ['ticket', 'requested_at', 'store', 'operator', 'state', 'done_at', 'detail'];
 var MIRROR_TICKET_RE = /^[A-Za-z0-9_-]{16,64}$/;
 var MIRROR_TICKET_FRESH_MS = 10 * 60000;   // 單子開出後 10 分鐘內才能用
-var MIRROR_FEED_MAX_DATES = 40;            // DutyFeed 一筆最多帶 40 天（RelayG 回 mini 也截 40）；超過就記不帶日期的一筆
+var MIRROR_FEED_MAX_DATES = 40;
+/* 記進 DutyFeed 的只有 mini 手改提醒會比對的表（mala-clock-relay gstore.js ROW_SHEETS：approved、leave、requests；不比 events）。
+   2026-12-01 外部審查第一輪擋項 3：DutyFeed／RelayG 的變動紀錄只有 {時間, 動作, 日期}、沒有「哪一張表」，mini 拿任何一筆紀錄的日期
+   替那天的每一張表背書；以前把 events 的變動日也記進去，同日 leave 的真手改就被當成系統寫的而漏報。events 只有鏡像會動到的日子不再記。
+   殘餘：approved 與 leave 同日都在這份清單裡時仍會互相背書（要分表得改 DutyFeed＋RelayG＋mini，見進度檔）。 */
+var MIRROR_FEED_TABLES = ['approved', 'leave'];            // DutyFeed 一筆最多帶 40 天（RelayG 回 mini 也截 40）；超過就記不帶日期的一筆
 
 /** 要鏡像的三張表。idCol／nameCol＝來源表裡對人的欄；norm＝寫入前要正規化的欄（ts／date）；dayCol＝這列算哪一天。 */
 var MIRROR_TABLES = [
@@ -267,12 +272,13 @@ function mirrorRowKey_(t, headers, cells) {
   }));
 }
 /**
- * 這次同步「內容真的有變」的日子（三張表合併、排序）：每天比「舊鏡像列」與「新列」的內容（不看列號、不看順序）。
- * 給 DutyFeed 記變動用——Mac mini 的手改提醒與考勤副本只看這幾天。
+ * 這次同步「內容真的有變」的日子（排序）：每天比「舊鏡像列」與「新列」的內容（不看列號、不看順序）。
+ * sheets（選填）＝只看這幾張表；沒給＝三張表合併（回應的 changed_dates／畫面「這次沒有新的…」用）。
  */
-function mirrorChangedDates_(plan) {
+function mirrorChangedDates_(plan, sheets) {
   var out = {};
   MIRROR_TABLES.forEach(function (t) {
+    if (sheets && sheets.indexOf(t.sheet) === -1) return;
     var tp = plan.tables[t.sheet];
     if (!tp) return;
     var H = tp.headers, byOld = {}, byNew = {};
@@ -398,7 +404,7 @@ function mirrorCore_(apply, hooks) {
   // 鎖外先算一次會變的日子、先記一筆：mini 剛好在寫到一半時帶列，也查得到這幾天是系統在寫
   var pre;
   try { pre = mirrorPlanTarget_(cfg.sources, src.picked, getSS(), src.warnings); } catch (e) { return fail(e); }
-  mirrorFeedNote_(mirrorChangedDates_(pre));
+  mirrorFeedNote_(mirrorChangedDates_(pre, MIRROR_FEED_TABLES));
   var t2a = Date.now();
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return { ok: false, error: 'busy', detail: '另一個鏡像或寫入正在進行，請稍後再試' };
@@ -426,7 +432,7 @@ function mirrorCore_(apply, hooks) {
       props.setProperty(MIRROR_SRC_READ_PROP, String(srcAt));
       props.setProperty('mirror_last_ok', nowTaipeiIso());
     } catch (e2) { /* 記號寫不進去不影響結果（最壞：下一次重疊時少重讀一次） */ }
-    postDates = dates;
+    postDates = mirrorChangedDates_(plan, MIRROR_FEED_TABLES);
     res.ms = { read_src: t1 - t0, lock_wait: t2 - t2a, target: Date.now() - t2 };
     res.reread = reread;
     res.ok = true; res.apply = true;
@@ -560,7 +566,8 @@ function handleMirrorSetupTrigger(body) {
  * 不收金鑰：只認本試算表 mirror_req 分頁裡「真的有、state 空白、開單時間在 10 分鐘內（也不能是未來超過 2 分鐘）」那張單；
  * 單子只有能寫這份試算表的帳號開得出來。一張單只跑一次：
  *   ①鎖外先看一眼（已在跑／已有結果＝不排隊等鎖）②拿到鎖之後在鎖內再認領一次（state 改 running）。
- * 單號不合法、找不到、已用過、過期，一律回同一個 {ok:false, error:'no_ticket'}（不透露那張單的狀態；光復自己讀單子就知道）。
+ * 單號不合法、找不到、已用過、過期、未來，一律回同一個 {ok:false, error:'no_ticket'}，而且**不寫任何東西**
+ * （不透露那張單的狀態；光復自己讀單子就知道）。確認是有效單（存在、空白、時間在範圍內）之後才可能寫：鎖內認領、結果、等不到鎖時標 busy。
  * 結果只由「認領到的那一次」寫回單子（ok／fail）；沒認領到就拿不到鎖的那次只在單子還是空白時標 busy，不會蓋掉別人的 running／ok。
  */
 function handleMirrorKick(body) {
@@ -572,7 +579,8 @@ function handleMirrorKick(body) {
   var sh = mirrorReqSheet_(ss, false);
   var hit = sh ? mirrorReqFind_(sh, ticket) : null;
   if (!hit || hit.state) return NO;
-  if (!mirrorTicketFresh_(hit.requested_at, Date.now())) { mirrorReqSet_(sh, hit.row, 'expired', nowTaipeiIso(), ''); return NO; }
+  // 過期／未來的單：不寫任何東西（對外入口在確認是可執行的有效單之前一律不寫；過期與否由光復查單時自己判斷，外部審查第一輪擋項 1）
+  if (!mirrorTicketFresh_(hit.requested_at, Date.now())) return NO;
   var claimed = false, res;
   try {
     res = mirrorCore_(true, { claim: function () {

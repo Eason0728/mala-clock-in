@@ -179,7 +179,8 @@ console.log('\n══ 二、記變動 ══');
   const { w, cf } = fresh();
   const r1 = w.call('mirrorCore_', true);
   chk('第一次：內容有變的日子＝所有鏡像列的日子', r1.changed_dates, ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-15']);
-  chk('寫之前、寫完各記一筆 mirror_run，日子相同、都在鎖外（門鈴不拉長持鎖）', w.feed.map(f => [f.a, f.d.join(','), f.held]), [['mirror_run', r1.changed_dates.join(','), false], ['mirror_run', r1.changed_dates.join(','), false]]);
+  const FD = '2026-09-01,2026-09-02,2026-09-15';   // 只有 approved（09-01、09-02）與 leave（09-15）的日子；events 的 09-03 不記（擋項 3）
+  chk('寫之前、寫完各記一筆 mirror_run，只帶 approved／leave 的日子、都在鎖外（門鈴不拉長持鎖）', w.feed.map(f => [f.a, f.d.join(','), f.held]), [['mirror_run', FD, false], ['mirror_run', FD, false]]);
   w.feed.length = 0;
   const r2 = w.call('mirrorCore_', true);
   chk('來源沒變再跑：沒有變動的日子、不記', [r2.changed_dates, w.feed.length], [[], 0]);
@@ -192,7 +193,7 @@ console.log('\n══ 二、記變動 ══');
 }
 {
   const { w, cf } = fresh();
-  for (let d = 1; d <= 45; d++) cf.sheets.events.rows.push(ev(`2026-10-${pad((d % 31) + 1)}T08:00:00+08:00`.replace('2026-10-', d > 30 ? '2026-11-' : '2026-10-'), 'HQ-01', 'in'));
+  for (let d = 1; d <= 45; d++) cf.sheets.approved.rows.push([(d > 30 ? '2026-11-' : '2026-10-') + pad((d % 31) + 1), 'HQ-01', '測試甲', '08:00-17:00', 8, '正常', 'm', T('20', '09:00')]);
   const r = w.call('mirrorCore_', true);
   chk('超過 40 天：記一筆不帶日期的（mini 當成系統寫的）', [r.changed_dates.length > 40, w.feed[0].d], [true, []]);
 }
@@ -263,7 +264,7 @@ const TK = 'payTEST0000aaaa1111';
   const old = utilities.formatDate(new Date(Date.now() - 11 * 60000), '', 'iso');
   const sh = addTicket(hq, TK, old);
   const r = w.call('handleMirrorKick', { ticket: TK });
-  chk('超過 10 分鐘的單→no_ticket、不同步、state expired', [r.error, mirrorRows(hq.sheets.events).length, sh.rows[0][4]], ['no_ticket', 0, 'expired']);
+  chk('超過 10 分鐘的單→no_ticket、不同步、單子不寫（state 仍空白）', [r.error, mirrorRows(hq.sheets.events).length, sh.rows[0][4]], ['no_ticket', 0, '']);
 }
 {
   const { hq, w } = fresh();
@@ -436,7 +437,7 @@ console.log('\n══ 八、光復按下 → 總部同步 ══');
   const r = g.call('handlePayrollMirrorNow', G({ ticket: TK }));
   chk('按下後回成功、只有 09-06 有變', [r.ok, r.state, r.changed_n], [true, 'ok', 1]);
   chk('總部表已有剛打的卡', hq.sheets.events.rows.some(x => x[0] === T('06', '08:10') && x[mi(hq.sheets.events)] === 'CF'), true);
-  chk('mini 收得到 09-06 的變動紀錄', w.feed.map(f => f.d), [['2026-09-06'], ['2026-09-06']]);
+  chk('只有 events 變：不記變動（mini 不比 events，記了反而替同日 leave 背書）', w.feed.length, 0);
   chk('probe 顯示上次同步（手動）', g.call('handlePayrollMirrorStatus', G({})).last_ok.auto, false);
   const n = mirrorRows(hq.sheets.events).length;
   chk('同一張單再按→不會再同步一次', [g.call('handlePayrollMirrorNow', G({ ticket: TK })).state, mirrorRows(hq.sheets.events).length], ['ok', n]);
@@ -470,7 +471,7 @@ console.log('\n══ 九、第二輪 ══');
   const fut = utilities.formatDate(new Date(Date.now() + 5 * 60000), '', 'iso');
   const sh = addTicket(hq, TK, fut);
   const r = w.call('handleMirrorKick', { ticket: TK });
-  chk('開單時間在未來 5 分鐘（超過容許 2 分鐘）→no_ticket、標 expired、不同步', [r.error, sh.rows[0][4], mirrorRows(hq.sheets.events).length], ['no_ticket', 'expired', 0]);
+  chk('開單時間在未來 5 分鐘（超過容許 2 分鐘）→no_ticket、不寫、不同步', [r.error, sh.rows[0][4], mirrorRows(hq.sheets.events).length], ['no_ticket', '', 0]);
   const { hq: hq2, w: w2 } = fresh();
   const sh2 = addTicket(hq2, TK, utilities.formatDate(new Date(Date.now() + 60000), '', 'iso'));
   chk('未來 1 分鐘（時鐘誤差內）→照跑', [w2.call('handleMirrorKick', { ticket: TK }).ok, sh2.rows[0][4]], [true, 'ok']);
@@ -537,6 +538,72 @@ console.log('\n══ 九、第二輪 ══');
   chk('mirror_run 預覽／寫入、mirror_setup_trigger 都標 dry_run（doPost 不再記不帶日期的變動）', [b1.dry_run, b2.dry_run, b3.dry_run], [true, true, true]);
   const bad = { admin_key: 'NO', apply: true }; w.call('handleMirrorRun', bad);
   chk('金鑰錯的不標（照舊回 unauthorized）', bad.dry_run, undefined);
+}
+
+/* ═════ 十、外部審查第一輪擋項 ═════ */
+console.log('\n══ 十、外部審查第一輪 ══');
+const book = fb => JSON.stringify(Object.keys(fb.book).sort().map(id => [id, Object.keys(fb.book[id].sheets).sort().map(n => [n, fb.book[id].sheets[n].headers, fb.book[id].sheets[n].rows])]));
+{
+  // 擋項 1：確認是可執行的有效單之前，對外入口一律不寫（整本試算表逐格不變、寫入次數 0）
+  const iso = ms => utilities.formatDate(new Date(Date.now() + ms), '', 'iso');
+  const cases = [
+    ['過期（11 分鐘前開、空白）', 'payCASE00000000000a1', iso(-11 * 60000), ''],
+    ['未來（5 分鐘後）', 'payCASE00000000000a2', iso(5 * 60000), ''],
+    ['已用（ok）', 'payCASE00000000000a3', iso(-60000), 'ok'],
+    ['執行中（running）', 'payCASE00000000000a4', iso(-30000), 'running'],
+    ['已過期標記（expired）', 'payCASE00000000000a5', iso(-20 * 60000), 'expired'],
+  ];
+  const { fb, hq, w } = fresh();
+  cases.forEach(c => addTicket(hq, c[1], c[2], c[3]));
+  const snap0 = book(fb), n0 = fb.ops.writes, f0 = w.feed.length;
+  cases.concat([['不存在', 'payNOTHERE0000000000'], ['格式錯', 'bad ticket!'], ['自動同步單號', 'auto:20261201040501']]).forEach(c => {
+    const r = w.call('handleMirrorKick', { ticket: c[1] });
+    chk('擋項 1：' + c[0] + '→no_ticket、整本試算表逐格不變、零寫入、不記變動', [JSON.stringify(r), book(fb) === snap0, fb.ops.writes - n0, w.feed.length - f0], [JSON.stringify({ ok: false, error: 'no_ticket' }), true, 0, 0]);
+  });
+}
+{
+  // 擋項 2：共用同一份總部表的兩個單位（HQ、SSLHQ）：查單與重送都要核對單子的 store
+  const fb = FakeBook(); buildCF(fb); const hq = buildHQ(fb);
+  const stores = { HQ: { code: 'HQ', clock_ss_id: 'HQ_SS' }, SSLHQ: { code: 'SSLHQ', clock_ss_id: 'HQ_SS' } };
+  const g = gfWorld(fb, { stores, fetch: () => { throw new Error('不該打總部'); } });
+  addTicket(hq, TK, NOW(), 'ok');   // store＝HQ
+  hq.sheets.mirror_req.rows[0][5] = NOW(); hq.sheets.mirror_req.rows[0][6] = JSON.stringify({ added: {}, changed_days: 2 });
+  chk('擋項 2：HQ 自己查→看得到結果', g.call('handlePayrollMirrorStatus', G({ store: 'HQ', mode: 'status', ticket: TK })).state, 'ok');
+  const other = g.call('handlePayrollMirrorStatus', G({ store: 'SSLHQ', mode: 'status', ticket: TK }));
+  const nothing = g.call('handlePayrollMirrorStatus', G({ store: 'SSLHQ', mode: 'status', ticket: 'payNOTHERE0000000000' }));
+  chk('擋項 2：SSLHQ 拿 HQ 的單號查→跟查無此單同一個回應', JSON.stringify(other), JSON.stringify(nothing));
+  const rows0 = hq.sheets.mirror_req.rows.length;
+  const run = g.call('handlePayrollMirrorNow', G({ store: 'SSLHQ', ticket: TK }));
+  chk('擋項 2：SSLHQ 拿 HQ 的單號按執行→no_ticket、不開同號新單、不打總部', [run, hq.sheets.mirror_req.rows.length, g.fetches.length], [{ ok: false, error: 'no_ticket' }, rows0, 0]);
+  chk('單位比對不分大小寫、去空白（payStore 正規化後）', g.call('handlePayrollMirrorStatus', G({ store: ' hq ', mode: 'status', ticket: TK })).state, 'ok');
+  chk('「上次同步」刻意共見：同一份表，SSLHQ 也看得到（只有時間與手動／自動）', Object.keys(g.call('handlePayrollMirrorStatus', G({ store: 'SSLHQ' })).last_ok || {}).sort(), ['at', 'auto']);
+}
+{
+  // 光復：空白單超過 10 分鐘＝回 expired（總部不會收），不寫表、不再敲總部
+  const fb = FakeBook(); buildCF(fb); const hq = buildHQ(fb);
+  const g = gfWorld(fb, { fetch: () => { throw new Error('不該打總部'); } });
+  addTicket(hq, TK, utilities.formatDate(new Date(Date.now() - 11 * 60000), '', 'iso'), '');
+  const s0 = JSON.stringify(hq.sheets.mirror_req.rows);
+  chk('過期空白單：status 回 expired、run 回 expired、不寫表、不打總部',
+    [g.call('handlePayrollMirrorStatus', G({ mode: 'status', ticket: TK })).error, g.call('handlePayrollMirrorNow', G({ ticket: TK })).error, JSON.stringify(hq.sheets.mirror_req.rows) === s0, g.fetches.length], ['expired', 'expired', true, 0]);
+}
+{
+  // 擋項 3：mini 手改判斷節錄（mala-clock-relay 7167625 server/lib/primary.js handCheck 367–377 的判斷：
+  //   有任何一筆不帶日期＝整段算系統寫的；否則所有紀錄的日期聯集＝背書的日子，不分表）
+  const miniMasks = (feed, day) => { const noDate = feed.some(f => !f.d.length); const hit = new Set(feed.flatMap(f => f.d)); return noDate || hit.has(day); };
+  const { w, cf } = fresh();
+  w.call('mirrorCore_', true);
+  w.feed.length = 0;
+  cf.sheets.events.rows.push(ev(T('16', '08:00'), 'HQ-01', 'in'));   // 鏡像只動到 09-16 的 events
+  w.call('mirrorCore_', true);
+  chk('擋項 3：只有 events 在 09-16 有鏡像變動→不記任何紀錄', w.feed.length, 0);
+  chk('擋項 3（對照 mini 節錄）：同日 leave 有人手改→mini 不會被這次鏡像遮住、照報', miniMasks(w.feed, '2026-09-16'), false);
+  chk('　對照組（舊做法：三張表日子合併記）→會被遮住＝漏報', miniMasks([{ d: ['2026-09-16'] }], '2026-09-16'), true);
+  cf.sheets.leave.rows.push(['2026-09-17', '測試甲', '事假', 2]);
+  cf.sheets.events.rows.push(ev(T('18', '08:00'), 'HQ-01', 'in'));
+  w.call('mirrorCore_', true);
+  chk('leave 有鏡像變動的日子照記（09-17），events 的 09-18 不記', w.feed.map(f => f.d), [['2026-09-17'], ['2026-09-17']]);
+  chk('殘餘（照實寫）：approved 與 leave 同日時仍互相背書', miniMasks(w.feed, '2026-09-17'), true);
 }
 
 console.log(`\n${fail ? '❌' : '✅'} ${pass} 項通過、${fail} 項失敗`);
