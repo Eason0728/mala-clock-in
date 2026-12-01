@@ -1,4 +1,4 @@
-/* 補休抵加班算進支援店帳號補休（feat/comp-ot-xstore，基準 717195f）在 Payroll.gs 加的每一處：拿掉之後應該跟 717195f 逐位元組相同。
+/* 補休抵加班算進支援店帳號補休（feat/comp-ot-xstore，基準 6535bf5）在 Payroll.gs 加的每一處：拿掉之後應該跟 6535bf5 逐位元組相同。
  * tests/comp-ot-xstore.test.js 第 13 段、tests/comp-xstore.test.js 第 8 段（改動範圍清點）共用。
  * 回 { src, n, missing:[找不到的那幾處] }。 */
 'use strict';

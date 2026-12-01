@@ -9,7 +9,7 @@
  *   只看 leave 分頁（核定時寫入）：審核中、已核准還沒核定的補休申請不抵（同本店），作廢時 leave 列會被搬走。
  *   本店 leave 已有那家支援店抄來的鏡像補休列（同來源打卡表、同姓名、同一天）＝本店已經抵過，那天的正本不再加（第 14 段；外部審查第一輪）。
  *   讀不到（支援店 leave／名冊分頁讀不到或不存在、對照表讀不到、補休帳認到的帳號不在這次時數帶入裡）不當 0：ot_info.comp_xerr，鎖月 recheck_failed（沿用 r7 字句）。
- *   2026-10 以前：一張表都不多讀，輸出跟 717195f 逐位元組相同。
+ *   2026-10 以前：一張表都不多讀，輸出跟 6535bf5 逐位元組相同。
  *
  * 手算對照（全部寫死，不從程式反推）：月工資 M＝30000＋3000＋3000＋3000＋伙食 2000＝41000；R＝M÷240＝170.8333；1.34R＝228.9167；1.67R＝285.2917；一日＝M÷30。
  *   A  11/03 本店 10H（1.34×2）、11/05 本店 11H（1.34×2＋1.67×1）；支援補休 3 → 抵 11/03 的 2、11/05 的 1.34 段 1。
@@ -30,7 +30,7 @@ const ROOT = path.join(__dirname, '..');
 const KEY = 'test-admin-key';
 const J = (x) => JSON.parse(JSON.stringify(x));
 const SRC_NEW = process.env.COMP_OT_SRC ? fs.readFileSync(process.env.COMP_OT_SRC, 'utf8') : fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
-const BASE_COMMIT = '717195fe787f3260b5d84050c54dc603d68510aa', BASE_SHA1 = '9078bd1ad133';
+const BASE_COMMIT = '6535bf576546220ba55778b3692935e8ae494e59', BASE_SHA1 = '7a8910f9696e';
 const SRC_OLD = (() => {
   const s = cp.execFileSync('git', ['-C', ROOT, 'show', BASE_COMMIT + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
   const h = require('crypto').createHash('sha1').update(s).digest('hex');
@@ -106,7 +106,7 @@ console.log('══ 1) 抵扣順序：平日 1.34 → 1.67、照日期 ══');
 {
   const sc = scene(); homeA(sc.ck); supComp(sc.ck, '2026-11-20', 3);
   const { A, B } = both(sc);
-  eq([ot(A), oi(A, 'comp_h')], [[['ot_w43', 4, 916], ['ot_w53', 1, 285]], 0], 'A 基準（717195f）：支援補休不抵，1.34×4＝916、1.67×1＝285');
+  eq([ot(A), oi(A, 'comp_h')], [[['ot_w43', 4, 916], ['ot_w53', 1, 285]], 0], 'A 基準（6535bf5）：支援補休不抵，1.34×4＝916、1.67×1＝285');
   eq([ot(B), oi(B, 'comp_h'), oi(B, 'comp_over_h'), B.net - A.net], [[['ot_w43', 1, 229], ['ot_w53', 1, 285]], 3, 0, -687], 'A 新版：支援補休 3 抵 11/03 的 1.34×2、11/05 的 1.34×1 → 1.34×1＝229，實付 −687');
   const sc2 = scene(); sc2.ck['ck-hq'].approved.push(AP('2026-11-03', 'Z10', 11), AP('2026-11-05', 'Z10', 10)); supComp(sc2.ck, '2026-11-20', 3);
   const r2 = both(sc2);
@@ -422,12 +422,12 @@ console.log('\n══ 14) 本店 leave 有支援店補休的鏡像列（mirror_s
   eq([oi(one(r10), 'comp_h'), nHome(s10)], [0, nHome(s10o)], 'Q10 支援店沒有補休列：不為了鏡像多讀本店 leave（次數跟基準相同）');
 }
 
-console.log('\n══ 13) 改動範圍：把這次加的幾處拿掉，Payroll.gs 跟 717195f 逐位元組相同 ══');
+console.log('\n══ 13) 改動範圍：把這次加的幾處拿掉，Payroll.gs 跟 6535bf5 逐位元組相同 ══');
 {
   const strip = require('./helpers/comp-ot-strip');
   const r = strip(SRC_NEW);
   eq(r.missing, [], '每一處都找得到（' + r.n + ' 處）');
-  eq(r.src === SRC_OLD, true, '拿掉後跟 717195f 逐位元組相同');
+  eq(r.src === SRC_OLD, true, '拿掉後跟 6535bf5 逐位元組相同');
 }
 
 console.log(`\n${pass} 過、${fail} 失敗`);
