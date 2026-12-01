@@ -10,12 +10,13 @@ const RULES = [
     (m, a, b, c) => '\n' + c + a + '          ' + b + ' }));'],
   ['payCalcOne ot_info.comp_xerr', /\n  if \(otS && att\.comp_xerr && payCompXotOn_\(ym\)\) out\.ot_info\.comp_xerr = true;[^\n]*/, ''],
   ['handlePayrollCalc 讀表小工具', /\n  \/\* 補休抵加班算進支援店帳號的補休（PAY_COMP_XOT_FROM 起，payCompXotH_）[^\n]*\n  let CXS = null;[^\n]*\n  const cxRows = [^\n]*\n  const cxBad = [^\n]*\n  const cxIn = [^\n]*/, ''],
-  ['handlePayrollCalc 每人算支援補休', /\n      if \(XSUP && payCompXotOn_\(ym\)[^\n]*\n        const cx = payCompXotH_\([^\n]*\n        if \(cx\.h > 0\) att\.comp_xsup_h = cx\.h;\n        if \(cx\.err\) att\.comp_xerr = true;\n      \}/, ''],
+  ['handlePayrollCalc 每人算支援補休', /(?:\n      let cxUsed = null;[^\n]*)?\n      if \(XSUP && payCompXotOn_\(ym\)[^\n]*\n        const cx = payCompXotH_\([^\n]*\n        if \(cx\.h > 0\) att\.comp_xsup_h = cx\.h;\n        if \(cx\.err\) att\.comp_xerr = true;(?:\n        else if \(cx\.h > 0\) cxUsed = cx\.used;)?\n      \}/, ''],
   ['handlePayrollFinalize 補休抵不掉那段：comp_xerr 計數宣告', /\n    let xotErr = 0;[^\n]*/, ''],
   ['handlePayrollFinalize comp_xerr 計數', /\n      if \(o\.comp_xerr\) xotErr\+\+;/, ''],
   ['handlePayrollFinalize comp_xerr → recheck_failed', /\n    if \(xotErr\) return \{[^\n]*\n      message: [^\n]*/, ''],
   ['payCompXsup_ 加 sheetKey（payCompXotH_ 比鏡像列來源用）', /\n    \/\*\* 門市代碼 → 正規化後的打卡表識別（同 accts 的 key；payCompXotH_ 比鏡像列來源用）[^\n]*\n    sheetKey: function \(code\) \{[^\n]*\},/, ''],
-  ['payCompXotH_',/\n\/\*\* 薪資計算（補休抵加班，PAY_COMP_XOT_FROM 起）[\s\S]*?\nfunction payCompXotH_\([\s\S]*?\n  return \{ h: h, err: err \};\n\}/, ''],
+  ['支援店記的假：補休已抵不再提醒', /payCompXotRest_\((paySupportLeaveList_\([^\n]*?, ym\)), cxUsed, CXS, e\.name\);[^\n]*/, '$1;'],
+  ['payCompXotH_',/\n\/\*\* 薪資計算（補休抵加班，PAY_COMP_XOT_FROM 起）[\s\S]*?\nfunction payCompXotH_\([\s\S]*?\n  return \{ h: h, err: err(?:, used: used)? \};\n\}(?:\n\/\*\* 支援店記的假提醒（paySupportLeaveList_）拿掉[\s\S]*?\nfunction payCompXotRest_\([\s\S]*?\n  \}\);\n\})?/, ''],
 ];
 module.exports = function strip(src) {
   const missing = [];
