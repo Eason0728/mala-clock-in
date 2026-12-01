@@ -443,5 +443,73 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
       'payReplaceAll', 'paySheet', 'payTmBegin_', 'payTmEnd_', 'pnlEstimateSheetsReady_']).filter((n) => strip2(n) !== FO[n]), [], '六 既有函式拿掉新加的計時／雙讀那幾行、getSS 換回後跟基準逐字相同');
 }
 
+/* ── 七、主線 12/1 新增的讀表路徑（2026-12-02 整合 6d760db 後補）──
+ * 主線在這包之後新增會讀表的路徑，全部經 payRead／payClockRead（＝G1 不重複記、A 會抄第一次讀）或已改走 paySelfSS_（G2）：
+ *   ① 補休抵加班算支援店帳號的補休（payCompXotH_，handlePayrollCalc）：支援店 leave、roster、本店 leave（鏡像列）→ payClockRead；
+ *   ② 存檔不凍結（att_fmt:2）：payAttVer_ 讀 input、paySupQtrBad_ 讀 store → payRead；
+ *   ③ 跨店請款固定費率的鎖月防線 paySupFlatStale_ 讀 master → payRead；
+ *   ④ 歷任單位去重 payHistKeyCtx_ 讀 store → payRead（payHistRawKey_ 只取 spreadsheetId()，不開表）；
+ *   ⑤ payCompXmapRows_ 多了請求內快取，開表改 paySelfSS_（G2），讀表走 readSheetAsObjects（G1 記 rso.*）。
+ * 這一節造一個會走到 ①② 的世界（支援店帳號有補休、新版頁面逐欄手填存檔），驗：全關跟 6d760db 逐位元組相同；resp＋雙讀開跟雙讀關相同、逐格 0 差異；
+ * ① 真的走到（呼叫堆疊看得到 payCompXotH_ 叫 payClockRead）；支援店 leave 造差異 → 抓得到 x.leave、回應照樣相同。 */
+{
+  const xotTweak = (extra) => (w) => {
+    w.peers.PEER_HQ.sh['leave'].values.push(['2026-11-08', NAMES[0], '補休', 2]);   // 支援店帳號 H1（＝E1）11/8 補休 2 小時
+    if (extra) extra(w);
+  };
+  const S7 = [
+    ['@2026-12-01T10:00:00', null],
+    ['12/1 開 11 月（新版頁面，整月重算）', { action: 'payroll_month', ym: '2026-11', store: 'SSLGF', inputs: {}, att_fmt: 2 }],
+    ['新版頁面讀工時（拿 att_ver）', { action: 'payroll_inputs', ym: '2026-11', store: 'SSLGF', att_fmt: 2 }],
+    ['新版頁面存工時（逐欄手填）', { action: 'payroll_input_set', ym: '2026-11', store: 'SSLGF', att_fmt: 2, att_ver: '@VER',
+      inputs: { E2: { hours: 150.25, extra_ot: 0, personal_h: 0, sick_h: 8, menstrual_h: 0, disaster_h: 0, annual_h: 0, deduct_days: 0, support: [], work_days: 19, holiday_h: 0, _edit: ['hours'] } } }],
+    ['存完重算（帶未存值 att_fmt 2）', { action: 'payroll_calc', ym: '2026-11', store: 'SSLGF', inputs: {}, att_fmt: 2 }],
+    ['鎖定 11 月', { action: 'payroll_finalize', ym: '2026-11', store: 'SSLGF', lock: true, operator: '會計' }],
+    ['再開 11 月', { action: 'payroll_month', ym: '2026-11', store: 'SSLGF', inputs: {}, att_fmt: 2 }],
+  ];
+  const run7 = (m) => {
+    const out = []; let ver = '';
+    S7.forEach(([label, body]) => {
+      if (label[0] === '@') { m.setNow(label.slice(1)); return; }
+      m.run(RESET + ' globalThis.__XOT = 0;');
+      const b = JSON.parse(JSON.stringify(body)); if (b.att_ver === '@VER') b.att_ver = ver;
+      const n0 = m.LOG.length;
+      const text = m.sb.doPost({ postData: { contents: JSON.stringify(Object.assign({ admin_key: K }, b)) } }).text;
+      try { const j = JSON.parse(text); if (j.att_ver) ver = j.att_ver; } catch (e) { /* 照比 */ }
+      out.push({ label, action: b.action, text, snap: snap(m), log: m.LOG.slice(n0), xot: m.run('globalThis.__XOT || 0') });
+    });
+    return out;
+  };
+  const spy = (w) => w.run('payClockRead = (function (o) { return function () { if (/at payCompXotH_ /.test(String(new Error().stack))) globalThis.__XOT = (globalThis.__XOT || 0) + 1; return o.apply(this, arguments); }; })(payClockRead);');
+  const A7 = run7(mkWorld(BASE_SRC, {}, xotTweak(spy)));
+  const r7 = A7.map((x) => { try { const j = JSON.parse(x.text); return j.ok === false ? j.error : 'ok'; } catch (e) { return 'bad'; } });
+  console.log('  （參考）七 基準各步：' + r7.join(' / ') + '；payCompXotH_ 叫 payClockRead 次數：' + A7.map((x) => x.xot).join(' / '));
+  ok(A7.some((x) => x.xot > 0), '七 ① 補休抵加班算支援帳號那段真的有讀表（payCompXotH_ → payClockRead）');
+  ok(r7[2] === 'ok' && /"att_fmt":2/.test(A7[1].text), '七 ② 新版頁面逐欄手填存檔真的寫進去（att_fmt 2 路徑）');
+  // 全關：跟 6d760db 逐位元組相同
+  const B7 = run7(mkWorld(NEW_SRC, {}, xotTweak(spy)));
+  eq(B7.map((x, i) => (x.text === A7[i].text && x.snap === A7[i].snap ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 全關：回應與格子跟 6d760db 逐字相同');
+  eq(B7.map((x, i) => (JSON.stringify(sheetsOnly(x.log)) === JSON.stringify(sheetsOnly(A7[i].log)) ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 全關：找分頁的順序與次數相同');
+  eq(B7.map((x, i) => selfOpens(x.log) <= selfOpens(A7[i].log)).every(Boolean), true, '七 全關：開本系統表每一步不比基準多（新版 ' + B7.map((x) => selfOpens(x.log)).join('/') + '、基準 ' + A7.map((x) => selfOpens(x.log)).join('/') + '）');
+  // resp、雙讀關 vs 雙讀開
+  const BT7 = run7(mkWorld(NEW_SRC, { PAY_TIMING: 'resp' }, xotTweak()));
+  let calls7;
+  const C7 = run7(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: 'on' }, xotTweak((w) => { calls7 = fakeApi(w); })));
+  eq(C7.map((x, i) => (stripTm(x.text).body === stripTm(BT7[i].text).body && x.snap === BT7[i].snap ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 雙讀開：回應（去掉 _timing）與格子跟雙讀關相同');
+  eq(BT7.map((x, i) => (stripTm(x.text).body === A7[i].text ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 resp：回應去掉 _timing 跟 6d760db（全關）相同');
+  const T7 = C7.map((x) => stripTm(x.text).tm).filter(Boolean);
+  const tot7 = T7.reduce((a, t) => { ['sheets', 'same', 'diff', 'cells', 'fail', 'uns', 'skip'].forEach((k) => { a[k] = (a[k] || 0) + ((t.bs && t.bs.s && t.bs.s[k]) || 0); }); return a; }, {});
+  console.log('  （參考）七 雙讀合計：' + JSON.stringify(tot7) + '；批次呼叫 ' + calls7.length + ' 次');
+  ok(T7.length === C7.filter((x) => TM.indexOf(x.action) >= 0).length && tot7.sheets >= 20 && tot7.same === tot7.sheets && tot7.diff === 0 && tot7.fail === 0, '七 雙讀開：逐格相同（比了 ' + tot7.sheets + ' 張次、0 張不同、0 次失敗）');
+  eq(T7.map((t) => proxyShapeOk(t) && leakOf(t).length === 0).every(Boolean), true, '七 _timing 過驗形狀、不含姓名等');
+  // 支援店 leave 造差異：①讀的那張有被抄、有被比
+  const D7 = run7(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: 'on' }, xotTweak((w) => {
+    fakeApi(w, { tweak: (id, t, rd) => { if (id === 'PEER_HQ' && t === 'leave' && rd[1]) rd[1].values[3] = { effectiveValue: { stringValue: '2' } }; } });
+  })));
+  const dx = stripTm(D7[0].text).tm.bs['x.leave'];
+  eq([dx && dx.d, dx && dx.r, dx && dx.c, dx && dx.tc, dx && dx.tb], [1, 2, 4, 3, 1], '七 支援店 leave 補休列造差異：12/1 開頁那次抓到 x.leave 第 2 列第 4 欄（數字 vs 字串）');
+  eq(D7.map((x, i) => (stripTm(x.text).body === stripTm(BT7[i].text).body && x.snap === BT7[i].snap ? '' : i)).filter((v) => v !== ''), [], '七 造差異時回應與格子照樣相同（計算用現行讀法）');
+}
+
 console.log('\n' + (fail ? '❌' : '✅') + ' 雙讀比對第一包：' + pass + ' 過、' + fail + ' 失敗');
 process.exit(fail ? 1 : 0);
