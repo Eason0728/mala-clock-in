@@ -390,9 +390,11 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
       <div class="fld"><label for="axYm">月份</label><input type="month" id="axYm" onchange="loadAttExp(true)" style="min-width:150px"></div>
       <div class="fld"><label for="axWho">同仁</label><select id="axWho" onchange="renderAttExp()" style="min-width:160px"><option value="">全部</option></select></div>
       <button class="btn ghost" onclick="loadAttExp(true)">重新載入</button>
+      <button class="btn ghost" id="axMirror" style="display:none" onclick="mirrorNowClick()">立刻同步</button>
       <button class="btn" id="axXlsx" onclick="exportAttExcel()">匯出出勤 Excel</button>
       <button class="btn dark" id="axPdf" onclick="exportAttPDF()">匯出出勤 PDF</button>
     </div>
+    <div class="hint" id="axMirrorStat" style="margin:0 0 6px;display:none"></div>
     <div class="hint" id="axStat" style="margin:0"></div>
   </div>
   <div id="axBody"></div>
@@ -3634,6 +3636,7 @@ async function loadAttExp(force){
   attStoreOptions();
   if(!$('axYm').value) $('axYm').value=ym();
   const store=$('axStore').value, month=$('axYm').value;
+  mirrorNowProbe(store);   // 立刻同步：這個單位要不要顯示按鈕（背景問，不擋出勤表載入）
   if(!/^\d{4}-\d{2}$/.test(month)) return;
   const key=store+'|'+month;
   if(!force&&ATTX.key===key&&ATTX.data){ renderAttExp(); return; }
@@ -3652,6 +3655,93 @@ function attSelected(){
   const w=$('axWho').value;
   return d.employees.filter(e=>!w||e.emp_id===w);
 }
+/* ═════ 立刻同步（2026-12-01 主管定案甲案；後端 MirrorNow.gs payroll_mirror_now → 總部 Mirror.gs mirror_kick）═════
+   在央廚打卡的總部同仁，出勤每天 04、12、18 點自動從央廚同步到總部表；會計要馬上看到就按這顆。
+   只在後端說「這個單位能同步」（打卡表有鏡像欄）時顯示；權限＝薪酬系統（後端 checkAdmin＋負責門市範圍）。
+   按下先確認 → 執行中按鈕停用 → 等不到結果就拿同一張單號回頭問（最多約 2 分鐘）→ 成功提示重新載入與重新計算。
+   同一張單號重送不會跑兩次（後端認單號）。 */
+/* MIRROR-NOW-PURE-BEGIN */
+const MN_CONFIRM='要立刻把「在央廚打卡的總部同仁」的打卡、核定、請假，從央廚同步到總部嗎？\n\n'
+  +'・大約要幾十秒，期間請不要關掉這一頁。\n'
+  +'・同步只更新出勤資料；薪資要到「6 薪資計算」按「重新計算」才會帶入。\n'
+  +'・已鎖定月份的薪資不會因為同步而改變。';
+const MN_HINT='在央廚打卡的總部同仁，出勤每天 04:00、12:00、18:00 左右自動從央廚同步過來；要馬上看到最新的，請按「立刻同步」。';
+function mnHm(iso){ const m=/T(\d{2}:\d{2})/.exec(String(iso||'')); return m?m[1]:''; }
+function mnMd(iso){ const m=/^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(String(iso||'')); return m?(m[1]+'/'+m[2]+' '+m[3]):''; }
+/* 上次同步那一行 */
+function mnLastText(last){
+  if(!last||!mnMd(last.at)) return '';
+  return '上次同步：'+mnMd(last.at)+'（'+(last.auto?'自動':'手動')+'）';
+}
+/* 後端回應 → {kind, text}。kind：ok／pending（還要再問）／busy／running／fail／denied。文字一律白話、不帶姓名 */
+function mnResult(r){
+  r=r||{};
+  if(r.ok===true){
+    const t=mnHm(r.done_at);
+    if(r.changed_n===0) return {kind:'ok',text:'已同步'+(t?'（'+t+'）':'')+'，這次沒有新的打卡、核定或請假。'};
+    return {kind:'ok',text:'已同步'+(t?'（'+t+'）':'')+'。請按「重新載入」看最新出勤；薪資要到「6 薪資計算」按「重新計算」才會帶入。'};
+  }
+  const e=String(r.error||'');
+  if(e==='pending'||e==='timeout'||e==='network'||e==='bad_response'||e==='系統忙碌，請稍後再試') return {kind:'pending',text:'同步已送出，正在等總部回覆…'};
+  if(e==='busy') return {kind:'busy',text:'總部的打卡系統正在忙（有人在寫入，或自動同步正在跑），這次沒有同步。請過一分鐘再按一次。'};
+  if(e==='running') return {kind:'running',text:'剛剛已經有人按了同步，還在進行中。請過一分鐘按「重新載入」看結果。'};
+  if(e==='expired') return {kind:'fail',text:'這次同步沒有送到總部（等太久了），資料維持原樣。請再按一次「立刻同步」。'};
+  if(e==='no_ticket') return {kind:'fail',text:'這次同步沒有送出去（系統忙碌或連線中斷），資料維持原樣。請再按一次「立刻同步」。'};
+  if(e==='unauthorized'||e==='scope_forbidden') return {kind:'denied',text:'你沒有這個單位的薪資權限，不能同步。'};
+  if(e==='not_deployed') return {kind:'fail',text:'系統還沒開通這個功能，請找資訊部。'};
+  if(e==='not_available') return {kind:'fail',text:'這個單位沒有需要從央廚同步的資料。'};
+  return {kind:'fail',text:'同步沒有成功，資料維持原樣。請稍後再試；一直不行請找資訊部（代碼：'+(r.code||e||'unknown')+'）。'};
+}
+const MN_GIVEUP='還沒等到同步結果（Google 這陣子偶爾很慢，同步可能還在跑）。請過 2～3 分鐘按「重新載入」看看；要再按一次「立刻同步」也可以，不會重複資料。';
+/* 單號：16–64 個英數（後端 MIRROR_NOW_TICKET_RE）。只拿來對應同一次按鈕，不是密碼 */
+function mnTicket(){
+  const a=new Uint8Array(12);
+  if(typeof crypto!=='undefined'&&crypto.getRandomValues) crypto.getRandomValues(a); else for(let i=0;i<a.length;i++) a[i]=Math.floor(Math.random()*256);
+  return 'pay'+Date.now().toString(36)+Array.from(a,b=>('0'+b.toString(16)).slice(-2)).join('');
+}
+/* MIRROR-NOW-PURE-END */
+let MN={store:'',avail:false,busy:false,last:null,msg:'',bad:false,seq:0};
+let MN_POLL_MS=10000, MN_POLL_MAX=12;   // 等不到結果時每 10 秒問一次、最多 12 次（約 2 分鐘）
+function mnWait(ms){ return new Promise(r=>setTimeout(r,ms)); }
+function mirrorNowUi(){
+  const b=$('axMirror'), s=$('axMirrorStat'); if(!b||!s) return;
+  const show=MN.avail&&MN.store===(($('axStore')||{}).value||'');
+  b.style.display=show?'':'none';
+  b.disabled=!!MN.busy;
+  b.textContent=MN.busy?'同步中…':'立刻同步';
+  s.style.display=show?'':'none';
+  if(!show) return;
+  const last=mnLastText(MN.last);
+  s.innerHTML=MN.msg?('<span class="'+(MN.bad?'bad':'')+'">'+esc(MN.msg)+'</span>'):(esc(MN_HINT)+(last?'<br>'+esc(last):''));
+}
+/* 問後端這個單位能不能同步（換門市、重新載入出勤表時）；同步進行中不改畫面 */
+async function mirrorNowProbe(store){
+  if(MN.busy) return;
+  const seq=++MN.seq;
+  if(store!==MN.store){ MN.avail=false; MN.last=null; MN.msg=''; MN.store=store; mirrorNowUi(); }
+  const r=await post('payroll_mirror_now',{store,mode:'probe'},{quiet:true,noToast:true});
+  if(seq!==MN.seq||MN.busy) return;   // 等的時候又換了門市或開始同步：交給新的那次
+  MN.avail=!!(r&&r.ok&&r.available); MN.last=(r&&r.last_ok)||null;
+  mirrorNowUi();
+}
+async function mirrorNowClick(){
+  if(MN.busy||!MN.avail) return;
+  const store=MN.store;
+  if(!confirm(MN_CONFIRM)) return;
+  MN.busy=true; MN.msg='同步中，大約要幾十秒，請不要關掉這一頁…'; MN.bad=false; MN.seq++; mirrorNowUi();
+  const ticket=mnTicket();
+  let res=mnResult(await post('payroll_mirror_now',{store,mode:'run',ticket},{noRetry:true,noToast:true,quiet:true}));
+  for(let i=0;res.kind==='pending'&&i<MN_POLL_MAX;i++){
+    MN.msg=res.text; mirrorNowUi();
+    await mnWait(MN_POLL_MS);
+    res=mnResult(await post('payroll_mirror_now',{store,mode:'status',ticket},{noToast:true,quiet:true}));
+  }
+  if(res.kind==='pending') res={kind:'fail',text:MN_GIVEUP};
+  MN.busy=false; MN.msg=res.text; MN.bad=res.kind!=='ok';
+  if(res.kind==='ok') MN.last={at:new Date(Date.now()+8*3600e3).toISOString().slice(0,19)+'+08:00',auto:false};
+  mirrorNowUi();
+}
+/* MIRROR-NOW-END */
 function attSheetHtml(e){
   const d=ATTX.data;
   const rows=e.days.map(day=>{

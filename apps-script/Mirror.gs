@@ -21,15 +21,33 @@
  * 設定放 MirrorConfig.js（部署的人放在 ~/mala-gas/hq-clock-in/，不進公開 repo），形狀見 MirrorConfig.example.gs。
  * 掛載：Code.gs 的 doPost 不認 MIRROR_HANDLERS，需用 tools/patch_hq_mirror.py 對總部的 程式碼.js 加 4 行掛載。
  * 回退：刪 Mirror.js／MirrorConfig.js、刪觸發器 mirrorFromSources；已鏡像的列用 mirror_src 篩選即可整批刪除。
+ *
+ * 2026-12-01 主管定案「立刻同步」甲案（mala-clock-in feat/mirror-now）：
+ *   ‧自動同步每天 3 次（MIRROR_HOURS：04、12、18 點；setupMirrorTrigger 冪等，先刪光同名再建 3 支）。
+ *   ‧薪資頁「立刻同步」：光復薪資後端（MirrorNow.gs）先在本試算表的 mirror_req 分頁寫一張單（ticket），
+ *     再打本後端的 mirror_kick；這裡只認「本試算表裡真的有這張單、還沒用過、10 分鐘內開的」（不收任何金鑰，
+ *     能寫這份試算表的只有擁有者帳號＝跟光復寫各店 ot_month 分頁同一個前提）。一張單只能跑一次。
+ *   ‧寫入改成「就地覆寫上次的鏡像列」：新列先依序蓋掉舊鏡像列的位置，多的才加在最後，少的才刪
+ *     （以前是先整批追加、再刪舊列：中間幾秒每筆重複，薪資剛好讀到就會算兩倍；刪列也會讓下面總部自己的列整批上移，
+ *      主管同時核准裝置〔按列號寫、沒拿鎖〕可能寫錯列）。現在平常不刪列、不重複，只有來源真的少了列才刪。
+ *   ‧讀來源（央廚表，最慢）移到鎖外；鎖只包「讀總部表→算列號→寫入」，總部同仁送單／核定被擋「忙碌」的時間變短。
+ *   ‧有寫入時在 DutyFeed 記一筆「mirror_run、哪幾天」（寫之前、寫完各一筆）：Mac mini 的手改提醒認得是系統寫的
+ *     （以前每天 04:00 觸發器那次沒記，04:35 會誤報總部 approved／leave「沒經過系統的變動」），考勤副本也只重讀那幾天。
  */
 
 var MIRROR_COL = 'mirror_src';
+var MIRROR_HOURS = [4, 12, 18];            // 每天自動同步的整點（atHour：Google 在該小時內某一刻執行，不保證準點）
+var MIRROR_REQ_SHEET = 'mirror_req';        // 「立刻同步」的單子與每次同步結果（光復 MirrorNow.gs 用同名常數，兩邊要一致）
+var MIRROR_REQ_HEADERS = ['ticket', 'requested_at', 'store', 'operator', 'state', 'done_at', 'detail'];
+var MIRROR_TICKET_RE = /^[A-Za-z0-9_-]{16,64}$/;
+var MIRROR_TICKET_FRESH_MS = 10 * 60000;   // 單子開出後 10 分鐘內才能用
+var MIRROR_FEED_MAX_DATES = 40;            // DutyFeed 一筆最多帶 40 天（RelayG 回 mini 也截 40）；超過就記不帶日期的一筆
 
-/** 要鏡像的三張表。idCol／nameCol＝來源表裡對人的欄；norm＝寫入前要正規化的欄（ts／date）。 */
+/** 要鏡像的三張表。idCol／nameCol＝來源表裡對人的欄；norm＝寫入前要正規化的欄（ts／date）；dayCol＝這列算哪一天。 */
 var MIRROR_TABLES = [
-  { sheet: 'events',   idCol: 'emp_id', nameCol: '',     norm: { ts: 'ts' },                      required: true },
-  { sheet: 'approved', idCol: 'emp_id', nameCol: 'name', norm: { date: 'date', entered_at: 'ts' }, required: true },
-  { sheet: 'leave',    idCol: '',       nameCol: '姓名', norm: { '日期': 'date' },               required: false },
+  { sheet: 'events',   idCol: 'emp_id', nameCol: '',     norm: { ts: 'ts' },                      required: true,  dayCol: 'ts' },
+  { sheet: 'approved', idCol: 'emp_id', nameCol: 'name', norm: { date: 'date', entered_at: 'ts' }, required: true,  dayCol: 'date' },
+  { sheet: 'leave',    idCol: '',       nameCol: '姓名', norm: { '日期': 'date' },               required: false, dayCol: '日期' },
 ];
 
 /** 讀設定並驗證；回 {ok, sources} 或 {ok:false, error, detail}。 */
@@ -107,9 +125,13 @@ function mirrorSelect_(table, data, prefix, names) {
  * plan.tables[sheet] = { exists, headers(最終表頭), needHeader, curCols, remove:{code:[列號]}, add:{code:[[...]]}, warnings }
  */
 function mirrorPlan_(sources, ss) {
-  var plan = { sources: sources.map(function (s) { return s.code; }), tables: {}, warnings: [] };
+  var src = mirrorPick_(sources);
+  return mirrorPlanTarget_(sources, src.picked, ss, src.warnings);
+}
 
-  // 1) 讀每個來源、挑出屬於它的列
+/** 第 1 段：讀每個來源、挑出屬於它的列（只讀來源，不碰本試算表；可以在鎖外跑）。回 {picked, warnings}。 */
+function mirrorPick_(sources) {
+  var plan = { warnings: [] };
   var picked = {};   // code -> sheet -> {headers, rows}
   sources.forEach(function (src) {
     var sss;
@@ -153,11 +175,15 @@ function mirrorPlan_(sources, ss) {
       picked[src.code][t.sheet] = { headers: data.headers, rows: mirrorSelect_(t, data, src.emp_prefix, names) };
     });
   });
+  return { picked: picked, warnings: plan.warnings };
+}
 
-  // 2) 讀目標、依「目標實際表頭」配欄
+/** 第 2 段：讀目標、依「目標實際表頭」配欄、算出要覆寫／刪的列號（apply 時要在鎖內跑）。 */
+function mirrorPlanTarget_(sources, picked, ss, warnings) {
+  var plan = { sources: sources.map(function (s) { return s.code; }), tables: {}, warnings: (warnings || []).slice() };
   MIRROR_TABLES.forEach(function (t) {
     var tsheet = ss.getSheetByName(t.sheet);
-    var tp = { exists: !!tsheet, remove: {}, add: {}, warnings: [] };
+    var tp = { exists: !!tsheet, remove: {}, removeCells: {}, add: {}, warnings: [] };
     var headers, mirrorIdx, tdata = null;
     if (tsheet) {
       tdata = mirrorRead_(tsheet);
@@ -179,9 +205,13 @@ function mirrorPlan_(sources, ss) {
     sources.forEach(function (src) {
       // 要刪的舊列：目標表 mirror_src＝該來源（本店自己的列 mirror_src 空白，永遠不會命中）
       tp.remove[src.code] = [];
+      tp.removeCells[src.code] = [];   // 舊列內容：只拿來算「哪幾天真的變了」（DutyFeed 記變動用），不影響寫入
       if (tdata && !tp.needHeader) {
         tdata.rows.forEach(function (r) {
-          if (String(r.cells[mirrorIdx] == null ? '' : r.cells[mirrorIdx]).trim() === src.code) tp.remove[src.code].push(r.row);
+          if (String(r.cells[mirrorIdx] == null ? '' : r.cells[mirrorIdx]).trim() === src.code) {
+            tp.remove[src.code].push(r.row);
+            tp.removeCells[src.code].push(r.cells);
+          }
         });
       }
       // 要寫的新列：依目標表頭排欄位（來源沒有的欄＝空白；目標沒有的來源欄＝丟棄並警告）
@@ -219,7 +249,88 @@ function mirrorSummary_(plan, apply) {
   return out;
 }
 
-/** 真正寫入。前提：plan 已全部算完。先補表頭／建表 → 追加新列 → 由下往上刪舊列。 */
+/** 一列的「哪一天」：dayCol 正規化後取前 10 字（yyyy-MM-dd），認不出來回 ''。cells 依 headers 排。 */
+function mirrorRowDay_(t, headers, cells) {
+  var i = headers.indexOf(t.dayCol);
+  if (i === -1) return '';
+  var v = t.norm[t.dayCol] ? mirrorNorm_(t.norm[t.dayCol], cells[i]) : cells[i];
+  var s = String(v == null ? '' : v).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+/** 一列的比對字串：日期時間欄正規化、Date 物件換成毫秒，其餘原值（讀回型別不同只會多算幾天「有變」，不會漏）。 */
+function mirrorRowKey_(t, headers, cells) {
+  return JSON.stringify(headers.map(function (h, i) {
+    var v = cells[i];
+    if (t.norm[h]) return String(mirrorNorm_(t.norm[h], v));
+    if (v instanceof Date) return v.getTime();
+    return v == null ? '' : v;
+  }));
+}
+/**
+ * 這次同步「內容真的有變」的日子（三張表合併、排序）：每天比「舊鏡像列」與「新列」的內容（不看列號、不看順序）。
+ * 給 DutyFeed 記變動用——Mac mini 的手改提醒與考勤副本只看這幾天。
+ */
+function mirrorChangedDates_(plan) {
+  var out = {};
+  MIRROR_TABLES.forEach(function (t) {
+    var tp = plan.tables[t.sheet];
+    if (!tp) return;
+    var H = tp.headers, byOld = {}, byNew = {};
+    plan.sources.forEach(function (code) {
+      (tp.removeCells[code] || []).forEach(function (cells) {
+        var d = mirrorRowDay_(t, H, cells); (byOld[d] = byOld[d] || []).push(mirrorRowKey_(t, H, cells));
+      });
+      (tp.add[code] || []).forEach(function (cells) {
+        var d = mirrorRowDay_(t, H, cells); (byNew[d] = byNew[d] || []).push(mirrorRowKey_(t, H, cells));
+      });
+    });
+    var days = {};
+    Object.keys(byOld).forEach(function (d) { days[d] = 1; });
+    Object.keys(byNew).forEach(function (d) { days[d] = 1; });
+    Object.keys(days).forEach(function (d) {
+      if (!d) return;   // 認不出日期的列：不列（DutyFeed 只收 yyyy-MM-dd）
+      var a = (byOld[d] || []).slice().sort().join('\n'), b = (byNew[d] || []).slice().sort().join('\n');
+      if (a !== b) out[d] = 1;
+    });
+  });
+  return Object.keys(out).sort();
+}
+
+/** 記一筆變動給 Mac mini（DutyFeed.gs；總部專案有這個檔，沒有就略過）。沒有變動的日子就不記；超過 40 天記一筆不帶日期的。 */
+function mirrorFeedNote_(dates) {
+  if (typeof dutyFeedNote_ !== 'function' || !dates || !dates.length) return;
+  try {
+    dutyFeedNote_({ action: 'mirror_run', dates: dates.length > MIRROR_FEED_MAX_DATES ? [] : dates }, { ok: true });
+  } catch (e) { /* 記不了不影響同步；mini 每 30 分鐘整批對帳 */ }
+}
+
+/** 一段連續列號的區塊：sorted＝由小到大的列號 → [[起始列, 筆數, 在 sorted 裡的起點], ...] */
+function mirrorRuns_(sorted) {
+  var runs = [], i = 0;
+  while (i < sorted.length) {
+    var cnt = 1;
+    while (i + cnt < sorted.length && sorted[i + cnt] === sorted[i] + cnt) cnt++;
+    runs.push([sorted[i], cnt, i]);
+    i += cnt;
+  }
+  return runs;
+}
+
+/** 在 sheet 的 start 列起寫入 rows（日期／時間欄先鎖成純文字，避免 Sheets 把 '2026-09-01' 自動轉成日期物件，讀回就對不上）。 */
+function mirrorPut_(t, tp, sheet, start, rows) {
+  if (!rows.length) return;
+  tp.headers.forEach(function (h, i) {
+    if (t.norm[h]) sheet.getRange(start, i + 1, rows.length, 1).setNumberFormat('@');
+  });
+  sheet.getRange(start, 1, rows.length, tp.headers.length).setValues(rows);
+}
+
+/**
+ * 真正寫入。前提：plan 已全部算完（apply 時在鎖內算）。順序：
+ *   補表頭／建表 → 新列依序「就地覆寫」舊鏡像列的位置（由上往下、連續的併成一段寫）
+ *   → 新列比舊列多：多的加在最後 → 新列比舊列少：多出來的舊列由下往上刪。
+ * 平常（來源只多不少）不刪任何列＝總部自己的列不會位移；每一刻都不會有整批重複的鏡像列。
+ */
 function mirrorApply_(plan, ss) {
   MIRROR_TABLES.forEach(function (t) {
     var tp = plan.tables[t.sheet];
@@ -231,22 +342,22 @@ function mirrorApply_(plan, ss) {
       sheet.getRange(1, tp.curCols + 1).setValue(MIRROR_COL);
     }
 
-    // 追加新列（所有來源合併成一次寫入）
-    var all = [];
-    plan.sources.forEach(function (code) { tp.add[code].forEach(function (r) { all.push(r); }); });
-    if (all.length) {
-      var start = sheet.getLastRow() + 1;
-      // 日期／時間欄先鎖成純文字，避免 Sheets 把 '2026-09-01' 自動轉成日期物件（讀回就對不上）
-      tp.headers.forEach(function (h, i) {
-        if (t.norm[h]) sheet.getRange(start, i + 1, all.length, 1).setNumberFormat('@');
-      });
-      sheet.getRange(start, 1, all.length, tp.headers.length).setValues(all);
-    }
+    var all = [], old = [];
+    plan.sources.forEach(function (code) {
+      tp.add[code].forEach(function (r) { all.push(r); });
+      tp.remove[code].forEach(function (n) { old.push(n); });
+    });
+    old.sort(function (a, b) { return a - b; });
+    var k = Math.min(old.length, all.length);
 
-    // 刪舊列：先收集所有來源的列號，由下往上、連續的併成一段刪
-    var del = [];
-    plan.sources.forEach(function (code) { tp.remove[code].forEach(function (n) { del.push(n); }); });
-    del.sort(function (a, b) { return b - a; });
+    // 1) 就地覆寫：old[0..k) ← all[0..k)
+    mirrorRuns_(old.slice(0, k)).forEach(function (run) {
+      mirrorPut_(t, tp, sheet, run[0], all.slice(run[2], run[2] + run[1]));
+    });
+    // 2) 多的新列加在最後（所有來源合併成一次寫入）
+    if (all.length > k) mirrorPut_(t, tp, sheet, sheet.getLastRow() + 1, all.slice(k));
+    // 3) 多出來的舊列：由下往上、連續的併成一段刪
+    var del = old.slice(k).sort(function (a, b) { return b - a; });
     var i = 0;
     while (i < del.length) {
       var top = del[i], cnt = 1;
@@ -257,25 +368,44 @@ function mirrorApply_(plan, ss) {
   });
 }
 
-/** 核心：apply=false 乾跑（零副作用：不補表頭、不建表、不寫入）。 */
-function mirrorCore_(apply) {
+/**
+ * 核心：apply=false 乾跑（零副作用：不補表頭、不建表、不寫入、不記變動）。
+ * hooks.claim（選填）：拿到鎖之後、讀目標之前呼叫；回物件＝不跑、直接回那個物件（「立刻同步」用來在鎖內認領單子）。
+ * 回應多三格：changed_dates（內容真的有變的日子）、ms（read_src＝讀來源、lock_wait＝等鎖、target＝鎖內讀目標＋寫入，毫秒）。
+ */
+function mirrorCore_(apply, hooks) {
   var cfg = mirrorSources_();
   if (!cfg.ok) return cfg;
+  var t0 = Date.now(), src;
+  // 讀來源（央廚表，最慢的一段）在鎖外：總部的鎖本來就保護不到別人的表；鎖只包「讀總部表→算列號→寫入」
+  try { src = mirrorPick_(cfg.sources); }
+  catch (e) { return { ok: false, error: 'mirror_plan_failed', detail: String(e && e.message || e) }; }   // 一步失敗＝完全沒寫
+  var t1 = Date.now();
   var lock = null;
   if (apply) {
     lock = LockService.getScriptLock();
     if (!lock.tryLock(30000)) return { ok: false, error: 'busy', detail: '另一個鏡像或寫入正在進行，請稍後再試' };
   }
+  var t2 = Date.now();
   try {
+    if (hooks && typeof hooks.claim === 'function') {
+      var veto = hooks.claim();
+      if (veto) return veto;
+    }
     var ss = getSS();
     var plan;
-    try { plan = mirrorPlan_(cfg.sources, ss); }
-    catch (e) { return { ok: false, error: 'mirror_plan_failed', detail: String(e && e.message || e) }; }   // 一步失敗＝完全沒寫
+    try { plan = mirrorPlanTarget_(cfg.sources, src.picked, ss, src.warnings); }
+    catch (e) { return { ok: false, error: 'mirror_plan_failed', detail: String(e && e.message || e) }; }
     var res = mirrorSummary_(plan, apply);
+    var dates = mirrorChangedDates_(plan);
+    res.changed_dates = dates;
     if (apply) {
+      mirrorFeedNote_(dates);   // 寫之前先記：mini 剛好在寫到一半時帶列，也查得到這幾天是系統在寫
       mirrorApply_(plan, ss);
+      mirrorFeedNote_(dates);   // 寫完再記一筆（mini 用這筆的時間判斷「上次帶列以來」）
       try { PropertiesService.getScriptProperties().setProperty('mirror_last_ok', nowTaipeiIso()); } catch (e2) { /* 記號寫不進去不影響結果 */ }
     }
+    res.ms = { read_src: t1 - t0, lock_wait: t2 - t1, target: Date.now() - t2 };
     res.ok = true; res.apply = !!apply;
     return res;
   } finally {
@@ -283,23 +413,105 @@ function mirrorCore_(apply) {
   }
 }
 
-/** 時間觸發器呼叫（每天 04:00）。忽略觸發事件參數；失敗就丟錯，讓 Apps Script 的執行紀錄與失敗通知看得到。 */
+/* ═════ 同步紀錄分頁 mirror_req（「立刻同步」的單子＋每次自動同步的結果；只加列、不刪列，列號固定）═════ */
+
+/** 取（必要時建）mirror_req 分頁；整張先設純文字，時間字串不會被轉成日期。create=false 時沒有就回 null。 */
+function mirrorReqSheet_(ss, create) {
+  var sh = ss.getSheetByName(MIRROR_REQ_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(MIRROR_REQ_SHEET);
+    sh.getRange(1, 1, 1, MIRROR_REQ_HEADERS.length).setValues([MIRROR_REQ_HEADERS]);
+    sh.getRange(1, 1, 1000, MIRROR_REQ_HEADERS.length).setNumberFormat('@');
+  }
+  return sh;
+}
+/** 讀全部單子 → [{row, ticket, requested_at, store, operator, state, done_at, detail}] */
+function mirrorReqRows_(sh) {
+  var v = sh.getDataRange().getValues(), H = (v[0] || []).map(String), out = [];
+  for (var i = 1; i < v.length; i++) {
+    var o = { row: i + 1 };
+    MIRROR_REQ_HEADERS.forEach(function (h) {
+      var j = H.indexOf(h), c = j === -1 ? '' : v[i][j];
+      o[h] = (h === 'requested_at' || h === 'done_at') ? String(c instanceof Date ? normCellTs(c) : (c == null ? '' : c)) : String(c == null ? '' : c).trim();
+    });
+    out.push(o);
+  }
+  return out;
+}
+function mirrorReqFind_(sh, ticket) {
+  return mirrorReqRows_(sh).filter(function (r) { return r.ticket === ticket; })[0] || null;
+}
+/** 改一張單的 state／done_at／detail（依實際表頭找欄；列號固定，因為這張表只加不刪）。 */
+function mirrorReqSet_(sh, row, state, doneAt, detail) {
+  var H = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  [['state', state], ['done_at', doneAt], ['detail', detail]].forEach(function (p) {
+    var j = H.indexOf(p[0]);
+    if (j !== -1) sh.getRange(row, j + 1).setValue(p[1]);
+  });
+}
+/** 寫進 detail 欄的摘要：只有筆數、毫秒、錯誤代碼（不放警告——警告可能有姓名）。 */
+function mirrorReqDetail_(res) {
+  if (!res) return '';
+  if (!res.ok) return JSON.stringify({ error: String(res.error || ''), detail: String(res.detail || '').slice(0, 200) });
+  var n = {};
+  (res.sources || []).forEach(function (s) {
+    Object.keys(s.tables || {}).forEach(function (k) { n[k] = (n[k] || 0) + (s.tables[k].added || 0); });
+  });
+  return JSON.stringify({ added: n, changed_days: (res.changed_dates || []).length, ms: res.ms || null });
+}
+function mirrorTicketFresh_(requestedAt, now) {
+  var t = new Date(String(requestedAt || '')).getTime();
+  return isFinite(t) && now - t <= MIRROR_TICKET_FRESH_MS && t - now <= 2 * 60000;
+}
+/** 回給呼叫端的內容：去掉 warnings（可能有姓名）與 changed_dates 明細，只留筆數。 */
+function mirrorKickOut_(res) {
+  var out = { ok: !!res.ok };
+  if (!res.ok) { out.error = res.error || 'failed'; if (res.detail) out.detail = String(res.detail).slice(0, 200); return out; }
+  out.sources = res.sources;
+  out.changed_n = (res.changed_dates || []).length;
+  out.ms = res.ms || null;
+  out.done_at = nowTaipeiIso();
+  return out;
+}
+
+/** 時間觸發器呼叫（每天 04、12、18 點）。忽略觸發事件參數；失敗就丟錯，讓 Apps Script 的執行紀錄與失敗通知看得到。 */
 function mirrorFromSources() {
-  var r = mirrorCore_(true);
+  var r;
+  try { r = mirrorCore_(true); }
+  catch (e) { r = { ok: false, error: 'apply_failed', detail: String(e && e.message || e) }; }
+  mirrorReqLogAuto_(r);
   if (!r.ok) throw new Error('mirrorFromSources 失敗：' + r.error + (r.detail ? '（' + r.detail + '）' : ''));
   Logger.log('mirrorFromSources 完成：' + JSON.stringify(r.sources));
   return r;
 }
+/** 自動同步也記一列（薪資頁顯示「上次同步」用）；記不了不影響同步結果。 */
+function mirrorReqLogAuto_(r) {
+  try {
+    var sh = mirrorReqSheet_(getSS(), true), now = nowTaipeiIso();
+    sh.appendRow(['auto-' + now.replace(/[^0-9]/g, '').slice(0, 14), now, '', '（自動）', r && r.ok ? 'ok' : (r && r.error === 'busy' ? 'busy' : 'fail'), now, mirrorReqDetail_(r)]);
+  } catch (e) { /* 不影響同步 */ }
+}
 
-/** 建立每日 04:00 觸發器（冪等：先刪同名再建）。atHour(4)＝04:00–05:00 之間執行，早於 05:00 的 dailyMonthlyRebuild。 */
+/**
+ * 建立每日自動同步觸發器（冪等：先刪光所有 mirrorFromSources，再依 MIRROR_HOURS 各建一支）。
+ * atHour(h)＝h 點到 h+1 點之間執行：04 點那支早於 05:00 的 dailyMonthlyRebuild。
+ * 建到一半失敗（例如觸發器數量上限）回 ok:false 並列出現況；再跑一次會整批重建。
+ */
 function setupMirrorTrigger() {
   var before = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'mirrorFromSources') ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger('mirrorFromSources').timeBased().everyDays(1).atHour(4).create();
+  var err = null;
+  try {
+    MIRROR_HOURS.forEach(function (h) {
+      ScriptApp.newTrigger('mirrorFromSources').timeBased().everyDays(1).atHour(h).create();
+    });
+  } catch (e) { err = String(e && e.message || e); }
   var after = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
-  return { ok: true, before: before, after: after };
+  var n = after.filter(function (f) { return f === 'mirrorFromSources'; }).length;
+  if (err || n !== MIRROR_HOURS.length) return { ok: false, error: 'trigger_create_failed', detail: err || ('只建出 ' + n + ' 支'), before: before, after: after };
+  return { ok: true, hours: MIRROR_HOURS.slice(), before: before, after: after };
 }
 
 /** API：{action:'mirror_run', admin_key, apply} — apply:true 才寫；其餘（含沒帶）一律乾跑。 */
@@ -308,13 +520,51 @@ function handleMirrorRun(body) {
   return mirrorCore_(body.apply === true);
 }
 
-/** API：{action:'mirror_setup_trigger', admin_key} — 建每日 04:00 觸發器（不必進編輯器）。 */
+/** API：{action:'mirror_setup_trigger', admin_key} — 建每日 04、12、18 點觸發器（不必進編輯器）。 */
 function handleMirrorSetupTrigger(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   return setupMirrorTrigger();
 }
 
+/**
+ * API：{action:'mirror_kick', ticket} — 薪資頁「立刻同步」（光復薪資後端 MirrorNow.gs 伺服器對伺服器呼叫）。
+ * 不收金鑰：只認本試算表 mirror_req 分頁裡「真的有、state 空白、10 分鐘內開的」那張單；單子只有能寫這份試算表的帳號開得出來。
+ * 一張單只跑一次：拿到鎖之後在鎖內認領（state 改 running），同一張單再送一次回 ticket_used。
+ * 結果寫回那張單（ok／busy／fail＋摘要），光復等不到回應時讀那張單就知道結果。
+ */
+function handleMirrorKick(body) {
+  var ticket = String((body && body.ticket) || '').trim();
+  if (!MIRROR_TICKET_RE.test(ticket)) return { ok: false, error: 'bad_ticket' };
+  var ss = getSS();
+  var sh = mirrorReqSheet_(ss, false);
+  var hit = sh ? mirrorReqFind_(sh, ticket) : null;
+  if (!hit) return { ok: false, error: 'no_ticket' };
+  if (hit.state) return { ok: false, error: 'ticket_used', state: hit.state };
+  if (!mirrorTicketFresh_(hit.requested_at, Date.now())) { mirrorReqSet_(sh, hit.row, 'expired', nowTaipeiIso(), ''); return { ok: false, error: 'ticket_expired' }; }
+  var res;
+  try {
+    res = mirrorCore_(true, { claim: function () {
+      var again = mirrorReqFind_(sh, ticket);
+      if (!again || again.state) return { ok: false, error: 'ticket_used', state: again ? again.state : '' };
+      mirrorReqSet_(sh, again.row, 'running', '', '');
+      SpreadsheetApp.flush();   // 光復可能馬上回頭讀這張單
+      return null;
+    } });
+  } catch (e) {
+    res = { ok: false, error: 'apply_failed', detail: String(e && e.message || e) };   // 寫到一半出錯：下一次同步（含自動）會整批對齊
+  }
+  if (res.error !== 'ticket_used') {
+    var state = res.ok ? 'ok' : (res.error === 'busy' ? 'busy' : 'fail');
+    try { mirrorReqSet_(sh, hit.row, state, nowTaipeiIso(), mirrorReqDetail_(res)); } catch (e3) { /* 結果寫不回去：光復會回「還沒確認到結果」 */ }
+  }
+  // doPost 做完會用 dutyFeedNote_ 記一筆「不帶日期」的變動（mini 會把那段時間所有變動都當成系統寫的）；
+  // 精確的日子 mirrorCore_ 已經記過了，這裡標成不用再記（dutyFeedNote_ 看到 dry_run 就跳過，只影響記變動，不影響其他）。
+  if (body && typeof body === 'object') body.dry_run = true;
+  return mirrorKickOut_(res);
+}
+
 var MIRROR_HANDLERS = {
   mirror_run: handleMirrorRun,
   mirror_setup_trigger: handleMirrorSetupTrigger,
+  mirror_kick: handleMirrorKick,
 };

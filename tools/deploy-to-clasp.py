@@ -335,6 +335,24 @@ def main():
         f = pay_files[0]
         res['Payroll'], _ = process(f'Payroll（{f.relative_to(gas)}）', f, pay_new,
                                     pay_base, a.apply, a.force or str(f.relative_to(gas)) in a.force_only, a.full)
+        # MirrorNow.gs（2026-12-01 薪資頁「立刻同步」）：跟 Payroll.gs 放同一個專案（掛著 PAYROLL_HANDLERS 的那家）；
+        # 那家沒有就新增，其他店一律不放。Payroll.gs 呼叫時才找它，沒部署只會回 not_deployed，不會讓薪資後端載入失敗。
+        mn_new = (repo / 'apps-script' / 'MirrorNow.gs').read_text(encoding='utf-8')
+        mn_dst = f.parent / 'MirrorNow.js'
+        mn_label = f'{f.parent.name}/MirrorNow.js'
+        if mn_dst.exists():
+            res[mn_label], _ = process(mn_label, mn_dst, mn_new, bases('apps-script/MirrorNow.gs'),
+                                       a.apply, a.force or mn_label in a.force_only, a.full)
+        else:
+            print(f'\n▶ {mn_label}\n    ＋ 將新增 MirrorNow.js（{len(mn_new.splitlines())} 行；跟 Payroll 同一個專案，原本沒有這個檔）')
+            if 'PASTE_' in mn_new:
+                raise SystemExit('✗ MirrorNow.js：內容含 PASTE_ 佔位符，中止。')
+            if a.apply:
+                mn_dst.write_text(mn_new, encoding='utf-8')
+                print('    ✓ 已新增')
+            else:
+                print('    （dry-run，沒有寫入）')
+            res[mn_label] = 'updated'
 
     print('\n' + '─' * 60)
     bad = [k for k, v in res.items() if v in ('drift', 'missing')]

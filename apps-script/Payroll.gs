@@ -8833,6 +8833,8 @@ const PAYROLL_HANDLERS = {
   my_payslip:           handleMyPayslip,
   payroll_punch:        handlePayrollPunch,
   payroll_attendance_export: handlePayrollAttendanceExport,
+  // 立刻同步（MirrorNow.gs，2026-12-01）：呼叫時才找函式——檔案載入順序不同、或 MirrorNow.js 還沒部署都不會讓整個薪資後端載入失敗
+  payroll_mirror_now:   function (b) { return typeof handlePayrollMirrorNow === 'function' ? handlePayrollMirrorNow(b) : { ok: false, error: 'not_deployed' }; },
   payroll_attach_get: handlePayrollAttachGet,
   payroll_audit_get:    handlePayrollAuditGet,
   payroll_store_get:    handlePayrollStoreGet,
