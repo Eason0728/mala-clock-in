@@ -29,7 +29,7 @@ const { load, ftEmp, ptEmp } = require('./helpers/payroll-vm');
 const ROOT = path.join(__dirname, '..');
 const KEY = 'test-admin-key';
 const J = (x) => JSON.parse(JSON.stringify(x));
-const SRC_NEW = process.env.COMP_OT_SRC ? fs.readFileSync(process.env.COMP_OT_SRC, 'utf8') : require('./helpers/strip-no-trip-meal')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8'));   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
+const SRC_NEW = process.env.COMP_OT_SRC ? fs.readFileSync(process.env.COMP_OT_SRC, 'utf8') : require('./helpers/strip-no-trip-meal')(require('./helpers/strip-hq-mirror-req')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8')));   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
 const BASE_COMMIT = '6535bf576546220ba55778b3692935e8ae494e59', BASE_SHA1 = '7a8910f9696e';
 const SRC_OLD = (() => {
   const s = cp.execFileSync('git', ['-C', ROOT, 'show', BASE_COMMIT + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });

@@ -89,7 +89,7 @@ function scene(pay, over) {
 }
 /* 跨店請款 2026-11 起改固定費率（2026-12-01 定案）：本版的請款兩支換回基準那份，這支只比重複出差／請假那段（請款另由 sup-flat-rate.test.js 驗；這支本來就沒驗請款） */
 let LEGACY_CLAIM = null;
-const NEW_NOMEAL = require('./helpers/strip-no-trip-meal')(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8'));   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
+const NEW_NOMEAL = require('./helpers/strip-no-trip-meal')(require('./helpers/strip-hq-mirror-req')(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8')));   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
 function env(sc, opt) {
   opt = opt || {};
   const s = load({ data: J(sc.data), clock: {}, today: '2026-12-02', payrollSrc: opt.src || NEW_NOMEAL });

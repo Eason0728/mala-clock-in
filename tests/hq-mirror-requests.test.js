@@ -58,10 +58,10 @@ const base = () => ({
 // ① 甲的單只在央廚 → 讀得到
 set(NEW, base());
 let M = run(NEW, "payOtFormsMonth_('HQ','2026-11')");
-chk('① 甲（HQ-01）央廚的加班單 11/30 2H 讀得到（工號鍵）', M['id:HQ-01'].ot, { [D]: 2 });
-chk('① 姓名鍵（薪資比對用）也有', M['代號甲'].ot, { [D]: 2 });
-chk('① 甲的出差單也讀得到', M['id:HQ-01'].trip_h, { [D2]: 8 });
-chk('① 審核中的不算（現行規則）', M['id:HQ-01'].ot[D2], undefined);
+chk('① 甲（HQ-01）央廚的加班單 11/30 2H 讀得到（工號鍵）', (M['id:HQ-01'] || {}).ot, { [D]: 2 });
+chk('① 姓名鍵（薪資比對用）也有', (M['代號甲'] || {}).ot, { [D]: 2 });
+chk('① 甲的出差單也讀得到', (M['id:HQ-01'] || {}).trip_h, { [D2]: 8 });
+chk('① 審核中的不算（現行規則）', ((M['id:HQ-01'] || {}).ot || {})[D2], undefined);
 chk('① 總部自己的單照舊', M['id:HQ-02'].ot, { [D]: 1 });
 set(OLD, base());
 const Mo = run(OLD, "payOtFormsMonth_('HQ','2026-11')");
@@ -73,7 +73,7 @@ chk('① 改動後：讀到 2H 加班單 → 缺單提醒消失', J(NEW.__CHK(at
 
 // ② 央廚其他人不會進來
 chk('② 央廚的人（CF05）沒有被帶進總部', [M['id:CF05'], M['代號丙']], [null, null].map(() => undefined));
-chk('② 央廚同名不同工號（CF06）沒有被帶進總部：甲 11/20 沒有 5H 加班', M['代號甲'].ot[D2], undefined);
+chk('② 央廚同名不同工號（CF06）沒有被帶進總部：甲 11/20 沒有 5H 加班', ((M['代號甲'] || {}).ot || {})[D2], undefined);
 chk('② HQ- 開頭但總部沒有他的鏡像列（HQ-09）也不帶', M['id:HQ-09'], undefined);
 const R = run(NEW, "payRequestsFor_('HQ')").map((r) => r.id).sort();
 chk('② payRequestsFor_ 只多帶甲的 4 張（含審核中，篩選交給呼叫端）', R, ['c3', 'c4', 'h1', 'rmx-a']);
@@ -82,11 +82,11 @@ chk('② payRequestsFor_ 只多帶甲的 4 張（含審核中，篩選交給呼�
 const T3 = base();
 T3.HQ.requests.push(req({ id: 'rmx-a', emp_id: 'HQ-01', name: '代號甲', hours: 2, mirror_src: 'CF' }));
 set(NEW, T3);
-chk('③ 同一張單（id 相同）總部也有一份：仍是 2H，不是 4H', run(NEW, "payOtFormsMonth_('HQ','2026-11')")['id:HQ-01'].ot, { [D]: 2 });
+chk('③ 同一張單（id 相同）總部也有一份：仍是 2H，不是 4H', (run(NEW, "payOtFormsMonth_('HQ','2026-11')")['id:HQ-01'] || {}).ot, { [D]: 2 });
 const T3b = base();
 T3b.CF.requests.push(req({ id: 'x9', emp_id: 'HQ-01', name: '代號甲', hours: 7, mirror_src: 'HQ' }));
 set(NEW, T3b);
-chk('③ 來源店自己的鏡像列（mirror_src 有值）不帶', run(NEW, "payOtFormsMonth_('HQ','2026-11')")['id:HQ-01'].ot, { [D]: 2 });
+chk('③ 來源店自己的鏡像列（mirror_src 有值）不帶', (run(NEW, "payOtFormsMonth_('HQ','2026-11')")['id:HQ-01'] || {}).ot, { [D]: 2 });
 
 // ④ 沒有鏡像的店：同一個陣列、跟改動前逐筆相同、不讀別店
 set(NEW, base());
@@ -114,16 +114,16 @@ chk('④ 沒有鏡像列的店：300 組隨機申請單，加班單表與曠職�
 
 // ⑤ 讀來源店失敗：只看本店（甲照樣缺單，不會默默當成有單）
 set(NEW, base(), STORES, { 'CF|requests': true });
-M = run(NEW, "payOtFormsMonth_('HQ','2026-11')");
-chk('⑤ 央廚 requests 讀不到：甲沒有單（照現行）、總部自己的單照舊', [M['id:HQ-01'], M['id:HQ-02'].ot], [undefined, { [D]: 1 }]);
-chk('⑤ 央廚讀不到：甲 11/30 照樣列缺單 2H', J(NEW.__CHK(att(M['代號甲']))).missing, [{ date: D, need: 2, have: 0 }]);
+M = run(NEW, "payOtFormsMonth_('HQ','2026-11')") || {};
+chk('⑤ 央廚 requests 讀不到：甲沒有單（照現行）、總部自己的單照舊', [M['id:HQ-01'], (M['id:HQ-02'] || {}).ot], [undefined, { [D]: 1 }]);
+chk('⑤ 央廚讀不到：甲 11/30 照樣列缺單 2H', J(NEW.__CHK(att(M['代號甲'] || { ot: {}, trip: {} }))).missing, [{ date: D, need: 2, have: 0 }]);
 set(NEW, base(), STORES, { 'HQ|requests': true });
 chk('⑤ 本店 requests 讀不到：照舊回 null（不檢查，跟改動前一樣）', run(NEW, "String(payOtFormsMonth_('HQ','2026-11'))"), 'null');
 set(OLD, base(), STORES, { 'HQ|requests': true });
 chk('⑤ 對照：改動前本店讀不到也是 null', run(OLD, "String(payOtFormsMonth_('HQ','2026-11'))"), 'null');
 set(NEW, base(), STORES, { 'HQ|approved': true });
-M = run(NEW, "payOtFormsMonth_('HQ','2026-11')");
-chk('⑤ 本店 approved 讀不到（判斷不了有沒有鏡像）：只看本店', [M['id:HQ-01'], M['id:HQ-02'].ot], [undefined, { [D]: 1 }]);
+M = run(NEW, "payOtFormsMonth_('HQ','2026-11')") || {};
+chk('⑤ 本店 approved 讀不到（判斷不了有沒有鏡像）：只看本店', [M['id:HQ-01'], (M['id:HQ-02'] || {}).ot], [undefined, { [D]: 1 }]);
 set(NEW, base(), [{ code: 'HQ', clock_ss_id: 'ss-cf' }, { code: 'CF', clock_ss_id: 'ss-cf' }]);
 chk('⑤ 總部指向的就是央廚那份打卡表（同一個 ID）：不重複讀', run(NEW, "payRequestsFor_('HQ')").map((r) => r.id), ['h1']);
 const T5 = base(); T5.HQ.approved = HQ_APPR.concat([{ date: D, emp_id: 'HQ-05', mirror_src: 'HQ' }]);
@@ -138,8 +138,12 @@ Object.assign(T6.HQ, { events: [], leave: [], roster: [] });
 set(NEW, T6); set(OLD, T6);
 const K = run(NEW, "payKzFacts_('HQ','2026-11')"), Ko = run(OLD, "payKzFacts_('HQ','2026-11')");
 chk('⑥ 改動前：甲在央廚的請假單（審核中）總部看不到', (Ko['HQ-01'] || {}).rq, {});
-chk('⑥ 改動後：甲 11/20 出差單、11/25 請假單算「那天有申請」（加班單照現行不算）', K['HQ-01'].rq, { '2026-11-20': 1, '2026-11-25': 1 });
+chk('⑥ 改動後：甲 11/20 出差單、11/25 請假單算「那天有申請」（加班單照現行不算）', (K['HQ-01'] || {}).rq, { '2026-11-20': 1, '2026-11-25': 1 });
 chk('⑥ 央廚的人（CF05）不會出現在總部', K['CF05'], undefined);
+
+// ⑦ 改動範圍：拿掉本功能（helpers/strip-hq-mirror-req）後跟改動前逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）
+const OLD_SRC = execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8' });
+chk('⑦ 拿掉 payRequestsFor_ 與兩處呼叫後，Payroll.gs 跟 ' + BASE + ' 逐位元組相同', require('./helpers/strip-hq-mirror-req')(read('Payroll.gs')) === OLD_SRC, true);
 
 console.log('\n' + (f ? '❌' : '✅') + ' hq-mirror-requests：' + p + ' 過、' + f + ' 失敗');
 process.exit(f ? 1 : 0);
