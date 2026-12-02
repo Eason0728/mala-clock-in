@@ -80,5 +80,17 @@ eq(/const gapRate=n\(\(MASTER\.find\(m=>String\(m\.emp_id\)===String\(r\.emp_id\
 eq(/var gapRate = payNum\(mEmp\.gap_rate\)/.test(GS), true, '③ 後端跨店請款仍讀主檔 gap_rate');
 eq(/'gap_rate'/.test(GS.slice(GS.indexOf('PAY_SHEETS'), GS.indexOf('PAY_SHEETS') + 1200)), true, '③ 主檔欄位表 PAY_SHEETS.master 仍有 gap_rate（不刪試算表欄）');
 
+
+/* ④ 後端金額驗證不再管 gap_rate（畫面已無此欄，壞值不能擋存檔又沒地方修）；值照原樣存，不清、不轉 0、不轉型 */
+eq(/\['gap_rate', '差額費率'\]/.test(GS.slice(GS.indexOf('var PAY_MASTER_AMOUNT_FIELDS_'), GS.indexOf('function payMasterOut_'))), false, '④ PAY_MASTER_AMOUNT_FIELDS_ 已拿掉 gap_rate');
+{ const odd = ['abc', '二萬', '1,5', '１８０', 0, 180.5, '', '300'];   // 壞值、全形、千分位怪字串、0、小數、空白、數字字串：原樣
+  data.master = odd.map((v, i) => ftEmp({ emp_id: 'G0' + (i + 1), name: '代號' + i, gap_rate: v }));
+  const r = post('handlePayrollMasterSet', { store: ST, master: JSON.parse(JSON.stringify(data.master)) });
+  eq(r.ok, true, '④ 主檔有壞值 gap_rate（abc／二萬…）照樣存得進去，不再被 bad_amount 擋');
+  eq(data.master.map(x => x.gap_rate), odd, '④ 存完 gap_rate 逐筆原值保留（沒清空、沒轉 0、全形／千分位字串也沒被轉成數字）');
+  const bad = post('handlePayrollMasterSet', { store: ST, master: [ftEmp({ emp_id: 'G09', base: '二萬八', gap_rate: 'abc' })] });
+  eq([bad.ok, bad.error, bad.cells], [false, 'bad_amount', ['G09 底薪']], '④ 其他金額欄看不懂仍然擋（只有底薪被點名，沒有差額費率）');
+  eq(data.master.map(x => x.gap_rate), odd, '④ 被擋時主檔沒動'); }
+
 console.log(`\n${pass} 通過／${fail} 失敗`);
 process.exit(fail ? 1 : 0);
