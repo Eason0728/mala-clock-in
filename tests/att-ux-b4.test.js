@@ -220,6 +220,12 @@ console.log('\n════ 五、A02：這位主管審不了的待審單不擋�
     ['A02-10-pend2', PEND.concat([{ id: 'L3', kind: 'leave', leave_type: '事假', start: '20:00', end: '21:00', hours: 1, status: 'pending' }]), { pend_upper: ['U1', 'L3'] }, false],
     ['A02-11-reg', PEND, { pend_upper: ['U1'], leaves: [{ type: '事假', hours: 1 }] }, false],
     ['A02-12-trip', [{ id: 'T1', kind: 'trip', start: '18:00', end: '20:00', hours: 2, status: 'pending' }], { pend_upper: ['T1'] }, true],
+    // 變異守門（2026-12-02 驗收）：只靠「單別只收請假／出差」擋的——加班單、忘刷單就算資料裡帶了假別欄也照擋（拿掉 REQ_PEND_UPPER_KINDS_ 會紅）
+    ['A02-13-ot-typed', [{ id: 'O2', kind: 'ot', leave_type: '事假', start: '17:00', end: '18:00', hours: 1, status: 'pending' }], { pend_upper: ['O2'] }, false],
+    ['A02-13-miss-typed', [{ id: 'S2', kind: 'miss', miss_type: 'out', leave_type: '事假', end: '17:00', status: 'pending' }], { pend_upper: ['S2'] }, false],
+    // 變異守門：只靠「同日他張同假別單」擋的——出差兩張（一張已核准、一張待審）照擋（拿掉同假別檢查會紅）
+    ['A02-14-trip2', [{ id: 'T2', kind: 'trip', start: '18:00', end: '19:00', hours: 1, status: 'pending' }, { id: 'T3', kind: 'trip', start: '19:00', end: '20:00', hours: 1, status: 'approved' }], { pend_upper: ['T2'] }, false],
+    ['A02-14-trip2p', [{ id: 'T4', kind: 'trip', start: '18:00', end: '19:00', hours: 1, status: 'pending' }, { id: 'T5', kind: 'trip', start: '19:00', end: '20:00', hours: 1, status: 'pending' }], { pend_upper: ['T4', 'T5'] }, false],
     ['A02-12-rejected', PEND.concat([{ id: 'L4', kind: 'leave', leave_type: '事假', hours: 1, status: 'rejected' }]), { pend_upper: ['U1'] }, true],
   ]) {
     x = go(reqs, {}, Object.assign({ dry_run: true }, extra));
