@@ -27,6 +27,8 @@ const { createSpreadsheet } = require('./helpers/sheets-like');
 const ROOT = path.join(__dirname, '..');
 const C = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
 const CUR = fs.readFileSync(process.env.PAYRA_SRC || path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
+// N1／N2（跟改版前逐格比）用：拿掉職務加給（主檔多一欄 job_allow、寫入前加欄）再比，職務加給由 job-allow.test.js 守（2026-12-02）
+const CUR_CMP = /job_allow/.test(CUR) ? require('./helpers/strip-job-allow')(CUR) : CUR;
 const BASE = process.env.PAYRA_BASE || '4f929d3';
 let baseSrc = null;
 try { baseSrc = execFileSync('git', ['show', BASE + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch (e) {}
@@ -324,7 +326,7 @@ function runSame() {
   for (const kind of KINDS) {
     for (let t = 0; t < 6; t++) {
       const s0 = seed;
-      const A = world(baseSrc), B = world(CUR);
+      const A = world(baseSrc), B = world(CUR_CMP);
       const seq = [];
       for (let i = 0; i < 6; i++) seq.push(makeRows(COLS[kind], pick([0, 1, 3, 8, 15, 2, 0, 30])));
       for (const rows of seq) {
@@ -360,7 +362,7 @@ function runSameHandlers() {
     ['handlePayrollLeaveEventSet', { store: 'SSLGF', events: [{ emp_id: 'E01', name: '測試甲', code: 'marriage', event_date: '2026-11-10' }] }],
     ['handlePayrollLeaveEventSet', { store: 'MZTGF', events: [{ emp_id: 'M01', name: '測試丁', code: 'bereave', event_date: '2026-10-30' }] }],
   ];
-  const A = world(baseSrc), B = world(CUR);
+  const A = world(baseSrc), B = world(CUR_CMP);
   let diff = 0, okN = 0;
   for (const [fn, body] of steps) {
     A.sb.__b = Object.assign({ admin_key: 'k' }, JSON.parse(JSON.stringify(body)));

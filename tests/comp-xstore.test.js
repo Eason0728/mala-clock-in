@@ -16,7 +16,7 @@
 const fs = require('fs'), vm = require('vm'), path = require('path'), { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const C = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
-const P_NEW = require('./helpers/strip-short-display')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8'));   // 2026-12-02：拿掉「超時/不足」顯示欄位再跟基準比（該欄位由 pay-short-display.test.js 守）
+const P_NEW = require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8')));   // 2026-12-02：拿掉「超時/不足」顯示欄位再跟基準比（該欄位由 pay-short-display.test.js 守）
 const BASE = process.env.COMP_XSTORE_BASE || '6c3a8bb';
 const P_OLD = execFileSync('git', ['show', BASE + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
 
