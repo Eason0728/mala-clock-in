@@ -645,7 +645,10 @@ chk('請款防線那幾處：要嘛全部都在、要嘛全部都不在', FG.mis
    這裡先把那三段拿掉再比（那幾段由 tests/att-save-no-freeze.test.js §8／§7 守）。 */
 const unQtr = (x) => x.replace(/\n  if \(body\.att_fmt === 2\) \{   \/\/ 新版薪資頁送來的未存出勤值[^\n]*\n[^\n]*\n[^\n]*\n  \}/, '')
   .replace(/\n  if \(calc && calc\.error === 'att_qtr'\) return \{ qtr: calc \};[^\n]*/, '').replace(/\n    if \(stale\.qtr\) return stale\.qtr;/, '');
-const P_NEW8 = unQtr(FG.missing.length === FG.n ? P_NEW8x : FG.src);
+/* 疊在上面的「特休已用、年度上限已用不算鏡像列」（PR 253）也先換回原句（tests/helpers/strip-annual-mirror.js；範圍由 tests/annual-sick-mirror.test.js 守）；沒有那幾處＝原樣 */
+const AMX = require('./helpers/strip-annual-mirror')(FG.missing.length === FG.n ? P_NEW8x : FG.src);
+chk('鏡像列排除那幾處：要嘛全部都在、要嘛全部都不在', AMX.missing.length === 0 || AMX.missing.length === AMX.n, true);
+const P_NEW8 = unQtr(AMX.missing.length === AMX.n ? (FG.missing.length === FG.n ? P_NEW8x : FG.src) : AMX.src);
 chk('補休抵加班那幾處：要嘛全部都在、要嘛全部都不在', XOT.missing.length === 0 || XOT.missing.length === XOT.n, true);
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW8);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();

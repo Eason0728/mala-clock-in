@@ -648,7 +648,11 @@ console.log('\n── §7 改動範圍 ──');
   /* 疊在上面的「總監免打卡」（2026-12-01 總監排班第一包）加的幾處先拿掉再清點（tests/helpers/dir-exempt-strip.js；範圍由 tests/director-exempt.test.js 守）；沒有那幾處＝原樣 */
   const DIRX = require('./helpers/dir-exempt-strip')(NEW_SRC);
   ok(DIRX.missing.length === 0 || DIRX.missing.length === DIRX.n, '§7 總監免打卡那幾處：要嘛全部都在、要嘛全部都不在', DIRX.missing);
-  const NEW7 = DIRX.missing.length === DIRX.n ? NEW_SRC : DIRX.src;
+  const NEW7a = DIRX.missing.length === DIRX.n ? NEW_SRC : DIRX.src;
+  /* 疊在上面的「特休已用、年度上限已用不算鏡像列」（PR 253）也先換回原句（tests/helpers/strip-annual-mirror.js；範圍由 tests/annual-sick-mirror.test.js 守）；沒有那幾處＝原樣 */
+  const AMX = require('./helpers/strip-annual-mirror')(NEW7a);
+  ok(AMX.missing.length === 0 || AMX.missing.length === AMX.n, '§7 鏡像列排除那幾處：要嘛全部都在、要嘛全部都不在', AMX.missing);
+  const NEW7 = AMX.missing.length === AMX.n ? NEW7a : AMX.src;
   const FO = fnMap(BASE_SRC), FN = fnMap(NEW7);
   const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
     'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_',   // payAttQtrOk_：時數只認 0.25 倍數（第二輪）
