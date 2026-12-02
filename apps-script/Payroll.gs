@@ -5920,7 +5920,7 @@ function payKzFacts_(st, ym) {
     const x = one(pick(l['姓名'], d));
     if (x) x.lv[d] = 1;
   });
-  (payClockRead(st, 'requests') || []).forEach(function (r) {
+  (payRequestsFor_(st) || []).forEach(function (r) {   // 鏡像門市（總部）連來源店裡本店同仁的單（2026-12-03）
     const k = String(r.kind || ''), stt = String(r.status || ''), d = normCellDate(r.date);
     if ((k !== 'leave' && k !== 'trip' && k !== 'miss') || (stt !== 'pending' && stt !== 'approved') || String(r.voided_at || '').trim() || !inYm(d)) return;
     const x = one(r.emp_id);
@@ -5993,11 +5993,59 @@ function paySupportLeaveList_(entry, name, leaveBy, ym) {
   });
   return out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
 }
-/** 這家店本月已核准的加班單、出差單（以姓名分人）。沒連打卡或讀不到回 null＝不檢查。 */
+/** 本店的申請單（requests 分頁）＋鏡像來源店裡「屬於本店同仁」的申請單（2026-12-03，總部同仁在央廚申請的單）。
+ *  為什麼：總部打卡表靠 Mirror.gs 每天從央廚抄 events／approved／leave（MIRROR_TABLES），**沒有抄 requests**；
+ *    總部同仁在央廚打卡，加班／出差／請假／忘打卡單也開在央廚的 requests → 只讀本店會讀不到，誤報缺單。
+ *  怎麼認鏡像來源與「本店同仁」：本店 approved 分頁裡 mirror_src 有值的列（payIsMirrorRow_，Mirror.gs 寫的）。
+ *    來源＝那些列的 mirror_src；本店同仁＝那些列的 emp_id（＝Mirror 依 emp_prefix 挑進來的人，例：HQ-01）。
+ *    Mirror 的設定檔只在總部專案（MirrorConfig.js，不進 repo），薪資這邊讀不到，所以看它實際抄進來的列。
+ *  只帶來源店 requests 裡 emp_id 在名單內的列（工號比對，不用姓名跨店認人）；來源店自己的鏡像列（mirror_src 有值）不帶。
+ *  同一張單（id 相同）本店已有、或別的來源已帶過＝不重複（本店那列優先；之後 Mirror 也抄 requests 時不會算兩次）。
+ *  開關：本店 approved 沒有任何鏡像列＝直接回 payClockRead(st, 'requests') 本身（同一個陣列，與改之前逐位元組相同），不讀任何別店。
+ *  讀來源店失敗＝那家不帶（照現行只看本店：缺單照樣列，不會默默當成有單），寫執行紀錄。本店讀失敗照舊丟例外給呼叫端。
+ *  用的地方：payOtFormsMonth_（加班單缺單、平日整天出差有加班單）、payKzFacts_（疑似曠職的「那天有申請」）。都不改金額。
+ *  刻意不用的地方（會動金額、或已另有鏡像處理）：payCollect 的忘刷休息單（忘刷次數→全勤／績效）、補休帳、
+ *    payLeaveMismatch_（已逐列照 mirror_src 去來源店找）、payDupXacctStore_（排除鏡像、另照打卡對照讀各帳號）、出勤紀錄表與附件。 */
+function payRequestsFor_(st) {
+  const home = payClockRead(st, 'requests');
+  let appr;
+  try { appr = payClockRead(st, 'approved') || []; } catch (e) { return home; }   // 讀不到 approved＝不知道有沒有鏡像，照現行只看本店
+  const ids = {}, srcs = [];   // 來源代號 → {工號:true}
+  appr.forEach(function (r) {
+    if (!payIsMirrorRow_(r)) return;
+    const src = payStore(String(r.mirror_src).trim()), id = String(r.emp_id == null ? '' : r.emp_id).trim();
+    if (!id || src === payStore(st)) return;
+    if (!ids[src]) { ids[src] = {}; srcs.push(src); }
+    ids[src][id] = true;
+  });
+  if (!srcs.length) return home;
+  const seen = {};
+  (home || []).forEach(function (r) { const k = String(r.id == null ? '' : r.id).trim(); if (k) seen[k] = true; });
+  const myRow = payStoreRow(payStore(st)) || {}, mySs = String(myRow.clock_ss_id || '').trim();
+  let extra = [];
+  srcs.sort().forEach(function (src) {
+    const sRow = payStoreRow(src) || {};
+    if (mySs && String(sRow.clock_ss_id || '').trim() === mySs) return;   // 來源跟本店是同一份打卡表＝本店那份已經讀過
+    let rows;
+    try { rows = payClockRead(src, 'requests') || []; }
+    catch (e) { Logger.log('payRequestsFor_ 讀不到鏡像來源 ' + src + ' 的 requests（' + st + ' 只看本店）：' + (e && e.message)); return; }
+    rows.forEach(function (r) {
+      if (payIsMirrorRow_(r)) return;
+      const id = String(r.emp_id == null ? '' : r.emp_id).trim();
+      if (!id || !ids[src][id]) return;
+      const k = String(r.id == null ? '' : r.id).trim();
+      if (k) { if (seen[k]) return; seen[k] = true; }
+      extra.push(r);
+    });
+  });
+  return extra.length ? (home || []).concat(extra) : home;
+}
+/** 這家店本月已核准的加班單、出差單（以姓名分人）。沒連打卡或讀不到回 null＝不檢查。
+ *  總部這類鏡像門市連來源店（央廚）裡本店同仁的單一起看（payRequestsFor_；2026-12-03）。 */
 function payOtFormsMonth_(st, ym) {
   if (!payHasClock(st)) return null;
   let rows;
-  try { rows = payClockRead(st, 'requests'); } catch (e) { return null; }
+  try { rows = payRequestsFor_(st); } catch (e) { return null; }
   const out = {};
   (rows || []).forEach(function (r) {
     if (String(r.status) !== 'approved') return;
