@@ -41,7 +41,7 @@ catch (e) { throw new Error('取不到比對基準 ' + BASE_COMMIT + '（淺層�
   const sha = crypto.createHash('sha1').update(BASE_SRC).digest('hex');
   if (sha.slice(0, 12) !== BASE_SHA1) throw new Error('比對基準內容不對：sha1 ' + sha.slice(0, 12) + '，應為 ' + BASE_SHA1);
 }
-const NEW_SRC = H.R('apps-script/Payroll.gs'), NEW_HTML = H.R('payroll.html');
+const NEW_SRC = require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(H.R('apps-script/Payroll.gs'))), NEW_HTML = H.R('payroll.html');   // 2026-12-02：拿掉「超時/不足」顯示欄位再跟基準比（該欄位由 pay-short-display.test.js 守）
 
 /* ── 世界：本店 SSLGF（打卡＝本機試算表）、另一家 SSLHQ（沒有工時列）。全部虛構 ── */
 const NAMES = ['林測一', '陳測二', '王測三', '張測四'];
@@ -645,13 +645,17 @@ console.log('\n── §7 改動範圍 ──');
     while ((mm = re.exec(src))) idx.push([mm[1], mm.index]);
     idx.forEach(([nm, i], k) => { o[nm] = src.slice(i, k + 1 < idx.length ? idx[k + 1][1] : src.length).replace(/\n\/\*[\s\S]*$/, ''); });
     return o; };
-  /* 疊在上面的「薪資頁加速第 2 步第一包」（perf/pay-read-batch-shadow，2026-12-02 merge 主線 6d760db；看得到 paySelfSS_）有自己的改動清點
-     （tests/pay-read-batch-shadow.test.js 六：工作樹拿掉那包的行後＝6d760db 逐字相同）。工作樹有那包時，這一節改拿固定 commit 6d760db 的 Payroll.gs
-     （＝本 PR 合併後的主線）來清點本 PR 的範圍，不拿會變動的 origin/main；沒有那包＝照舊比工作樹。 */
-  const SRC7 = /function paySelfSS_\(/.test(NEW_SRC)
-    ? cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', (process.env.ATT_FW_INV_REF || '6d760dbb741c7b127e1eab012b6f7e891a53c90f') + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
+  /* 疊在上面的「薪資頁加速第 2 步第一包」（perf/pay-read-batch-shadow；看得到 paySelfSS_）有自己的改動清點
+     （tests/pay-read-batch-shadow.test.js 六：工作樹拿掉那包的行後＝基準 commit 逐字相同）。工作樹有那包時，這一節改拿固定 commit 的 Payroll.gs
+     （＝那包合併前的主線）來清點本 PR 的範圍，不拿會變動的 origin/main；沒有那包＝照舊比工作樹。固定 commit 跟著那包換基準時改（ATT_FW_INV_REF 可覆蓋）。 */
+  const SRC7B = /function paySelfSS_\(/.test(NEW_SRC)
+    ? require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', (process.env.ATT_FW_INV_REF || 'ac19b97b7040af2e5b75d2e71b9bc4d07cfde79f') + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })))
     : NEW_SRC;
-  const FO = fnMap(BASE_SRC), FN = fnMap(SRC7);
+  /* 疊在上面的「總監免打卡」（2026-12-01 總監排班第一包）加的幾處先拿掉再清點（tests/helpers/dir-exempt-strip.js；範圍由 tests/director-exempt.test.js 守）；沒有那幾處＝原樣 */
+  const DIRX = require('./helpers/dir-exempt-strip')(SRC7B);
+  ok(DIRX.missing.length === 0 || DIRX.missing.length === DIRX.n, '§7 總監免打卡那幾處：要嘛全部都在、要嘛全部都不在', DIRX.missing);
+  const NEW7 = DIRX.missing.length === DIRX.n ? SRC7B : DIRX.src;
+  const FO = fnMap(BASE_SRC), FN = fnMap(NEW7);
   const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
     'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_',   // payAttQtrOk_：時數只認 0.25 倍數（第二輪）
     'paySupQtrKey_', 'paySupQtrBad_', 'payAttQtrCalcBad_'];   // 第三輪（外部審查第二輪擋項 1、2）：支援時數逐店比對、重算／鎖定的未存時數
@@ -666,10 +670,10 @@ console.log('\n── §7 改動範圍 ──');
   const unFw = (x) => x.replace(/      if \(dedup && !payInputSupportOnly_\(r\)\) \{\n        if \(payInputFw_\(r\)\) \{[^\n]*\n[^\n]*\n[^\n]*\n        \} else manualM\[m\] = true;\n      \}\n/, '      if (dedup && !payInputSupportOnly_(r)) manualM[m] = true;\n')
     .replace(/        if \(dedup && st2 === stA && legacyCol\[code\] && \(manualM\[d\.slice\(0, 7\)\] === true \|\| \(manualM\[d\.slice\(0, 7\)\] && manualM\[d\.slice\(0, 7\)\]\[code\]\)\)\) return;/,
       '        if (dedup && st2 === stA && manualM[d.slice(0, 7)] && legacyCol[code]) return;');
-  ok(eng(SRC7) !== eng(BASE_SRC) && unFw(eng(SRC7)) === eng(BASE_SRC) && eng(NEW_SRC) === eng(SRC7), '§7 薪資計算引擎區段（payR0～Handlers）：換回 payLeaveUsedBefore 兩處原句後跟基準逐位元組相同（其他引擎改動都會讓這項紅）');
+  ok(eng(NEW7) !== eng(BASE_SRC) && unFw(eng(NEW7)) === eng(BASE_SRC) && eng(NEW_SRC) === eng(SRC7B), '§7 薪資計算引擎區段（payR0～Handlers）：換回 payLeaveUsedBefore 兩處原句後跟基準逐位元組相同（其他引擎改動都會讓這項紅）');
   // 頂層（函式以外）只多了存檔不凍結的常數／var
   const top = (x) => x.split('\n').filter((l) => /^(var|const|let) /.test(l));
-  eq(top(SRC7).filter((l) => top(BASE_SRC).indexOf(l) < 0).map((l) => l.split('=')[0].trim()), ['var PAY_ATT_FW_FROM', 'var PAY_ATT_PUNCH_COLS', 'var PAY_ATT_QTR_COLS', 'var PAY_ATT_QTR_MAX', 'var PAY_ATT_CONFLICT_MSG'], '§7 頂層只多五個存檔不凍結的常數');
+  eq(top(NEW7).filter((l) => top(BASE_SRC).indexOf(l) < 0).map((l) => l.split('=')[0].trim()), ['var PAY_ATT_FW_FROM', 'var PAY_ATT_PUNCH_COLS', 'var PAY_ATT_QTR_COLS', 'var PAY_ATT_QTR_MAX', 'var PAY_ATT_CONFLICT_MSG'], '§7 頂層只多五個存檔不凍結的常數');
 }
 
 /* ════════ §6 假別額度、特休已用（逐欄手填列沒填的假別照 leave 分頁） ════════ */

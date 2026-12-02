@@ -32,8 +32,8 @@ const NEW_SRC = H.R('apps-script/Payroll.gs');
  * 之後再 merge 新的主線：把 ① 的 ref 與 sha1 換成新 merge 的主線 commit（sha1＝`git show <commit>:apps-script/Payroll.gs | shasum | cut -c1-12`）。 */
 const ON_MAIN = /var PAY_COMP_XOT_FROM =/.test(NEW_SRC);
 const ON_COMPX = /PAY_CLOCK_MISSING/.test(NEW_SRC);
-const BASE_REF = process.env.PAY_BS_BASE || (ON_MAIN ? '6d760dbb741c7b127e1eab012b6f7e891a53c90f' : ON_COMPX ? 'de2f01a' : '6c3a8bb'),
-  BASE_SHA1 = ON_MAIN ? '15b2e54b29ac' : ON_COMPX ? '23e5c5413d9e' : '514dcc46e579';
+const BASE_REF = process.env.PAY_BS_BASE || (ON_MAIN ? 'ac19b97b7040af2e5b75d2e71b9bc4d07cfde79f' : ON_COMPX ? 'de2f01a' : '6c3a8bb'),
+  BASE_SHA1 = ON_MAIN ? '6468ceb578e0' : ON_COMPX ? '23e5c5413d9e' : '514dcc46e579';
 const BASE_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_REF + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
 if (!process.env.PAY_BS_BASE && crypto.createHash('sha1').update(BASE_SRC).digest('hex').slice(0, 12) !== BASE_SHA1) throw new Error('基準內容不對');
 console.log('基準＝' + BASE_REF + '（' + BASE_SHA1 + '）');

@@ -16,7 +16,7 @@
 const fs = require('fs'), vm = require('vm'), path = require('path'), { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const C = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
-const P_NEW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
+const P_NEW = require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8')));   // 2026-12-02：拿掉「超時/不足」顯示欄位再跟基準比（該欄位由 pay-short-display.test.js 守）
 const BASE = process.env.COMP_XSTORE_BASE || '6c3a8bb';
 const P_OLD = execFileSync('git', ['show', BASE + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
 
@@ -632,15 +632,18 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
   return o;
 };
 /* 疊在上面的「薪資頁加速第 2 步第一包」（perf/pay-read-batch-shadow：G1 補記、G2 只開一次、PAY_BATCH_SHADOW）有自己的改動清點
-   （tests/pay-read-batch-shadow.test.js：工作樹拿掉那包的行後＝主線 6d760db 逐字相同）；工作樹有那包時（看得到 paySelfSS_），這一節改拿固定 commit
-   6d760db（2026-12-02 整合時的 main 頭）的 Payroll.gs 來清點，不拿會變動的 origin/main。工作樹沒有那包＝照舊比工作樹。 */
+   （tests/pay-read-batch-shadow.test.js：工作樹拿掉那包的行後＝基準 commit 逐字相同）；工作樹有那包時（看得到 paySelfSS_），這一節改拿固定 commit
+   （那包最近一次換基準時的主線）的 Payroll.gs 來清點，不拿會變動的 origin/main；跟 P_NEW 一樣先拿掉職務加給與「超時/不足」顯示。工作樹沒有那包＝照舊比工作樹。 */
 const P_INV = /function paySelfSS_\(/.test(P_NEW)
-  ? execFileSync('git', ['show', (process.env.COMP_XSTORE_INV_REF || '6d760dbb741c7b127e1eab012b6f7e891a53c90f') + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 })
+  ? require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(execFileSync('git', ['show', (process.env.COMP_XSTORE_INV_REF || 'ac19b97b7040af2e5b75d2e71b9bc4d07cfde79f') + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 })))
   : P_NEW;
 /* 疊在上面的「補休抵加班算進支援店帳號補休」（feat/comp-ot-xstore）加的幾處先拿掉（tests/helpers/comp-ot-strip.js；那幾處的範圍由 tests/comp-ot-xstore.test.js 第 13 段守），
    這一段照舊只清點補休帳 r7 的改動範圍。這個檔在 r7 分支單獨跑時（沒有那幾處）＝原樣比。 */
-const XOT = require('./helpers/comp-ot-strip')(P_INV);
-const P_NEW8x = XOT.missing.length === XOT.n ? P_INV : XOT.src;
+/* 疊在上面的「總監免打卡」（2026-12-01 總監排班第一包，feat/director-pay-exempt）加的幾處也先拿掉（tests/helpers/dir-exempt-strip.js；範圍由 tests/director-exempt.test.js 守）；沒有那幾處＝原樣 */
+const DIRX = require('./helpers/dir-exempt-strip')(P_INV);
+chk('總監免打卡那幾處：要嘛全部都在、要嘛全部都不在', DIRX.missing.length === 0 || DIRX.missing.length === DIRX.n, true);
+const XOT = require('./helpers/comp-ot-strip')(DIRX.missing.length === DIRX.n ? P_INV : DIRX.src);
+const P_NEW8x = XOT.missing.length === XOT.n ? (DIRX.missing.length === DIRX.n ? P_INV : DIRX.src) : XOT.src;
 // 疊在上面的跨店請款固定費率第一輪審查擋項 1 防線（paySupFlatStale_ 與 payLockStale_ 兩行呼叫）也先逐字還原（範圍由 tests/sup-flat-rate.test.js 守）；沒有那幾處＝原樣
 const FG = require('./helpers/claim-legacy.js').revertFlatGuard(P_NEW8x);
 chk('請款防線那幾處：要嘛全部都在、要嘛全部都不在', FG.missing.length === 0 || FG.missing.length === FG.n, true);
