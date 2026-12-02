@@ -2473,6 +2473,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
   let otS = null;                      // 逐日統計結果（回傳給前端顯示提醒）
 
   let baseH = null, surplus = null, otPaid = null;
+  let leaveOffsetH = null;   // 可抵不足的假合計（唯讀，只給前端「超時/不足」欄顯示用；不參與任何金額，2026-12-02）
   let ptWage = 0;   // 計時同仁的有效時薪（基本＋滿勤加給＋年資加給），遲到扣款要用
   let ptAttendInfo = null;   // 計時全勤津貼的判定結果（前端顯示時薪組成用）
   let ptElecWarn = null;     // 計時選舉日出勤沒有全額加發的原因（提醒區用；沒有就不帶）
@@ -2499,6 +2500,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     // 改版前加班只看 surplus，請假只抵不足，抵完多出來的被吃掉——當月有請假的正職，
     // 某天上 8.5H 那 0.5H 永遠拿不到加班費（A 君 2026-09 實例）。不足倒扣的結果與改版前相同。
     const netH = payR2(surplus + paidLeave);
+    leaveOffsetH = payR2(paidLeave);   // 同上：只存起來給 ot_info 帶出去，下面的計算不讀它
     const otBase = String(ym) >= PAY_OT_NET_FROM ? netH : surplus;   // 生效月份前沿用舊口徑
     push(earn, 'base_salary', '底薪', null, null, payNum(e.base) * P);
     if (daily) {
@@ -2752,6 +2754,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
   if (otS) out.ot_info = { ot_h: otS.ot_month_h, over_cap: otS.ot_month_h > PAY_OT_MONTH_CAP, missing: otS.missing,
     no_show: otS.no_show, rdo: otS.rdo_dates, hol: otS.hol_dates, comp_h: otS.comp_used_h, comp_over_h: otS.comp_over_h,
     manual_sup_h: payNum(att.daily.manual_sup_h) };
+  if (otS && leaveOffsetH > 0 && surplus < 0) out.ot_info.leave_offset_h = leaveOffsetH;   // 只有「上班不足、又有可抵不足的假」才帶（其餘＝不帶，回應形狀與改版前相同）；畫面「超時/不足」欄用它把假補回去，只改顯示
   if (otS && otS.elec_dates && otS.elec_dates.length) out.ot_info.elec = otS.elec_dates.slice();   // 選舉假有算到的日子（沒有就不帶，回應形狀不變）
   if (otS && att.comp_xerr && payCompXotOn_(ym)) out.ot_info.comp_xerr = true;   // 支援店帳號的補休沒讀全（讀不到不當 0）：鎖月回 recheck_failed（沒有就不帶）
   if (otS && att.elec_nodaily) ptElecWarn = { want: 0, paid: 0, reason: 'no_daily' };   // 被勾選、班表上班日，卻沒有逐日打卡資料（純手填工時；正職計時都會）
