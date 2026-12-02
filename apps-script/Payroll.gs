@@ -16,7 +16,10 @@ const PAY_SHEETS = {
             'pension','dormitory','hire_date','leave_date','active','updated_at','meal_allow','store','gap_rate','co_labor','co_health','co_pension',
             // 2026-08-23：年終獎金月數（只影響每月「提列」的人事成本，不影響實付）。
             // 留空＝用參數設定的全店預設 yearend_months。
-            'yearend_months'],
+            'yearend_months',
+            // 2026-12-02：職務加給（正職加項，主管原話「全部比照職能津貼」）。只能 append 在最後，不可插中間打亂既有欄位順序。
+            //   空白／0＝跟改版前完全一樣；算法每一處都跟 skill_allow 同一套（見 payCalcOne、payOtMonthWage、payLeaveFullPay_、payLateBaseFT、損益分類）。
+            'job_allow'],
   config:  ['key','value','note','store'],
   holiday: ['ym','red_days','note','dates','store'],   // store 空白＝集團共用；填了＝該門市專屬（覆寫集團）   // dates＝該月國定假日的具體日期（逗號分隔），計時當天出勤＝時薪雙倍
   // support_group（2026-11-05 追加）：跨店支援自動帶入的「同組」判斷（sxl／mzt／*）。空白＝自己一組（不帶入任何店）。
@@ -280,6 +283,7 @@ function paySheet(kind) {
   let sh = ss.getSheetByName(name);
   if (!sh) {
     sh = ss.insertSheet(name);
+    payEnsureCols_(sh, PAY_SHEETS[kind].length);   // 新分頁預設只有 26 欄（A–Z），主檔已超過
     sh.getRange(1, 1, 1, PAY_SHEETS[kind].length).setValues([PAY_SHEETS[kind]]);
     sh.setFrozenRows(1);
     if (kind === 'config') {
@@ -382,6 +386,7 @@ function payReplaceAll(kind, rows) {
   const raw = rc && PAY_READ_CACHE[kind] === rc.rows && rc.gen && rc.gen === PAY_IN_LOCK_ && !PAY_RAW_UNLOCKED_WRITER_[kind] ? rc.vals : null;
   payInvalidate(kind);
   const sh = paySheet(kind), cols = PAY_SHEETS[kind], nc = cols.length;
+  payEnsureCols_(sh, nc);   // schema 末端新增欄位（例 2026-12-02 主檔 job_allow）時分頁格線可能不夠寬，先加欄（讀舊內容也要用到第 nc 欄）
   const tmW = payTmT0_();   // 計時（PAY_TIMING）：開檔另記 open.self，這裡算讀舊內容＋設格式＋寫入
   const last = sh.getLastRow();
   const oldN = last > 1 ? last - 1 : 0;
@@ -402,6 +407,13 @@ function payReplaceAll(kind, rows) {
 function payEnsureRows_(sh, need) {
   const maxR = sh.getMaxRows();
   if (need > maxR) sh.insertRowsAfter(maxR, need - maxR);
+}
+/** 格線不夠 need 欄就先加欄（2026-12-02 主檔 append job_allow：格線範圍外 getRange 會丟例外，見 tests/helpers/sheets-like.js 第 17 條）。
+ *  夠寬＝什麼都不做；測試替身沒有這兩個方法就略過（同 Requests.gs 加欄的寫法）。 */
+function payEnsureCols_(sh, need) {
+  if (!sh || typeof sh.getMaxColumns !== 'function' || typeof sh.insertColumnsAfter !== 'function') return;
+  const maxC = sh.getMaxColumns();
+  if (need > maxC) sh.insertColumnsAfter(maxC, need - maxC);
 }
 /** 安全覆寫（payReplaceAll 與各店 ot_month 共用）：從第 r0 列起 h 列 × nc 欄，一次 setValues 寫 values（不足的列、欄補空字串＝清掉）並當場送出；
  *  失敗就把 before 用同一招寫回再丟錯（訊息說有沒有還原成功）。成功回 undo()。onTouch：每次動到這張表時呼叫（清讀取快取用）。 */
@@ -491,6 +503,7 @@ function payAppend(kind, rows) {
   if (!rows.length) return;
   const sh = paySheet(kind), cols = PAY_SHEETS[kind];
   const tmA = payTmT0_();   // 計時（PAY_TIMING）
+  payEnsureCols_(sh, cols.length);   // 同 payReplaceAll：末端新增欄位時先加欄
   payForceTextCols(sh, cols, kind);
   const values = rows.map(function (r) { return cols.map(function (c) { return r[c] == null ? '' : payCellSafe_(r[c]); }); });
   sh.getRange(sh.getLastRow() + 1, 1, values.length, cols.length).setValues(values);
@@ -1260,7 +1273,7 @@ function payMasterDateBad_(rows) {
  * 轉不了的（「二萬八」「28000元」「28,00」）整批不存，回「編號 欄位名」清單（不帶使用者填的原文，同到職日那條）。
  * 全部合格才把轉好的數字寫回 rows。欄位名跟薪資頁主檔表（payroll.html EF）同一組。 */
 var PAY_MASTER_AMOUNT_FIELDS_ = [['wage', '時薪'], ['base', '底薪'], ['ot_rate', '加班費率'], ['skill_allow', '職能津貼'],
-  ['night_allow', '夜間津貼'], ['mgr_allow', '店長津貼'], ['editor_allow', '小編津貼'], ['attend_cap', '績效獎金上限'],
+  ['job_allow', '職務加給'], ['night_allow', '夜間津貼'], ['mgr_allow', '店長津貼'], ['editor_allow', '小編津貼'], ['attend_cap', '績效獎金上限'],
   ['meal_allow', '餐費補助/日'], ['gap_rate', '差額費率'], ['labor_ins', '勞保費'], ['health_ins', '健保費'], ['group_ins', '團保費'],
   ['pension', '退休金'], ['dormitory', '宿舍費'], ['co_labor', '公司負擔勞保'], ['co_health', '公司負擔健保'],
   ['co_pension', '公司負擔退休金'], ['yearend_months', '年終月數']];
@@ -1780,7 +1793,8 @@ function payCompMonthCalc(ots, leaves, reqs, kinds) {
  * 之前月份照舊：底薪＋職能＋夜間＋店長。 */
 var PAY_LATE_ATTEND_FROM = '2026-10';
 function payLateBaseFT(e, ym, cfg) {
-  const m = payNum(e.base) + payNum(e.skill_allow) + payNum(e.night_allow) + payNum(e.mgr_allow)
+  // 職務加給（job_allow，2026-12-02）比照職能：跟職能先加在一起再進基數（括號不可拿掉：職務 X＝職能多 X，連小數尾數都要一樣）
+  const m = payNum(e.base) + (payNum(e.skill_allow) + payNum(e.job_allow)) + payNum(e.night_allow) + payNum(e.mgr_allow)
     + (String(ym) >= PAY_LATE_ATTEND_FROM ? payNum(e.attend_cap) : 0);
   return m / payCfgPos_(cfg, 'late_div_days') / payCfgPos_(cfg, 'late_div_hours') / 60;
 }
@@ -2066,7 +2080,7 @@ function payLeaveMatchOn(ym) { return String(ym || '') >= PAY_LEAVE_MATCH_FROM; 
 /** 月工資總額（不乘在職比例：費率是職位的費率） */
 function payOtMonthWage(e, cfg) {
   const meal = payCfgNum(cfg, 'ot_meal_fixed', PAY_OT_MEAL_FIXED);
-  return payNum(e.base) + payNum(e.skill_allow) + payNum(e.night_allow) + payNum(e.mgr_allow) +
+  return payNum(e.base) + (payNum(e.skill_allow) + payNum(e.job_allow)) + payNum(e.night_allow) + payNum(e.mgr_allow) +   // 職務加給比照職能（2026-12-02）
          payNum(e.editor_allow) + payNum(e.attend_cap) + meal;
 }
 /* ── 選舉假逐人名單（Eason 2026-11-22 定案，payroll_hol_emp 分頁，一次選舉一份）──
@@ -2449,7 +2463,7 @@ function payLeaveDeduct_(ym, withinH, overH, rate, ratio, overRatio) {
 
 /** 請假扣款與曠職扣款共用的「全薪」：底薪＋職能＋夜間＋店長加給＋績效上限（未折算；2026-11-26 從請假扣款時薪抽出來，算式不變） */
 function payLeaveFullPay_(e) {
-  return payNum(e.base) + payNum(e.skill_allow) + payNum(e.night_allow) + payNum(e.mgr_allow) + payNum(e.attend_cap);
+  return payNum(e.base) + (payNum(e.skill_allow) + payNum(e.job_allow)) + payNum(e.night_allow) + payNum(e.mgr_allow) + payNum(e.attend_cap);
 }
 
 function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
@@ -2603,6 +2617,11 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
 
   const pr = ft ? P : 1;
   if (payNum(e.skill_allow))  push(earn, 'skill_allow', '職能津貼', null, null, payNum(e.skill_allow) * pr);
+  /* 職務加給（2026-12-02，主管「全部比照職能津貼」）：獨立一行、正職照在職比例折算。
+     金額＝（職能＋職務）折算後取整 − 職能折算後取整：兩行加起來一定等於「職能多 X」那一行，應收、實付、損益合計逐元相同；
+     各自取整的話月中到職會差 1 元。職能那一行不變；職能是 0 時就等於職務自己折算取整。 */
+  if (payNum(e.job_allow))    push(earn, 'job_allow', '職務加給', null, null,
+    payR0((payNum(e.skill_allow) + payNum(e.job_allow)) * pr) - payR0(payNum(e.skill_allow) * pr));
   if (payNum(e.night_allow))  push(earn, 'night_allow', '夜間津貼', null, null, payNum(e.night_allow) * pr);
   if (payNum(e.mgr_allow))    push(earn, 'mgr_allow', '店長津貼', null, null, payNum(e.mgr_allow) * pr);
   if (payNum(e.editor_allow)) push(earn, 'editor_allow', '小編津貼', null, null, payNum(e.editor_allow));
@@ -2842,7 +2861,7 @@ function paySchedFieldsToMaster(s) {
    唯一能對起來的是姓名。傳 nameToEmp 時以它為準；沒傳時（mock 單元測試）退回用排班自己的 id。
    姓名在 roster 找不到的排班員工 → 收進 skipped、不寫入（沒有打卡身分就無法計薪）。*/
 function payMergeScheduleMaster(existing, schedEmployees, nameToEmp) {
-  const GAP = { editor_allow: 0, labor_ins: 0, health_ins: 0, group_ins: 0, pension: 0, leave_date: '', active: 'true' };
+  const GAP = { editor_allow: 0, job_allow: 0, labor_ins: 0, health_ins: 0, group_ins: 0, pension: 0, leave_date: '', active: 'true' };
   const byId = {};
   (existing || []).forEach(function (m) { byId[String(m.emp_id)] = m; });
   const updated = [], added = [], skipped = [];
@@ -9768,7 +9787,7 @@ function pnlEstimateClassify_(results, master, att, cfg, ym) {
     if (r.is_full_time) {
       var mo = (mEmp.yearend_months === '' || mEmp.yearend_months == null) ? payNum(cfg.yearend_months) : payNum(mEmp.yearend_months);
       if (mo > 0) {
-        var bse = payNum(mEmp.base) + payNum(mEmp.skill_allow) + payNum(mEmp.night_allow) + payNum(mEmp.mgr_allow) + payNum(mEmp.attend_cap);
+        var bse = payNum(mEmp.base) + (payNum(mEmp.skill_allow) + payNum(mEmp.job_allow)) + payNum(mEmp.night_allow) + payNum(mEmp.mgr_allow) + payNum(mEmp.attend_cap);
         g.ye += bse * mo / 12 * pr;
       }
     }
@@ -9786,7 +9805,7 @@ function pnlEstimateClassify_(results, master, att, cfg, ym) {
       if (k === 'base_salary') g.base += a;
       else if (payIsOtKey(k)) g.ot += a;
       else if (k === 'attend_bonus') g.attend += a;
-      else if (k === 'night_allow' || k === 'skill_allow') g.allow += a;
+      else if (k === 'night_allow' || k === 'skill_allow' || k === 'job_allow') g.allow += a;   // 職務加給跟職能同科目（2026-12-02）
       else if (k === 'mgr_allow') g.mgr += a;
       else if (k === 'meal_sub' || k === 'trip_meal') g.meal += a;
       else g.other += a;
