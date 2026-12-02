@@ -4259,6 +4259,14 @@ function payMsyncAutoLeave_(auditRows, st) {
   return out;
 }
 
+/** 這位同仁在別家店有 confirmed 打卡對照嗎（2026-12-03 主管：「央廚打卡、總部發薪」的人不是缺帳號，不列「還沒有本店打卡編號」）。
+ *  平台 roster 在本店沒有打卡編號、但別家打卡店有 confirmed 對照時，staff 那一列多帶 clock_elsewhere（打卡店代碼陣列）。
+ *  舊版平台沒有這個欄位（或不是陣列、只有空字串）＝false＝跟改版前一樣照列。只影響要不要列提示，不影響帶入、離職、停用與任何金額。 */
+function payMsyncClockElsewhere_(p) {
+  const a = p && p.clock_elsewhere;
+  return Array.isArray(a) && a.some(function (x) { return String(x == null ? '' : x).trim() !== ''; });
+}
+
 /** 純函式：算這次要做什麼。o＝{ st, roster:{staff:[…]}, masterAll：主檔全部門市, runs, inputs, clock:{編號:名冊列}|null（null＝本店沒有打卡表，不檢查）,
  *  prefix, autoLeave }。回 { adds:[新列], sets:[{row, kind:'leave'|'stop', leave_date?, old?, last?}], flags:[{code, emp_id, emp_no, name, msg}] }。
  *  sets 的 row 就是 o.masterAll 裡的那個物件（套用時直接改它）。 */
@@ -4344,7 +4352,7 @@ function payMsyncPlan_(o) {
     const id = String(p.emp_id == null ? '' : p.emp_id).trim(), nm = String(p.name == null ? '' : p.name).trim(), state = String(p.state || '');
     const last = payMsyncYmd_(p.last_day), hire = payMsyncYmd_(p.hire_date);
     if (p.last_day && !last) { flag('bad_date', p, null, '同仁名單的最後上班日格式不對，系統沒有處理'); return; }
-    if (!id) { if (state === 'active') flag('no_clock_id', p, null, '還沒有本店打卡編號，打卡帳號建好後才會自動帶入'); return; }
+    if (!id) { if (state === 'active' && !payMsyncClockElsewhere_(p)) flag('no_clock_id', p, null, '還沒有本店打卡編號，打卡帳號建好後才會自動帶入'); return; }
     if (dupId[id] || (pre && dupId[pre + id])) { flag('dup_master', p, null, '本店主檔有兩列都是編號 ' + id + '，自動同步不處理這位，請先刪掉重複的那一列'); return; }
     const k = keyOf(id), row = k ? byId[k] : null;
     if (state === 'active') {
