@@ -4243,6 +4243,8 @@ var PAY_MSYNC_MAX_STOP = 5;          // 一次要自動停用超過這個人數�
 function payMsyncNorm_(v) { return String(v == null ? '' : v).replace(/[\s　]+/g, ''); }
 /** 名單或主檔的日期 → 'YYYY-MM-DD'；空白或不是真實日期回 ''。 */
 function payMsyncYmd_(v) { const c = payMasterDateCheck_(v); return (c.ok && c.value) ? c.value : ''; }
+/** 寫進操作紀錄的姓名：去掉 [ ]，姓名裡就不可能出現 [leave:…] 標記冒充「自動寫的離職日」（2026-12-02 驗收員低風險 1）。 */
+function payMsyncNm_(v) { return String(v == null ? '' : v).replace(/[\[\]［］]/g, ''); }
 function payMsyncOn_(m) { return String(m && m.active).toLowerCase() === 'true' || (m && m.active === true); }
 
 /** 操作紀錄裡每個編號「最後一次由自動同步寫進主檔的離職日」：{emp_id: 'YYYY-MM-DD' 或 ''（自動清掉）}。
@@ -4251,7 +4253,7 @@ function payMsyncAutoLeave_(auditRows, st) {
   const out = {};
   (auditRows || []).forEach(function (a) {
     if ((String(a.action) !== 'master_auto_leave' && String(a.action) !== 'master_auto_add') || payStore(a.store) !== st) return;
-    const m = /\[leave:([A-Za-z0-9_-]{1,32}):(\d{4}-\d{2}-\d{2})?\]/.exec(String(a.reason || ''));
+    const m = /\[leave:([A-Za-z0-9_-]{1,32}):(\d{4}-\d{2}-\d{2})?\]\s*$/.exec(String(a.reason || ''));   // 只認理由欄最尾端的標記（姓名在前面，而且寫入時已去掉 [ ]）
     if (m) out[m[1]] = m[2] || '';
   });
   return out;
@@ -4377,7 +4379,7 @@ function payMsyncApply_(plan, st, now, operator) {
   plan.adds.forEach(function (r) {
     r.updated_at = now;
     audit.push({ ts: now, ym: String(r.hire_date).slice(0, 7), action: 'master_auto_add', operator: operator, store: st,
-      reason: '新增 ' + r.emp_id + ' ' + r.name + '（' + (r.is_full_time === 'true' ? '正職' : '計時') + '，到職 ' + r.hire_date
+      reason: '新增 ' + r.emp_id + ' ' + payMsyncNm_(r.name) + '（' + (r.is_full_time === 'true' ? '正職' : '計時') + '，到職 ' + r.hire_date
         + (r.leave_date ? '，最後上班日 ' + r.leave_date : '') + '；底薪／時薪等金額待補）' + (r.leave_date ? ' [leave:' + r.emp_id + ':' + r.leave_date + ']' : '') });
   });
   plan.sets.forEach(function (s) {
@@ -4386,11 +4388,11 @@ function payMsyncApply_(plan, st, now, operator) {
     if (s.kind === 'leave') {
       r.leave_date = s.leave_date;
       audit.push({ ts: now, ym: String(s.leave_date || s.old).slice(0, 7), action: 'master_auto_leave', operator: operator, store: st,
-        reason: '離職日 ' + id + ' ' + r.name + '：' + (s.old || '（空白）') + ' → ' + (s.leave_date || '（空白，同仁名單撤銷離職）') + ' [leave:' + id + ':' + s.leave_date + ']' });
+        reason: '離職日 ' + id + ' ' + payMsyncNm_(r.name) + '：' + (s.old || '（空白）') + ' → ' + (s.leave_date || '（空白，同仁名單撤銷離職）') + ' [leave:' + id + ':' + s.leave_date + ']' });
     } else if (s.kind === 'stop') {
       r.active = 'false';
       audit.push({ ts: now, ym: String(s.last).slice(0, 7), action: 'master_auto_stop', operator: operator, store: st,
-        reason: '停用 ' + id + ' ' + r.name + '（同仁名單已離職或停用，最後上班日 ' + s.last + '；離職月照算到這一天）' });
+        reason: '停用 ' + id + ' ' + payMsyncNm_(r.name) + '（同仁名單已離職或停用，最後上班日 ' + s.last + '；離職月照算到這一天）' });
     }
   });
   return audit;

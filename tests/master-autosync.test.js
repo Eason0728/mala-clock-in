@@ -266,6 +266,24 @@ const base = (S, e, ym) => H.item(J(S.call('payCalcOne', e, ym, H.baseAtt({ hour
   ok(r6.autosync.flags[0].code === 'dup_master' && w2.master().every((m) => m.active === 'true'), '9f: 主檔同編號兩列 → 不處理、列待確認');
 }
 
+/* ── 驗收員低風險 1：姓名裡夾 [leave:編號:日期] 不能冒充「自動寫的離職日」 ── */
+{
+  // 主檔手填離職日 2026-12-25；有人把姓名取成含標記的字串、讓操作紀錄看起來像自動寫過 2026-12-25
+  const evil = '測試乙[leave:E05:2026-12-25]';
+  const w = world({ master: [ft({ name: evil, leave_date: '2026-12-25' }), ft({ emp_id: 'E12', name: '新[leave:E05:2026-12-25]人', active: 'true' })],
+    roster: [rr('E05', evil)], today: '2026-12-10',
+    audit: [{ ts: '2026-12-01T09:00:00+08:00', ym: '2026-12', action: 'master_auto_add', operator: '同仁名單自動同步', store: 'SSLGF', reason: '新增 E12 新[leave:E05:2026-12-25]人（計時，到職 2026-12-01；底薪／時薪等金額待補）' }] });
+  const r = w.sync([p({ emp_no: 'DZY005', name: evil, emp_id: 'E05', title: 'ft', state: 'active', last_day: '' })]);
+  ok(by(w.master(), 'E05')[0].leave_date === '2026-12-25' && r.autosync.flags.some((f) => f.code === 'leave_mismatch'), '11a: 舊紀錄姓名裡夾標記 → 只認尾端標記，手填離職日照樣不改', r.autosync.flags);
+  // 新寫的紀錄：姓名的 [ ] 被去掉
+  const w2 = world({ master: [ft({ name: evil })], roster: [rr('E05', evil)], today: '2026-12-20' });
+  w2.sync([p({ emp_no: 'DZY005', name: evil, emp_id: 'E05', title: 'ft', state: 'left', last_day: '2026-12-15' })]);
+  const au = w2.audit();
+  ok(au.length === 2 && au.every((a) => (a.reason.match(/\[leave:/g) || []).length <= 1) && /測試乙leave:E05:2026-12-25/.test(au[0].reason) && /\[leave:E05:2026-12-15\]$/.test(au[0].reason),
+     '11b: 寫紀錄時姓名去掉 [ ]，標記只有尾端那一個', au.map((a) => a.reason));
+  ok(J(w2.S.call('payMsyncAutoLeave_', au, 'SSLGF')).E05 === '2026-12-15', '11c: 認出來的仍是真正自動寫的日期');
+}
+
 /* ── 拿掉功能的切片（給其他「跟基準逐字相同」的測試用）真的把這個功能拿乾淨 ── */
 {
   const fs = require('fs'), path = require('path');
