@@ -41,7 +41,7 @@ catch (e) { throw new Error('取不到比對基準 ' + BASE_COMMIT + '（淺層�
   const sha = crypto.createHash('sha1').update(BASE_SRC).digest('hex');
   if (sha.slice(0, 12) !== BASE_SHA1) throw new Error('比對基準內容不對：sha1 ' + sha.slice(0, 12) + '，應為 ' + BASE_SHA1);
 }
-const NEW_SRC = require('./helpers/strip-short-display')(H.R('apps-script/Payroll.gs')), NEW_HTML = H.R('payroll.html');   // 2026-12-02：拿掉「超時/不足」顯示欄位再跟基準比（該欄位由 pay-short-display.test.js 守）
+const NEW_SRC = require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(H.R('apps-script/Payroll.gs'))), NEW_HTML = H.R('payroll.html');   // 2026-12-02：拿掉「超時/不足」顯示欄位再跟基準比（該欄位由 pay-short-display.test.js 守）
 
 /* ── 世界：本店 SSLGF（打卡＝本機試算表）、另一家 SSLHQ（沒有工時列）。全部虛構 ── */
 const NAMES = ['林測一', '陳測二', '王測三', '張測四'];

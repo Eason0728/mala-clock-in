@@ -7,15 +7,16 @@
  *   ⑥特休未休折算 ⑦損益人事成本歸職能同科目（allow_ft），年終提列基數也含。
  *   折算取整：職務那行＝round((職能＋職務)×比例) − round(職能×比例)，兩行合計＝「職能多 X」那一行（各自取整月中到職會差 1 元）。
  * 不變式（擋項標準）：
- *   ①職務加給 0／空白／主檔沒這欄 → 跟改版前（JOB_BASE，預設 196c9ff）逐位元組相同（計算回應、run／item 分頁、前端損益分類）。
+ *   ①職務加給 0／空白／主檔沒這欄 → 跟改版前逐位元組相同（計算回應、run／item 分頁、後端與前端損益分類）。
+ *     改版前＝JOB_BASE（預設＝本分支與 origin/main 的分岔點）；那一版已經含職務加給（合併之後）就改用「本版拿掉職務加給」（helpers/strip-job-allow.js），
+ *     沒合併前另驗「本版拿掉職務加給＝分岔點的 Payroll.gs 逐字相同」，證明改動只有 strip 列的那幾處。
  *   ②職務加給 X → 除了多一行「職務加給」、職能那行不變之外，所有金額都等於「職能多 X、職務 0」。
- * 用法：node tests/job-allow.test.js（JOB_N＝隨機世界數，預設 200 × 8 人；JOB_SEED；JOB_BASE＝基準 commit）
+ * 用法：node tests/job-allow.test.js（JOB_N＝隨機世界數，預設 600 × 8 人；JOB_SEED；JOB_BASE＝基準 commit）
  * 假人一律代號，沒有真實姓名。 */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
-const BASE = process.env.JOB_BASE || '196c9ff';
 let pass = 0, fail = 0;
 const fails = [];
 const chk = (n, got, want) => {
@@ -25,11 +26,22 @@ const chk = (n, got, want) => {
 };
 const J = (x) => JSON.parse(JSON.stringify(x));
 const git = (args) => { try { return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch (e) { return null; } };
-const baseGs = git(['show', BASE + ':apps-script/Payroll.gs']);
-const baseHtml = git(['show', BASE + ':payroll.html']);
-if (!baseGs || !baseHtml) { console.log('✗ 讀不到基準 ' + BASE + ' 的 Payroll.gs／payroll.html（不跳過，跳過會假綠燈）'); console.log('\n❌ 0 過、1 失敗'); process.exit(1); }
+const BASE = process.env.JOB_BASE || String(git(['merge-base', 'HEAD', 'origin/main']) || '').trim().slice(0, 7) || '196c9ff';
+const gitGs = git(['show', BASE + ':apps-script/Payroll.gs']);
+const gitHtml = git(['show', BASE + ':payroll.html']);
+if (!gitGs || !gitHtml) { console.log('✗ 讀不到基準 ' + BASE + ' 的 Payroll.gs／payroll.html（不跳過，跳過會假綠燈）'); console.log('\n❌ 0 過、1 失敗'); process.exit(1); }
 const NEW_GS = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
 const NEW_HTML = fs.readFileSync(path.join(ROOT, 'payroll.html'), 'utf8');
+const STRIPPED = require('./helpers/strip-job-allow')(NEW_GS);
+const MERGED = /job_allow/.test(gitGs);   // 基準已含職務加給（合併之後）
+const baseGs = MERGED ? STRIPPED : gitGs;
+const baseHtml = MERGED ? NEW_HTML : gitHtml;   // 合併後前端沒有可比的舊版：職務 0 時兩邊同一份（不變式②仍照驗）
+console.log('基準：' + BASE + (MERGED ? '（已含職務加給 → 改用本版拿掉職務加給）' : ''));
+if (!MERGED) {
+  const same = STRIPPED === gitGs;
+  if (same) pass++; else { fail++; fails.push('strip'); }
+  console.log((same ? '✓ ' : '✗ ') + '本版拿掉職務加給（strip-job-allow）後跟基準 ' + BASE + ' 的 Payroll.gs 逐字相同（改動只有那幾處）');
+}
 
 /* ═════ 1. 手算對照（payCalcOne 單人，整份 Code＋Payroll＋Requests 載進 vm）═════ */
 console.log('══ 1) 手算對照 ══');
