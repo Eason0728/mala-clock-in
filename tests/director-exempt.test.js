@@ -171,7 +171,7 @@ console.log('══ ① 純函式 ══');
 console.log('\n══ ② 名單沒有／讀不到／空的：跟 c551f67 逐位元組相同 ══');
 eq(OLDP !== NEWP, true, '基準與本版確實不同（比對有意義）');
 {
-  const DX = require('./helpers/dir-exempt-strip')(NEWP);
+  const DX = require('./helpers/dir-exempt-strip')(require('./helpers/strip-mirror-now')(NEWP));   // 立刻同步（PR 267）在 PAYROLL_HANDLERS 加的三行先拿掉（由 tests/mirror-now.test.js 守）；沒有＝原樣
   // 區段 sha1 釘在 tests/helpers/dir-exempt-strip.js 的 SECTION_SHA1；刻意改了 payDirList_～payDirWarnView_ 要重算：
   // node -e "console.log(require('./tests/helpers/dir-exempt-strip').sectionSha(require('fs').readFileSync('apps-script/Payroll.gs','utf8')))"
   eq(require('./helpers/dir-exempt-strip').sectionSha(NEWP), require('./helpers/dir-exempt-strip').SECTION_SHA1, '總監免打卡函式區段跟釘住的 sha1 相同（區段內改一行，清點測試就會紅）');
