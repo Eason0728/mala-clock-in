@@ -102,6 +102,46 @@ const base = (S, e, ym) => H.item(J(S.call('payCalcOne', e, ym, H.baseAtt({ hour
   ok(r3.autosync.added.length === 0 && r3.autosync.flags[0].code === 'no_clock_id', '2j: 還沒有本店打卡編號 → 不帶入，提示等打卡帳號', r3.autosync.flags);
 }
 
+/* ── R1b 跨單位打卡（2026-12-03 主管：央廚打卡、總部發薪的人不要再列「還沒有本店打卡編號」）──
+ *  平台 roster 在本店沒有打卡編號、但別家打卡店有 confirmed 對照 → staff 那列多帶 clock_elsewhere（打卡店代碼陣列）。
+ *  有 → 不列 no_clock_id（也不帶入、不寫任何東西）；沒有欄位（舊平台）、空陣列、空字串 → 照列。 */
+{
+  const nc = (r) => r.autosync.flags.filter((f) => f.code === 'no_clock_id');
+  const w4 = world({ roster: [] });
+  const m0 = JSON.stringify(w4.master()), a0 = JSON.stringify(w4.audit());
+  const r4 = w4.sync([p({ emp_id: '', emp_no: 'DZY927', name: '跨單位乙', clock_elsewhere: ['cf'] })]);
+  ok(r4.ok && nc(r4).length === 0 && r4.autosync.flags.length === 0, '2k: 本店沒編號、別店有 confirmed 對照 → 不列 no_clock_id', r4.autosync.flags);
+  ok(r4.autosync.added.length === 0 && r4.autosync.changed.length === 0 && JSON.stringify(w4.master()) === m0 && JSON.stringify(w4.audit()) === a0,
+    '2k2: 同上：不帶入、不改主檔、不寫操作紀錄（跟改版前直接 return 一樣）');
+  const w5 = world({ roster: [] });
+  ok(nc(w5.sync([p({ emp_id: '', emp_no: 'DZY928', name: '完全沒帳號丙' })])).length === 1, '2l: 完全沒有任何打卡對照（舊 roster 沒有欄位）→ 照列', null);
+  [[], [''], ['  '], null, 'cf', undefined].forEach((v, i) => {
+    const r = world({ roster: [] }).sync([p({ emp_id: '', emp_no: 'DZY029', name: '丁', clock_elsewhere: v })]);
+    ok(nc(r).length === 1, '2m' + i + ': clock_elsewhere＝' + JSON.stringify(v) + '（空陣列／空字串／null／不是陣列）→ 照列', r.autosync.flags);
+  });
+  // 混合名單：兩種人並存，只有「別店有對照」那位被略過；其他 flag 與 adds／sets 跟沒有這個欄位時一字不差
+  const staffMix = [
+    p({ emp_id: '', emp_no: 'DZY927', name: '跨單位乙', clock_elsewhere: ['cf'] }),
+    p({ emp_id: '', emp_no: 'DZY928', name: '完全沒帳號丙' }),
+    p({ emp_no: 'DZY005', name: '測試乙', emp_id: 'E05', title: 'ft', hire_date: '2020-03-01', state: 'left', last_day: '2026-12-15' }),
+    p({ emp_no: 'DZY100', name: '新人甲', emp_id: 'E12', clock_elsewhere: ['cf'] }),   // 本店有編號時就算帶了欄位也照常帶入
+    p({ emp_id: '', emp_no: 'DZY031', name: '離職丁', state: 'left', last_day: '2026-11-30', clock_elsewhere: ['cf'] })
+  ];
+  const mk = () => world({ master: [ft()], roster: [rr('E05', '測試乙'), rr('E12', '新人甲')] });
+  const wa = mk(), wb = mk();
+  const ra = wa.sync(staffMix);
+  const rb = wb.sync(staffMix.map((x) => { const y = Object.assign({}, x); delete y.clock_elsewhere; return y; }));
+  ok(JSON.stringify(ra.autosync.added) === JSON.stringify(rb.autosync.added) && JSON.stringify(ra.autosync.changed) === JSON.stringify(rb.autosync.changed),
+    '2n: 混合名單：added／changed 跟拿掉 clock_elsewhere 欄位時完全相同（adds／sets 不變）', { a: ra.autosync, b: rb.autosync });
+  ok(JSON.stringify(wa.master()) === JSON.stringify(wb.master()) && JSON.stringify(wa.audit().map((x) => x.reason)) === JSON.stringify(wb.audit().map((x) => x.reason)),
+    '2n2: 混合名單：主檔與操作紀錄跟沒有欄位時完全相同（金額欄一律不碰）');
+  const fa = ra.autosync.flags.map((f) => f.code + ':' + f.emp_no), fb = rb.autosync.flags.map((f) => f.code + ':' + f.emp_no);
+  ok(rb.autosync.flags.filter((f) => f.code === 'no_clock_id').length === 2 && ra.autosync.flags.filter((f) => f.code === 'no_clock_id').length === 1
+     && ra.autosync.flags.filter((f) => f.code === 'no_clock_id')[0].emp_no === 'DZY928', '2n3: 混合名單：在職的跨單位乙不列、完全沒帳號丙仍列（離職丁本來就不列）', { fa, fb });
+  ok(JSON.stringify(fa.filter((x) => x.indexOf('no_clock_id') !== 0)) === JSON.stringify(fb.filter((x) => x.indexOf('no_clock_id') !== 0)),
+    '2n4: 混合名單：除了 no_clock_id，其他 flag 完全相同', { fa, fb });
+}
+
 /* ── R2 離職月中（H1）＋特休折算 ── */
 {
   const w = world({ master: [ft()], roster: [rr('E05', '測試乙')], today: '2026-12-20' });

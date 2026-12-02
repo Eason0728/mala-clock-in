@@ -19,7 +19,7 @@ const PAIRS = [
  ]
 ];
 module.exports = function stripMasterAutosync(src) {
-  let s = String(src);
+  let s = require('./strip-msync-clock-elsewhere')(String(src));   // PR 282 的兩處（別家店有打卡不列 no_clock_id）先換回舊寫法；PAIRS 是 82f7c99 的原句，原始碼或已套過這步的都能對上
   PAIRS.forEach(function (p, i) {
     const n = s.split(p[0]).length - 1;
     if (n !== 1) throw new Error('strip-master-autosync：第 ' + (i + 1) + ' 段在 Payroll.gs 出現 ' + n + ' 次（要剛好 1 次），請重新產生本檔');
