@@ -4,7 +4,7 @@
  *   前端 shortCell() 只做加減，不另寫假別判斷；沒有這個欄位（舊月份、定案舊資料、舊後端）＝照原值。
  * 守的事：①剛好補平→0 不紅 ②部分補→剩餘紅字 ③沒有假→原值紅 ④超時→不變 ⑤補休／出差不抵
  *        ⑥後端只多一個唯讀欄位，金額、明細、其他 ot_info 欄位跟 origin/main 逐位元組相同（隨機 2000 組）
- *        ⑦匯出（Excel／CSV／PDF／薪資單）不走 shortCell，仍是原值。
+ *        ⑦CSV／Excel 匯出同欄共用 shortVal()（畫面＝匯出）；PDF／薪資單沒有這欄。
  * 期望值全部手算：2026-11 紅字 9 天 → (30−9)×8＝基本 168H。 */
 'use strict';
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
@@ -25,9 +25,9 @@ const engine = (src) => {
 const E = engine(GS);
 
 /* 前端 shortCell：直接從 payroll.html 抽出來跑（不是複製一份） */
-const m = HTML.match(/function shortCell\(r\)\{[\s\S]*?\n\}\n/);
-if (!m) { console.log('✗ payroll.html 找不到 shortCell()'); process.exit(1); }
-const shortCell = new Function('r2', m[0] + '\nreturn shortCell;')((v) => Math.round(v * 100) / 100);
+const mv = HTML.match(/function shortVal\(r\)\{[\s\S]*?\n\}\n/), m = HTML.match(/function shortCell\(r\)\{[\s\S]*?\n\}\n/);
+if (!mv || !m) { console.log('✗ payroll.html 找不到 shortVal()／shortCell()'); process.exit(1); }
+const { shortCell, shortVal } = new Function('r2', mv[0] + m[0] + '\nreturn {shortCell,shortVal};')((v) => Math.round(v * 100) / 100);
 
 const cfg = { daily_hours: 8, leave_div_days: 30, leave_div_hours: 8, attend_deduct_per_day: 100, sick_ratio: 0.5, late_deduct: 'true', late_div_days: 30, late_div_hours: 8 };
 const FT = { emp_id: 'A', name: '正職', is_full_time: true, base: 30000, skill_allow: 2000, night_allow: 0, mgr_allow: 0, editor_allow: 0,
@@ -73,7 +73,7 @@ chk('假比不足多：差 8、特休 12 → 0 H（不顯示正數，超時不�
 r = calc(E, FT, { hours: 160, leaves: { sick: 8 } });
 chk('病假（假別表可抵不足）8 → 0 H', [off(r), txt(cell(r))], [8, '0 H']);
 r = calc(E, FT, { hours: 168 });
-chk('剛好 0（原值 0）：照舊 +0 H', [txt(cell(r))], ['+0 H']);
+chk('剛好 0（原值 0）：統一顯示 0 H（跟補平一樣）、不紅', [txt(cell(r)), isRed(cell(r))], ['0 H', false]);
 chk('提示文字（title）：上班差 X H、已用可抵假 Y H 補', /title="上班差 8 H，已用可抵假 8 H 補"/.test(cell(calc(E, FT, { hours: 160, leaves: { annual: 8 } }))), true);
 
 r = calc(E, FT, { hours: 170, leaves: { annual: 8 } });
@@ -112,15 +112,32 @@ if (OLD && OLD !== GS) {
   chk('有帶欄位的組數 > 0（比對不是空轉）', withField > 1000, true);
 } else if (OLD) console.log('  （本版與 origin/main 的 Payroll.gs 相同，跳過）');
 
-console.log('\n══ 4) 匯出不走 shortCell ══');
+console.log('\n══ 4) 匯出與畫面共用 shortVal（畫面＝CSV＝Excel）══');
+/* 畫面的數字（去掉 H、正號、標籤）必須等於匯出值；null → 畫面「—」、匯出空字串 */
+const shown = (x) => { const t = txt(shortCell(x)).replace(' H', '').replace('+', ''); return t === '—' ? null : Number(t); };
+const cases = [
+  ['補平', calc(E, FT, { hours: 160, leaves: { annual: 8 } }), 0],
+  ['部分補', calc(E, FT, { hours: 159.25, leaves: { annual: 0.75 } }), -8],
+  ['無可抵假（沒欄位）', calc(E, FT, { hours: 160 }), -8],
+  ['超時', calc(E, FT, { hours: 170 }), 2],
+  ['原值 0', calc(E, FT, { hours: 168 }), 0],
+  ['假比不足多', calc(E, FT, { hours: 160, leaves: { annual: 12 } }), 0],
+  ['計時（null）', calc(E, PT, { hours: 80 }), null],
+];
+cases.forEach(([n, x, want]) => {
+  chk('匯出值 ' + n, shortVal(x), want);
+  chk('畫面值＝匯出值 ' + n, shown(x), shortVal(x));
+});
+chk('匯出值：舊資料沒有 ot_info → 原值 -8.5', shortVal({ surplus_hours: -8.5 }), -8.5);
+chk('匯出值：leave_offset_h 壞值 → 原值', [shortVal({ surplus_hours: -8, ot_info: { leave_offset_h: 'x' } }), shortVal({ surplus_hours: -8, ot_info: { leave_offset_h: null } })], [-8, -8]);
+chk('匯出值：surplus_hours undefined → null（匯出 ??\'\' 成空字串）', shortVal({}), null);
+chk('匯出值：不用 -8.75+0.75 的浮點雜訊（補平回 0 不是 -0）', Object.is(shortVal({ surplus_hours: -8.75, ot_info: { leave_offset_h: 8.75 } }), 0), true);
 const uses = []; const re = /shortCell\(/g; let mm;
 while ((mm = re.exec(HTML))) uses.push(HTML.slice(0, mm.index).split('\n').length);
 chk('shortCell 只在定義與畫面表格各出現一次（共 2 處）', uses.length, 2);
-const exportsRaw = ['exportCSV', 'exportExcel', 'exportPDF', 'printSlip'].every((n) => {
-  const i = HTML.search(new RegExp('function ' + n + '\\s*\\(')); if (i < 0) return false;
-  const body = HTML.slice(i, i + 6000); return !/shortCell/.test(body);
-});
-chk('exportCSV／exportExcel／exportPDF／printSlip 都沒用 shortCell（匯出仍是原值）', exportsRaw, true);
+const fnBody = (n) => { const i = HTML.search(new RegExp('function ' + n + '\\s*\\(')); return i < 0 ? null : HTML.slice(i, i + 6000); };
+chk('exportCSV／exportExcel 的超時/不足欄走 shortVal、不再直接放 surplus_hours', ['exportCSV', 'exportExcel'].map((n) => { const b = fnBody(n); return !!b && /shortVal\(r\)\?\?''/.test(b) && !/\.surplus_hours/.test(b); }), [true, true]);
+chk('exportPDF／printSlip 沒有用 shortCell／shortVal（沒有這欄、不動）', ['exportPDF', 'printSlip'].every((n) => { const b = fnBody(n); return !!b && !/shortCell|shortVal/.test(b); }), true);
 
 console.log('\n' + (fail ? '❌ ' + fail + ' 項失敗' : '✅ ' + pass + ' 項全過'));
 process.exit(fail ? 1 : 0);
