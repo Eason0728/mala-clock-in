@@ -8428,8 +8428,8 @@ function payDirSave_(list, synced, L, operator) {
  *  名單姓名在三個總部計薪單位的主檔（在職、停用都算）只對到一列，而且那一列的「計薪單位＋工號」在主檔裡只有它一列，才算認出那一列。
  *  同一計薪單位內同一個工號有兩列以上（含停用列）＝不認（那個工號拿去查正職、查班表都可能是別人，Codex 第一輪擋項 1）。
  *  回 { byKey:{'<計薪單位>|<主檔工號>': 管理系統工號}, row:{同一個鍵: {emp_no, ft, active}}（ft／active＝認出的那一列本身是不是正職、在職）,
- *       warn:[{name, kind:'dup'|'dup_dir'|'loose'|'none', n}] }
- *  kind：dup＝三個總部單位裡同名 n 列；dup_dir＝兩位以上總監對到同一列；loose＝去掉全形半形、中間空白後才對得到（寫法不同，不認）；none＝主檔沒有這個人。 */
+ *       warn:[{name, kind:'dup'|'dup_dir'|'dup_id'|'loose'|'none', n}] }
+ *  kind：dup＝三個總部單位裡同名 n 列；dup_dir＝兩位以上總監對到同一列；loose＝去掉全形半形、中間空白後才對得到（寫法不同，不認）；none＝主檔沒有這個人；dup_id＝認得到唯一一列、但那一列的「計薪單位＋工號」在主檔有 n 列（工號重複，不當總監處理）。 */
 function payDirMatch_(rows, master) {
   const out = { byKey: Object.create(null), row: Object.create(null), warn: [] };
   if (!Array.isArray(rows) || !rows.length) return out;
@@ -8456,7 +8456,7 @@ function payDirMatch_(rows, master) {
   Object.keys(hit).forEach(function (k) {
     const h = hit[k];
     if (h.d.length > 1) { h.d.forEach(function (d) { out.warn.push({ name: String(d.name || '').trim(), kind: 'dup_dir', n: h.d.length }); }); return; }
-    if (idN[k] !== 1) return;   // 同一計薪單位同一工號不只一列：不認、照舊（不提醒，避免多一句會計看得到的新字）
+    if (idN[k] !== 1) { out.warn.push({ name: String(h.d[0].name || '').trim(), kind: 'dup_id', n: idN[k] }); return; }   // 同一計薪單位同一工號不只一列：不認、照舊；提醒會計（2026-12-02 主管「都照推薦」）
     out.byKey[k] = String(h.d[0].emp_no || '');
     out.row[k] = { emp_no: out.byKey[k], ft: payIsFt(h.m), active: String(h.m.active).toLowerCase() === 'true' };
   });
@@ -9435,6 +9435,9 @@ const PAYROLL_HANDLERS = {
   my_payslip:           handleMyPayslip,
   payroll_punch:        handlePayrollPunch,
   payroll_attendance_export: handlePayrollAttendanceExport,
+  // 立刻同步（MirrorNow.gs，2026-12-01）：呼叫時才找函式——檔案載入順序不同、或 MirrorNow.js 還沒部署都不會讓整個薪資後端載入失敗
+  payroll_mirror_status: function (b) { return typeof handlePayrollMirrorStatus === 'function' ? handlePayrollMirrorStatus(b) : { ok: false, error: 'not_deployed' }; },   // 讀取
+  payroll_mirror_now:   function (b) { return typeof handlePayrollMirrorNow === 'function' ? handlePayrollMirrorNow(b) : { ok: false, error: 'not_deployed' }; },   // 寫入
   payroll_attach_get: handlePayrollAttachGet,
   payroll_audit_get:    handlePayrollAuditGet,
   payroll_store_get:    handlePayrollStoreGet,

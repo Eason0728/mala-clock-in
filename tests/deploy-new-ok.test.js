@@ -24,8 +24,14 @@ chk('dry-run：Liff.js 沒被新增', STORES.some(st => fs.existsSync(path.join(
 const a = run(['--apply']);
 chk('--apply：九家都寫入與 repo 相同的 AttDigest.js',
   STORES.every(st => fs.readFileSync(path.join(gas, st, 'AttDigest.js'), 'utf8') === fs.readFileSync(path.join(ROOT, 'apps-script/AttDigest.gs'), 'utf8')), true);
+// MirrorNow.gs（2026-12-01 立刻同步）：只放進掛著 PAYROLL_HANDLERS 的那家（這裡是 mala-clock-in），其他店不放
+chk('dry-run：只有 Payroll 那家印「將新增 MirrorNow.js」', (d.stdout.match(/將新增 MirrorNow\.js/g) || []).length, 1);
+chk('--apply：MirrorNow.js 只寫進 mala-clock-in、內容與 repo 相同',
+  [fs.readFileSync(path.join(gas, 'mala-clock-in', 'MirrorNow.js'), 'utf8') === fs.readFileSync(path.join(ROOT, 'apps-script/MirrorNow.gs'), 'utf8'),
+   STORES.filter(st => st !== 'mala-clock-in').some(st => fs.existsSync(path.join(gas, st, 'MirrorNow.js')))], [true, false]);
 const d2 = run([]);
 chk('套完再 dry-run：AttDigest.js 已是最新、不再「將新增」', [/將新增/.test(d2.stdout), /mala-clock-in\/AttDigest\.js：已是最新/.test(d2.stdout)], [false, true]);
+chk('套完再 dry-run：MirrorNow.js 已是最新', /mala-clock-in\/MirrorNow\.js：已是最新/.test(d2.stdout), true);
 fs.rmSync(gas, { recursive: true, force: true });
 console.log(`\n${fail ? '❌' : '✅'} pass ${pass} / fail ${fail}`);
 process.exit(fail ? 1 : 0);
