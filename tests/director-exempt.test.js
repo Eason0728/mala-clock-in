@@ -1,7 +1,7 @@
 /**
  * 總監免打卡（2026-12-01 總監排班第一包；主管「甲，只顯示」）
  *  ①純函式：payDirMatch_（同名、停用、不在主檔、廚藝總監、跨店、姓名空白／全半形）、payDirSave_、payDirList_、payDirApply_
- *  ②名單沒有／讀不到／空的：payroll_month／calc／get／鎖定／解鎖、打卡對照寫入與讀取，跟改版前（6d760db）逐位元組相同
+ *  ②名單沒有／讀不到／空的：payroll_month／calc／get／鎖定／解鎖、打卡對照寫入與讀取，跟改版前（c551f67）逐位元組相同
  *  ③認出總監：六種情境（正職、計時、有加班、有請假、例假出勤、國定假日出勤）＋編號撞號，金額與明細跟改版前完全相同，只差顯示欄位
  *  ④打卡對照寫入帶名單：存、不帶不動、負責範圍、舊快照、廚藝總監
  *  ⑤畫面（payroll.html）：免打卡、匯出、提醒、背景同步帶名單
@@ -22,8 +22,9 @@ const AS = path.join(__dirname, '..', 'apps-script');
 const NEWP = fs.readFileSync(path.join(AS, 'Payroll.gs'), 'utf8');
 const SP = fs.readFileSync(path.join(AS, 'SchedPub.gs'), 'utf8');
 
-// 改版前的基準：固定 commit（主線 6d760db，本包開工時的 origin/main）。不用 origin/main（會跟著變）。
-const BASE_COMMIT = '6d760dbb741c7b127e1eab012b6f7e891a53c90f', BASE_SHA1 = '15b2e54b29ac';
+// 改版前的基準：固定 commit。不用 origin/main（會跟著變）。
+// 2026-12-02 換基準：6d760db（15b2e54b29ac，本包開工時）→ c551f67（7e6353d0af2a＝#270 不足時數抵假顯示上線版 gf@351，PR 269 merge origin/main 後的服務中版本）。
+const BASE_COMMIT = 'c551f67afb86355b043899acabbc2655c0b75e51', BASE_SHA1 = '7e6353d0af2a';
 function loadBase() {
   let src;
   try { src = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_COMMIT + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }); }
@@ -167,14 +168,14 @@ console.log('══ ① 純函式 ══');
   eq([A({ is_full_time: true, total_hours: 0 }).ot_info, A({ is_full_time: true, total_hours: 0, ot_info: { xsup: [] } }).ot_info], [undefined, { xsup: [] }], '沒有逐日資料（沒有 ot_info／只有請款 xsup）→ 不動');
 }
 
-console.log('\n══ ② 名單沒有／讀不到／空的：跟 6d760db 逐位元組相同 ══');
+console.log('\n══ ② 名單沒有／讀不到／空的：跟 c551f67 逐位元組相同 ══');
 eq(OLDP !== NEWP, true, '基準與本版確實不同（比對有意義）');
 {
   const DX = require('./helpers/dir-exempt-strip')(NEWP);
   // 區段 sha1 釘在 tests/helpers/dir-exempt-strip.js 的 SECTION_SHA1；刻意改了 payDirList_～payDirWarnView_ 要重算：
   // node -e "console.log(require('./tests/helpers/dir-exempt-strip').sectionSha(require('fs').readFileSync('apps-script/Payroll.gs','utf8')))"
   eq(require('./helpers/dir-exempt-strip').sectionSha(NEWP), require('./helpers/dir-exempt-strip').SECTION_SHA1, '總監免打卡函式區段跟釘住的 sha1 相同（區段內改一行，清點測試就會紅）');
-  eq([DX.missing, DX.src === OLDP], [[], true], `改動範圍：Payroll.gs 只加了 ${DX.n} 處（對照寫入一行、函式區段、重算一段、鎖月一行、開頁一行），全部拿掉後跟 6d760db 逐位元組相同`);
+  eq([DX.missing, DX.src === OLDP], [[], true], `改動範圍：Payroll.gs 只加了 ${DX.n} 處（對照寫入一行、函式區段、重算一段、鎖月一行、開頁一行），全部拿掉後跟 c551f67 逐位元組相同`);
 }
 /** 目前有效名單是不是空的（沒有屬性、空陣列、壞掉、rows 不是陣列都算空） */
 const effEmpty = (props) => { try { const o = JSON.parse((props || {}).PAY_DIR_LIST || 'null'); return !(o && Array.isArray(o.rows) && o.rows.length); } catch (e) { return true; } };
@@ -204,7 +205,7 @@ function sameAll(st, ym, props, label) {
   }
   const store = ['run', 'item', 'audit', 'cost_snapshot', 'xmap'].filter((k) => JSON.stringify(a.__DATA[k]) !== JSON.stringify(b.__DATA[k]));
   eq([diff, store, JSON.stringify(a.__COUNT) === JSON.stringify(b.__COUNT), b.__PSET, JSON.stringify(b.__PROPS) === JSON.stringify(props || {})], [[], [], true, 0, true],
-    `${label}：${steps.length} 個回應、run／item／稽核／對照、讀取次數都跟 6d760db 逐字相同，屬性一次都沒寫（${info.join('、')}）`);
+    `${label}：${steps.length} 個回應、run／item／稽核／對照、讀取次數都跟 c551f67 逐字相同，屬性一次都沒寫（${info.join('、')}）`);
 }
 for (const st of ['MZTHQ', 'HQ', 'SSLHQ']) {
   sameAll(st, '2026-12', {}, `${st} 名單沒同步過`);
@@ -215,7 +216,7 @@ sameAll('MZTHQ', '2026-12', { PAY_DIR_LIST: PROP([]) }, 'MZTHQ 名單是空的')
 sameAll('SSLGF', '2026-12', { PAY_DIR_LIST: PROP(DIRS()) }, '光復（不是總部計薪單位）有名單、主檔有同名「總監甲」');
 sameAll('MZTHQ', '2026-10', { PAY_DIR_LIST: PROP(DIRS()) }, 'MZTHQ 2026-10（還沒有逐日算法的月份）有名單');
 
-console.log('\n══ ③ 認出總監：金額、明細跟 6d760db 完全相同，只差顯示 ══');
+console.log('\n══ ③ 認出總監：金額、明細跟 c551f67 完全相同，只差顯示 ══');
 /** 同一份資料：基準（沒有這功能）vs 本版（有名單）各算一次；回 [基準, 本版] */
 function pair(sc, st, ym) {
   const a = env(sc, { src: OLDP, props: { PAY_DIR_LIST: PROP(DIRS()) } }), b = env(sc, { props: { PAY_DIR_LIST: PROP(DIRS()) } });
@@ -278,6 +279,7 @@ const SIX = [
   ['計時（主檔改計時）', { master: (m) => m.map((x) => x.emp_id === 'D01' ? ptEmp({ emp_id: 'D01', name: '總監甲', store: 'MZTHQ' }) : x) }],
   ['有加班（平日一天 10 小時）', { approved: [AP('2026-12-08', 'D01', 10)] }],
   ['有請假（事假 8 小時）', { leave: [{ '姓名': '總監甲', '日期': '2026-12-09', '假別': '事假', '時數': 8 }], roster: [{ emp_id: 'D01', name: '總監甲', active: 'true' }] }],
+  ['有特休（8 小時，#270 可抵不足的假）', { leave: [{ '姓名': '總監甲', '日期': '2026-12-09', '假別': '特休', '時數': 8 }], roster: [{ emp_id: 'D01', name: '總監甲', active: 'true' }] }],
   ['例假出勤（週日 8 小時）', { approved: [AP('2026-12-06', 'D01', 8)] }],
   ['國定假日出勤（12/25 8 小時）', { approved: [AP('2026-12-25', 'D01', 8)] }],
 ];
@@ -299,6 +301,7 @@ for (const [nm, o] of SIX) {
   if (nm.indexOf('計時') === 0) eq([db.is_full_time, db.ot_info.dir_exempt], [false, undefined], '計時：不標免打卡');
   if (nm.indexOf('有加班') === 0) eq([db.earn.some((x) => /ot|overtime/.test(x.item_key) && x.amount > 0), db.ot_info.dir_exempt], [true, undefined], '有加班：前提（真的有加班費）、有時數不標免打卡');
   if (nm.indexOf('有請假') === 0) eq([db.ded.some((x) => /_leave$/.test(x.item_key) && x.amount > 0), db.ot_info.dir_exempt], [true, true], '有請假：前提（真的有事假扣款）、0 上班時數照樣標免打卡（請假另有扣款列）');
+  if (nm.indexOf('有特休') === 0) eq([db.ot_info.dir_exempt, db.ot_info.leave_offset_h, da.ot_info.leave_offset_h, db.surplus_hours < 0], [true, 8, 8, true], '#270 交互：0 上班時數＋特休 8 → 同時標免打卡、帶 leave_offset_h 8（跟改版前同值，payDirApply_ 不碰它；畫面／匯出由免打卡優先，見第 ⑤ 段）');
   if (nm.indexOf('例假') === 0) eq((db.ot_info.rdo || []).indexOf('2026-12-06') >= 0, true, '例假出勤：前提（例假出勤提醒照列，不受影響）');
   if (nm.indexOf('國定') === 0) eq((db.ot_info.hol || []).indexOf('2026-12-25') >= 0, true, '國定假日出勤：前提（國定假日出勤有算到）');
 }
@@ -363,7 +366,7 @@ console.log('\n══ ④ 打卡對照寫入帶名單 ══');
     const r3 = t3.post('handlePayrollXmapSet', { rows: [], synced_at: '2026-12-04T23:00:00.000Z', directors: DIRS().slice(0, 2) });
     eq([r3.directors, JSON.parse(t3.__PROPS.PAY_DIR_LIST).rows.length, JSON.parse(t3.__PROPS.PAY_DIR_LIST).synced_at], [{ saved: 2 }, 2, '2026-12-04T23:00:00.000Z'], '已存的是未來時間（2030）：下一次正常同步照樣蓋掉');
   }
-  // 空對空（Codex 第二輪擋項）：有效名單是空的（沒有屬性／已存空名單／壞 JSON／rows 不是陣列）而且這次也是空的 → 跟 6d760db 逐位元組相同，連續三次都零寫入
+  // 空對空（Codex 第二輪擋項）：有效名單是空的（沒有屬性／已存空名單／壞 JSON／rows 不是陣列）而且這次也是空的 → 跟 c551f67 逐位元組相同，連續三次都零寫入
   {
     const STORED = [['沒有屬性', null], ['已存空名單', PROP([])], ['已存壞 JSON', '{壞'], ['已存 rows 不是陣列', '{"synced_at":"2026-12-01T00:00:00.000Z","rows":"x"}']];
     const INPUT = [['directors: []', {}, []], ['只有無效列', {}, [{ emp_no: '', name: '沒工號' }, { emp_no: 'DZY090', name: '廚藝庚', title: 'rdd' }, null, 'x']], ['範圍不含總部', { scope: ['SSLGF'] }, []]];
@@ -377,7 +380,7 @@ console.log('\n══ ④ 打卡對照寫入帶名單 ══');
         if (JSON.stringify(ra) !== JSON.stringify(rb)) diff.push('第' + (k + 1) + '次回應');
       }
       eq([diff, b.__PSET, JSON.stringify(b.__PROPS) === JSON.stringify(props), b.__DATA.audit.length, JSON.stringify(b.__DATA.xmap) === JSON.stringify(a.__DATA.xmap)], [[], 0, true, 0, true],
-        `空對空：${sl} × ${il}，連續同步 3 次：回應、屬性、稽核、對照都跟 6d760db 相同（零寫入、沒有 directors 欄）`);
+        `空對空：${sl} × ${il}，連續同步 3 次：回應、屬性、稽核、對照都跟 c551f67 相同（零寫入、沒有 directors 欄）`);
     }
     // 清空那一次照舊寫入＋稽核；之後的例行空同步零寫入
     const c = env(sc, Object.assign({ props: { PAY_DIR_LIST: PROP(DIRS().slice(0, 1)) } }, NOW));
@@ -400,7 +403,7 @@ console.log('\n══ ④ 打卡對照寫入帶名單 ══');
     const a = env(sc, Object.assign({ src: OLDP }, NOW)), b = env(sc, NOW);
     const ra = a.post('handlePayrollXmapSet', XS), rb = b.post('handlePayrollXmapSet', XS);
     eq([JSON.stringify(rb) === JSON.stringify(ra), 'directors' in rb, b.__PSET, b.__DATA.audit.length, JSON.stringify(b.__DATA.xmap) === JSON.stringify(a.__DATA.xmap)], [true, false, 0, 0, true],
-      '從來沒有名單、平台回 directors: []：回應、屬性、稽核、對照跟 6d760db 逐位元組相同（沒有 directors 欄、零寫入）');
+      '從來沒有名單、平台回 directors: []：回應、屬性、稽核、對照跟 c551f67 逐位元組相同（沒有 directors 欄、零寫入）');
     const c = env(sc, Object.assign({ props: { PAY_DIR_LIST: PROP(DIRS().slice(0, 2)) } }, NOW));
     const rc = c.post('handlePayrollXmapSet', XS);
     eq([rc.directors, JSON.parse(c.__PROPS.PAY_DIR_LIST).rows, c.__DATA.audit.map((x) => x.reason)], [{ saved: 0 }, [], ['總監名單 2→0 筆、移除 2（DZY003、DZY058）']], '已有名單再收到空名單＝清空：寫入、寫一筆稽核');
@@ -413,12 +416,12 @@ console.log('\n══ ⑥ 鎖月「班表查不到」：名單認出的正職總
   const PUB0 = [{ id: 'S01', name: '總監辛' }, { id: 'P01', name: '計時丙' }, { id: 'HQ-13', name: '別人', marks: { '2026-12-05': { t: 'W', s: 'S1' } } }];
   const DIRP = { PAY_DIR_LIST: PROP(DIRS()) };
   const ids = (r) => (r.list || []).map((x) => x.emp_id);
-  /** 基準＝6d760db，但「班表查不到」先拿掉 skip 裡的人（模擬「只放寬這一個擋項」）；用來證明其他一切都相同 */
+  /** 基準＝c551f67，但「班表查不到」先拿掉 skip 裡的人（模擬「只放寬這一個擋項」）；用來證明其他一切都相同 */
   const baseSkip = (sc, skip, opt) => { const a = env(sc, Object.assign({ src: OLDP, realSched: true, props: DIRP }, opt || {}));
     a.__SKIP = skip; vm.runInContext('var __origMiss = paySchedMissingAll_; paySchedMissingAll_ = function (ym, st) { return __origMiss(ym, st).filter(function (x) { return __SKIP.indexOf(String(x.emp_id)) < 0; }); };', a); return a; };
   const lockAll = (s) => { calc(s, '2026-12'); const r = lock(s, '2026-12'); return { r, run: strip(s.__DATA.run), item: s.__DATA.item, audit: s.__DATA.audit, snap: s.__DATA.cost_snapshot }; };
 
-  // ① 名單沒有／空／壞：鎖月結果跟 6d760db 逐位元組相同（3beb3f6 的鎖月路徑跟 6d760db 相同，見第 ② 段）
+  // ① 名單沒有／空／壞：鎖月結果跟 c551f67 逐位元組相同（3beb3f6 的鎖月路徑跟 c551f67 相同，見第 ② 段）
   for (const [lb, props] of [['沒同步過', {}], ['空的', { PAY_DIR_LIST: PROP([]) }], ['壞掉', { PAY_DIR_LIST: '{壞' }]]) {
     const sc = scene({ pubPeople: PUB0 });
     const a = env(sc, { src: OLDP, realSched: true, props }), b = env(sc, { realSched: true, props });
@@ -526,13 +529,26 @@ console.log('\n══ ⑤ 畫面（payroll.html）══');
   const ctx = { esc: (x) => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;') };
   vm.createContext(ctx);
   vm.runInContext(grab('dirWarnRows'), ctx);
-  // 匯出：抽出 CSV 那一列的寫法實跑（免打卡、一般、null、0）
-  const X = "(r.ot_info&&r.ot_info.dir_exempt)?'免打卡':(r.surplus_hours??'')";
-  const out = (r) => vm.runInContext('(function(r){return ' + X + '})', vm.createContext({}))(r);
+  /* 2026-12-02 merge origin/main（#270 不足時數抵假顯示、#272 匯出跟畫面一致）：「超時/不足」欄改走 shortCell()／shortVal()（可抵不足的假 leave_offset_h 補回去再顯示）。
+     免打卡判斷包在外層、優先：總監 0 小時又有特休等可抵假時 ot_info 兩個欄位都會有（payDirApply_ 不碰 leave_offset_h），畫面／CSV／Excel 一律「免打卡」。 */
+  const sctx = { r2: (v) => Math.round(v * 100) / 100 };
+  vm.createContext(sctx);
+  vm.runInContext(grab('shortVal') + '\n' + grab('shortCell'), sctx);
+  const txt = (h) => String(h).replace(/<[^>]*>/g, '');
+  // 匯出：抽出 CSV 那一列的寫法實跑（免打卡、一般、null、0、抵假）
+  const X = "(r.ot_info&&r.ot_info.dir_exempt)?'免打卡':(shortVal(r)??'')";
+  const out = (r) => vm.runInContext('(function(r){return ' + X + '})', sctx)(r);
   eq([out({ surplus_hours: -176, ot_info: { dir_exempt: true } }), out({ surplus_hours: -176, ot_info: {} }), out({ surplus_hours: null }), out({ surplus_hours: 0 })],
     ['免打卡', -176, '', 0], '匯出用：免打卡的人寫「免打卡」，其他照原值（null→空白、0 照 0）');
-  eq([H.split('    ' + X + ',r.ot_paid_hours').length - 1, H.split('<td>${' + X + '}</td>').length - 1, (H.match(/r\.surplus_hours\?\?''/g) || []).length], [1, 1, 2], 'CSV、Excel 兩個匯出都用同一個判斷（原本的 r.surplus_hours??\'\' 只出現在這兩處的後半）');
-  eq(H.indexOf("<td>${(r.ot_info&&r.ot_info.dir_exempt)?'<span style=\"color:var(--muted)\" title=\"總監以上不打卡（管理系統總監名單）；只是顯示，金額不變\">免打卡</span>':(s==null?'—':(s>=0?'+'+r2(s)+' H':`<span class=\"bad\">${r2(s)} H</span>`))}</td>") > 0, true, '薪資表「超時／不足」：免打卡的人顯示灰字「免打卡」，其他照原本的紅字／正數');
+  eq([out({ surplus_hours: -176, ot_info: { dir_exempt: true, leave_offset_h: 8 } }), out({ surplus_hours: -176, ot_info: { dir_exempt: true, leave_offset_h: 176 } }), out({ surplus_hours: -16, ot_info: { leave_offset_h: 8 } }), out({ surplus_hours: -8, ot_info: { leave_offset_h: 8 } })],
+    ['免打卡', '免打卡', -8, 0], '#270 交互（匯出）：免打卡＋可抵假 → 仍寫「免打卡」（不寫 -168／0）；不是免打卡的照 #270 補回去');
+  const D = "<td>${(r.ot_info&&r.ot_info.dir_exempt)?'<span style=\"color:var(--muted)\" title=\"總監以上不打卡（管理系統總監名單）；只是顯示，金額不變\">免打卡</span>':shortCell(r)}</td>";
+  const cellOf = (r) => vm.runInContext('(function(r){return `' + D.slice(4, -5) + '`})', sctx)(r);
+  eq([txt(cellOf({ surplus_hours: -176, ot_info: { dir_exempt: true } })), txt(cellOf({ surplus_hours: -176, ot_info: { dir_exempt: true, leave_offset_h: 8 } })), txt(cellOf({ surplus_hours: -16, ot_info: { leave_offset_h: 8 } })), txt(cellOf({ surplus_hours: -8, ot_info: { leave_offset_h: 8 } })), txt(cellOf({ surplus_hours: 2 })), cellOf({ surplus_hours: null })],
+    ['免打卡', '免打卡', '-8 H', '0 H', '+2 H', '—'], '#270 交互（畫面）：免打卡＋可抵假 → 仍顯示「免打卡」；其他照 shortCell（-16 抵 8 → -8、抵平 → 0、正數 +2、計時 —）');
+  eq(/class="bad"/.test(cellOf({ surplus_hours: -176, ot_info: { dir_exempt: true, leave_offset_h: 8 } })), false, '#270 交互：免打卡那格沒有紅字');
+  eq([H.split('    ' + X + ',r.ot_paid_hours').length - 1, H.split('<td>${' + X + '}</td>').length - 1, (H.match(/shortVal\(r\)\?\?''/g) || []).length, (H.match(/\.surplus_hours\?\?''/g) || []).length], [1, 1, 2, 0], 'CSV、Excel 兩個匯出都用同一個判斷（#272 的 shortVal(r)??\'\' 只出現在這兩處的後半）');
+  eq(H.split(D).length - 1, 1, '薪資表「超時／不足」：免打卡的人顯示灰字「免打卡」，其他走 #270 的 shortCell()');
   eq(/function (dirExempt|surplusOut)\(/.test(H), false, '不另包函式（既有測試會單獨抽 renderRun／匯出函式跑，多一個相依會壞）');
   const w = ctx.dirWarnRows([{ name: '董事長己', kind: 'none', n: 0 }, { name: '總監辛', kind: 'dup', n: 2 }, { name: '總 監甲', kind: 'loose', n: 0 }, { name: '總監<b>', kind: 'dup_dir', n: 2 }, { name: '董事長壬', kind: 'none', n: 0 }]);
   eq(w.length, 4, '提醒：同名、寫法不同、名單重複各一行；主檔找不到的併成一行');
