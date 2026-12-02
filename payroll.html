@@ -1432,6 +1432,10 @@ function renderStats(){
       「凡是 _leave 結尾的都算」，不要再逐一列舉，否則每加一種假就會漏扣一次。 */
 // 遲到不計薪與不足倒扣一樣是「真的少領」，要從薪資費用扣回（請假類靠 /_leave$/ 自動涵蓋）
 const COST_REDUCE_EXTRA=['shortfall_hours','late_deduct','early_deduct','absent_deduct'];   // absent_deduct：曠職扣款（2026-11-28），跟請假扣款一樣扣回
+/* 職能＋職務加給十進位精確相加（同後端 payDecAdd_，Codex 第二輪擋項 5）：照十進位寫法放大成整數相加，不預先取到固定位數 */
+function decAdd(a,b){const P=x=>{const m=/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(x));if(!m)return null;let d=m[2]+(m[3]||''),s=(m[3]||'').length-(m[4]?parseInt(m[4],10):0);if(s<0){d+='0'.repeat(-s);s=0}return{n:BigInt(m[1]+d),s}};
+  const x=P(a),y=P(b);if(!x||!y)return a+b;const s=Math.max(x.s,y.s),T=BigInt(10),t=x.n*(T**BigInt(s-x.s))+y.n*(T**BigInt(s-y.s)),ng=t<BigInt(0);
+  let d=(ng?-t:t).toString();if(s>0){d=d.padStart(s+1,'0');d=d.slice(0,d.length-s)+'.'+d.slice(d.length-s)}return Number((ng?'-':'')+d)}
 function isCostReduceKey(k){ return /_leave$/.test(String(k)) || COST_REDUCE_EXTRA.indexOf(k)>=0; }
 /** 缺口時數由各支援列「平均分擔」；某列時數不夠就把餘額讓給還有餘裕的列 */
 function allocGapHours(hoursArr, gap){
@@ -1526,7 +1530,7 @@ function costTotals(){
     if(r.is_full_time){
       const mo=(_m.yearend_months===''||_m.yearend_months==null)?n(CFG.yearend_months):n(_m.yearend_months);
       if(mo>0){
-        const bse=n(_m.base)+(n(_m.job_allow)?Math.round((n(_m.skill_allow)+n(_m.job_allow))*1e6)/1e6:n(_m.skill_allow))+n(_m.night_allow)+n(_m.mgr_allow)+n(_m.attend_cap);
+        const bse=n(_m.base)+(n(_m.job_allow)?decAdd(n(_m.skill_allow),n(_m.job_allow)):n(_m.skill_allow))+n(_m.night_allow)+n(_m.mgr_allow)+n(_m.attend_cap);
         g.ye+=bse*mo/12*_pr;
         _e.yearend_months=mo; _e.yearend=bse*mo/12*_pr;
       }

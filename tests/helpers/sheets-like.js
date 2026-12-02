@@ -198,6 +198,7 @@ class Range {
   clearContent() { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) this.sheet._write(this.r + i, this.c + j, null); return this; }
   clear() { this.clearContent(); for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) this.sheet._setFmt(this.r + i, this.c + j, null); return this; }
   getFormula() { const cell = this.sheet._cell(this.r, this.c); return cell && cell.k === 'formula' ? cell.v : ''; }
+  getFormulas() { const out = []; for (let i = 0; i < this.nr; i++) { const row = []; for (let j = 0; j < this.nc; j++) { const cell = this.sheet._cell(this.r + i, this.c + j); row.push(cell && cell.k === 'formula' ? cell.v : ''); } out.push(row); } return out; }   // 2026-12-02 職務加給選欄要看公式
   // 外觀設定一律 no-op（月表會用）
   setFontWeight() { return this; } setBackground() { return this; } setFontColor() { return this; } setWrap() { return this; }
   setFontSize() { return this; } setHorizontalAlignment() { return this; } setVerticalAlignment() { return this; } setBorder() { return this; }

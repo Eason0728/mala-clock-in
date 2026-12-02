@@ -126,94 +126,131 @@ console.log('\n══ 2) 主檔讀寫往返 ══');
                     ['A02', '乙君', 'false', 200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '2026-10-01', '', 'true', '', 0, 'SSLGF', 0, 0, 0, 0, '']];
   const fresh = () => { const ss = createSpreadsheet({ defaultMaxCols: 27 }); const sh = ss.seed('payroll_master', [OLD_COLS].concat(seedRows)); return { ss, sh }; };
   const cellsOf = (sh) => sh.getRange(1, 1, sh.getLastRow(), sh.getMaxColumns()).getValues().map((r) => r.map((v) => (v instanceof Date || Object.prototype.toString.call(v) === '[object Date]') ? 'D' + v.getTime() : v));
-  // ①改版前 vs 本版：同一份 27 欄舊分頁、存同一份（沒有 job_allow 的）主檔 → 前 27 欄逐格相同，本版只多第 28 欄（表頭 job_allow、資料空白）
+  const GET = (F, st) => J(F('handlePayrollMasterGet')({ admin_key: 'k', store: st || 'SSLGF' }));
+  const SET = (F, master, st) => J(F('handlePayrollMasterSet')({ admin_key: 'k', store: st || 'SSLGF', master: master }));
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  // 不變式①（寫入）：同一份 27 欄舊分頁，存沒有職務加給（不帶鍵／空白／0）的主檔 → 試算表逐格相同、不建欄、回應與存後再讀都相同
   const w0 = fresh(), w1 = fresh();
   const Fo = mk(baseGs, w0.ss), Fn = mk(NEW_GS, w1.ss);
-  const g0 = J(Fo('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })), g1 = J(Fn('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' }));
-  chk('讀：舊分頁（沒有 job_allow 欄）本版讀回跟改版前相同', JSON.stringify(g1.master) === JSON.stringify(g0.master), true);
-  const s0 = Fo('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: J(g0.master) }), s1 = Fn('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: J(g1.master) });
-  chk('存：回應相同', J(s1), J(s0));
-  const c0 = cellsOf(w0.sh), c1 = cellsOf(w1.sh);
-  chk('存：格線 27 欄自動加到 28 欄（不丟例外）', [w0.sh.getMaxColumns(), w1.sh.getMaxColumns()], [27, 28]);
-  chk('存：前 27 欄逐格相同，第 28 欄＝表頭 job_allow＋資料空白', [JSON.stringify(c1.map((r) => r.slice(0, 27))) === JSON.stringify(c0), c1.map((r) => r[27])], [true, ['job_allow', '', '']]);
-  // Codex 第一輪擋項 1：存過之後（表頭多了 job_allow）再讀，回應仍跟改版前逐位元組相同；職務填 0 也一樣
-  const ga0 = J(Fo('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })), ga1 = J(Fn('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' }));
-  chk('擋項1 存→再讀：職務空白時讀取回應跟改版前逐位元組相同（不帶 job_allow 鍵）', JSON.stringify(ga1) === JSON.stringify(ga0), true);
-  const z0 = J(ga0.master), z1 = J(ga1.master); z0[0].job_allow = 0; z1[0].job_allow = 0; z0[1].job_allow = '0'; z1[1].job_allow = '0';
-  Fo('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: z0 }); Fn('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: z1 });
-  const gz0 = J(Fo('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })), gz1 = J(Fn('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' }));
-  chk('擋項1 職務填 0 → 存 → 再讀：回應跟改版前逐位元組相同、試算表那格是 0', [JSON.stringify(gz1) === JSON.stringify(gz0), cellsOf(w1.sh).map((r) => r[27])], [true, ['job_allow', 0, 0]]);
+  const g0 = GET(Fo), g1 = GET(Fn);
+  chk('讀：舊分頁（沒有 job_allow 欄）本版讀回跟改版前相同', same(g1, g0), true);
+  chk('存：回應相同', SET(Fn, J(g1.master)), SET(Fo, J(g0.master)));
+  chk('不變式①寫入：沒填職務加給 → 試算表逐格相同、格線仍 27 欄（不建欄）', [same(cellsOf(w1.sh), cellsOf(w0.sh)), w1.sh.getMaxColumns()], [true, 27]);
+  chk('擋項1 存→再讀：回應跟改版前逐位元組相同', same(GET(Fn), GET(Fo)), true);
+  const z0 = J(g0.master), z1 = J(g1.master); z0[0].job_allow = 0; z1[0].job_allow = 0; z0[1].job_allow = ''; z1[1].job_allow = '';
+  chk('不變式①寫入：職務填 0／空白 → 存檔回應相同', SET(Fn, z1), SET(Fo, z0));
+  chk('不變式①寫入：職務填 0／空白 → 試算表逐格相同、不建欄；再讀回應相同', [same(cellsOf(w1.sh), cellsOf(w0.sh)), w1.sh.getMaxColumns(), same(GET(Fn), GET(Fo))], [true, 27, true]);
   const in0 = J(Fo('handlePayrollInputs')({ admin_key: 'k', store: 'SSLGF', ym: '2026-11' })), in1 = J(Fn('handlePayrollInputs')({ admin_key: 'k', store: 'SSLGF', ym: '2026-11' }));
-  chk('擋項1 payroll_inputs 帶的主檔也一樣（職務 0 不帶鍵）', [in1.ok, JSON.stringify(in1.master) === JSON.stringify(in0.master)], [true, true]);
-  // ②本版：填職務加給「1,000」→ 存成 1000 → 讀回 1000（別人 0＝不帶鍵）；再存一次（沒改）值不變
-  const m = J(gz1.master); m[0].job_allow = '1,000';
-  const s2 = J(Fn('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: m }));
-  const g2 = J(Fn('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' }));
-  chk('往返：職務加給 1,000 存檔成功、讀回 1000、別人沒有這個鍵', [s2.ok, g2.master.map((x) => ('job_allow' in x) ? x.job_allow : '無')], [true, [1000, '無']]);
-  Fn('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: J(g2.master) });
-  chk('往返：再存一次值不變、欄位順序不變', [J(Fn('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master.map((x) => x.job_allow), cellsOf(w1.sh)[0]], [[1000, undefined], OLD_COLS.concat(['job_allow'])]);
-  // ③Codex 第一輪擋項 3 重現：舊分頁（開頁時還沒有職務加給，物件沒有 job_allow 鍵）改同店另一位再整店存 → 甲的 1000 保留
+  chk('擋項1 payroll_inputs 帶的主檔也相同', [in1.ok, same(in1.master, in0.master)], [true, true]);
+  // 第一次填非 0 → 建第 28 欄（表頭 job_allow）；之後職務 0 的人讀回不帶鍵
+  const m = J(GET(Fn).master); m[0].job_allow = '1,000';
+  const s2 = SET(Fn, m), g2 = GET(Fn);
+  chk('往返：職務加給 1,000 存檔成功、建第 28 欄、讀回 1000、別人沒有這個鍵', [s2.ok, cellsOf(w1.sh).map((r) => r[27]), g2.master.map((x) => ('job_allow' in x) ? x.job_allow : '無')], [true, ['job_allow', 1000, ''], [1000, '無']]);
+  SET(Fn, J(g2.master));
+  chk('往返：再存一次值不變、欄位順序不變', [GET(Fn).master.map((x) => x.job_allow), cellsOf(w1.sh)[0]], [[1000, undefined], OLD_COLS.concat(['job_allow'])]);
+  // 第一輪擋項 3：舊分頁（物件沒有 job_allow 鍵）改同店另一位再整店存 → 甲的 1000 保留；有鍵空字串＝明確清空
   const stale = J(g1.master).map((x) => { const o = Object.assign({}, x); delete o.job_allow; return o; }); stale[1].base = 1;
-  chk('擋項3 舊分頁送來的物件確實沒有 job_allow 鍵', stale.every((x) => !('job_allow' in x)), true);
-  Fn('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: stale });
-  const g3 = J(Fn('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' }));
+  SET(Fn, stale);
+  const g3 = GET(Fn);
   chk('擋項3 舊分頁整店存檔：甲的職務加給 1000 保留、乙改的底薪有存', [g3.master[0].job_allow, g3.master[1].base], [1000, 1]);
   const clr = J(g3.master); clr[0].job_allow = '';
-  Fn('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: clr });
-  chk('擋項3 有鍵且空字串＝明確清空', 'job_allow' in J(Fn('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master[0], false);
-  // 別店同工號不會被拿來補（照同工號＋同店對）
+  SET(Fn, clr);
+  chk('擋項3 有鍵且空字串＝明確清空', 'job_allow' in GET(Fn).master[0], false);
+  // 別店同工號不會被拿來補（同工號＋同店）
   const ss4 = createSpreadsheet({ defaultMaxCols: 30 });
   ss4.seed('payroll_master', [OLD_COLS.concat(['job_allow'])].concat([seedRows[0].concat([700])]).concat([seedRows[0].map((v, i) => (i === 21 ? 'MZTGF' : v)).concat([900])]));
   const F4 = mk(NEW_GS, ss4);
-  const g4 = J(F4('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master.map((x) => { const o = Object.assign({}, x); delete o.job_allow; return o; });
-  F4('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: g4 });
-  chk('擋項3 同工號兩家店：沒帶鍵時各自保留自己店的值（700／900）', [J(F4('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master[0].job_allow, J(F4('handlePayrollMasterGet')({ admin_key: 'k', store: 'MZTGF' })).master[0].job_allow], [700, 900]);
-  // ④Codex 第一輪擋項 2 重現：舊主檔 AB1:AB3 已有 remark／keep-a／keep-b → 存檔後那三格不變，職務加給放到 AC
+  SET(F4, GET(F4).master.map((x) => { const o = Object.assign({}, x); delete o.job_allow; return o; }));
+  chk('擋項3 同工號兩家店：沒帶鍵時各自保留自己店的值（700／900）', [GET(F4).master[0].job_allow, GET(F4, 'MZTGF').master[0].job_allow], [700, 900]);
+  // 第二輪擋項 4：同店同工號兩列（第二列 900），舊分頁兩列都沒帶鍵 → 對不準，拒絕（master_dup_emp），試算表一格不動
+  {
+    const ss5 = createSpreadsheet({ defaultMaxCols: 30 });
+    const sh5 = ss5.seed('payroll_master', [OLD_COLS.concat(['job_allow'])].concat([seedRows[0].concat([''])]).concat([seedRows[0].concat([900])]));
+    const F5 = mk(NEW_GS, ss5);
+    const before5 = JSON.stringify(cellsOf(sh5));
+    const st5 = GET(F5).master.map((x) => { const o = Object.assign({}, x); delete o.job_allow; return o; }); st5[0].base = 32000;
+    const r5 = SET(F5, st5);
+    chk('擋項4（第二輪）同店同工號兩列＋沒帶鍵 → master_dup_emp、一格不動', [r5.ok, r5.error, JSON.stringify(cellsOf(sh5)) === before5], [false, 'master_dup_emp', true]);
+    const both = J(GET(F5).master); both[0].job_allow = ''; both[1].job_allow = 900;
+    chk('擋項4（第二輪）同樣兩列，但每列都帶鍵 → 照送來的存', [SET(F5, both).ok, GET(F5).master.map((x) => x.job_allow)], [true, [undefined, 900]]);
+    const ss6 = createSpreadsheet({ defaultMaxCols: 30 });
+    ss6.seed('payroll_master', [OLD_COLS.concat(['job_allow'])].concat([seedRows[0].concat([''])]).concat([seedRows[0].concat([''])]));
+    const F6 = mk(NEW_GS, ss6);
+    chk('擋項4（第二輪）重複兩列但職務都空白 → 沒有要保留的值，照常存', SET(F6, GET(F6).master.map((x) => { const o = Object.assign({}, x); delete o.job_allow; return o; })).ok, true);
+  }
+  // 第一輪擋項 2：AB 欄有別人的東西 → 沒填職務時存檔跟改版前逐格相同；填了 → 放 AC（AB 表頭非空，下一欄 AC 全空）
   const mkAB = (extra, asText) => { const ss = createSpreadsheet({ defaultMaxCols: 28 }); const sh = ss.seed('payroll_master', [OLD_COLS.concat(extra[0])].concat(seedRows.map((r, i) => r.concat(extra[i + 1]))), asText); return { ss, sh }; };
   const wab0 = mkAB(['remark', 'keep-a', 'keep-b']), wab1 = mkAB(['remark', 'keep-a', 'keep-b']);
   const Fab0 = mk(baseGs, wab0.ss), Fab1 = mk(NEW_GS, wab1.ss);
-  const gab0 = J(Fab0('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })), gab1 = J(Fab1('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' }));
-  Fab0('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: J(gab0.master) }); Fab1('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: J(gab1.master) });
-  chk('擋項2 AB 欄有東西：原樣存檔後 AB1:AB3 不變（改版前也不變）', [cellsOf(wab0.sh).map((r) => r[27]), cellsOf(wab1.sh).map((r) => r[27])], [['remark', 'keep-a', 'keep-b'], ['remark', 'keep-a', 'keep-b']]);
-  chk('擋項2 職務加給放到 AC（表頭最後一個非空欄之後的第一個全空欄）、前 28 欄跟改版前逐格相同', [cellsOf(wab1.sh).map((r) => r[28]), JSON.stringify(cellsOf(wab1.sh).map((r) => r.slice(0, 28))) === JSON.stringify(cellsOf(wab0.sh))], [['job_allow', '', ''], true]);
-  chk('擋項2 存後再讀：回應跟改版前逐位元組相同', JSON.stringify(J(Fab1('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' }))) === JSON.stringify(J(Fab0('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' }))), true);
-  const mab = J(Fab1('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master; mab[1].job_allow = 300;
-  Fab1('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: mab });
-  chk('擋項2 填值再存：AB 仍不變、AC 有值、讀回 300', [cellsOf(wab1.sh).map((r) => r[27]), cellsOf(wab1.sh).map((r) => r[28]), J(Fab1('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master[1].job_allow], [['remark', 'keep-a', 'keep-b'], ['job_allow', '', 300], 300]);
-  // 隔著別人的欄時是兩次寫入（主區塊＋職務那欄）：職務那欄寫失敗 → 主區塊也倒回，整張回到寫入前、呼叫端收到錯誤
+  chk('擋項2 AB 有東西、沒填職務：存檔回應、試算表逐格、再讀都跟改版前相同', [same(SET(Fab1, J(GET(Fab1).master)), SET(Fab0, J(GET(Fab0).master))), same(cellsOf(wab1.sh), cellsOf(wab0.sh)), same(GET(Fab1), GET(Fab0))], [true, true, true]);
+  const mab = J(GET(Fab1).master); mab[1].job_allow = 300;
+  SET(Fab1, mab);
+  chk('擋項2 AB 有東西、填 300：AB 不變、AC＝job_allow 欄、讀回 300', [cellsOf(wab1.sh).map((r) => r[27]), cellsOf(wab1.sh).map((r) => r[28]), GET(Fab1).master[1].job_allow], [['remark', 'keep-a', 'keep-b'], ['job_allow', '', 300], 300]);
+  // 隔著別人的欄時是兩次寫入：職務那欄寫失敗 → 主區塊也倒回、呼叫端收到錯誤
   {
-    const wf = mkAB(['remark', 'keep-a', 'keep-b'], true); const Ff = mk(NEW_GS, wf.ss);   // 到職日是文字格（正式表早就鎖文字；還原寫回日期物件的型別問題是既有的還原機制，不在這次範圍）
-    const gf = J(Ff('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master; gf[0].base = 31111; gf[1].job_allow = 40;
+    const wf = mkAB(['remark', 'keep-a', 'keep-b'], true); const Ff = mk(NEW_GS, wf.ss);   // 到職日是文字格（正式表早就鎖文字）
+    const gf = J(GET(Ff).master); gf[0].base = 31111; gf[1].job_allow = 40;
     const before = JSON.stringify(cellsOf(wf.sh));
     const og = wf.sh.getRange.bind(wf.sh); let armed = true;
     wf.sh.getRange = function (r, c, nr, ncc) { const rg = og(r, c, nr, ncc); if (c === 29 && armed) { const sv = rg.setValues.bind(rg); rg.setValues = function (v) { if (armed) { armed = false; throw new Error('模擬寫入失敗'); } return sv(v); }; } return rg; };
-    let threw = false; try { Ff('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: gf }); } catch (e) { threw = /模擬寫入失敗/.test(String(e.message)); }
+    let threw = false; try { SET(Ff, gf); } catch (e) { threw = /模擬寫入失敗/.test(String(e.message)); }
     wf.sh.getRange = og;
-    chk('擋項2 隔欄寫入：職務那欄寫失敗 → 呼叫端收到錯誤、整張（含主區塊、AB）回到寫入前、多開的那欄是空的', [threw, JSON.stringify(cellsOf(wf.sh).map((r) => r.slice(0, 28))) === before, cellsOf(wf.sh).every((r) => r[28] === '' || r[28] === undefined)], [true, true, true]);   // 格線可能多加了一欄（空的）
+    chk('擋項2 隔欄寫入：職務那欄寫失敗 → 呼叫端收到錯誤、整張回到寫入前、多開的那欄是空的', [threw, JSON.stringify(cellsOf(wf.sh).map((r) => r.slice(0, 28))) === before, cellsOf(wf.sh).every((r) => r[28] === '' || r[28] === undefined)], [true, true, true]);
   }
-  // AB 表頭空白但資料列有值 → 那欄不能用，放 AC
-  const wh = mkAB(['', '', 'x']); const Fh = mk(NEW_GS, wh.ss);
-  const gh = J(Fh('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master; gh[0].job_allow = 50;
-  Fh('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: gh });
-  chk('擋項2 AB 表頭空白、AB3 有值 → AB 不動、職務放 AC', [cellsOf(wh.sh).map((r) => r[27]), cellsOf(wh.sh).map((r) => r[28])], [['', '', 'x'], ['job_allow', 50, '']]);
-  // 表頭已經有 job_allow（在 AD）→ 照名字用那欄
-  const wd = (() => { const ss = createSpreadsheet({ defaultMaxCols: 30 }); const sh = ss.seed('payroll_master', [OLD_COLS.concat(['remark', 'memo2', 'job_allow'])].concat(seedRows.map((r, i) => r.concat(['a' + i, 'b' + i, i ? '' : 800])))); return { ss, sh }; })();
-  const Fd = mk(NEW_GS, wd.ss);
-  const gd = J(Fd('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master;
-  chk('擋項2 表頭已有 job_allow（AD）：讀回 800', gd[0].job_allow, 800);
-  gd[1].job_allow = 60; Fd('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: gd });
-  chk('擋項2 表頭已有 job_allow：照名字寫回 AD、AB／AC 不變、沒有多開欄', [cellsOf(wd.sh).map((r) => r.slice(27)), wd.sh.getMaxColumns()], [[['remark', 'memo2', 'job_allow'], ['a0', 'b0', 800], ['a1', 'b1', 60]], 30]);
-  // 從名冊建立同仁（payAppend）：這批沒填職務加給 → 不碰後加欄（AB 仍是別人的）
-  const wap = mkAB(['remark', 'keep-a', 'keep-b']); const Fap = mk(NEW_GS, wap.ss);
-  Fap('(function(){ payAppend("master", [{ emp_id: "A03", name: "丙君", store: "SSLGF", active: "true" }]); })')();
-  chk('擋項2 payAppend 沒填職務：AB 欄不動、第 4 列 AB 空白、沒開新欄', [cellsOf(wap.sh).map((r) => r[27]), wap.sh.getMaxColumns()], [['remark', 'keep-a', 'keep-b', ''], 28]);
-  Fap('(function(){ payAppend("master", [{ emp_id: "A04", name: "丁君", store: "SSLGF", active: "true", job_allow: 70 }]); })')();
-  chk('擋項2 payAppend 有填職務：放 AC（表頭補 job_allow）、AB 不動', [cellsOf(wap.sh).map((r) => r[27]), cellsOf(wap.sh).map((r) => r[28])], [['remark', 'keep-a', 'keep-b', '', ''], ['job_allow', '', '', '', 70]]);
-  // ⑤新分頁（格線只有預設 26 欄）也建得起來
+  // 第二輪擋項 2：AB1 空白、AB2 是公式 → 要新增的欄有東西 → 拒絕（master_col_conflict），公式還在
+  {
+    const wq = mkAB(['', '=IF(TRUE,"","keep")', '']); const Fq = mk(NEW_GS, wq.ss);
+    const before = JSON.stringify(cellsOf(wq.sh));
+    const gq = J(GET(Fq).master); gq[0].job_allow = 500;
+    const rq = SET(Fq, gq);
+    chk('擋項2（第二輪）AB2 有公式：填職務 → master_col_conflict、公式與整張不動', [rq.ok, rq.error, JSON.stringify(cellsOf(wq.sh)) === before, wq.sh.getRange(2, 28).getFormula()], [false, 'master_col_conflict', true, '=IF(TRUE,"","keep")']);
+    const gq2 = J(GET(Fq).master); gq2[0].base = 1;
+    chk('擋項2（第二輪）同一張、沒填職務 → 照常存（不建欄、公式不動）', [SET(Fq, gq2).ok, wq.sh.getRange(2, 28).getFormula()], [true, '=IF(TRUE,"","keep")']);
+    const wh = mkAB(['', '', 'x']); const Fh = mk(NEW_GS, wh.ss);
+    const gh = J(GET(Fh).master); gh[0].job_allow = 50;
+    chk('擋項2 AB 表頭空白、AB3 有值 → 不往後猜，拒絕', [SET(Fh, gh).error, cellsOf(wh.sh).map((r) => r[27])], ['master_col_conflict', ['', '', 'x']]);
+  }
+  // 第二輪擋項 3：表頭兩個 job_allow（AB、AC）→ 存檔拒絕、一格不動（不會「存成功但薪資用舊值」）
+  {
+    const ss7 = createSpreadsheet({ defaultMaxCols: 30 });
+    const sh7 = ss7.seed('payroll_master', [OLD_COLS.concat(['job_allow', 'job_allow'])].concat([seedRows[0].concat([100, 800])]).concat([seedRows[1].concat(['', ''])]));
+    const F7 = mk(NEW_GS, ss7);
+    const before = JSON.stringify(cellsOf(sh7));
+    const g7 = J(GET(F7).master); g7[0].job_allow = 900;
+    const r7 = SET(F7, g7);
+    chk('擋項3（第二輪）表頭重複 job_allow：填 900 → master_col_conflict、一格不動', [r7.ok, r7.error, JSON.stringify(cellsOf(sh7)) === before], [false, 'master_col_conflict', true]);
+    const g7b = J(GET(F7).master).map((x) => { const o = Object.assign({}, x); delete o.job_allow; return o; });
+    chk('擋項3（第二輪）表頭重複時，就算沒帶職務也拒絕（不猜哪一欄）', SET(F7, g7b).error, 'master_col_conflict');
+  }
+  // 表頭已經有 job_allow（在 AD）→ 照名字用那欄；那欄有公式 → 拒絕
+  {
+    const wd = (() => { const ss = createSpreadsheet({ defaultMaxCols: 30 }); const sh = ss.seed('payroll_master', [OLD_COLS.concat(['remark', 'memo2', 'job_allow'])].concat(seedRows.map((r, i) => r.concat(['a' + i, 'b' + i, i ? '' : 800])))); return { ss, sh }; })();
+    const Fd = mk(NEW_GS, wd.ss);
+    const gd = J(GET(Fd).master);
+    chk('擋項2 表頭已有 job_allow（AD）：讀回 800', gd[0].job_allow, 800);
+    gd[1].job_allow = 60; SET(Fd, gd);
+    chk('擋項2 表頭已有 job_allow：照名字寫回 AD、AB／AC 不變、沒有多開欄', [cellsOf(wd.sh).map((r) => r.slice(27)), wd.sh.getMaxColumns()], [[['remark', 'memo2', 'job_allow'], ['a0', 'b0', 800], ['a1', 'b1', 60]], 30]);
+    wd.sh.getRange(3, 30).setValue('=1+1');
+    const gd2 = J(GET(Fd).master).map((x) => { const o = Object.assign({}, x); delete o.job_allow; return o; }); gd2[0].base = 2;   // 替身讀公式格回的是公式字（真的試算表回計算結果），不帶鍵避開金額檢查
+    chk('擋項2（第二輪）job_allow 那欄有公式 → 拒絕', SET(Fd, gd2).error, 'master_col_conflict');
+  }
+  // 從名冊建立同仁（payAppend）：沒填職務 → 不碰後加欄；有填 → 放 AC；要放的欄有東西 → 丟錯、主區塊也沒寫
+  {
+    const wap = mkAB(['remark', 'keep-a', 'keep-b']); const Fap = mk(NEW_GS, wap.ss);
+    Fap('(function(){ payAppend("master", [{ emp_id: "A03", name: "丙君", store: "SSLGF", active: "true" }]); })')();
+    chk('payAppend 沒填職務：AB 欄不動、沒開新欄', [cellsOf(wap.sh).map((r) => r[27]), wap.sh.getMaxColumns()], [['remark', 'keep-a', 'keep-b', ''], 28]);
+    Fap('(function(){ payAppend("master", [{ emp_id: "A04", name: "丁君", store: "SSLGF", active: "true", job_allow: 70 }]); })')();
+    chk('payAppend 有填職務：放 AC（表頭補 job_allow）、AB 不動', [cellsOf(wap.sh).map((r) => r[27]), cellsOf(wap.sh).map((r) => r[28])], [['remark', 'keep-a', 'keep-b', '', ''], ['job_allow', '', '', '', 70]]);
+    const wx = mkAB(['', 'x', '']); const Fx = mk(NEW_GS, wx.ss);
+    const nx = wx.sh.getLastRow();
+    let ex = ''; try { Fx('(function(){ payAppend("master", [{ emp_id: "A05", name: "戊君", store: "SSLGF", active: "true", job_allow: 70 }]); })')(); } catch (e) { ex = e.pay_code || String(e.message); }
+    chk('payAppend 要放的欄有東西 → 丟 master_col_conflict、一列都沒加', [ex, wx.sh.getLastRow() === nx], ['master_col_conflict', true]);
+  }
+  // 新分頁（格線只有預設 26 欄）也建得起來
   const ss3 = createSpreadsheet({});
   const F3 = mk(NEW_GS, ss3);
-  F3('handlePayrollMasterSet')({ admin_key: 'k', store: 'SSLGF', master: [{ emp_id: 'B01', name: '丙君', is_full_time: 'true', base: 30000, job_allow: 500, store: 'SSLGF' }] });
-  chk('新分頁（預設 26 欄）存主檔：加到 28 欄、讀回 500', [ss3.getSheetByName('payroll_master').getMaxColumns(), J(F3('handlePayrollMasterGet')({ admin_key: 'k', store: 'SSLGF' })).master[0].job_allow], [28, 500]);
+  SET(F3, [{ emp_id: 'B01', name: '丙君', is_full_time: 'true', base: 30000, job_allow: 500, store: 'SSLGF' }]);
+  chk('新分頁（預設 26 欄）存主檔：加到 28 欄、讀回 500', [ss3.getSheetByName('payroll_master').getMaxColumns(), GET(F3).master[0].job_allow], [28, 500]);
 }
 
 /* ═════ 3. 既有回歸夾具：engine-diff（2160 組 × 新舊引擎逐項對拆，--strict）═════ */
@@ -332,6 +369,7 @@ function mergeJob(earn) {
 }
 const lineAmt = (r, k) => { const x = r.earn.find((i) => i.item_key === k); return x ? x.amount : 0; };
 
+const payNumT = (v) => (v === '' || v == null ? 0 : Number(v));
 const st = { worlds: 0, people: 0, inv1: 0, inv1bad: 0, inv2: 0, inv2bad: 0, skillSame: 0, calcFail: 0, cov: {} };
 const cov = (k) => { st.cov[k] = (st.cov[k] || 0) + 1; };
 const bad1 = [], bad2 = [];
@@ -346,6 +384,14 @@ for (let it = 0; it < NW; it++) {
     && JSON.stringify(o.pnl) === JSON.stringify(n1.pnl)
     && JSON.stringify(FRO(o.res.results, sc.master, o.cfg)) === JSON.stringify(FRN(n1.res.results, m1, n1.cfg));
   if (!same1) { st.inv1bad++; if (bad1.length < 3) bad1.push([it, kind]); }
+  if (it < 150) {   // 不變式①（鎖月判斷）：草稿之後主檔改了（職能挪夜間、底薪、或不動），兩版的過期判斷逐位元組相同
+    const mv = pick(['shift', 'base', 'none']);
+    const tweak = (ms) => ms.map((m, i) => (i % 3 === 0 ? Object.assign({}, m, mv === 'shift' ? { skill_allow: payNumT(m.skill_allow) - 500, night_allow: payNumT(m.night_allow) + 500 } : mv === 'base' ? { base: payNumT(m.base) + 100 } : {}) : m));
+    WO.DB.master = tweak(J(sc.master)); WN.DB.master = tweak(J(m1));
+    const lo = J(WO.F('payLockStale_')({ admin_key: 'x' }, '2026-11', 'SSLGF')), ln = J(WN.F('payLockStale_')({ admin_key: 'x' }, '2026-11', 'SSLGF'));
+    st.inv1lock = (st.inv1lock || 0) + 1;
+    if (JSON.stringify(lo) !== JSON.stringify(ln)) { st.inv1lockBad = (st.inv1lockBad || 0) + 1; if (bad1.length < 3) bad1.push([it, 'lock', mv]); }
+  }
   // ── 不變式②：每人隨機 X（全員都給，含計時、職能 0 的人）──
   const XS = sc.master.map(() => pick([100, 500, 1000, 2000, 777.7, 1333, 2500.5]));
   const mA = J(sc.master).map((m, i) => Object.assign(m, { job_allow: XS[i] }));
@@ -384,6 +430,7 @@ for (let it = 0; it < NW; it++) {
 }
 chk('不變式① ' + st.inv1 + ' 個世界（' + st.inv1 * 8 + ' 人次；主檔沒有欄／0／空白輪流）：計算回應、run、item、後端損益、前端損益分類跟基準 ' + BASE + ' 逐位元組相同（不同 ' + st.inv1bad + '）' + (bad1.length ? ' 例：' + JSON.stringify(bad1) : ''),
   [st.inv1bad, st.calcFail, st.inv1 === NW], [0, 0, true]);
+chk('不變式①（鎖月過期判斷）' + (st.inv1lock || 0) + ' 個世界：草稿後主檔改了（職能挪夜間／底薪／不動），payLockStale_ 兩版逐位元組相同（不同 ' + (st.inv1lockBad || 0) + '）', [st.inv1lockBad || 0, (st.inv1lock || 0) >= Math.min(150, NW)], [0, true]);
 chk('不變式② ' + st.inv2 + ' 個世界、' + st.people + ' 人次：職務 X vs 職能多 X 的應收、扣款、實付、每一項、run、item、後端／前端損益全同（不同 ' + st.inv2bad + '）' + (bad2.length ? ' 例：' + JSON.stringify(bad2) : ''),
   [st.inv2bad, st.people >= 1000], [0, true]);
 chk('不變式② 職能那一行跟職務 0 時相同', st.skillSame, st.people);
@@ -396,6 +443,9 @@ console.log('\n══ 5) 十進位安全加法 ══');
   const b = run1(Object.assign({}, E0, { skill_allow: 1.5, job_allow: 0 }), '2026-10', { hours: 176 });
   chk('擋項4 重現：職能 1,024.07＋職務 −1,022.57（十進位 1.50）＝職能直接填 1.50：應收、實付都 30,002', [a.gross, a.net, b.gross, b.net], [30002, 30002, 30002, 30002]);
   chk('擋項4 重現：拆列＝職能 1,024、職務 −1,022（合計 2＝1.50 取整）', [a.earn.find((x) => x.item_key === 'skill_allow').amount, a.earn.find((x) => x.item_key === 'job_allow').amount], [1024, -1022]);
+  const c = run1(Object.assign({}, E0, { skill_allow: 0, job_allow: 0.4999999 }), '2026-10', { hours: 176 });
+  const d = run1(Object.assign({}, E0, { skill_allow: 0.4999999, job_allow: 0 }), '2026-10', { hours: 176 });
+  chk('擋項5（第二輪）重現：職能 0＋職務 0.4999999＝職能 0.4999999：應收、實付都 30,000（不先取到 6 位變 0.5）', [c.gross, c.net, d.gross, d.net], [30000, 30000, 30000, 30000]);
   // 隨機：金額以「分」為單位的整數產生（含負數、剛好 .50、職能 0），對照組的職能＝(分＋分)/100（獨立的十進位合計，不經過程式的加法）；
   // 月份／到離職／請假／遲到／特休折算隨機，比整份結果（職務那行併回職能後）
   let seed5 = 20261203, n5 = 0, bad5 = 0, half5 = 0, neg5 = 0, prorate5 = 0; const ex5 = [];
@@ -405,8 +455,13 @@ console.log('\n══ 5) 十進位安全加法 ══');
   const pickTotal = () => { const k = p5(['half', 'half', 'any', 'int']), sg = r5() < 0.3 ? -1 : 1;
     if (k === 'half') return sg * (Math.round(r5() * 3000) * 100 + 50); if (k === 'int') return sg * Math.round(r5() * 3000) * 100; return Math.round(r5() * 400000) - 100000; };
   const pickSkill = () => { const k = p5(['zero', 'any', 'any', 'neg']); if (k === 'zero') return 0; return Math.round(r5() * 300000) * (k === 'neg' ? -1 : 1); };
+  // 小數位數 2 或 7（主檔金額欄收得進的精度）；金額＝整數 ÷ 10^位數，用十進位字串表示（整數相加後再排小數點），不經 JS 的浮點加法
+  const fmtDec = (n, k) => { const ng = n < 0; let t = String(Math.abs(n)); while (t.length < k + 1) t = '0' + t; return Number((ng ? '-' : '') + t.slice(0, t.length - k) + '.' + t.slice(t.length - k)); };
+  let n7 = 0;
   for (let i = 0; i < 4000; i++) {
-    const T = pickTotal(), cs = pickSkill(); let cj = T - cs; if (!cj) cj = 1;   // 職務一定不是 0
+    const K = p5([2, 2, 7]), SC = K === 2 ? 1 : 100000;   // 7 位時把「分」再放大 10^5，並加一點零頭
+    const T = pickTotal() * SC + (K === 7 ? Math.round(r5() * 99999) - 50000 : 0), cs = pickSkill() * SC + (K === 7 ? Math.round(r5() * 99999) : 0); let cj = T - cs; if (!cj) cj = 1;   // 職務一定不是 0
+    if (K === 7) n7++;
     const ym = p5(['2026-09', '2026-10', '2026-11']);
     const hire = p5(['2020-01-01', '2020-01-01', ym + '-12', ym + '-30', ym + '-03']);
     const leave = p5(['', '', '', ym + '-20']);
@@ -416,38 +471,81 @@ console.log('\n══ 5) 十進位安全加法 ══');
     const att = { hours: p5([0, 80, 176]), late_min: p5([0, 0, 7]), early_min: p5([0, 0, 3]), personal_h: 0, leaves: {} };
     const lv = p5([0, 0, 4, 8]); if (lv) { att.personal_h = lv; att.leaves = { personal: lv }; }
     if (ft && p5([0, 0, 1])) att.annual = { payout_ym: ym, payout_h: p5([4, 8]), left_h: 8 };
-    const A = run1(Object.assign({}, e, { skill_allow: cs / 100, job_allow: cj / 100 }), ym, att);
-    const B = run1(Object.assign({}, e, { skill_allow: (cs + cj) / 100, job_allow: 0 }), ym, att);
-    n5++; if ((cs + cj) % 100 === 50 || (cs + cj) % 100 === -50) half5++; if (cs < 0 || cj < 0) neg5++; if (ft && A.ratio > 0 && A.ratio < 1) prorate5++;
+    const A = run1(Object.assign({}, e, { skill_allow: fmtDec(cs, K), job_allow: fmtDec(cj, K) }), ym, att);
+    const B = run1(Object.assign({}, e, { skill_allow: fmtDec(cs + cj, K), job_allow: 0 }), ym, att);
+    n5++; if (Math.abs(cs + cj) % (100 * SC) === 50 * SC) half5++; if (cs < 0 || cj < 0) neg5++; if (ft && A.ratio > 0 && A.ratio < 1) prorate5++;
     const Am = Object.assign({}, A, { earn: mergeJob(A.earn) });
     if (JSON.stringify(Am) !== JSON.stringify(B)) { bad5++; if (ex5.length < 3) ex5.push([cs, cj, ym, hire, A.gross, B.gross]); }
   }
-  chk('擋項4 隨機 ' + n5 + ' 組（.50 結尾 ' + half5 + '、含負數 ' + neg5 + '、正職折算 ' + prorate5 + '）：職務 X＝職能多 X（對照組用以分為單位的整數合計）整份結果全同（不同 ' + bad5 + '）' + (ex5.length ? ' 例：' + JSON.stringify(ex5) : ''),
-    [bad5, half5 > 300, neg5 > 300, prorate5 > 300], [0, true, true, true]);
+  chk('擋項4／5 隨機 ' + n5 + ' 組（7 位小數 ' + n7 + '、.50 結尾 ' + half5 + '、含負數 ' + neg5 + '、正職折算 ' + prorate5 + '）：職務 X＝職能多 X（對照組＝整數相加後排小數點的十進位字串）整份結果全同（不同 ' + bad5 + '）' + (ex5.length ? ' 例：' + JSON.stringify(ex5) : ''),
+    [bad5, half5 > 300, neg5 > 300, prorate5 > 300, n7 > 800], [0, true, true, true, true]);
 }
 
-/* ═════ 6. 鎖月過期判斷看職能／職務明細（Codex 第一輪擋項 5）═════ */
+/* ═════ 6. 鎖月過期判斷（第一輪擋項 5、第二輪擋項 6／7）═════ */
 console.log('\n══ 6) 鎖月過期判斷 ══');
 {
   const sc = scenario();
   const m0 = J(sc.master).map((m) => Object.assign(m, { is_full_time: 'true', base: 30000, skill_allow: 2000, job_allow: 0, hire_date: '2020-01-01', leave_date: '' }));
-  runCalc(WN, sc, m0);   // 算草稿：DB.run／DB.item 寫好
-  const stale = () => J(WN.F('payLockStale_')({ admin_key: 'x' }, '2026-11', 'SSLGF'));
+  const m0o = J(m0).map((m) => { delete m.job_allow; return m; });   // 基準那份：主檔沒有這欄
+  runCalc(WN, sc, m0); runCalc(WO, sc, m0o);   // 算草稿：DB.run／DB.item 寫好
+  const stale = (w) => J((w || WN).F('payLockStale_')({ admin_key: 'x' }, '2026-11', 'SSLGF'));
   chk('擋項5 對照組：主檔沒改 → 不過期', stale().list.length, 0);
   WN.DB.master = J(m0).map((m, i) => (i === 0 ? Object.assign(m, { skill_allow: 1000, job_allow: 1000 }) : m));
   const s1 = stale();
   const r0 = s1.list.find((x) => x.name === m0[0].name) || {};
   chk('擋項5 重現：職能 2,000 → 職能 1,000＋職務 1,000（實付相同）→ 這位列進過期名單（allow）、其他人不列', [s1.list.length, r0.allow === true, r0.old_net === r0.new_net], [1, true, true]);
+  // 第二輪擋項 6：沒有人有職務加給時，職能挪到夜間（合計相同）→ 跟改版前一樣不擋（主檔有欄但全 0、或根本沒欄，兩種都比）
   WN.DB.master = J(m0).map((m, i) => (i === 0 ? Object.assign(m, { skill_allow: 1000, night_allow: m.night_allow + 1000 }) : m));
-  chk('擋項5 職能 2,000 → 職能 1,000＋夜間多 1,000（合計相同）也算過期', stale().list.length, 1);
+  WO.DB.master = J(m0o).map((m, i) => (i === 0 ? Object.assign(m, { skill_allow: 1000, night_allow: m.night_allow + 1000 }) : m));
+  chk('擋項6（第二輪）職務全 0、職能挪到夜間 → 過期判斷跟改版前逐位元組相同（不擋）', [stale().list.length, JSON.stringify(stale(WN)) === JSON.stringify(stale(WO))], [0, true]);
+  WN.DB.master = J(m0o).map((m, i) => (i === 0 ? Object.assign(m, { skill_allow: 1000, night_allow: m.night_allow + 1000 }) : m));
+  chk('擋項6（第二輪）主檔根本沒有職務欄時也一樣', JSON.stringify(stale(WN)) === JSON.stringify(stale(WO)), true);
   WN.DB.master = J(m0);
   const keep = WN.DB.item; WN.DB.item = keep.filter((x) => x.emp_id !== m0[0].emp_id);
   WN.DB.master = J(m0).map((m, i) => (i === 0 ? Object.assign(m, { skill_allow: 1000, job_allow: 1000 }) : m));
   chk('擋項5 草稿這個人沒有任何明細列（舊資料）＝不比', stale().list.filter((x) => x.allow).length, 0);
   WN.DB.item = keep;
-  // 鎖月訊息
+  // 草稿有職務、現在拿掉職務改加到職能（合計相同）→ 也擋（草稿有職務明細就比）
+  runCalc(WN, sc, J(m0).map((m, i) => (i === 0 ? Object.assign(m, { skill_allow: 1000, job_allow: 1000 }) : m)));
+  WN.DB.master = J(m0);
+  chk('擋項5 草稿有職務 1,000、現在改回職能 2,000（合計相同）→ 擋', stale().list.filter((x) => x.allow).length, 1);
+  // 第二輪擋項 7：2026-09（鎖月前不重算的月份）也要擋職務加給明細過期
+  const fin = (w, ym) => J(w.F('handlePayrollFinalize')({ admin_key: 'x', ym: ym, store: 'SSLGF', lock: true }));
+  const calcYm = (w, master, ym) => { w.DB.master = J(master); w.DB.run = []; w.DB.item = []; w.DB.holiday = [{ ym: ym, store: '', red_days: 8, dates: '' }, { ym: '2026-11', store: '', red_days: 9, dates: '' }]; return J(w.F('handlePayrollCalc')({ admin_key: 'x', ym: ym, store: 'SSLGF' })); };
+  const c9 = calcYm(WN, m0, '2026-09');
+  WN.DB.master = J(m0).map((m, i) => (i === 0 ? Object.assign(m, { skill_allow: 1000, job_allow: 1000 }) : m));
+  const f9 = fin(WN, '2026-09');
+  chk('擋項7（第二輪）2026-09：職能 2,000 → 職能 1,000＋職務 1,000 再鎖月 → stale_run（職能津貼／職務加給明細不同）', [c9.ok, f9.ok, f9.error, /職能津貼／職務加給明細不同/.test(f9.message || '')], [true, false, 'stale_run', true]);
+  // 對照：2026-09 職務全 0、職能挪到夜間 → 跟改版前一樣（鎖得下去）
+  calcYm(WN, m0, '2026-09'); calcYm(WO, m0o, '2026-09');
+  WN.DB.master = J(m0).map((m, i) => (i === 0 ? Object.assign(m, { skill_allow: 1000, night_allow: m.night_allow + 1000 }) : m));
+  WO.DB.master = J(m0o).map((m, i) => (i === 0 ? Object.assign(m, { skill_allow: 1000, night_allow: m.night_allow + 1000 }) : m));
+  const fN = fin(WN, '2026-09'), fO = fin(WO, '2026-09');
+  chk('擋項7（第二輪）2026-09 職務全 0：鎖月回應、run、item 跟改版前逐位元組相同', [fN.ok, JSON.stringify(fN) === JSON.stringify(fO), JSON.stringify(WN.DB.run) === JSON.stringify(WO.DB.run), JSON.stringify(WN.DB.item) === JSON.stringify(WO.DB.item)], [fO.ok, true, true, true]);
   const msg = WN.F('(function(l){ return l.map(function (x) { return x.name + "：" + (x.money ? "實付 " + x.old_net + " → " + x.new_net : x.allow ? "職能津貼／職務加給明細不同" : "加班單或補休檢查結果不同"); }); })');
   chk('擋項5 鎖月擋下的說明：職能津貼／職務加給明細不同', /職能津貼／職務加給明細不同/.test(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8')) && msg([{ name: 'x', allow: true }])[0], 'x：職能津貼／職務加給明細不同');
+}
+
+/* ═════ 7. 回傳主檔一律經過 payMasterOut_（第二輪擋項 1）＋ payroll_month 實測 ═════ */
+console.log('\n══ 7) 回傳主檔的路徑 ══');
+{
+  // 原始碼掃描：每個「master:」屬性不是 payMasterOut_(…) 就要在下面這張內部用途清單裡（新增回傳主檔的路徑沒經過它＝紅）
+  const ALLOW = [/^\s*master:\s+\['emp_id','name'/, /^\s*master:'payroll_master'/, /PAY_RAW_UNLOCKED_WRITER_ = \{ holiday: 1, master: 1 \}/, /PAY_LATE_COLS_ = \{ master: \['job_allow'\] \}/,
+    /return \{ master: Object\.keys\(byId\)/, /loaded = \{ xmap: xmap, stores: stores, master: payRead\('master'\)/, /paySupportAutoCore_\(ym, H, \{ xmap: L\.xmap, stores: L\.stores, master: L\.master/,
+    /xmap: xmap, stores: payRead\('store'\), master: payRead\('master'\),/, /return \{ ok: true, stores: \[\], master: \[\], config: \{\}, scope: \[\] \}/,
+    /^\s*master: \['emp_id', 'is_full_time'/, /^\s*master: PAY_SHADOW_W1_\.master\.concat/, /^\s*master:\s+\{ month: false/, /^\s*master: \['emp_id'\], config:/,
+    /const res = \{ ok: true, ym: ym, store: st, inputs: inputs, master: master \}/];
+  const lines = NEW_GS.split('\n'), out = [];
+  lines.forEach((ln, i) => { if (/[{,(\s]master\s*:/.test(ln) && !/master\s*:\s*(\(\s*payTmMark_\([^)]*\)\s*,\s*)?payMasterOut_\(/.test(ln) && !ALLOW.some((re) => re.test(ln))) out.push((i + 1) + ': ' + ln.trim().slice(0, 80)); });
+  chk('擋項1（第二輪）原始碼裡每個回傳的 master 都經過 payMasterOut_（或是已知的內部用途）', out, []);
+  chk('擋項1（第二輪）payroll_inputs 的 master 變數是 payMasterOut_ 出來的', /const master = payMasterOut_\(payRead\('master'\)/.test(NEW_GS), true);
+  // payroll_month 實測：主檔職務 0 → 回應跟改版前逐位元組相同（WO＝基準主檔沒有欄）
+  const sc = scenario();
+  const mN = J(sc.master).map((m) => Object.assign(m, { job_allow: 0 })), mO = J(sc.master);
+  runCalc(WN, sc, mN); runCalc(WO, sc, mO);
+  const month = (w) => J(w.F('handlePayrollMonth')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF' }));
+  const a7 = month(WN), b7 = month(WO);
+  chk('擋項1（第二輪）payroll_month：職務 0 → 回應（含 master）跟改版前逐位元組相同', [a7.ok, Array.isArray(a7.master) && a7.master.every((x) => !('job_allow' in x)), JSON.stringify(a7) === JSON.stringify(b7)], [true, true, true]);
 }
 
 const NEED = ['有職務加給行', '正職在職比例<1', '請假扣款', '事假', '遲到', '早退', '平日加班', '休息日', '例假', '國定假日', '選舉日', '特休折算', '跨店支援'];
