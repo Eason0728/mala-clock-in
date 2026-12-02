@@ -91,9 +91,11 @@ chk('計時：surplus_hours 本來就沒有 → —、後端也不帶 leave_offs
 r = E.payCalcOne(FT, '2026-10', ATT({ hours: 150, annual_h: 8 }), cfg, 11, E.payLeaveTypes(''));
 chk('舊算法月份（2026-10，沒有逐日資料）：沒有 ot_info → 原值紅字', [!!r.ot_info, isRed(cell(r))], [false, true]);
 
-console.log('\n══ 3) 只多唯讀欄位：金額與其他欄位跟 origin/main 逐位元組相同（隨機）══');
+console.log('\n══ 3) 只多唯讀欄位：金額與其他欄位跟 6d760db（#270 前）逐位元組相同（隨機）══');
 let OLD = null;
-try { OLD = execFileSync('git', ['-C', ROOT, 'show', 'origin/main:apps-script/Payroll.gs'], { encoding: 'utf8' }); } catch (e) { console.log('  （讀不到 origin/main，跳過對拆）'); }
+/* 2026-12-02：比對基準釘在 6d760db（#270 開工與審查時的 origin/main，15b2e54b29ac）。原本用 origin/main，#270 合併後 origin/main 自己就有 leave_offset_h，
+   別的分支（例 PR 269 merge 主線後）跑這段會把「基準本來就有的欄位」算成差異（2000 組紅 1253）。 */
+try { OLD = execFileSync('git', ['-C', ROOT, 'show', '6d760dbb741c7b127e1eab012b6f7e891a53c90f:apps-script/Payroll.gs'], { encoding: 'utf8' }); } catch (e) { console.log('  （讀不到 origin/main，跳過對拆）'); }
 if (OLD && OLD !== GS) {
   const O = engine(OLD);
   let seed = 20261202;
@@ -108,7 +110,7 @@ if (OLD && OLD !== GS) {
     if (b.ot_info && 'leave_offset_h' in b.ot_info) { withField++; delete b.ot_info.leave_offset_h; }
     if (JSON.stringify(a) !== JSON.stringify(b)) { diff++; if (diff < 3) console.log('  差異', JSON.stringify(o)); }
   }
-  chk('2000 組：移掉 leave_offset_h 後整份結果（金額、明細、ot_info）與 origin/main 逐字相同', diff, 0);
+  chk('2000 組：移掉 leave_offset_h 後整份結果（金額、明細、ot_info）與 6d760db（#270 前）逐字相同', diff, 0);
   chk('有帶欄位的組數 > 0（比對不是空轉）', withField > 1000, true);
 } else if (OLD) console.log('  （本版與 origin/main 的 Payroll.gs 相同，跳過）');
 
