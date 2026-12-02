@@ -1961,15 +1961,23 @@ function renderRun(){
 /* 「超時/不足」欄只改顯示（2026-12-02 主管）：不足那一側先用可抵不足的假補回去，補平顯示 0（不紅），
    還有缺才紅字顯示剩下的。可抵假時數由後端 ot_info.leave_offset_h 帶來（引擎同一套 offset_shortfall 判斷，
    補休、出差、曠職不在內）；沒有這個欄位（舊月份、定案舊資料、舊後端）＝照原值顯示，前端不另寫假別判斷。
-   超時（原值 ≥ 0）不變。匯出（Excel／CSV／PDF／薪資單）不走這裡，仍是原值。 */
-function shortCell(r){
+   超時（原值 ≥ 0）不變。CSV／Excel 匯出同一欄共用 shortVal()（2026-12-02 主管：匯出檔也跟畫面一起改）；PDF／薪資單沒有這欄。 */
+function shortVal(r){   // 畫面與 CSV／Excel 匯出共用：回傳「超時/不足」要顯示的數字，null＝沒有值
   const s=r.surplus_hours;
-  if(s==null) return '—';
-  if(s>=0) return '+'+r2(s)+' H';
+  if(s==null) return null;
+  if(s>=0) return s;
   const o=Number(r.ot_info&&r.ot_info.leave_offset_h);
-  if(!(o>0)) return `<span class="bad">${r2(s)} H</span>`;
-  const left=r2(s+o), v=left<0?left:0;
-  const tip=`上班差 ${r2(-s)} H，已用可抵假 ${r2(o)} H 補`;
+  if(!(o>0)) return s;
+  const left=r2(s+o);
+  return left<0?left:0;
+}
+function shortCell(r){
+  const v=shortVal(r);
+  if(v==null) return '—';
+  if(r.surplus_hours>=0) return v===0?'0 H':'+'+r2(v)+' H';
+  const o=Number(r.ot_info&&r.ot_info.leave_offset_h);
+  if(!(o>0)) return `<span class="bad">${r2(v)} H</span>`;
+  const tip=`上班差 ${r2(-r.surplus_hours)} H，已用可抵假 ${r2(o)} H 補`;
   return v===0?`<span title="${tip}">0 H</span>`:`<span class="bad" title="${tip}">${v} H</span>`;
 }
 /* 加班逐日判斷的提醒（2026-11 起，Eason 2026-11-06）：引擎回 ot_info，這裡只負責列出來，不另算規則。
@@ -3706,7 +3714,7 @@ function exportCSV(){
   if(!RESULTS.length||elecPending()){toast('請先計算',true);return}
   const head=['姓名','型態','核定時數','基本工時','超時/不足','計薪加班','應付','應收','實付'];
   const rows=RESULTS.map(r=>[r.name,r.is_full_time?'正職':'計時',r.total_hours,r.base_hours??'',
-    r.surplus_hours??'',r.ot_paid_hours??'',Math.round(r.gross),Math.round(r.deduction),Math.round(r.net)]);
+    shortVal(r)??'',r.ot_paid_hours??'',Math.round(r.gross),Math.round(r.deduction),Math.round(r.net)]);
   const csv='﻿'+[head,...rows].map(a=>a.map(v=>`"${v}"`).join(',')).join('\r\n');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
@@ -3749,7 +3757,7 @@ function exportExcel(){
   if(!RESULTS.length||elecPending()){toast('此月份尚無資料，請先計算',true);return}
   const esc=xlsText;
   let sum=`<table border="1"><tr><th>姓名</th><th>型態</th><th>核定時數</th><th>支援時數</th><th>基本工時</th><th>超時/不足</th><th>計薪加班</th><th>應收</th><th>應付</th><th>實付</th></tr>`;
-  RESULTS.forEach(r=>{sum+=`<tr><td>${esc(r.name)}</td><td>${r.is_full_time?'正職':'計時'}</td><td>${r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):''}</td><td>${r.base_hours??''}</td><td>${r.surplus_hours??''}</td><td>${r.ot_paid_hours?r2(r.ot_paid_hours):''}</td><td>${Math.round(r.gross)}</td><td>${Math.round(r.deduction)}</td><td>${Math.round(r.net)}</td></tr>`});
+  RESULTS.forEach(r=>{sum+=`<tr><td>${esc(r.name)}</td><td>${r.is_full_time?'正職':'計時'}</td><td>${r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):''}</td><td>${r.base_hours??''}</td><td>${shortVal(r)??''}</td><td>${r.ot_paid_hours?r2(r.ot_paid_hours):''}</td><td>${Math.round(r.gross)}</td><td>${Math.round(r.deduction)}</td><td>${Math.round(r.net)}</td></tr>`});
   sum+='</table>';
   let det=`<table border="1"><tr><th>姓名</th><th>類別</th><th>項目</th><th>時數</th><th>費率</th><th>金額</th></tr>`;
   RESULTS.forEach(r=>{
