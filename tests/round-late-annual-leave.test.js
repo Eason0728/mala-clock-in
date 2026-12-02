@@ -20,7 +20,7 @@ const chk = (n, g, w) => {
   console.log((ok ? '✓ ' : '✗ ') + n + ': ' + JSON.stringify(g) + (ok ? '' : ' ← 規則要 ' + JSON.stringify(w)));
 };
 
-const cfg = { daily_hours: 8, leave_div_days: 30, leave_div_hours: 8, attend_deduct_per_day: 100 };
+const cfg = { daily_hours: 8, leave_div_days: 30, leave_div_hours: 8, attend_deduct_per_day: 100, ot_meal_fixed: 2000 };   // 伙食費 2026-12-02 起預設 0（伙食津貼取消）；這支的手算含伙食 2,000，改由參數 ot_meal_fixed 寫明，守的仍是原本的規則（不寫的話 39,000÷30÷8＝162.5 剛好整除，就測不到「時薪不先取整」）
 /* 假別表自己給，不吃內建預設（期望值才不會跟著預設表漂） */
 const LT = [
   { code: 'personal', name: '事假', pay_ratio: 0, cap_days: null, cap_basis: '', over_ratio: 0, tenure_months: null, under_ratio: 0 },

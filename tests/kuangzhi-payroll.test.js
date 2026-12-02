@@ -34,7 +34,7 @@ const KEY = 'test-admin-key';
 const ROOT = path.join(__dirname, '..');
 const AS = path.join(ROOT, 'apps-script');
 const BASE = process.env.KZ_BASE || 'f21cc25';
-const cur = (f) => { const t = fs.readFileSync(path.join(AS, f), 'utf8'); return f === 'Payroll.gs' ? require('./helpers/strip-short-display')(t) : t; };   // 2026-12-02：拿掉「超時/不足」顯示欄位再跟基準比（該欄位由 pay-short-display.test.js 守）
+const cur = (f) => { const t = fs.readFileSync(path.join(AS, f), 'utf8'); return f === 'Payroll.gs' ? require('./helpers/strip-short-display')(require('./helpers/strip-no-trip-meal')(t)) : t; };   // 2026-12-02：拿掉「超時/不足」顯示欄位再跟基準比（該欄位由 pay-short-display.test.js 守）
 const old = (f) => cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/' + f], { encoding: 'utf8', maxBuffer: 64 << 20 });
 const SRC = { now: { C: cur('Code.gs'), P: cur('Payroll.gs'), R: cur('Requests.gs'), SP: cur('SchedPub.gs') },
               base: { C: old('Code.gs'), P: old('Payroll.gs'), R: old('Requests.gs'), SP: old('SchedPub.gs') } };

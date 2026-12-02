@@ -747,6 +747,8 @@ function payCollect(ym, minH, store, holidayDates, cutoffDate) {
   // 國定假日的具體日期（計時同仁雙薪用）；沒給就是空集合，行為與加這個功能之前相同
   // 2026-11-17 三項更正的生效判斷：這支會被測試單獨抽出來跑，所以就地判斷、不呼叫外面的函式
   const R4 = String(ym) >= (typeof PAY_RULES4_FROM !== 'undefined' ? PAY_RULES4_FROM : '2026-11');
+  // 出差餐費（2026-12-02 拿掉）：PAY_TRIP_MEAL_OFF_FROM 起不給、不讀申請單地點、不列沒申請單提醒
+  const TM = R4 && String(ym) < (typeof PAY_TRIP_MEAL_OFF_FROM !== 'undefined' ? PAY_TRIP_MEAL_OFF_FROM : '2026-11');
   const HOLSET = {};
   (holidayDates || []).forEach(function (d) { HOLSET[String(d).trim()] = true; });
   const LTYPES = payLeaveTypes(store);
@@ -845,9 +847,9 @@ function payCollect(ym, minH, store, holidayDates, cutoffDate) {
     const k = String(r.emp_id) + '|' + String(normCellDate(r.date));
     breakReq[k] = (breakReq[k] || 0) + 1;
   });
-  // 出差申請單的地點（①，2026-11 起）：工號|日期 → 地點；同一天多張，只要有一張是「其他地點」就算其他地點
+  // 出差申請單的地點（①，2026-11 起；2026-12-02 出差餐費拿掉後不再讀）：工號|日期 → 地點；同一天多張，只要有一張是「其他地點」就算其他地點
   const tripReq = {};
-  if (R4) payClockRead(store, 'requests').forEach(function (r) {
+  if (TM) payClockRead(store, 'requests').forEach(function (r) {
     if (String(r.kind) !== 'trip' || String(r.status) !== 'approved') return;
     const k = String(r.emp_id) + '|' + String(normCellDate(r.date));
     const pl = payTripPlaceOf_(r.reason);
@@ -918,7 +920,7 @@ function payCollect(ym, minH, store, holidayDates, cutoffDate) {
     const o = out[emp];
     Object.keys(o._trip).forEach(function (d) {
       if ((o._dh[d] || 0) - o._trip[d] < MEALMIN) delete o._wd[d];
-      if (!R4) return;
+      if (!TM) return;
       // ①出差餐費：其他地點＝那天固定 100（不再另算餐費補助）；六個地點＝不給；沒有申請單＝不給、列提醒
       const pl = tripReq[String(emp) + '|' + d];
       if (pl === undefined || pl === '') (o._tripNo = o._tripNo || []).push(d);
@@ -936,8 +938,10 @@ function payCollect(ym, minH, store, holidayDates, cutoffDate) {
       const md = Object.keys(o._mens).sort();
       if (md.length) o.menstrual_times = md.map(function (x) { return o._mens[x]; });
     }
-    if (R4) {   // ②支援門市併績效要跟本店比對日期；①出差餐費
+    if (R4) {   // ②支援門市併績效要跟本店比對日期
       o.abs_dates = Object.keys(o._days).sort(); o.forget_dates = Object.keys(o._fd).sort();
+    }
+    if (TM) {   // ①出差餐費（2026-12-02 拿掉：TM 一律 false，不再帶這兩欄）
       o.trip_meal_days = payNum(o.trip_meal_days);
       o.trip_noform = (o._tripNo || []).sort();
     }
@@ -1966,7 +1970,7 @@ function payCompMonthCalc(ots, leaves, reqs, kinds) {
  *   例假（R）：有上班就加發一日（月工資 ÷30）；國定假日：8 小時內加發上班時數的時薪（月工資 ÷240，出勤規範 6-3）；兩者超過 8 小時照平日加班
  *   計時：時數本來就照時薪給，只加「加成」那一段（+0.34、+0.67、+1.67、例假 +1 倍，出勤規範 4-5）；
  *         國定假日維持既有的 holiday_double（當天整天加一倍），不另加逐日加成。
- * 加班時薪＝月工資 ÷240（不取整，金額才四捨五入）；月工資＝本薪＋職能＋夜間＋店長＋小編＋績效獎金上限（原全勤上限）＋伙食費（固定 2,000）。
+ * 加班時薪＝月工資 ÷240（不取整，金額才四捨五入）；月工資＝本薪＋職能＋夜間＋店長＋小編＋績效獎金上限（原全勤上限）＋伙食費（參數 ot_meal_fixed，2026-12-02 起預設 0＝伙食津貼已取消）。
  * 正職不再有「不足時數」倒扣；整月加班合計（平日加班＋休息日出勤時數）超過 54 小時只標紅、不擋。
  * 補休（每月加減）：本月休掉的補休時數依加班日期先後扣（4-7）；可抵平日全部與休息日前 2 小時（4-6），例假、國定假日出勤不能抵（4-10）；
  *   抵不掉的時數記 comp_over_h，不能鎖定。墨竹亭 2026-11 薪資起也適用（PAY_MZT_COMP_FROM，Eason 2026-11-14；之前月份墨竹亭不抵）。
@@ -2186,13 +2190,20 @@ function payFamilyOverVoid_(att, e, ym, cfg, ltypes) {
 function payRules3On_(ym) { return String(ym) >= PAY_RULES3_FROM; }
 function payIsSslStore_(store) { return /^SSL/.test(String(store || 'SSLGF')); }
 /* ── 2026-11-17 Eason 三項更正（2026-11 薪資起）──
- * ①出差餐費：出差到六個地點（墨竹亭新竹光復、新竹金山、台北六張犁、總部、台北瑞光、台中美村）不給餐費；
+ * ①出差餐費（2026-12-02 拿掉，見下方 PAY_TRIP_MEAL_OFF_FROM；以下是當初的規則）：出差到六個地點（墨竹亭新竹光復、新竹金山、台北六張犁、總部、台北瑞光、台中美村）不給餐費；
  *   其他地點那天固定給 100 元（正職、計時都給；不看主檔每日餐費、不用勾餐費補助），那天不再另算餐費補助。
  *   地點看出差申請單（LINE 申請頁下拉；主管代開）。沒有申請單、主管直接核定成出差的＝不給，薪資頁列提醒。
  * ②同品牌支援門市的遲到、早退、忘刷併進績效獎金（缺勤天數、歸零門檻、計時滿勤加給同一套）。推翻 11/05、11/07「績效只看本店」。
  * ③跨店請款＝支援時數 × 支援同仁時薪（正職＝月工資÷240、計時＝當月實際時薪），在成本分類（payroll.html costTotals）。 */
 var PAY_RULES4_FROM = '2026-11';
 function payRules4On_(ym) { return String(ym) >= PAY_RULES4_FROM; }
+/* 出差餐費拿掉（Eason 2026-12-02）：這個月份起不再產生出差餐費（trip_meal）、不再列「出差沒有申請單、沒給出差餐費」提醒、
+ * 也不再讀出差申請單的地點；原本「其他地點那天改領出差餐費、不算餐費補助」一併取消＝那天回到一般餐費補助規則
+ * （打卡時數 − 出差時數滿門檻才算一天，跟六個地點、跟 2026-10 以前相同）。
+ * 出差餐費本來就只在 PAY_RULES4_FROM（2026-11）起才有，兩個都是 2026-11＝任何月份都不會產生；2026-10 以前結果不變。
+ * 要恢復：把這個月份改晚（例 '9999-12'）。payCollect 會被測試單獨抽出來跑，那裡就地判斷（沒有這個常數＝當成 2026-11）。 */
+var PAY_TRIP_MEAL_OFF_FROM = '2026-11';
+function payTripMealOn_(ym) { return payRules4On_(ym) && String(ym) < PAY_TRIP_MEAL_OFF_FROM; }
 var PAY_TRIP_MEAL_AMT = 100;
 var PAY_TRIP_NOMEAL_KEYS = ['光復', '金山', '六張犁', '瑞光', '美村', '總部'];
 /** 出差地點是不是「不給餐費」的六個地點。下拉選項是「總部辦公室／新竹光復／新竹金山／台北六張犁／台北瑞光／台中美村」；
@@ -2243,7 +2254,7 @@ function payRules3Cfg_(cfg, store, ym) {
   if (!payIsSslStore_(store)) { o.pt_attend_plus = 0; o.pt_tenure_plus = 0; }
   return o;
 }
-var PAY_OT_MEAL_FIXED = 2000;        // 伙食費（算進月工資，Eason 2026-11-06：固定 2,000）
+var PAY_OT_MEAL_FIXED = 0;           // 伙食費（算進月工資）：2026-11-06 原訂固定 2,000，2026-12-02 Eason 取消＝0。參數表 ot_meal_fixed 有填照填的算，空白才用這個預設
 var PAY_OT_DIV = 240;                // 加班時薪分母
 var PAY_OT_DAY_DIV = 30;             // 一日工資分母（例假／國定假日加發一日、特休未休折算）
 var PAY_OT_MONTH_CAP = 54;           // 每月加班上限（只標紅）
@@ -2808,8 +2819,8 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
   if (payNum(e.mgr_allow))    push(earn, 'mgr_allow', '店長津貼', null, null, payNum(e.mgr_allow) * pr);
   if (payNum(e.editor_allow)) push(earn, 'editor_allow', '小編津貼', null, null, payNum(e.editor_allow));
   // 自訂加薪／扣款（工時分頁逐月填，名稱自訂）
-  // ①出差餐費（2026-11 起，正職計時都給）：出差到六個地點以外，每天固定 100
-  if (payRules4On_(ym) && payNum(att.trip_meal_days) > 0) push(earn, 'trip_meal', '出差餐費', payNum(att.trip_meal_days), PAY_TRIP_MEAL_AMT, payNum(att.trip_meal_days) * PAY_TRIP_MEAL_AMT);
+  // ①出差餐費（2026-11 起，正職計時都給）：出差到六個地點以外，每天固定 100。2026-12-02 拿掉（payTripMealOn_ 一律 false）
+  if (payTripMealOn_(ym) && payNum(att.trip_meal_days) > 0) push(earn, 'trip_meal', '出差餐費', payNum(att.trip_meal_days), PAY_TRIP_MEAL_AMT, payNum(att.trip_meal_days) * PAY_TRIP_MEAL_AMT);
   if (payNum(att.custom_add_amt)) push(earn, 'custom_add', String(att.custom_add_label || '自訂加薪'), null, null, payNum(att.custom_add_amt));
   // 第二筆以後（2026-10-10 Eason：同一人同月要能有多筆自訂加薪，例：8月分紅＋AI種子計畫補助）
   (att.custom_add_more || []).forEach(function (x) {
@@ -2951,7 +2962,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     earn: earn, ded: ded, gross: gross, deduction: deduct, net: gross - deduct, leave_rate: rate,
     pt_attend: ptAttendInfo,
   };
-  if (otS && att.trip_noform && att.trip_noform.length) out._trip_noform = att.trip_noform.slice();
+  if (otS && payTripMealOn_(ym) && att.trip_noform && att.trip_noform.length) out._trip_noform = att.trip_noform.slice();
   if (otS) out.ot_info = { ot_h: otS.ot_month_h, over_cap: otS.ot_month_h > PAY_OT_MONTH_CAP, missing: otS.missing,
     no_show: otS.no_show, rdo: otS.rdo_dates, hol: otS.hol_dates, comp_h: otS.comp_used_h, comp_over_h: otS.comp_over_h,
     manual_sup_h: payNum(att.daily.manual_sup_h) };
@@ -5132,7 +5143,7 @@ function payInputsBase(ym, store, cutoffDate, opt) {   // opt.punch（2026-12-01
     sv.leaves = col.leaves || {};
     sv.other_h = payNum(col.other_h);
     // 2026-11-17：支援門市併績效要用的本店日期、出差沒申請單的日子，同樣只有歸集值
-    if (payRules4On_(ym)) sv.trip_meal_days = payNum(col.trip_meal_days);   // ①出差餐費只看歸集值
+    if (payTripMealOn_(ym)) sv.trip_meal_days = payNum(col.trip_meal_days);   // ①出差餐費只看歸集值（2026-12-02 拿掉）
     if (col.abs_dates) sv.abs_dates = col.abs_dates;
     if (col.forget_dates) sv.forget_dates = col.forget_dates;
     if (col.trip_noform) sv.trip_noform = col.trip_noform;
@@ -10438,7 +10449,7 @@ const PAY_SHADOW_MAX_COLS_ = 60;
 const PAY_SHADOW_RAW_MAX_ROWS_ = 200000;
 const PAY_SHADOW_CELL_BUDGET_ = 3000000;
 
-/* 參數表只出這些鍵＝計算真的會讀的：PAY_CONFIG_DEFAULT 全部（含 payCfgPos_ 的分母類）＋ot_meal_fixed（加班誤餐費，payCfgNum）＋
+/* 參數表只出這些鍵＝計算真的會讀的：PAY_CONFIG_DEFAULT 全部（含 payCfgPos_ 的分母類）＋ot_meal_fixed（伙食費，算進月工資，payCfgNum）＋
    公司負擔五項 PNL_CO_ITEMS（人事成本用）。鍵要逐字相同（payConfig 也是逐字比 r.key）。日後計算多讀一個參數鍵，要在這裡加，否則影子會少那個鍵。 */
 const PAY_SHADOW_CONFIG_KEYS_ = (function () {
   const o = {};

@@ -16,7 +16,8 @@ const eq = (got, want, m) => {
 const ST = 'SSLGF';
 const E = () => ftEmp({ emp_id: 'E05', name: '代號戊', hire_date: '2024-05-01', leave_date: '2026-11-01', active: 'false' });
 function env(run, item) {
-  const data = { master: [E()], holiday: [{ ym: '2026-11', red_days: 10, note: '', dates: '', store: '' }], config: [], run: run || [], item: item || [], input: [], bonus: [],
+  // 伙食費 2026-12-02 起預設 0（伙食津貼取消）；這支的手算含伙食 2,000，改由參數 ot_meal_fixed 寫明，守的仍是原本的規則
+  const data = { master: [E()], holiday: [{ ym: '2026-11', red_days: 10, note: '', dates: '', store: '' }], config: [{ key: 'ot_meal_fixed', value: 2000, note: '', store: '' }], run: run || [], item: item || [], input: [], bonus: [],
     audit: [], leave_type: [], xmap: [], leave_span: [], leave_event: [], cost_snapshot: [], store: [{ code: ST, name: '甲店（虛構）', clock_ss_id: '', emp_prefix: '', active: 'true' }] };
   const s = load({ data, clock: { SSLGF: { roster: [], approved: [], events: [], leave: [], requests: [] } }, today: '2026-12-02' });
   vm.runInContext('CONFIG.ADMIN_KEY = "k";', s);

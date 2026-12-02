@@ -43,7 +43,7 @@ const E = {};
   new Function('exports', "function pad2(n){return ('0'+n).slice(-2)}\n" + GS.slice(a, b) +
     '\nexports.payCalcOne=payCalcOne;exports.payNum=payNum;')(E); }
 const item = (r, k) => { const x = [].concat(r.earn, r.ded).find(i => i.item_key === k); return x ? x.amount : null; };
-const cfg = { daily_hours: 8, leave_div_days: 30, leave_div_hours: 8, attend_deduct_per_day: 100 };
+const cfg = { daily_hours: 8, leave_div_days: 30, leave_div_hours: 8, attend_deduct_per_day: 100, ot_meal_fixed: 2000 };   // 伙食費 2026-12-02 起預設 0（伙食津貼取消）；這支的手算含伙食 2,000，改由參數 ot_meal_fixed 寫明，守的仍是原本的規則
 const LT = [
   { code: 'personal', name: '事假', pay_ratio: 0, cap_days: null, cap_basis: '', over_ratio: 0, tenure_months: null, under_ratio: 0 },
   { code: 'sick', name: '病假', pay_ratio: 0.5, cap_days: 30, cap_basis: 'year', over_ratio: 0, tenure_months: null, under_ratio: 0 },

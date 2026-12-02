@@ -77,7 +77,7 @@ def calc_one(m, inp, cfg):
         earn.append({'item_key': 'support', 'item_label': '跨店支援', 'qty': support,
                      'rate': wage, 'amount': round(support * wage)})
     for key, label in (('skill_allow', '技術加給'), ('job_allow', '職務加給'), ('night_allow', '夜班津貼'),
-                       ('mgr_allow', '主管加給'), ('meal_allow', '伙食津貼')):
+                       ('mgr_allow', '主管加給'), ('meal_allow', '餐費補助/日')):   # meal_allow＝主檔「餐費補助/日」（正式算法＝天數×每日、要勾選）；mock 簡化成直接加一筆。伙食津貼 2026-12-02 已取消
         amt = _num(m.get(key))
         if amt:
             earn.append({'item_key': key, 'item_label': label, 'qty': None,
