@@ -206,6 +206,13 @@ console.log('\n══ ③ 讀取次數 ══');
   eq((cb['clock:roster'] || 0) - (ca['clock:roster'] || 0), 1, '（測試替身沒有快取）payClockRead roster 多呼叫 1 次＝正式環境命中 PAY_CLOCK_CACHE 的那一次');
 }
 
+console.log('\n══ ③b 改動範圍 ══');
+{
+  let same = false, why = '';
+  try { same = require('./helpers/strip-id-clash')(NEWP) === OLDP; } catch (e) { why = String(e.message || e); }
+  eq(same, true, 'Payroll.gs 拿掉本件兩處（payIdClash_ 函式、payroll_month 一行）後跟 336f00a 逐字相同' + (why ? '：' + why : ''));
+}
+
 console.log('\n══ ④ 畫面（payroll.html）══');
 {
   const H = fs.readFileSync(path.join(__dirname, '..', 'payroll.html'), 'utf8');
