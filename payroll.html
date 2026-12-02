@@ -1526,7 +1526,7 @@ function costTotals(){
     if(r.is_full_time){
       const mo=(_m.yearend_months===''||_m.yearend_months==null)?n(CFG.yearend_months):n(_m.yearend_months);
       if(mo>0){
-        const bse=n(_m.base)+(n(_m.skill_allow)+n(_m.job_allow))+n(_m.night_allow)+n(_m.mgr_allow)+n(_m.attend_cap);
+        const bse=n(_m.base)+(n(_m.job_allow)?Math.round((n(_m.skill_allow)+n(_m.job_allow))*1e6)/1e6:n(_m.skill_allow))+n(_m.night_allow)+n(_m.mgr_allow)+n(_m.attend_cap);
         g.ye+=bse*mo/12*_pr;
         _e.yearend_months=mo; _e.yearend=bse*mo/12*_pr;
       }
