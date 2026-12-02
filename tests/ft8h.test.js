@@ -38,7 +38,7 @@ function makeEnv(now) {
     managers: sheet('managers', [['name', 'key', 'active', 'allow_acting'], ['測試主管', 'MK', 'true', ''], ['門市營運系統', 'SYS', 'true', 'TRUE']]),
     roster: sheet('roster', [['emp_id', 'name', 'active', 'line_user_id'], ['E01', '測試一', 'true', 'U1'], ['E02', '測試二', 'true', '']]),
   };
-  const props = { REQ_STRICT_FROM: '2026-11-11' };   // 2026-11-17 加嚴預設改 11/1 起；這支有測加嚴前的日子，固定用原本的 11/11
+  const props = { REQ_STRICT_FROM: '2026-11-11', REQ_RELAX_DOC: 'off' };   // 第 4 批（2026-12-02）：這支測改之前的擋法，A01 放寬開關固定關；放行另見 att-ux-b4.test.js   // 2026-11-17 加嚴預設改 11/1 起；這支有測加嚴前的日子，固定用原本的 11/11
   let nowIso = now || '2026-11-20T16:00:00+08:00';
   let rnd = 0;
   const seqMath = Object.assign(Object.create(Math), { random: () => (rnd++ % 1296) / 1296 });
@@ -264,6 +264,16 @@ ok('審查 4：跨店加班單開太多也擋（支援那家應有 2、開了 3�
   sb = makeEnv(); addReq(sb, R2({ kind: 'ot', start: '13:00', end: '15:00', hours: 2 }));
   r = chk(sb, 6, [P2('09:00', '15:00')], [S2('09:00', '15:00')], FT({ sched_support: false, peer: { worked: true, pending: false, work: 4, leave: 0, ot: 0, names: ['mztlzl'] } }));
   assert.ok(/應有的加班是 0 小時/.test(r.message) && /要在被支援的 墨竹亭台北六張犁 開加班單/.test(r.message), r.message);
+});
+ok('第 4 批 A01（2026-12-02）：開關沒設時，兩家合計「加班單太多」先放行、relaxed_out 帶 ot_excess；別家要開的加班單（ot_peer）照擋', () => {
+  let sb = makeEnv(); delete sb.__props.REQ_RELAX_DOC; addReq(sb, R2({ kind: 'ot', start: '18:00', end: '21:00', hours: 3 }));
+  const out = [];
+  let r = chk(sb, 4, [P2('17:00', '21:00')], [S2('17:00', '21:00')], FT({ sched_support: true, relaxed_out: out, peer: { worked: true, pending: false, work: 6, leave: 0, ot: 0, names: ['gf'] } }));
+  assert.strictEqual(r, null, JSON.stringify(r)); assert.strictEqual(JSON.stringify(out.map((x) => [x.rule, x.code])), JSON.stringify([['ot_hours', 'ot_excess']]));
+  sb = makeEnv(); delete sb.__props.REQ_RELAX_DOC; addReq(sb, R2({ kind: 'ot', start: '13:00', end: '15:00', hours: 2 }));
+  r = chk(sb, 6, [P2('09:00', '15:00')], [S2('09:00', '15:00')], FT({ sched_support: false, peer: { worked: true, pending: false, work: 4, leave: 0, ot: 0, names: ['mztlzl'] } }));
+  assert.ok(r && /要在被支援的 墨竹亭台北六張犁 開加班單/.test(r.message) && !/應有的加班是 0 小時/.test(r.message), JSON.stringify(r));
+  assert.strictEqual(JSON.stringify((r.relaxed || []).map((x) => x.code)), '["ot_excess"]');
 });
 ok('核定預覽回 ft8_gap（撤銷試算用）', () => {
   const sb = makeEnv();

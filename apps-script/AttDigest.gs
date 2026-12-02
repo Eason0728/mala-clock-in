@@ -42,6 +42,16 @@ function attDigestCmp_(a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
  *  不排除的話，吳佳宜（央廚 HQ-01）會被總部再回一份 hq:HQ-01，mini 當成另一個人。同 Cap10.gs／Requests.gs reqPeerMine_。 */
 function attDigestOwnRow_(r) { return !String((r && r.mirror_src) || '').trim(); }
 
+/** approved 的 doc_flags（Code.gs handleMgrApprove 寫的 JSON 陣列，第 4 批 A01）→ 只留認得的代碼（Requests.gs REQ_RELAX_RULES_ 的格式：小寫英文＋底線）；空白、壞掉＝[] */
+function attDigestDocFlags_(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return [];
+  let arr;
+  try { arr = JSON.parse(s); } catch (e) { return []; }
+  if (!Array.isArray(arr)) return [];
+  return arr.filter(function (x, i) { return typeof x === 'string' && /^[a-z_]{1,24}$/.test(x) && arr.indexOf(x) === i; }).slice(0, 8);
+}
+
 /** 請假表（日期→姓名→[{type,hours}]）：同 Code.gs leaveByDateName_，只多跳過鏡像列（Mirror.gs 也抄 leave 分頁）。 */
 function attDigestLeaveMap_(ss) {
   const out = {};
@@ -164,7 +174,7 @@ function handleAttDigestData(body) {
     const blocked = inEvs.length > 0 && !inEvs.some(function (e) { return String(e.status) === 'ok'; });
     const at = rec ? String(normCellTs(rec.entered_at)).trim() : '';
     if (!rec && !blocked && !(punch && punch.segments.length)) return null;
-    return {
+    const row = {
       store: store, date: d, emp_id: emp, name: nm(emp),
       punch_hours: hasPunch ? dayReferenceHours_(punch, d, today) : null,
       punch_blocked: blocked,
@@ -173,6 +183,9 @@ function handleAttDigestData(body) {
       home_hidden: hidden(emp),
       leave_hours: leaveHoursOf(d, emp),
     };
+    const flags = rec ? attDigestDocFlags_(rec.doc_flags) : [];
+    if (flags.length) row.doc_flags = flags;   // 第 4 批 A01（2026-12-02）：這天最新一筆核定是先放行的單據不符（重新核定沒問題就自然消失）；沒有就不帶，回應形狀不變
+    return row;
   }).filter(function (x) { return x !== null; });
 
   // ── newly_approved：entered_at ∈ (since, until]，不看工作日期 ──

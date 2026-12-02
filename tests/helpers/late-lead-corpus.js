@@ -61,7 +61,7 @@ for (let i = 0; i < N; i++) {
     if (s[0] != null) events.push([ts(s[0]), 'E01', 'in']);
     if (s[1] != null) events.push([ts(s[1]), 'E01', 'out']);
   });
-  const m = make({ now: T('2026-12-20T10:00:00'), props: { REQ_STRICT_FROM: '2026-11-01' },
+  const m = make({ now: T('2026-12-20T10:00:00'), props: { REQ_STRICT_FROM: '2026-11-01', REQ_RELAX_DOC: 'off' },   /* 第 4 批（2026-12-02）：這份語料比上午整段沒到改算遲到的新舊版，A01 放寬開關固定關（基準版本來就不認得這個屬性） */
     config: sc.brk ? { NO_PUNCH_BREAK_START: hm(sc.brk[0]), NO_PUNCH_BREAK_END: hm(sc.brk[1]) } : {},
     self: { roster: [ME], events } });
   const sh = m.sb.reqSheet_(m.self, true);
