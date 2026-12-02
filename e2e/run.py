@@ -1179,7 +1179,8 @@ def main():
 
             print('── 階段A：真打卡（今天）──')
             phase_clock(page, data, exp)
-            page.on('dialog', lambda d: (DIALOGS.append(d.message), d.accept()))      # 送出核定等確認視窗（內容留給批次核准驗）
+            # 送出核定等確認視窗（內容留給批次核准驗）；問日期的 prompt（差異清單「重新啟用」問復職日，2026-12-02）回今天
+            page.on('dialog', lambda d: (DIALOGS.append(d.message), d.accept(datetime.now().strftime('%Y-%m-%d')) if d.type == 'prompt' else d.accept()))
             print('── 階段B：值班核定（昨天的紀錄）──')
             phase_manager(page, data, exp)
             print('  ↳ 本月待核定提醒卡片（要在任何人被核定之前驗）')

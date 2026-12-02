@@ -43,7 +43,7 @@ const J = (x) => JSON.parse(JSON.stringify(x));
   const git = (a) => { try { return execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch (e) { return null; } };
   const base = String(git(['merge-base', 'HEAD', 'origin/main']) || '').trim();
   const bs = base ? git(['show', base + ':apps-script/Payroll.gs']) : null;
-  if (bs && !/PAY_TRIP_MEAL_OFF_FROM/.test(bs)) chk('換回出差餐費／伙食費預設之後，跟分岔點 ' + base.slice(0, 7) + ' 的 Payroll.gs 逐字相同（改動只有 strip 列的那幾處）', OLD === bs, true);
+  if (bs && !/PAY_TRIP_MEAL_OFF_FROM/.test(bs)) chk('換回出差餐費／伙食費預設之後，跟分岔點 ' + base.slice(0, 7) + ' 的 Payroll.gs 逐字相同（改動只有 strip 列的那幾處；同仁名單自動同步另由 strip-master-autosync 拿掉、master-autosync.test.js 守）', strip(require('./helpers/strip-master-autosync')(NEW)) === bs, true);
   else chk('換回之後沒有 PAY_TRIP_MEAL_OFF_FROM、伙食費預設回到 2000', [/PAY_TRIP_MEAL_OFF_FROM/.test(OLD), /var PAY_OT_MEAL_FIXED = 2000;/.test(OLD)], [false, true]);
 }
 
