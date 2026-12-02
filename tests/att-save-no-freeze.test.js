@@ -647,9 +647,9 @@ console.log('\n── §7 改動範圍 ──');
     return o; };
   /* 疊在上面的「薪資頁加速第 2 步第一包」（perf/pay-read-batch-shadow；看得到 paySelfSS_）有自己的改動清點
      （tests/pay-read-batch-shadow.test.js 六：工作樹拿掉那包的行後＝基準 commit 逐字相同）。工作樹有那包時，這一節改拿固定 commit 的 Payroll.gs
-     （＝那包合併前的主線）來清點本 PR 的範圍，不拿會變動的 origin/main；沒有那包＝照舊比工作樹。固定 commit 跟著那包換基準時改（ATT_FW_INV_REF 可覆蓋）。 */
+     （＝那包合併前的主線）來清點本 PR 的範圍，不拿會變動的 origin/main；沒有那包＝照舊比工作樹。固定 commit 在 tests/helpers/bshadow-base.js（ATT_FW_INV_REF 可覆蓋）。 */
   const SRC7B = /function paySelfSS_\(/.test(NEW_SRC)
-    ? require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', (process.env.ATT_FW_INV_REF || 'ac19b97b7040af2e5b75d2e71b9bc4d07cfde79f') + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })))
+    ? require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(require('./helpers/bshadow-base').src(process.env.ATT_FW_INV_REF)))
     : NEW_SRC;
   /* 疊在上面的「總監免打卡」（2026-12-01 總監排班第一包）加的幾處先拿掉再清點（tests/helpers/dir-exempt-strip.js；範圍由 tests/director-exempt.test.js 守）；沒有那幾處＝原樣 */
   const DIRX = require('./helpers/dir-exempt-strip')(SRC7B);

@@ -1,7 +1,7 @@
 /**
  * 薪資頁加速第 2 步第一包（2026-12-01）：G1 補記沒計到的讀取、G2 同一請求只開一次薪資試算表、A 新舊雙讀比對（PAY_BATCH_SHADOW，只比對、不採用）。
  *
- * 不可降的標準（基準＝2026-12-02 起主線 6d760db 的 Payroll.gs〔整合前是補休帳支援店帳號 PR 頭 de2f01a〕，sha1 釘住）：
+ * 不可降的標準（基準＝tests/helpers/bshadow-base.js 釘的主線 commit 的 Payroll.gs〔12/02 起；整合前是補休帳支援店帳號 PR 頭 de2f01a〕，sha1 釘住）：
  *   一、開關全關（PAY_TIMING 沒設）：四支被計時動作＋全部薪資動作＋06:00／09:00 觸發器的回應、所有試算表格子、找分頁（getSheetByName）的順序與次數
  *       跟基準逐位元組相同；開本系統試算表（openById SELF）每請求最多 1 次（G2，預期差異）。
  *   二、PAY_TIMING＝resp、雙讀關：回應去掉 _timing 後相同；_timing 拿掉毫秒後只有兩種差異——io 多 rso.<分頁>（G1）、io open.self 的 n 變 1（G2）。
@@ -26,14 +26,16 @@ const ok = (c, m) => eq(!!c, true, m);
 
 const NEW_SRC = H.R('apps-script/Payroll.gs');
 /* 三種底版（自動認）：
- *   ① 2026-12-02 起：已 merge 主線 6d760db（有 PAY_COMP_XOT_FROM＝補休抵加班算支援帳號那版之後）→ 基準＝6d760db（固定 commit，不用會變動的 origin/main）；
+ *   ① 2026-12-02 起：已 merge 主線（有 PAY_COMP_XOT_FROM＝補休抵加班算支援帳號那版之後）→ 基準＝tests/helpers/bshadow-base.js 的固定 commit
+ *      （不用會變動的 origin/main；12/02 凌晨 6d760db、12/02 晚 031e860＝main ac19b97＋PR 274）；
  *   ② 疊在補休帳支援店帳號 PR（de2f01a，有 PAY_CLOCK_MISSING）上（12/1 原始分支頭 fe50027）；
  *   ③ 只疊在分段計時版（6c3a8bb）上（替代分支 perf/pay-read-batch-shadow-timing）。
- * 之後再 merge 新的主線：把 ① 的 ref 與 sha1 換成新 merge 的主線 commit（sha1＝`git show <commit>:apps-script/Payroll.gs | shasum | cut -c1-12`）。 */
+ * 之後再 merge 新的主線：只改 tests/helpers/bshadow-base.js 的 REF／SHA1（sha1＝`git show <commit>:apps-script/Payroll.gs | shasum | cut -c1-12`）。 */
 const ON_MAIN = /var PAY_COMP_XOT_FROM =/.test(NEW_SRC);
 const ON_COMPX = /PAY_CLOCK_MISSING/.test(NEW_SRC);
-const BASE_REF = process.env.PAY_BS_BASE || (ON_MAIN ? 'ac19b97b7040af2e5b75d2e71b9bc4d07cfde79f' : ON_COMPX ? 'de2f01a' : '6c3a8bb'),
-  BASE_SHA1 = ON_MAIN ? '6468ceb578e0' : ON_COMPX ? '23e5c5413d9e' : '514dcc46e579';
+const BB = require('./helpers/bshadow-base');
+const BASE_REF = process.env.PAY_BS_BASE || (ON_MAIN ? BB.REF : ON_COMPX ? 'de2f01a' : '6c3a8bb'),
+  BASE_SHA1 = ON_MAIN ? BB.SHA1 : ON_COMPX ? '23e5c5413d9e' : '514dcc46e579';
 const BASE_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_REF + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
 if (!process.env.PAY_BS_BASE && crypto.createHash('sha1').update(BASE_SRC).digest('hex').slice(0, 12) !== BASE_SHA1) throw new Error('基準內容不對');
 console.log('基準＝' + BASE_REF + '（' + BASE_SHA1 + '）');
@@ -418,7 +420,7 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
   eq(rt, true, '五 日期時間往返到秒都一樣');
 }
 
-/* ── 六、改動清點（對基準：6d760db；整合前 de2f01a）：只動這幾支，薪資計算引擎一字不改 ── */
+/* ── 六、改動清點（對基準：bshadow-base 的固定 commit；整合前 de2f01a）：只動這幾支，薪資計算引擎一字不改 ── */
 {
   const fnMap = (src) => { const o = {}, re = /^function ([A-Za-z0-9_$]+)\s*\(/gm; let mm; const idx = []; while ((mm = re.exec(src))) idx.push([mm[1], mm.index]);
     idx.forEach(([n, i], k) => { o[n] = src.slice(i, k + 1 < idx.length ? idx[k + 1][1] : src.length).replace(/\n\/\*[\s\S]*$/, '').replace(/\n(var|const) [\s\S]*$/, '').trimEnd(); }); return o; };
@@ -450,7 +452,7 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
  *   ③ 跨店請款固定費率的鎖月防線 paySupFlatStale_ 讀 master → payRead；
  *   ④ 歷任單位去重 payHistKeyCtx_ 讀 store → payRead（payHistRawKey_ 只取 spreadsheetId()，不開表）；
  *   ⑤ payCompXmapRows_ 多了請求內快取，開表改 paySelfSS_（G2），讀表走 readSheetAsObjects（G1 記 rso.*）。
- * 這一節造一個會走到 ①② 的世界（支援店帳號有補休、新版頁面逐欄手填存檔），驗：全關跟 6d760db 逐位元組相同；resp＋雙讀開跟雙讀關相同、逐格 0 差異；
+ * 這一節造一個會走到 ①② 的世界（支援店帳號有補休、新版頁面逐欄手填存檔），驗：全關跟基準逐位元組相同；resp＋雙讀開跟雙讀關相同、逐格 0 差異；
  * ① 真的走到（呼叫堆疊看得到 payCompXotH_ 叫 payClockRead）；支援店 leave 造差異 → 抓得到 x.leave、回應照樣相同。 */
 {
   const xotTweak = (extra) => (w) => {
@@ -486,9 +488,9 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
   console.log('  （參考）七 基準各步：' + r7.join(' / ') + '；payCompXotH_ 叫 payClockRead 次數：' + A7.map((x) => x.xot).join(' / '));
   ok(A7.some((x) => x.xot > 0), '七 ① 補休抵加班算支援帳號那段真的有讀表（payCompXotH_ → payClockRead）');
   ok(r7[2] === 'ok' && /"att_fmt":2/.test(A7[1].text), '七 ② 新版頁面逐欄手填存檔真的寫進去（att_fmt 2 路徑）');
-  // 全關：跟 6d760db 逐位元組相同
+  // 全關：跟基準逐位元組相同
   const B7 = run7(mkWorld(NEW_SRC, {}, xotTweak(spy)));
-  eq(B7.map((x, i) => (x.text === A7[i].text && x.snap === A7[i].snap ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 全關：回應與格子跟 6d760db 逐字相同');
+  eq(B7.map((x, i) => (x.text === A7[i].text && x.snap === A7[i].snap ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 全關：回應與格子跟基準 ' + BASE_REF.slice(0, 7) + ' 逐字相同');
   eq(B7.map((x, i) => (JSON.stringify(sheetsOnly(x.log)) === JSON.stringify(sheetsOnly(A7[i].log)) ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 全關：找分頁的順序與次數相同');
   eq(B7.map((x, i) => selfOpens(x.log) <= selfOpens(A7[i].log)).every(Boolean), true, '七 全關：開本系統表每一步不比基準多（新版 ' + B7.map((x) => selfOpens(x.log)).join('/') + '、基準 ' + A7.map((x) => selfOpens(x.log)).join('/') + '）');
   // resp、雙讀關 vs 雙讀開
@@ -496,7 +498,7 @@ const C = run(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: ' On ' },
   let calls7;
   const C7 = run7(mkWorld(NEW_SRC, { PAY_TIMING: 'resp', PAY_BATCH_SHADOW: 'on' }, xotTweak((w) => { calls7 = fakeApi(w); })));
   eq(C7.map((x, i) => (stripTm(x.text).body === stripTm(BT7[i].text).body && x.snap === BT7[i].snap ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 雙讀開：回應（去掉 _timing）與格子跟雙讀關相同');
-  eq(BT7.map((x, i) => (stripTm(x.text).body === A7[i].text ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 resp：回應去掉 _timing 跟 6d760db（全關）相同');
+  eq(BT7.map((x, i) => (stripTm(x.text).body === A7[i].text ? '' : i + ' ' + x.label)).filter(Boolean), [], '七 resp：回應去掉 _timing 跟基準 ' + BASE_REF.slice(0, 7) + '（全關）相同');
   const T7 = C7.map((x) => stripTm(x.text).tm).filter(Boolean);
   const tot7 = T7.reduce((a, t) => { ['sheets', 'same', 'diff', 'cells', 'fail', 'uns', 'skip'].forEach((k) => { a[k] = (a[k] || 0) + ((t.bs && t.bs.s && t.bs.s[k]) || 0); }); return a; }, {});
   console.log('  （參考）七 雙讀合計：' + JSON.stringify(tot7) + '；批次呼叫 ' + calls7.length + ' 次');

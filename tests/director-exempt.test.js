@@ -171,7 +171,10 @@ console.log('══ ① 純函式 ══');
 console.log('\n══ ② 名單沒有／讀不到／空的：跟 c551f67 逐位元組相同 ══');
 eq(OLDP !== NEWP, true, '基準與本版確實不同（比對有意義）');
 {
-  const DX = require('./helpers/dir-exempt-strip')(NEWP);
+  /* 疊在上面的「薪資頁加速第一包」（perf/pay-read-batch-shadow；看得到 paySelfSS_）有自己的改動清點（tests/pay-read-batch-shadow.test.js 六）；
+     工作樹有那包時，這一項改拿那包合併前主線的固定 commit（tests/helpers/bshadow-base.js，DIRX_INV_REF 可覆蓋）同樣拿掉職務加給後清點；沒有那包＝照舊比工作樹。 */
+  const NEWP_INV = /function paySelfSS_\(/.test(NEWP) ? require('./helpers/strip-job-allow')(require('./helpers/bshadow-base').src(process.env.DIRX_INV_REF)) : NEWP;
+  const DX = require('./helpers/dir-exempt-strip')(NEWP_INV);
   // 區段 sha1 釘在 tests/helpers/dir-exempt-strip.js 的 SECTION_SHA1；刻意改了 payDirList_～payDirWarnView_ 要重算：
   // node -e "console.log(require('./tests/helpers/dir-exempt-strip').sectionSha(require('fs').readFileSync('apps-script/Payroll.gs','utf8')))"
   eq(require('./helpers/dir-exempt-strip').sectionSha(NEWP), require('./helpers/dir-exempt-strip').SECTION_SHA1, '總監免打卡函式區段跟釘住的 sha1 相同（區段內改一行，清點測試就會紅）');

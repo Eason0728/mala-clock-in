@@ -633,9 +633,9 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 };
 /* 疊在上面的「薪資頁加速第 2 步第一包」（perf/pay-read-batch-shadow：G1 補記、G2 只開一次、PAY_BATCH_SHADOW）有自己的改動清點
    （tests/pay-read-batch-shadow.test.js：工作樹拿掉那包的行後＝基準 commit 逐字相同）；工作樹有那包時（看得到 paySelfSS_），這一節改拿固定 commit
-   （那包最近一次換基準時的主線）的 Payroll.gs 來清點，不拿會變動的 origin/main；跟 P_NEW 一樣先拿掉職務加給與「超時/不足」顯示。工作樹沒有那包＝照舊比工作樹。 */
+   （tests/helpers/bshadow-base.js：那包最近一次換基準時的主線）的 Payroll.gs 來清點，不拿會變動的 origin/main；跟 P_NEW 一樣先拿掉職務加給與「超時/不足」顯示。工作樹沒有那包＝照舊比工作樹。 */
 const P_INV = /function paySelfSS_\(/.test(P_NEW)
-  ? require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(execFileSync('git', ['show', (process.env.COMP_XSTORE_INV_REF || 'ac19b97b7040af2e5b75d2e71b9bc4d07cfde79f') + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 })))
+  ? require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(require('./helpers/bshadow-base').src(process.env.COMP_XSTORE_INV_REF)))
   : P_NEW;
 /* 疊在上面的「補休抵加班算進支援店帳號補休」（feat/comp-ot-xstore）加的幾處先拿掉（tests/helpers/comp-ot-strip.js；那幾處的範圍由 tests/comp-ot-xstore.test.js 第 13 段守），
    這一段照舊只清點補休帳 r7 的改動範圍。這個檔在 r7 分支單獨跑時（沒有那幾處）＝原樣比。 */
