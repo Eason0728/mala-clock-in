@@ -193,6 +193,14 @@ const sAnn = seg('function payAnnualInfo(', '/* ══════════�
 chk('特休 1 處、年度上限 2 處（含婚假）都用 payIsMirrorRow_，沒有直接比 mirror_src',
   [(sAnn.match(/payIsMirrorRow_\(l\)/g) || []).length, (sUB.match(/payIsMirrorRow_\(l\)/g) || []).length, /mirror_src/.test(sAnn), /mirror_src/.test(sUB)], [1, 2, false, false]);
 
+// 2j 拿掉後＝基準：tests/helpers/strip-annual-mirror.js（給別支清點測試用）換回原句後，payLeaveUsedBefore、payAnnualInfo～payIsMirrorRow_ 兩段跟基準逐字相同
+{
+  const AMX = require('./helpers/strip-annual-mirror')(P_NEW);
+  const segOf = (src, a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const twoSeg = (src) => segOf(src, 'function payLeaveUsedBefore(', '/* ═══════════════════ 假別參數表') + segOf(src, 'function payAnnualInfo(', '/** 補休已用的來源列');
+  chk('換回原句的清點工具：' + AMX.n + ' 處都找到、兩段換回後跟基準（' + BASE + '）逐字相同', [AMX.missing, twoSeg(AMX.src) === twoSeg(P_OLD), twoSeg(P_NEW) !== twoSeg(P_OLD)], [[], true, true]);
+}
+
 /* ═══ 3) 沒有鏡像列：隨機對照兩版逐位元組相同 ═══ */
 console.log('\n══ 3) 沒有鏡像列（含三個總部代號共用總部表）：隨機對照基準逐位元組相同 ══');
 const N = Number(process.env.ANNUAL_MIRROR_N || 600);
