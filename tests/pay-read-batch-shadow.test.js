@@ -27,7 +27,7 @@ const ok = (c, m) => eq(!!c, true, m);
 const NEW_SRC = H.R('apps-script/Payroll.gs');
 /* 三種底版（自動認）：
  *   ① 2026-12-02 起：已 merge 主線（有 PAY_COMP_XOT_FROM＝補休抵加班算支援帳號那版之後）→ 基準＝tests/helpers/bshadow-base.js 的固定 commit
- *      （不用會變動的 origin/main；12/02 凌晨 6d760db、12/02 晚 031e860＝main ac19b97＋PR 274）；
+ *      （不用會變動的 origin/main；12/02 凌晨 6d760db、12/02 晚 d7e4119＝main 4c21c88＋PR 274 的合成合併）；
  *   ② 疊在補休帳支援店帳號 PR（de2f01a，有 PAY_CLOCK_MISSING）上（12/1 原始分支頭 fe50027）；
  *   ③ 只疊在分段計時版（6c3a8bb）上（替代分支 perf/pay-read-batch-shadow-timing）。
  * 之後再 merge 新的主線：只改 tests/helpers/bshadow-base.js 的 REF／SHA1（sha1＝`git show <commit>:apps-script/Payroll.gs | shasum | cut -c1-12`）。 */
