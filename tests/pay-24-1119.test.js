@@ -202,7 +202,7 @@ function front(fetchPlan, monthStatus) {
   const log = { fetch: [], toast: [], loadMonth: 0 };
   const ctx = {
     EMBED: false, API: 'https://example.invalid/exec', ADMIN_KEY: 'k', STORE: 'SSLGF', location: { pathname: '/' }, JSON, console,
-    ASOF: null, STATUS: 'draft', RESULTS: [], COST_SNAP: null, ELEC_PEND: {}, MON_UNSURE: {}, LOCK_BUSY: false, elecBtns() {}, /* 選舉假：店月名單存檔待確認（Codex 第五次） */ CALC_INPUTS: () => ({}), $: () => null, ym: () => '2026-10',
+    ASOF: null, STATUS: 'draft', RESULTS: [], COST_SNAP: null, ELEC_PEND: {}, MON_UNSURE: {}, LOCK_BUSY: false, elecBtns() {}, /* 選舉假：店月名單存檔待確認（Codex 第五次） */ CALC_INPUTS: () => ({}), $: () => null, ym: () => '2026-10', attCalcBody: () => [{}, []], attQtrStop: () => false, /* 存檔不凍結第三輪：重算／鎖定的未存時數檢查（舊格式假後端＝不擋、不加欄位；規則本身由 att-save-no-freeze §9 守） */
     vClear() {}, renderRun() {}, setInterval: () => 1, clearInterval() {}, prompt: () => '', alert() {}, loadingStop: () => false, get wpost() { return this.post; }, doCalc: async () => {},
     costStable() { return {}; }, costTotals() { return {}; }, costDetail() { return []; },
     toast: (m, bad) => log.toast.push((bad ? '!' : '') + m),

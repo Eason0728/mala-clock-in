@@ -2222,7 +2222,11 @@ function handleMgrReqProxy_(body) {
   /* 7 天內同仁自己用 LINE 申請；沒綁 LINE 的人送不了單，今天和過去的日子可以由主管代開（2026-11-09 Eason）。 */
   /* 2026-11-11（B30）：名冊已停用（離職）的同仁也一樣——LINE 雖然還綁著，本人已經送不了單，
      原本要等超過 7 天店長才能代開，這幾天核定又被「缺單」擋住。 */
-  if (diff >= -limit && !(diff <= 0 && (reqNoLine_(me) || !reqTrue_(me.active)))) return { ok: false, error: 'not_old', message: limit > (kind === 'miss' ? REQ_MISS_DAYS : REQ_LEAVE_PAST_DAYS) ? '11/28 以前，11 月的請假、加班、出差、忘打卡請同仁自己在 LINE「加班請假」申請；同仁沒綁 LINE 才能由主管代開' : limit + ' 天內請同仁自己在 LINE「加班請假」申請；超過 ' + limit + ' 天或同仁沒綁 LINE 才能由主管代開' };
+  /* 總監層級代開不受天數限制（2026-12-01 Eason「都照推薦」Q1–Q6）：director_ok 只有營運系統代轉、而且登入的人是這家店的總監層級
+     （營運系統 person.js dutyDirector＋duty.js rowGates dirHere）才會加；手機送來的在營運系統就被拿掉。只放行今天和以前的日子，
+     90 天上限、鎖月、重複單照舊擋；代開的單照舊要由別的總監層級審（reqProxyBlock_ self_proxy）。 */
+  var dirAnyDay = body.director_ok === true && diff <= 0;
+  if (!dirAnyDay && diff >= -limit && !(diff <= 0 && (reqNoLine_(me) || !reqTrue_(me.active)))) return { ok: false, error: 'not_old', message: limit > (kind === 'miss' ? REQ_MISS_DAYS : REQ_LEAVE_PAST_DAYS) ? '11/28 以前，11 月的請假、加班、出差、忘打卡請同仁自己在 LINE「加班請假」申請；同仁沒綁 LINE 才能由主管代開' : limit + ' 天內請同仁自己在 LINE「加班請假」申請；超過 ' + limit + ' 天或同仁沒綁 LINE 才能由主管代開' };
   // 代開兩段（2026-11-18）：只有加班（N3），上限單張與合計都是 REQ_OT_PROXY_MAX_H（N1 更正：10 小時）
   var segP = reqSegsOf_(body, true);
   if (segP && segP.error) return reqSegFail_(segP);

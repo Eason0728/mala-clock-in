@@ -76,7 +76,7 @@ def calc_one(m, inp, cfg):
     if support:
         earn.append({'item_key': 'support', 'item_label': '跨店支援', 'qty': support,
                      'rate': wage, 'amount': round(support * wage)})
-    for key, label in (('skill_allow', '技術加給'), ('night_allow', '夜班津貼'),
+    for key, label in (('skill_allow', '技術加給'), ('job_allow', '職務加給'), ('night_allow', '夜班津貼'),
                        ('mgr_allow', '主管加給'), ('meal_allow', '伙食津貼')):
         amt = _num(m.get(key))
         if amt:
