@@ -18,7 +18,7 @@ const eq = (got, want, m) => {
 const J = (x) => JSON.parse(JSON.stringify(x));
 const KEY = 'test-admin-key';
 const AS = path.join(__dirname, '..', 'apps-script');
-const NEWP = require('./helpers/strip-job-allow')(fs.readFileSync(path.join(AS, 'Payroll.gs'), 'utf8'));   // 2026-12-02：拿掉職務加給再跟基準比（職務加給由 job-allow.test.js 守）
+const NEWP = require('./helpers/strip-id-clash')(require('./helpers/strip-job-allow')(fs.readFileSync(path.join(AS, 'Payroll.gs'), 'utf8')));   // 2026-12-02：拿掉職務加給再跟基準比（職務加給由 job-allow.test.js 守）；2026-12-02 晚：再拿掉「主檔工號＝名冊上別人的帳號」提醒（helpers/strip-id-clash.js；由 pay-id-clash-warn.test.js 守）
 const SP = fs.readFileSync(path.join(AS, 'SchedPub.gs'), 'utf8');
 
 // 改版前的基準：固定 commit（主線 473c6cb，＝光復 @326 服務中的 薪資.js，sha1 前綴 54ab4f59a3c1）。不用 origin/main（會跟著變）。

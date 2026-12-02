@@ -702,6 +702,7 @@ let ROSTER_MISS=[];   // 主檔工號在打卡名冊找不到的人（payroll_mo
 let ZERO_RATIO=[];   // 本月在職天數 0 卻有一列薪資的人（payroll_month／payroll_calc 的 zero_ratio_with_data，2026-11-11）
 let DUPX_ON=false;   // 後端回 dup_xacct_on（跨帳號重複檢查開著）才顯示那類提醒；關著時草稿留著的舊提醒不顯示
 let DIR_WARN=[];   // 總監名單對不到唯一一位（payroll_month dir_warn，2026-12-01 總監排班第一包；只提示）
+let ID_CLASH=[];   // 主檔工號＝打卡名冊上別人（姓名不同、含停用）的帳號（payroll_month id_clash，2026-12-02；只提示）
 let HOL_GAP=[];   // 班表排了國定假日假、薪資國定假日清單沒有的日子（payroll_month／payroll_calc 的 hol_sched_gap，2026-12 起；只提示）
 let LEAVE_MM=[];   // 請假單和請假登記對不上（payroll_calc 的 leave_mismatch，1113 紅燈 a1）：鎖定前要先處理
 let NOT_IN_PAY=[];   // 主檔已停用、離職日不在本月、本月卻有時數的人（payroll_month／payroll_calc 的 not_in_payroll，2026-11-11）
@@ -1318,6 +1319,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     showClockMode();
     SAME_NAME=r.same_name||[];
     DIR_WARN=r.dir_warn||[];
+    ID_CLASH=r.id_clash||[];
     NOT_IN_PAY=r.not_in_payroll||[];
     ZERO_RATIO=r.zero_ratio_with_data||[];
     LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];
@@ -1990,16 +1992,25 @@ function shortCell(r){
    ①班表查不到（不能鎖定）②有排班沒核定也沒請假（只提醒、不扣）③例假出勤（要補假、24 小時內報主管機關）
    ④本月加班超過 54 小時（標紅、不擋）⑤手填支援沒有日期（沒算進逐日加班） */
 const OT_MONTH_CAP=54;
+/* 主檔工號跟打卡名冊上姓名不同的帳號（含停用）同號（2026-12-02 主管「甲，加提醒」）：引擎用工號取打卡與假單、不看姓名，那個帳號日後補單、補登或重新啟用，資料會算到主檔這位。
+   只提示、不擋鎖定、不改金額。字句集中在這兩個常數（暫定，上線前主管確認）：{name}＝主檔姓名、{acct}＝帳號姓名（已停用時後面接 ID_CLASH_OFF） */
+const ID_CLASH_TPL='{name}：主檔工號與打卡帳號「{acct}」同號但姓名不同，這個帳號的打卡與假單會算到這位，請確認';
+const ID_CLASH_OFF='（已停用）';
+function idClashRows(list){
+  return (list||[]).map(x=>`<li style="color:var(--muted)">${ID_CLASH_TPL.replace(/\{(name|acct)\}/g,(_,k)=>k==='name'?esc(x.name):esc(x.acct)+(x.acct_off?ID_CLASH_OFF:''))}</li>`);
+}
 /* 總監免打卡（2026-12-01 總監排班第一包）：後端認出總監、而且本月沒有任何時數的正職才帶 ot_info.dir_exempt；薪資表與 CSV／Excel 的「超時／不足」直接寫 (r.ot_info&&r.ot_info.dir_exempt) 判斷（不另包函式：既有測試會單獨抽出 renderRun／匯出函式來跑）。只改顯示，surplus_hours 數值照存 */
 /** 總監名單對不到唯一一位的提醒列（只提示、不擋鎖定、不改金額）。主檔找不到的併成一行灰字（不在這裡發薪就不用處理） */
 function dirWarnRows(list){
-  const out=[],none=[];
+  const out=[],none=[],dupId=[];
   (list||[]).forEach(x=>{const nm=esc(x.name),n=Number(x.n)||0;
     if(x.kind==='none'){none.push(nm);return}
+    if(x.kind==='dup_id'){dupId.push(nm);return}
     const why=x.kind==='dup'?`總部三個計薪單位的員工設定有 ${n} 位同名，分不出是哪一位`
       :x.kind==='dup_dir'?`管理系統的總監名單有 ${n} 位同名，對到員工設定的同一個人`
       :'員工設定的姓名寫法跟管理系統不同（空白或全形半形）';
     out.push(`<li><b style="color:#b7791f">總監 ${nm}</b>：<span style="color:#b7791f">${why}，這位照一般同仁顯示（沒有「免打卡」）。請確認員工設定的姓名。這個提醒不會擋鎖定、不影響金額。</span></li>`)});
+  if(dupId.length) out.push(`<li style="color:var(--muted)">主檔工號重複，這位不當總監處理：${dupId.join('、')}</li>`);
   if(none.length) out.push(`<li style="color:var(--muted)">管理系統總監名單有 ${none.length} 位在總部三個計薪單位的員工設定找不到同名的人：${none.join('、')}（不在這裡發薪就不用處理）</li>`);
   return out;
 }
@@ -2022,6 +2033,7 @@ function renderOtInfo(t){
   LEAVE_MM.forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>：${md(x.date)} ${esc(x.type)} ${x.side==='request'?'有已核准的請假單，請假登記沒有（請主管把那天重新核定一次）':'請假登記有，卻沒有已核准的請假單（請同仁補請假單，或主管重新核定改掉登記）'}——<b>處理前不能鎖定</b></li>`));
   SAME_NAME.forEach(x=>rows.push(`<li><b class="bad">${esc(x.name)}</b>：打卡名冊有同名的人（${x.emp_ids.map(esc).join('、')}），本月 ${x.rows} 筆請假只有姓名，系統依在職與到離職日算給 ${x.to.map(esc).join('、')}，請確認沒有歸錯人</li>`));
   if(typeof DIR_WARN!=='undefined'&&DIR_WARN.length) rows.push(...dirWarnRows(DIR_WARN));   // 總監名單對不到唯一一位（typeof：既有測試只抽 renderOtInfo 出來跑，沒有這個變數）
+  if(typeof ID_CLASH!=='undefined'&&ID_CLASH.length) rows.push(...idClashRows(ID_CLASH));   // 主檔工號＝名冊上別人的帳號（typeof：同上）
   /* 班表排了「國定假日假」、薪資國定假日清單沒有那天（2026-12 起，後端 hol_sched_gap；只提示、不擋鎖定、不改金額）。
      提示文字＝2026-11-23 主管同意修正後的長版（逐字照定稿）。姓名照本區慣例列出，每天最多 5 位，超過時在姓名後加「等」（人數已寫在前面）。 */
   if(HOL_GAP.length){
@@ -2062,7 +2074,7 @@ function renderOtInfo(t){
     if(DUPX_ON) (o.dup_xacct||[]).forEach(x=>rows.push(x.pay?`<li><b class="bad">${nm}</b>：${esc(x.line)}——<b>處理前不能鎖定</b></li>`:`<li><b style="color:#b7791f">${nm}</b>：<span style="color:#b7791f">${esc(x.line)}</span></li>`));
     if(DUPX_ON&&o.dup_xacct_err) rows.push(`<li><b class="bad">${nm}</b>：跨帳號重複出差／請假的檢查沒有做完，請按「重新計算」——<b>處理前不能鎖定</b></li>`);
   });
-  box.innerHTML=rows.length?`<div class="card" style="border-left:4px solid #b4762a"><h3 style="margin:0 0 6px">${(NOT_IN_PAY.length||ZERO_RATIO.length)?'在職狀態、工號、加班與班表提醒':(ROSTER_MISS.length||SAME_NAME.length?'工號、加班與班表提醒':'加班與班表提醒')}</h3><ul style="margin:0;padding-left:20px;line-height:1.8">${rows.join('')}</ul></div>`:'';
+  box.innerHTML=rows.length?`<div class="card" style="border-left:4px solid #b4762a"><h3 style="margin:0 0 6px">${(NOT_IN_PAY.length||ZERO_RATIO.length)?'在職狀態、工號、加班與班表提醒':(ROSTER_MISS.length||SAME_NAME.length||(typeof ID_CLASH!=='undefined'&&ID_CLASH.length)?'工號、加班與班表提醒':'加班與班表提醒')}</h3><ul style="margin:0;padding-left:20px;line-height:1.8">${rows.join('')}</ul></div>`:'';
 }
 async function toggleLock(){
   if(loadingStop()) return;   // 月資料正在讀：不拿舊店月的 STATUS／ASOF／RESULTS 去鎖定或解鎖（2026-11-23）
