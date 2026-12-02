@@ -143,6 +143,7 @@ console.log('\n════ 四、必須維持的規則（開關開＝沒設）�
     ['A45-leave_overlap', '核定上班跟已核准假單重疊', [[D + 'T09:00:00', 'in'], [D + 'T17:00:00', 'out']], [{ kind: 'leave', leave_type: '事假', start: '13:00', end: '14:00', hours: 1 }], '09:00-17:00', ACT({ leaves: [{ type: '事假', hours: 1 }], sched_spans: [{ start: '09:00', end: '17:00' }] }), 'need_request', 'leave_overlap'],
     ['B29-ot_void', '核定沒超過 8 小時卻有已核准加班單', [[D + 'T09:00:00', 'in'], [D + 'T17:00:00', 'out']], [{ kind: 'ot', start: '15:00', end: '17:00', hours: 2 }], '09:00-17:00', ACT({ sched_spans: [] }), 'need_request', 'ot_void'],
     ['ot_punch', '加班單沒有打卡紀錄', [[D + 'T09:00:00', 'in'], [D + 'T19:00:00', 'out']], [{ kind: 'ot', start: '19:00', end: '21:00', hours: 2 }], '09:00-19:00', ACT({ sched_spans: [] }), 'need_request', 'ot_punch'],
+    ['A44-ft8', '正職上班日不滿 8 小時（只上 4 小時、沒有假單）', [[D + 'T09:00:00', 'in'], [D + 'T13:00:00', 'out']], [], '09:00-13:00', ACT({ sched_ft: true, sched_spans: [{ start: '09:00', end: '18:00' }], diff_reason: '下班卡 13:00：臨時調班' }), 'need_request', 'ft8'],
     ['A03-need_diff_reason', '卡差 30 分以上沒選原因（營運系統預設帶原因，打卡端照擋空白）', [[D + 'T08:00:00', 'in'], [D + 'T17:00:00', 'out']], [], '09:00-17:00', ACT({ sched_spans: [{ start: '09:00', end: '17:00' }] }), 'need_diff_reason', ''],
   ];
   for (const x of REG) {
@@ -226,6 +227,10 @@ console.log('\n════ 五、A02：這位主管審不了的待審單不擋�
   }
   x = go(PEND, {}, { pend_upper: ['U1'] });
   const dec = x.m.sb.handleMgrReqDecide_({ mgr_key: 'AK', acting_name: '區督導丙（DZY009）', id: 'U1', decision: 'approve' });
+  // 原核定主管看得到：那天已核定、事假單之後才核准、沒登記 → att_digest_data 的 days 帶 leave_unreg（08:50 提醒列「假單已核准、核定還沒登記」）；鎖月 payLeaveMismatch_ 同一個比法會擋
+  const dgU = x.m.sb.handleAttDigestData({ mgr_key: 'MK', from: '2026-11-15', to: '2026-11-21', since: '2026-11-21T00:00:00+08:00', until: '2026-11-21T23:00:00+08:00' });
+  const rowU = (dgU.days || []).find((y) => y.date === D && y.emp_id === 'E01');
+  check('A02-8u', '上層核准後：提醒資料那天帶 leave_unreg ["事假"]', rowU && JSON.stringify(rowU.leave_unreg), '["事假"]');
   check('A02-8', '先核定後，上層核准那張事假 → 回 already_approved_day＋「11/20 已經核定過，請重新核定一次，假別才會寫進薪資」', [dec.ok, dec.warn, dec.message], [true, 'already_approved_day', '11/20 已經核定過，請重新核定一次，假別才會寫進薪資']);
 }
 
@@ -259,6 +264,22 @@ console.log('\n════ 六、紀錄：doc_flags 跟著重算、att_digest_d
   check('LOG-none', '沒有 doc_flags／原因／認定 → 跟以前一樣只 appendRow、不碰表頭', fake2.rows[1].length, 8);
   const src = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
   check('LOG-recheck', '兩條重算寫回（每天重算、手動重算）都帶 rec.doc_flags', (src.match(/String\(rec\.diff_reason \|\| ''\), String\(rec\.doc_flags \|\| ''\)\)/g) || []).length, 2);
+}
+
+console.log('\n════ 六之二、變異守門：正職滿 8 小時那幾句（reqFt8_ 的 ft8、兩家合計缺加班單、別家要開加班單）一句都不能被標成可放行 ════');
+{
+  const m = env([], [], {});
+  const ms = (hm) => Date.parse(D + 'T' + hm + ':00+08:00');
+  const PP = (a, b) => ({ startMs: ms(a), endMs: ms(b) }), SS = (a, b) => ({ inMs: ms(a), outMs: ms(b) });
+  const run = (h, ps, ss, o) => m.sb.reqBindCheck_(m.sb.getSS(), 'E01', D, h, ps, ss, null, Object.assign({ sched_ft: true, sched_day: 'W', name: '測試一', rows: [] }, o));
+  let r = run(4, [PP('09:00', '13:00')], [SS('09:00', '13:00')], { peer: { worked: false, pending: false, work: 0, leave: 0, ot: 0, names: [] } });
+  check('MUT-ft8', '不滿 8：照擋 ft8、relaxed 沒有東西', [r && r.error, ((r || {}).probs || []).map((p) => p.rule).join(','), 'relaxed' in (r || {})], ['need_request', 'ft8', false]);
+  r = run(4, [PP('17:00', '21:00')], [SS('17:00', '21:00')], { sched_support: true, peer: { worked: true, pending: false, work: 6, leave: 0, ot: 0, names: ['gf'], by: { gf: { work: 6, ot: 0, pending: false, fs: null } } } });
+  check('MUT-xot', '兩家合計 10 小時、這家沒有加班單：照擋 ot_hours、relaxed 沒有東西', [r && r.error, ((r || {}).probs || []).some((p) => p.rule === 'ot_hours'), 'relaxed' in (r || {})], ['need_request', true, false]);
+  r = run(6, [PP('09:00', '15:00')], [SS('09:00', '15:00')], { sched_support: false, peer: { worked: true, pending: false, work: 4, leave: 0, ot: 0, names: ['mztlzl'], by: { mztlzl: { work: 4, ot: 0, pending: false, fs: null } } } });
+  check('MUT-peer', '原單位 6＋支援 4、被支援那家沒加班單：照擋 ot_peer、relaxed 沒有東西', [r && r.error, ((r || {}).probs || []).some((p) => p.rule === 'ot_peer'), 'relaxed' in (r || {})], ['need_request', true, false]);
+  const src = fs.readFileSync(path.join(ROOT, 'apps-script', 'Requests.gs'), 'utf8');
+  check('MUT-src', 'reqFt8_ 裡只有「加班單太多」那一句標 ot_excess（其他句都沒標）', (src.slice(src.indexOf('function reqFt8_('), src.indexOf('function reqFt8_(') + 9000).match(/reqRelTag_\(/g) || []).length, 1);
 }
 
 console.log('\n════ 七、邊界：同名、跨店太多、mini 引擎拿得到開關 ════');
