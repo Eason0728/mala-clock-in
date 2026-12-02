@@ -1,16 +1,17 @@
 /* 考勤管理體驗優化 第 4 批（2026-12-02 主管：「使用者操作體驗最優先…防護或審查機制可以先拿掉」；確認清單 A01／A02「全部照建議」）
  *
  * A01（REQ_RELAX_DOC，沒設＝放行）：單據跟核定細項不一致改成先放行、記進 approved 的 doc_flags（att_digest_data 帶出去給 08:50 提醒）
- *   放行：ot_slot 加班單不在核定時段內、ot_in_sched 加班單落在班表內、ot_excess 加班單比應有多超過 15 分、leave 假別／時數跟假單不完全相符（出差除外）
- *   照擋：ot_gap（放行會讓狀態寫「無打卡」→ 薪資算忘刷、改金額）、出差的登記不符（出差時數直接進核定時數）
- * A02（REQ_PEND_UPPER，沒設＝放行）：營運系統伺服器擔保「這位主管審不了」的待審單（pend_upper）不擋核定；只採信個人帳號代轉
+ *   放行（只有這三條，2026-12-02 主管「會影響薪資金額的都要擋」）：ot_slot 加班單不在核定時段內、ot_in_sched 加班單落在班表內、ot_excess 加班單比應有多超過 15 分
+ *   照擋：ot_gap（放行會讓狀態寫「無打卡」→ 薪資算忘刷）、leave 假別／時數不符（含出差；扣法、扣款跟著變）
+ * A02（REQ_PEND_UPPER，沒設＝放行）：營運系統伺服器擔保「這位主管審不了」的待審單（pend_upper）不擋核定；只採信個人帳號代轉；
+ *   只放鎖月前擋得住的：請假單／出差單、這天沒有別張同假別的單、這次也沒登記這個假別（加班單、忘刷單照擋）
  * 開關 off＝跟改之前（基準 B4_BASE，預設 a97f70f）逐位元組相同；認不得的值、讀屬性丟錯＝現行（擋）。
  *
  * 手算對照（核定加嚴 REQ_STRICT_FROM=2026-11-01，那天 2026-11-20，正職滿 8 小時沒開；基本 8 小時）：
  *   S1 打卡 08:00–20:00、班表 08–16、加班單 18:00–20:00 2h、核定 08:00–18:00＝10h（應有加班 2h＝有 2h）→ 只有 ot_slot：關＝擋、開＝核定 10h、doc_flags ["ot_slot"]
  *   S2 打卡 09:00–20:00、班表 09–18、加班單 17:00–19:00 2h、核定 09:00–19:00＝10h → 班表內 60 分 > 15 → 只有 ot_in_sched：開＝核定 10h
  *   S3 打卡 09:00–19:00、沒帶班表時段、加班單 16:30–19:00 2.5h、核定 09:00–19:00＝10h → 2.5 > 2＋0.25 → 只有 ot_excess（rule 仍是 ot_hours）：開＝核定 10h
- *   S4 打卡 09:00–13:00、已核准事假 13–17 4h、核定 09–13 登記特休假 4h → leave 兩句：開＝核定 4h、請假登記特休假 4h（薪資照登記）
+ *   S4 打卡 09:00–13:00、已核准事假 13–17 4h、核定 09–13 登記特休假 4h → leave 兩句：開關開也照擋、跟基準逐位元組相同
  *   S5 同上但已核准出差單 13–15 2h、登記出差 4h → 出差句照擋（開關開也擋）
  *   S6 S1 但加班單只有 18:00–19:00 1h → ot_hours（少 1h，A04 照擋）＋ot_slot：開＝只講 ot_hours、ot_slot 放 relaxed
  *   S7 打卡 09:54–14:02、16:54–21:22、核定 10–14、16:30–20:30、21:00–21:15、加班單 21:00–21:15 → ot_gap 照擋
@@ -74,7 +75,7 @@ const runCase = (k, props, opt, extra) => { const c = CASES[k]; const m = env(c[
 
 console.log('════ 一、A01 五條（四條放行）：開關開（沒設）＝放行並記錄 ════');
 {
-  const EXP = { S1: ['ot_slot', 10], S2: ['ot_in_sched', 10], S3: ['ot_excess', 10], S4: ['leave', 4], SN: ['ot_slot', 10] };
+  const EXP = { S1: ['ot_slot', 10], S2: ['ot_in_sched', 10], S3: ['ot_excess', 10], SN: ['ot_slot', 10] };
   for (const k of Object.keys(EXP)) {
     const dry = runCase(k, {}, null, { dry_run: true }).r;
     check('A01-' + k + '-dry', k + ' 只檢查：放行、doc_flags＝' + EXP[k][0] + '、relaxed 有原句', [dry.ok, JSON.stringify(dry.doc_flags), (dry.relaxed || []).length > 0, !!(dry.relaxed || [])[0] && typeof dry.relaxed[0].text === 'string'], [true, JSON.stringify([EXP[k][0]]), true, true]);
@@ -83,8 +84,16 @@ console.log('════ 一、A01 五條（四條放行）：開關開（沒�
     check('A01-' + k, k + ' 送出：核定 ' + EXP[k][1] + ' 小時、approved 新列 doc_flags 欄＝["' + EXP[k][0] + '"]、回應帶 doc_flags',
       [r.ok, r.approved_hours, last[head.indexOf('doc_flags')], JSON.stringify(r.doc_flags)], [true, EXP[k][1], JSON.stringify([EXP[k][0]]), JSON.stringify([EXP[k][0]])]);
   }
-  const { m } = runCase('S4', {});
-  check('A01-S4-leave', 'S4 請假登記照主管送的（特休假 4h；薪資照登記算）', sheetVals(m, 'leave').slice(1).map((r) => [r[2], r[3]]), [['特休假', 4]]);
+  const s4 = runCase('S4', {}), s4b = runCase('S4', {}, { base: true });
+  check('A01-S4', 'S4 假別不符（特休假 vs 事假）：開關開仍擋 leave、不寫核定與請假登記', [s4.r.ok, rulesOf(s4.r), relOf(s4.r), sheetVals(s4.m, 'approved').length, sheetVals(s4.m, 'leave').length], [false, 'leave,leave', '', 1, 1]);
+  check('A01-S4-base', 'S4 假別不符：開關開跟基準逐位元組相同（回應、approved、leave）', JSON.stringify([strip(s4.r), strip(sheetVals(s4.m, 'approved')), sheetVals(s4.m, 'leave')]), JSON.stringify([strip(s4b.r), strip(sheetVals(s4b.m, 'approved')), sheetVals(s4b.m, 'leave')]));
+  {
+    const evs = [[D + 'T09:00:00', 'in'], [D + 'T13:00:00', 'out']], rq = [{ kind: 'leave', leave_type: '事假', start: '13:00', end: '17:00', hours: 4 }];
+    const a = env(evs, rq, {}), b = env(evs, rq, {}, { base: true });
+    const body = ACT({ leaves: [{ type: '事假', hours: 2 }] });
+    const ra = approve(a, '09:00-13:00', body), rb = approve(b, '09:00-13:00', body);
+    check('A01-S4h', '假別一樣、時數不符（事假登記 2h、單 4h）：開關開仍擋、跟基準相同', [ra.ok, rulesOf(ra), JSON.stringify(strip(ra)) === JSON.stringify(strip(rb))], [false, 'leave', true]);
+  }
   const s3 = runCase('S3', {}, null, { dry_run: true }).r;
   check('A01-S3-rule', 'S3 加班單太多：relaxed 的 rule 仍是 ot_hours（營運系統顯示不變），代碼 ot_excess', [s3.relaxed[0].rule, s3.relaxed[0].code, /比應有的 2 小時多超過 15 分鐘/.test(s3.relaxed[0].text)], ['ot_hours', 'ot_excess', true]);
 }
@@ -201,6 +210,20 @@ console.log('\n════ 五、A02：這位主管審不了的待審單不擋�
   const a = go(PEND, { REQ_PEND_UPPER: 'off' }, { pend_upper: ['U1'] }), b = go(PEND, {}, { pend_upper: ['U1'] }, { base: true });
   check('A02-off', '開關關＝跟基準相同', JSON.stringify(strip(a.r)), JSON.stringify(strip(b.r)));
   // 單審完時打卡端本來就回「已經核定過，請重新核定一次」（假單、加班單）
+  x = go(PEND, {}, { pend_upper: ['U1'] });
+  // 只放鎖月前擋得住的：加班單、忘刷單照擋；同假別還有別張單、或這次核定登記了同假別也照擋；出差單可以
+  for (const [id, reqs, extra, want] of [
+    ['A02-9-ot', [{ id: 'O1', kind: 'ot', start: '17:00', end: '18:00', hours: 1, status: 'pending' }], { pend_upper: ['O1'] }, false],
+    ['A02-9-miss', [{ id: 'S1', kind: 'miss', miss_type: 'out', end: '17:00', status: 'pending' }], { pend_upper: ['S1'] }, false],
+    ['A02-10-same', PEND.concat([{ id: 'L2', kind: 'leave', leave_type: '事假', start: '19:00', end: '20:00', hours: 1, status: 'approved' }]), { pend_upper: ['U1'] }, false],
+    ['A02-10-pend2', PEND.concat([{ id: 'L3', kind: 'leave', leave_type: '事假', start: '20:00', end: '21:00', hours: 1, status: 'pending' }]), { pend_upper: ['U1', 'L3'] }, false],
+    ['A02-11-reg', PEND, { pend_upper: ['U1'], leaves: [{ type: '事假', hours: 1 }] }, false],
+    ['A02-12-trip', [{ id: 'T1', kind: 'trip', start: '18:00', end: '20:00', hours: 2, status: 'pending' }], { pend_upper: ['T1'] }, true],
+    ['A02-12-rejected', PEND.concat([{ id: 'L4', kind: 'leave', leave_type: '事假', hours: 1, status: 'rejected' }]), { pend_upper: ['U1'] }, true],
+  ]) {
+    x = go(reqs, {}, Object.assign({ dry_run: true }, extra));
+    check(id, id + '：' + (want ? '放行' : '照擋'), x.r.ok === true || x.r.error !== 'pending_request', want);
+  }
   x = go(PEND, {}, { pend_upper: ['U1'] });
   const dec = x.m.sb.handleMgrReqDecide_({ mgr_key: 'AK', acting_name: '區督導丙（DZY009）', id: 'U1', decision: 'approve' });
   check('A02-8', '先核定後，上層核准那張事假 → 回 already_approved_day＋「11/20 已經核定過，請重新核定一次，假別才會寫進薪資」', [dec.ok, dec.warn, dec.message], [true, 'already_approved_day', '11/20 已經核定過，請重新核定一次，假別才會寫進薪資']);

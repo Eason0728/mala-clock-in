@@ -13,7 +13,7 @@ const PHRASE = '已超過年度三次上限，請改辦理病假';
 /** o：now、quota（額度表 dates）、ft、leave、approved、props、opts（代開的 payroll_leave_options 回應） */
 function world(o) {
   o = o || {};
-  const m = make({ now: T(o.now || NOW), props: Object.assign({ REQ_RELAX_DOC: 'off' }, o.props || {}),   // 第 4 批：A01 放寬開關固定關（M13 靠「登記了假別沒有假單」那句當下游擋），放行另見 att-ux-b4.test.js
+  const m = make({ now: T(o.now || NOW), props: o.props || {},
     self: { roster: [ME, NOLINE], events: [], leave: (o.leave || []).map((l) => [l[0], l[1] || '測試一', l[2], l[3]]), approved: o.approved || [] },
     fetch: (url, opt) => {
       let b = null; try { b = JSON.parse(opt.payload); } catch (e) { return undefined; }

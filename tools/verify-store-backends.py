@@ -102,8 +102,9 @@ REQ_EXACT = {
     '上午整段沒到改算遲到：reqOverCreditMin_ 收前導段分鐘': 'function reqOverCreditMin_(periods, segs, breakWindow, lateGiven, backs, starts, gapMs, leadMs) {',
     # 2026-12-02 考勤第 4 批：只換 程式碼.js 漏換 Requests.js＝程式碼.js 叫不到這幾支（typeof 防住、不放寬），Mac mini 與 Google 判得不一樣
     '考勤第 4 批：放寬開關的讀法':           'function reqRelaxOn_(key) {',
-    '考勤第 4 批 A02：審不了的待審單號':      'function reqPendUpperSkip_(mgr, body) {',
-    '考勤第 4 批 A01：可先放行的規則':       "var REQ_RELAX_RULES_ = ['ot_slot', 'ot_in_sched', 'ot_excess', 'leave'];",
+    '考勤第 4 批 A02：審不了的待審單號':      'function reqPendUpperSkip_(mgr, body, rows) {',
+    '考勤第 4 批 A01：可先放行的規則':       "var REQ_RELAX_RULES_ = ['ot_slot', 'ot_in_sched', 'ot_excess'];",
+    '考勤第 4 批 A02：只放鎖月前擋得住的單':  "var REQ_PEND_UPPER_KINDS_ = ['leave', 'trip'];",
 }
 
 # 各店專屬設定：CONFIG 的不打卡休息帶必須與 tools/build-store-pages.py 的 mgr_break 一致。

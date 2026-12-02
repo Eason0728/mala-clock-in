@@ -2592,27 +2592,46 @@ function reqRelaxOn_(key) {
 /* A02（確認清單 Q2 乙「允許先核（限這位主管審不了的單）」）：這天還有本人送的、要上層審的待審單，這位主管審不了，也能先核定；
    那張單之後審完，打卡端照舊回「那天已經核定過，請重新核定一次」（handleMgrReqDecide_ 的 already_approved_day）。主管自己審得了的單仍要先審完（清單 A41）。
    「這位主管審不了」只有營運系統伺服器知道（管理系統名單、本人、代開層級，server/proxy/duty.js 的 can_decide）：伺服器算好單號放 pend_upper（前端送的一律蓋掉），
-   這裡只在個人帳號代轉（reqMgrActing_，同 sched_ft 的信任方式）、開關開時採信；門市共用登入、舊值班頁一律照舊擋。最多 50 張、單號是文字或數字。 */
-/* A01 可先放行的（代碼＝approved doc_flags 與營運系統提醒用的字）：
-     ot_slot 加班單不在核定時段內、ot_in_sched 加班單落在班表上班時段內、ot_excess 加班單比應有的多超過 15 分（單店與兩家合計）、leave 假別／時數跟已核准假單不完全相符（出差除外）。
-   照擋、不在這裡（2026-12-02 查證）：ot_gap 加班單沒接上——放行後核定狀態會寫「第N段下班無打卡／上班無打卡」，薪資 payMissingCards 算成忘刷、影響全勤／績效獎金＝會改金額；
-     出差的登記跟出差單不符——出差時數直接進核定時數（Code.gs tripHours），放行＝付沒打卡也沒單的時數。
-   錢照核定算（Payroll.gs payCollect 逐日 approved_hours）；補休帳的加班時數雖然看已核准加班單，只是檢查（補休從核定加班裡扣，扣不掉照舊 comp_over_h 擋鎖月）。 */
-var REQ_RELAX_RULES_ = ['ot_slot', 'ot_in_sched', 'ot_excess', 'leave'];
+   這裡只在個人帳號代轉（reqMgrActing_，同 sched_ft 的信任方式）、開關開時採信；門市共用登入、舊值班頁一律照舊擋。最多 50 張、單號是文字或數字。
+   只放「事後鎖月前擋得住」的單（2026-12-02 主管「會影響薪資金額的都要擋」）：上層之後核准了、主管沒回來重核，薪資鎖月 payLeaveMismatch_（姓名＋日期＋假別有沒有）一定抓得到的——
+     請假單、出差單，而且這天這人沒有別張同假別的單（不管狀態）、這次核定也沒登記這個假別（不然只差時數，鎖月前抓不到）。
+   加班單（之後核准不會改核定時數、鎖月只抓單不夠）、忘刷單（狀態字的無打卡照算忘刷）擋不住 → 照舊要先審完。 */
+/* A01 可先放行的（代碼＝approved doc_flags 與營運系統提醒用的字）：只有這三條（2026-12-02 主管常設規則「會影響薪資金額的都要擋」）
+     ot_slot 加班單不在核定時段內、ot_in_sched 加班單落在班表上班時段內、ot_excess 加班單比應有的多超過 15 分（單店與兩家合計）。
+   三條都只看加班單的時段／時數，核定時段與時數是主管送的，不因放行而變：
+     薪資工時＝Payroll.gs payCollect 逐日 approved_hours；加班費＝payOtDailySum 用逐日核定時數（day_h），補休從那裡扣、扣不掉記 comp_over_h 擋鎖月；
+     加班單時數只進補休帳（payCompMonthCalc 的 ot_h）＝檢查與顯示，補休本來就不限餘額（Payroll.gs 補休檔頭 ③）；鎖月前加班單檢查 payOtFormCheck_ 只抓「單不夠」。
+   照擋、不在這裡：ot_gap（放行後狀態寫「第N段下班無打卡」→ payMissingCards 算忘刷、影響全勤／績效獎金）、leave 假別／時數不符（假別不同扣法不同、時數不同扣款不同，含出差）。 */
+var REQ_RELAX_RULES_ = ['ot_slot', 'ot_in_sched', 'ot_excess'];
 /** 在一句擋項上標「可先放行」的代碼（不可列舉：JSON、回應、預覽一律看不到，改之前逐字相同）；code 不在 REQ_RELAX_RULES_ 就不標 */
 function reqRelTag_(p, code) {
   if (code && REQ_RELAX_RULES_.indexOf(code) >= 0) Object.defineProperty(p, 'rel', { value: code, enumerable: false });
   return p;
 }
 var REQ_PEND_UPPER_MAX_ = 50;
-function reqPendUpperSkip_(mgr, body) {
+var REQ_PEND_UPPER_KINDS_ = ['leave', 'trip'];
+/** 這張待審單之後被核准時，鎖月前的「請假單和請假登記對不上」一定抓得到：rows＝這天這人的所有申請、regTypes＝這次核定登記的假別 */
+function reqPendUpperCatchable_(r, rows, regTypes) {
+  if (!r || REQ_PEND_UPPER_KINDS_.indexOf(String(r.kind)) < 0) return false;
+  var typeOf = function (x) { return String(x.kind) === 'trip' ? '出差' : String(x.leave_type || '').trim(); };
+  var t = typeOf(r);
+  if (!t || regTypes.indexOf(t) >= 0) return false;
+  return !rows.some(function (x) { return x !== r && (String(x.kind) === 'leave' || String(x.kind) === 'trip') && typeOf(x) === t; });
+}
+function reqPendUpperSkip_(mgr, body, rows) {
   var list = body ? body.pend_upper : null;
   if (!Array.isArray(list) || !list.length || list.length > REQ_PEND_UPPER_MAX_) return null;
   if (!reqMgrActing_(mgr, body) || !reqRelaxOn_('REQ_PEND_UPPER')) return null;
+  var want = {};
+  list.forEach(function (x) { if ((typeof x === 'string' || typeof x === 'number') && String(x) !== '' && String(x).length <= 64) want[String(x)] = true; });
+  var emp = String(body.emp_id), date = String(body.date || '');
+  var day = (rows || []).filter(function (r) { return String(r.emp_id) === emp && String(r.date).slice(0, 10) === date && String(r.status) !== 'rejected' && String(r.status) !== 'cancelled'; });
+  var raw = Array.isArray(body.leaves) ? body.leaves : [{ type: body.leave_type }];
+  var regTypes = raw.map(function (x) { return String((x && x.type) || '').trim(); }).filter(Boolean);
   var out = {}, n = 0;
-  list.forEach(function (x) {
-    if ((typeof x !== 'string' && typeof x !== 'number') || String(x) === '' || String(x).length > 64) return;
-    out[String(x)] = true; n++;
+  day.forEach(function (r) {
+    if (String(r.status) !== 'pending' || !want[String(r.id)] || !reqPendUpperCatchable_(r, day, regTypes)) return;
+    out[String(r.id)] = true; n++;
   });
   return n ? out : null;
 }
@@ -2877,20 +2896,16 @@ function reqLateGiven_(v) {
 }
 /** 核定登記的假 vs 已核准假單（含出差單）；回不符的字句陣列 */
 function reqStrictLeaveProbs_(okRows, leaves) {
-  return reqStrictLeaveItems_(okRows, leaves).map(function (x) { return x.text; });
-}
-/** 同 reqStrictLeaveProbs_，每句多帶是哪個假別（t；出差單＝'出差'）——第 4 批 A01 只放行出差以外的假別（2026-12-02） */
-function reqStrictLeaveItems_(okRows, leaves) {
   var sum = function (list) { var o = {}; list.forEach(function (x) { o[x.t] = (o[x.t] || 0) + (Number(x.h) || 0); }); return o; };
   var have = sum((leaves || []).map(function (x) { return { t: String(x.type), h: x.hours }; }));
   var reqd = sum(okRows.filter(function (r) { return r.kind === 'leave' || r.kind === 'trip'; })
     .map(function (r) { return { t: r.kind === 'trip' ? '出差' : String(r.leave_type), h: r.hours }; }));
   var out = [];
   Object.keys(have).forEach(function (t) {
-    if (!(t in reqd)) out.push({ t: t, text: '登記了' + t + ' ' + reqBindFmt_(have[t]) + ' 小時，但沒有已核准的' + (t === '出差' ? '出差單' : '假單') });
-    else if (Math.abs(have[t] - reqd[t]) > 0.005) out.push({ t: t, text: t + '核定登記 ' + reqBindFmt_(have[t]) + ' 小時，已核准的單是 ' + reqBindFmt_(reqd[t]) + ' 小時' });
+    if (!(t in reqd)) out.push('登記了' + t + ' ' + reqBindFmt_(have[t]) + ' 小時，但沒有已核准的' + (t === '出差' ? '出差單' : '假單'));
+    else if (Math.abs(have[t] - reqd[t]) > 0.005) out.push(t + '核定登記 ' + reqBindFmt_(have[t]) + ' 小時，已核准的單是 ' + reqBindFmt_(reqd[t]) + ' 小時');
   });
-  Object.keys(reqd).forEach(function (t) { if (!(t in have)) out.push({ t: t, text: '有已核准的' + t + ' ' + reqBindFmt_(reqd[t]) + ' 小時，核定沒有登記' }); });
+  Object.keys(reqd).forEach(function (t) { if (!(t in have)) out.push('有已核准的' + t + ' ' + reqBindFmt_(reqd[t]) + ' 小時，核定沒有登記'); });
   return out;
 }
 /* 核定上班時段 vs 已核准、有填起訖的假單／出差單（2026-11-18 Eason 第 6 題）：同一段不能同時算上班和請假，任何重疊（容許 0 分鐘）都擋；
@@ -3416,8 +3431,7 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   else if (missBad) add('miss', '少了 ' + miss + ' 張打卡，要有忘打卡單（已核准 ' + missHave + ' 張）');
   // 認定曠職（2026-11-26，Code.gs kzApprovePre_／Post_ 已驗過）：曠職沒有假單，登記不要求單（只有 opt.kz 為真時才拿掉；其他假別照舊）
   var leavesForReq = opt.kz ? (opt.leaves || []).filter(function (x) { return String(x && x.type) !== '曠職'; }) : opt.leaves;
-  // 第 4 批 A01：假別跟假單不完全相符可先放行，但出差那幾句照擋（出差時數直接進核定時數，放行＝付沒打卡也沒單的時數，同 over_credit 保護的情形）
-  if (strict) reqStrictLeaveItems_(ok, leavesForReq).forEach(function (x) { add('leave', x.text, x.t === '出差' ? null : 'leave'); });
+  if (strict) reqStrictLeaveProbs_(ok, leavesForReq).forEach(function (t) { add('leave', t); });   // 第 4 批：假別／時數不符照擋（2026-12-02 主管「會影響薪資金額的都要擋」）
   if (strict) reqLeaveOverlapProbs_(date, ok, periods).forEach(function (t) { add('leave_overlap', t); });   // 2026-11-18 Eason：核定上班不能跟已核准假單／出差單時段重疊
   // 正職上班日滿 8 小時＋跨店加班算被支援那家（2026-11-13 Eason，見 reqFt8_ 檔頭）
   var ft8 = reqFt8_(date, approvedHours, otHave, opt, ok);

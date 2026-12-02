@@ -2287,7 +2287,7 @@ function handleMgrApprove(body) {
     kzPlan = kzPre.plan;
   }
   // 第 4 批 A02（2026-12-02）：營運系統伺服器擔保「這位主管審不了」的待審單（pend_upper）不算；只有個人帳號代轉、開關 REQ_PEND_UPPER 開才採信，其餘＝null＝跟以前一樣
-  const pendSkip = reqRowsAll && typeof reqPendUpperSkip_ === 'function' ? reqPendUpperSkip_(mgr, body) : null;
+  const pendSkip = reqRowsAll && typeof reqPendUpperSkip_ === 'function' ? reqPendUpperSkip_(mgr, body, reqRowsAll) : null;      // 只放鎖月前擋得住的請假／出差單（Requests.gs reqPendUpperCatchable_）
   if (reqRowsAll) {
     const pendBlock = reqPendBlock_(reqRowsAll, String(body.emp_id), date, pendSkip);
     if (pendBlock) return pendBlock;
