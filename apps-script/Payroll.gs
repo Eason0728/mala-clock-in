@@ -6641,6 +6641,47 @@ function payRosterMismatch_(st, master) {
   return out;
 }
 
+/** 主檔工號＝打卡名冊上另一個人（姓名不同，含停用帳號）的帳號代碼（2026-12-02 主管「甲，加提醒」；只提示、不擋、不改金額）。
+ *  口徑跟引擎取資料同一個鍵、同一份名冊：
+ *   - 名冊＝payClockRead(本計薪單位, 'roster')，跟 payCollect 同一次讀（請求內快取，不多讀分頁）；
+ *   - 鍵＝String(帳號 emp_id) 原樣對 String(主檔 emp_id) 原樣（不 trim、不去 emp_prefix）＝payCollect 的 slot 鍵（buildLatestApprovedMap、payLeavePicker_ 都是 String(emp_id)）
+ *     對 handlePayrollCalc 取資料的 collected[String(e.emp_id)]；
+ *   - 主檔列＝payInRoster_（跟 handlePayrollCalc 要計算的名單同一個判斷：在職，或停用但離職日在這個月以後）。
+ *  姓名相同＝payKzNm_ 正規化後相同（全形半形、空白差異當同一人，同 payDirMatch_ 的 loose 判斷；寫法不同不當成別人，避免下錯結論）。
+ *  帳號姓名空白、主檔姓名空白：認不出是誰，不提醒。沒有打卡的店、名冊讀不到或是空的：回 []（不提醒、不讓頁面失敗）。
+ *  回 [{ emp_id, name（主檔姓名）, acct（帳號姓名）, acct_off（帳號已停用＝true） }]，依主檔順序、同一主檔列同一帳號姓名只列一次。 */
+function payIdClash_(st, ym, master) {
+  st = payStore(st);
+  if (!payHasClock(st)) return [];
+  let roster = [];
+  try { roster = payClockRead(st, 'roster') || []; } catch (e) { return []; }
+  if (!roster.length) return [];
+  const byId = Object.create(null);   // 工號當鍵：沒有原型（工號是 constructor、__proto__ 也不會拿到內建屬性）
+  roster.forEach(function (r) {
+    if (!r) return;
+    const id = String(r.emp_id);
+    (byId[id] = byId[id] || []).push(r);
+  });
+  const out = [];
+  (master || []).forEach(function (m) {
+    if (!m || !payInRoster_(m, st, ym)) return;
+    const list = byId[String(m.emp_id)];
+    if (!list) return;
+    const mn = String(m.name || '').trim(), mk = payKzNm_(mn);
+    if (!mk) return;
+    const seen = Object.create(null);
+    list.forEach(function (r) {
+      const an = String(r.name || '').trim(), ak = payKzNm_(an);
+      if (!ak || ak === mk) return;
+      const off = String(r.active).toLowerCase() !== 'true';
+      if (seen[an + '\u0001' + off]) return;
+      seen[an + '\u0001' + off] = true;
+      out.push({ emp_id: String(m.emp_id), name: mn, acct: an, acct_off: off });
+    });
+  });
+  return out;
+}
+
 /** 從 run 列＋item 列重建 {results, status}（每人用 payRunItemsToResult 還原 earn/ded）；無資料回 null。 */
 function payBuildRunResults(ym, store) {
   const stB = payStore(store);
@@ -6779,6 +6820,7 @@ function handlePayrollMonth(body) {
   if (elecStale) resM.elec_stale = true;   // 草稿不是用現在的名單算的（只有這種情況才帶）
   if (payDupXacctShow_(ym, run ? run.results : null)) resM.dup_xacct_on = true;   // 跨帳號重複檢查開著才帶：關著時草稿上留著的舊 dup_xacct 畫面不顯示（Codex 第二輪），回應跟主線相同
   { let dw = null; try { dw = (run && run.status === 'final') ? null : payDirWarnView_(stM, ym); } catch (e) { dw = null; } if (dw) resM.dir_warn = dw; }   // 總監名單對不到唯一一位（2026-12-01 總監排班第一包）：草稿、總部三個計薪單位、有名單、有對不到的才帶（已鎖定月份不帶：這行是用現在的名單即時算，不是鎖定當時的快照）
+  { let ic = null; try { ic = (run && run.status === 'final') ? null : payIdClash_(stM, ym, masterM); } catch (e) { ic = null; } if (ic && ic.length) resM.id_clash = ic; }   // 主檔工號＝名冊上別人的帳號（2026-12-02 主管「甲，加提醒」）：草稿、有才帶；名冊用上面歸集時讀過的那份（快取，不多讀）；已鎖定月份不帶（同 dir_warn）
   { const hg = payHolGapView_(ym, run ? run.results : null); if (hg) resM.hol_sched_gap = hg; }   // 班表排國定假日假、清單沒有的日子：從草稿／鎖定列的 ot_info.hol_gap 彙總，不另讀班表（2026-12 起、有才帶；已鎖定月份照樣帶，同其他提醒）
   if (elecRecalc && !elecStale) resM.elec_recalc = true;   // 這次開頁因名單改過重算了草稿：前端丟掉先前預抓的趨勢（Codex 第四次 B3）
   if (heM && payElecOn_(ym)) { const od = payElecOtherDates_(payHolEmpRows_(), ym, stM); if (od.length) resM.hol_emp_other_dates = od; }   // 直接編表多出的日期（畫面提醒，Codex 複審 S3）
