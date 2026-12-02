@@ -180,7 +180,11 @@ console.log('\n══ 3) 10 月與沒有支援帳號的人：輸出不變 ══
 
 console.log('\n══ 4) 改動範圍：拿掉這次加的幾處，Payroll.gs 跟 6535bf5 逐位元組相同（含上一包補休抵加班的那幾處）══');
 {
-  const r = require('./helpers/comp-ot-strip')(SRC_NEW);
+  /* 2026-12-01（出勤資料存檔不凍結疊在 main ce0be60 上）：工作樹多了存檔不凍結的改動，這一段改對 main ce0be60（sha1 aeeb6034a34b）清點；
+     存檔不凍結相對 ce0be60 的改動範圍另由 tests/att-save-no-freeze.test.js §7 守。有指定 COMP_OT_SRC、讀不到 ce0be60（淺層複製）就照舊讀工作樹。 */
+  let SRC_HEAD = SRC_NEW;
+  if (!process.env.COMP_OT_SRC) { try { SRC_HEAD = gitShow('ce0be60334c91ac7a5ecfe1c895e0c1c65669bd5', 'aeeb6034a34b'); } catch (e) { SRC_HEAD = SRC_NEW; } }
+  const r = require('./helpers/comp-ot-strip')(SRC_HEAD);
   // 合成包：同一份 Payroll.gs 還含跨店請款固定費率（請款兩段＋擋項 1 防線），先換回 6535bf5 原文（請款規則由 sup-flat-rate.test.js 驗），其餘位元組仍須逐位元組相同
   const sp = require('./helpers/claim-legacy.js').spliceLegacyClaim(r.src, SRC_6535);
   eq([r.missing, sp.missing, sp.src === SRC_6535], [[], [], true], '每一處（' + r.n + '）找得到、拿掉後（請款兩段換回基準）跟 6535bf5 相同');

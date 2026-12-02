@@ -65,7 +65,7 @@ function world(src, { storeList, store, results, payday }) {
   vm.createContext(ctx);
   const consts = ['n', 'r2', 'nf', 'rf', 'esc', 'xlsText', 'ym', 'isExpHoury', 'expQtyUnit'].map(k => constOf(src, k));
   const exp = (/^const EXP_HOURY_FIX=.*$/m.exec(src) || [''])[0];
-  const fns = ['renderSlip', 'renderSlipSel', 'renderExport', 'expSub', 'exportExcel', 'unitName', 'unitTitle', 'setResults', 'resultsUnit'].map(k => fnOf(src, k)).filter(Boolean);
+  const fns = ['renderSlip', 'renderSlipSel', 'renderExport', 'expSub', 'exportExcel', 'shortVal', 'unitName', 'unitTitle', 'setResults', 'resultsUnit'].map(k => fnOf(src, k)).filter(Boolean);
   vm.runInContext(
     `let RESULTS=${JSON.stringify(results)}, STATUS='final', ASOF=null, ANNUAL={}, CFG=${JSON.stringify({ payday })}, STORE=${JSON.stringify(store)}, STORE_LIST=${JSON.stringify(storeList)};
      const mdOf=d=>d;\n${consts.join('\n')}\n${exp}\n${fns.join('\n')}

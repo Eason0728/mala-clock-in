@@ -16,7 +16,10 @@ const PAY_SHEETS = {
             'pension','dormitory','hire_date','leave_date','active','updated_at','meal_allow','store','gap_rate','co_labor','co_health','co_pension',
             // 2026-08-23：年終獎金月數（只影響每月「提列」的人事成本，不影響實付）。
             // 留空＝用參數設定的全店預設 yearend_months。
-            'yearend_months'],
+            'yearend_months',
+            // 2026-12-02：職務加給（正職加項，主管原話「全部比照職能津貼」）。只能 append 在最後，不可插中間打亂既有欄位順序。
+            //   空白／0＝跟改版前完全一樣；算法每一處都跟 skill_allow 同一套（見 payCalcOne、payOtMonthWage、payLeaveFullPay_、payLateBaseFT、損益分類）。
+            'job_allow'],
   config:  ['key','value','note','store'],
   holiday: ['ym','red_days','note','dates','store'],   // store 空白＝集團共用；填了＝該門市專屬（覆寫集團）   // dates＝該月國定假日的具體日期（逗號分隔），計時當天出勤＝時薪雙倍
   // support_group（2026-11-05 追加）：跨店支援自動帶入的「同組」判斷（sxl／mzt／*）。空白＝自己一組（不帶入任何店）。
@@ -280,6 +283,7 @@ function paySheet(kind) {
   let sh = ss.getSheetByName(name);
   if (!sh) {
     sh = ss.insertSheet(name);
+    payEnsureCols_(sh, PAY_SHEETS[kind].length);   // 新分頁預設只有 26 欄（A–Z），主檔已超過
     sh.getRange(1, 1, 1, PAY_SHEETS[kind].length).setValues([PAY_SHEETS[kind]]);
     sh.setFrozenRows(1);
     if (kind === 'config') {
@@ -379,9 +383,25 @@ const PAY_BAD_EMP_ID_ = { ok: false, error: 'bad_emp_id', message: '員工編號
 function payReplaceAll(kind, rows) {
   const rc = PAY_RAW_CACHE[kind];
   // 只認：跟目前快取同一次讀的那份（快取被整個換掉＝不算數）、而且是在目前這把寫鎖內讀的、這張表沒有不拿鎖的寫入者
-  const raw = rc && PAY_READ_CACHE[kind] === rc.rows && rc.gen && rc.gen === PAY_IN_LOCK_ && !PAY_RAW_UNLOCKED_WRITER_[kind] ? rc.vals : null;
+  const late0 = PAY_LATE_COLS_[kind] || [];   // 職務加給（2026-12-02）：後加的欄不照位置寫，照表頭名字找欄（見 payLateColInfo_）
+  const raw = rc && PAY_READ_CACHE[kind] === rc.rows && rc.gen && rc.gen === PAY_IN_LOCK_ && !PAY_RAW_UNLOCKED_WRITER_[kind] && !late0.length ? rc.vals : null;
   payInvalidate(kind);
-  const sh = paySheet(kind), cols = PAY_SHEETS[kind], nc = cols.length;
+  const sh = paySheet(kind);
+  let cols = late0.length ? PAY_SHEETS[kind].filter(function (c) { return late0.indexOf(c) < 0; }) : PAY_SHEETS[kind], late = [];
+  const infos = {};
+  if (late0.length) {
+    // 先解析欄位、還沒寫任何東西：衝突就整個不寫（丟 pay_code 錯誤，存主檔回 master_col_conflict）；沒有這欄、這批也都沒填＝不建欄
+    const n0 = cols.length;
+    late0.forEach(function (c) {
+      const info = payLateColInfo_(sh, c, n0);
+      if (info.err) { if (payLateNeed_(null, rows, c) || /有公式|出現在前|欄都叫/.test(info.why)) throw payLateErr_(info); return; }
+      if (payLateNeed_(info, rows, c)) { infos[c] = info; late.push(c); }
+    });
+    // 後加的欄剛好緊接在後面（第 N+1 欄起連續，平常就是這樣）＝併進同一次寫入，跟其他分頁一樣一次套用；中間隔著別人放的欄才另外逐欄寫（payLateColsPut_）
+    if (late.length && late.every(function (c, i) { return infos[c].col === n0 + 1 + i; })) { cols = cols.concat(late); late = []; }
+  }
+  const nc = cols.length;
+  payEnsureCols_(sh, nc);   // 新分頁格線不夠寬時先加欄（讀舊內容也要用到第 nc 欄）
   const tmW = payTmT0_();   // 計時（PAY_TIMING）：開檔另記 open.self，這裡算讀舊內容＋設格式＋寫入
   const last = sh.getLastRow();
   const oldN = last > 1 ? last - 1 : 0;
@@ -395,17 +415,88 @@ function payReplaceAll(kind, rows) {
   payForceTextCols(sh, cols, kind);
   const inv = function () { payInvalidate(kind); };
   const undoW = paySafePut_(sh, 1, nc, h, values, before, PAY_SHEET_NAME[kind] || kind, inv);
+  const undoL = late.length ? payLateColsPut_(sh, kind, late, nc, h, rows, inv, undoW, infos) : null;
   payTmIo_('write.' + kind, tmW, rows.length);
-  return undoW;
+  return undoL || undoW;
+}
+/* 後加的欄（PAY_LATE_COLS_，2026-12-02 主檔 job_allow；Codex 第一、二輪）：讀寫都照表頭名字對欄，絕不蓋別人放在那裡的東西。
+ *  payLateColInfo_ 是唯一的欄位解析（寫入整張、追加、存主檔前的檢查都用它）：
+ *   表頭剛好一個這個名字（在前 baseN 欄之後）＝用那欄，但那欄有任何公式 → 衝突；
+ *   表頭有兩個以上 → 衝突（不猜用哪一個）；
+ *   表頭沒有 → 候選＝「表頭最後一個非空欄」的下一欄，那欄任何一格有值或公式 → 衝突（不往後找）。
+ *  衝突回 { err: 'master_col_conflict', why }，呼叫端拒絕寫入。沒有這欄、這批也都沒填＝不建欄（跟改版前逐格相同）。 */
+var PAY_LATE_COLS_ = { master: ['job_allow'] };
+function payColLetter_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+function payLateColInfo_(sh, name, baseN) {
+  if (typeof sh.getLastColumn !== 'function') return { col: baseN + 1, exists: false };   // 測試替身沒有這個方法＝當成緊接在後（同 payEnsureCols_ 的略過寫法）
+  const lastC = sh.getLastColumn(), lastR = sh.getLastRow();
+  const hdr = lastC > 0 ? sh.getRange(1, 1, 1, lastC).getValues()[0] : [];
+  const txt = function (v) { return String(v == null ? '' : v).trim(); };
+  const hits = [];
+  for (let i = 0; i < hdr.length; i++) if (txt(hdr[i]) === name) hits.push(i);
+  const used = function (c, withValues) {   // 第 c 欄（1 起）有沒有公式（withValues：或任何值）
+    if (lastR < 1 || c > lastC) return false;
+    const rg = sh.getRange(1, c, lastR, 1);
+    const f = typeof rg.getFormulas === 'function' ? rg.getFormulas() : [];
+    if (f.some(function (r) { return txt(r[0]) !== ''; })) return true;
+    return !!withValues && rg.getValues().some(function (r) { return r[0] !== '' && r[0] != null; });
+  };
+  const bad = function (why) { return { err: 'master_col_conflict', why: why }; };
+  if (hits.length > 1) return bad('表頭有 ' + hits.length + ' 欄都叫 ' + name + '（' + hits.map(function (i) { return payColLetter_(i + 1); }).join('、') + '），不知道該用哪一欄');
+  if (hits.length === 1) {
+    if (hits[0] < baseN) return bad(name + ' 出現在前 ' + baseN + ' 欄（' + payColLetter_(hits[0] + 1) + '），欄位順序被動過');
+    if (used(hits[0] + 1, false)) return bad(name + ' 那一欄（' + payColLetter_(hits[0] + 1) + '）有公式');
+    return { col: hits[0] + 1, exists: true };
+  }
+  let last = -1;
+  for (let j = 0; j < hdr.length; j++) if (txt(hdr[j]) !== '') last = j;
+  const p = Math.max(last + 2, baseN + 1);
+  if (used(p, true)) return bad('要新增的 ' + name + ' 欄（' + payColLetter_(p) + '）已經有東西');
+  return { col: p, exists: false };
+}
+/** 後加欄這次要不要寫：表頭已有這欄（照寫，含空白）或這批有人填了非空白／非 0 的值。都沒有＝不碰（不建欄）。 */
+function payLateNeed_(info, rows, c) {
+  return !!(info && info.exists) || (rows || []).some(function (r) { return r && !payJobBlank_(r[c]); });
+}
+function payLateErr_(info) {
+  const e = new Error('薪資主檔的職務加給欄位對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');
+  e.pay_code = info.err;
+  return e;
+}
+/** payReplaceAll 的後加欄：每欄一次 paySafePut_（只動那一欄 h 列）；任一欄失敗就把已寫的欄與主區塊（undoW）倒回去再丟錯。回整體 undo()。 */
+function payLateColsPut_(sh, kind, late, baseN, h, rows, inv, undoW, infos) {
+  const undos = [undoW];
+  try {
+    late.forEach(function (c) {
+      const p = infos[c].col;
+      payEnsureCols_(sh, p);
+      const vals = [[c]].concat(rows.map(function (r) { return [r[c] == null ? '' : payCellSafe_(r[c])]; }));
+      const before = sh.getRange(1, p, h, 1).getValues();
+      undos.push(paySafePut_(sh, 1, 1, h, vals, before, PAY_SHEET_NAME[kind] || kind, inv, p));
+    });
+  } catch (err) {
+    let back = true;
+    for (let i = undos.length - 1; i >= 0; i--) { try { undos[i](); } catch (e2) { back = false; } }
+    if (!back) err.message = String(err.message || err) + '（前面已寫好的欄退回失敗，內容可能新舊混在一起，請立刻通知 Eason）';
+    throw err;
+  }
+  return function undo() { for (let i = undos.length - 1; i >= 0; i--) undos[i](); };
 }
 /** 格線不夠 need 列就先加列（以前在清空之後才發現範圍超出 → 整張變空）。 */
 function payEnsureRows_(sh, need) {
   const maxR = sh.getMaxRows();
   if (need > maxR) sh.insertRowsAfter(maxR, need - maxR);
 }
+/** 格線不夠 need 欄就先加欄（2026-12-02 主檔 append job_allow：格線範圍外 getRange 會丟例外，見 tests/helpers/sheets-like.js 第 17 條）。
+ *  夠寬＝什麼都不做；測試替身沒有這兩個方法就略過（同 Requests.gs 加欄的寫法）。 */
+function payEnsureCols_(sh, need) {
+  if (!sh || typeof sh.getMaxColumns !== 'function' || typeof sh.insertColumnsAfter !== 'function') return;
+  const maxC = sh.getMaxColumns();
+  if (need > maxC) sh.insertColumnsAfter(maxC, need - maxC);
+}
 /** 安全覆寫（payReplaceAll 與各店 ot_month 共用）：從第 r0 列起 h 列 × nc 欄，一次 setValues 寫 values（不足的列、欄補空字串＝清掉）並當場送出；
  *  失敗就把 before 用同一招寫回再丟錯（訊息說有沒有還原成功）。成功回 undo()。onTouch：每次動到這張表時呼叫（清讀取快取用）。 */
-function paySafePut_(sh, r0, nc, h, values, before, label, onTouch) {
+function paySafePut_(sh, r0, nc, h, values, before, label, onTouch, c0) {
   const touch = function () { if (onTouch) onTouch(); };
   if (!h) return function () {};
   const put = function (vals) {
@@ -415,7 +506,7 @@ function paySafePut_(sh, r0, nc, h, values, before, label, onTouch) {
       while (row.length < nc) row.push('');
       out.push(row);
     }
-    sh.getRange(r0, 1, h, nc).setValues(out);
+    sh.getRange(r0, c0 || 1, h, nc).setValues(out);
     payFlush_();   // 排隊中的寫入在這裡送出：送出失敗也在這裡丟出來，才接得到、還原得了
   };
   try { put(values); }
@@ -489,11 +580,26 @@ function payReplaceKeep_(kind, keep, rows) {
 function payAppend(kind, rows) {
   payInvalidate(kind);
   if (!rows.length) return;
-  const sh = paySheet(kind), cols = PAY_SHEETS[kind];
+  const late = PAY_LATE_COLS_[kind] || [];   // 後加的欄照表頭名字寫（同 payReplaceAll）；這批都沒填就不碰那欄
+  const sh = paySheet(kind), cols = late.length ? PAY_SHEETS[kind].filter(function (c) { return late.indexOf(c) < 0; }) : PAY_SHEETS[kind];
   const tmA = payTmT0_();   // 計時（PAY_TIMING）
+  payEnsureCols_(sh, cols.length);   // 新分頁格線不夠寬時先加欄
   payForceTextCols(sh, cols, kind);
   const values = rows.map(function (r) { return cols.map(function (c) { return r[c] == null ? '' : payCellSafe_(r[c]); }); });
-  sh.getRange(sh.getLastRow() + 1, 1, values.length, cols.length).setValues(values);
+  late.forEach(function (c) {   // 先檢查（還沒寫任何東西）
+    if (rows.some(function (r) { return r && !payJobBlank_(r[c]); })) { const i0 = payLateColInfo_(sh, c, cols.length); if (i0.err) throw payLateErr_(i0); }
+  });
+  const r0 = sh.getLastRow() + 1;
+  sh.getRange(r0, 1, values.length, cols.length).setValues(values);
+  late.forEach(function (c) {
+    if (!rows.some(function (r) { return r && !payJobBlank_(r[c]); })) return;   // 這批都沒填＝不碰那欄
+    const info = payLateColInfo_(sh, c, cols.length);
+    if (info.err) throw payLateErr_(info);
+    const p = info.col;
+    payEnsureCols_(sh, p);
+    if (!info.exists) sh.getRange(1, p).setValue(c);
+    sh.getRange(r0, p, rows.length, 1).setValues(rows.map(function (r) { return [r[c] == null ? '' : payCellSafe_(r[c])]; }));
+  });
   payTmIo_('append.' + kind, tmA, rows.length);
 }
 
@@ -1060,6 +1166,59 @@ function paySupFlatStale_(ym, oi, empId, st) {
 }
 /** 鎖定前用最新資料試算一次，和草稿比（2026-10 起，見 PAY_LOCK_RECHECK_FROM）。回 { list } 差異名單；算不出來回 { error }。
  *  草稿裡有、現在算不到的人不算差異（主檔已改離職的人，重算會讓整列消失）。 */
+/* 職能津貼／職務加給明細的簽名（Codex 第一輪擋項 5）：兩項各自「有沒有這行、金額多少」。草稿明細（item 分頁）與重算結果（earn）用同一個函式算，
+ * 合計相同但拆法不同（職能 2,000 → 職能 1,000＋職務 1,000）也算過期。 */
+function payAllowSig_(lines) {
+  return JSON.stringify(['skill_allow', 'job_allow'].map(function (k) {
+    const xs = (lines || []).filter(function (x) { return x && String(x.item_key) === k; });
+    return xs.length ? Math.round(xs.reduce(function (t, x) { return t + payNum(x.amount); }, 0) * 100) / 100 : null;
+  }));
+}
+/** 鎖月前：這個人的草稿明細跟重算的職能／職務明細不同＝過期。
+ *  只在跟職務加給有關時才比（Codex 第二輪擋項 6）：主檔從來沒有職務加給欄＝完全不比、不多讀（跟改版前相同）；
+ *  有欄時，只比「草稿有職務加給明細、重算有職務加給明細、或主檔這個人職務加給不是 0」的人。草稿這個人沒有任何明細列（舊資料）＝不比。
+ *  草稿只看自動產生的明細（source＝auto；重算的 earn 也只有自動列）。 */
+function payJobColExists_() {
+  return payRead('master').some(function (m) { return m && Object.prototype.hasOwnProperty.call(m, 'job_allow'); });
+}
+function payAllowStale_(cache, ym, st, r) {
+  if (cache.on === undefined) cache.on = payJobColExists_();
+  if (!cache.on) return false;
+  if (!cache.by) {
+    cache.by = {}; cache.m = {};
+    payRead('item').forEach(function (i) {
+      if (String(i.ym) !== ym || payStore(i.store) !== st || String(i.source || 'auto') !== 'auto') return;
+      const k = String(i.emp_id);
+      (cache.by[k] = cache.by[k] || []).push(i);
+    });
+    payRead('master').forEach(function (m) { if (payStore(m.store) === st) cache.m[String(m.emp_id).trim()] = m; });
+  }
+  const mine = cache.by[String(r.emp_id)];
+  if (!mine || !mine.length) return false;
+  const draft = mine.filter(function (i) { return String(i.item_type) === 'earning'; });
+  const hasJ = function (L) { return (L || []).some(function (x) { return x && String(x.item_key) === 'job_allow'; }); };
+  const mm = cache.m[String(r.emp_id).trim()];
+  if (!hasJ(draft) && !hasJ(r.earn) && !(mm && !payJobBlank_(mm.job_allow))) return false;
+  return payAllowSig_(draft) !== payAllowSig_(r.earn);
+}
+/** 2026-10 以前的月份（鎖月前不重算比對，PAY_LOCK_RECHECK_FROM）也要擋職務加給明細過期（Codex 第二輪擋項 7）：
+ *  主檔有職務加給欄才做——重算一次（不寫入）、只比職能／職務明細；沒有欄＝什麼都不做（跟改版前相同）。 */
+function payAllowOnlyStale_(body, ym, st) {
+  if (!payJobColExists_()) return { list: [] };
+  const runs = payRead('run').filter(function (r) { return String(r.ym) === ym && payStore(r.store) === st; });
+  if (!runs.length) return { list: [] };
+  let calc;
+  try { calc = handlePayrollCalc(Object.assign({}, body, { ym: ym, store: st, dry_run: true, inputs: body.inputs || {} })); }
+  catch (err) { return { error: String((err && err.message) || err) }; }
+  if (!calc || !calc.ok) return { error: String((calc && (calc.message || calc.error)) || 'calc_failed') };
+  const byId = {}, cache = {}, list = [];
+  runs.forEach(function (r) { byId[String(r.emp_id)] = r; });
+  (calc.results || []).forEach(function (r) {
+    const old = byId[String(r.emp_id)];
+    if (old && payAllowStale_(cache, ym, st, r)) list.push({ name: r.name, old_net: payNum(old.net), new_net: payNum(r.net), money: false, allow: true });
+  });
+  return { list: list };
+}
 function payLockStale_(body, ym, st) {
   const runs = payRead('run').filter(function (r) { return String(r.ym) === ym && payStore(r.store) === st; });
   if (!runs.length) return { list: [] };
@@ -1067,6 +1226,7 @@ function payLockStale_(body, ym, st) {
   let calc;
   try { calc = handlePayrollCalc(Object.assign({}, body, { ym: ym, store: st, dry_run: true, inputs: body.inputs || {} })); }
   catch (err) { return { error: String((err && err.message) || err) }; }
+  if (calc && calc.error === 'att_qtr') return { qtr: calc };   // 鎖定帶來的未存出勤值不合時數規則：不鎖（外部審查第二輪擋項 2）
   if (!calc || !calc.ok) return { error: String((calc && (calc.message || calc.error)) || 'calc_failed') };
   const byId = {}, list = [];
   runs.forEach(function (r) { byId[String(r.emp_id)] = r; });
@@ -1080,6 +1240,7 @@ function payLockStale_(body, ym, st) {
     if (o.comp_xerr) base.push('comp_xerr');   // 支援店帳號補休沒讀全（PAY_COMP_XOT_FROM 起才會有）：草稿與重算一邊有一邊沒有＝要重算（兩邊都沒有＝不加，比對字串跟改版前相同）
     return JSON.stringify(base);
   };
+  const draftItems = {};   // 職務加給（Codex 第一輪擋項 5）：草稿明細（item 分頁），第一次要用才讀
   let claim = false;   // r3：只有請款不同（不列進名單，finalize 用既有「試算後資料有改過」那句擋）
   const cum = {};   // r10：逐人容差內的差額照被支援門市累加（分）——指定金額、加成金額、最終金額三項都看（指定金額或加成各自正負抵銷時，最終金額看不出來）
   (calc.results || []).forEach(function (r) {
@@ -1087,6 +1248,7 @@ function payLockStale_(body, ym, st) {
     if (!old) { list.push({ name: r.name, is_new: true, new_net: r.net }); return; }
     const money = ['gross', 'deduction', 'net'].some(function (k) { return Math.abs(payNum(old[k]) - payNum(r[k])) >= 0.5; });
     if (money || gate(old.ot_info) !== gate(r.ot_info)) list.push({ name: r.name, old_net: payNum(old.net), new_net: payNum(r.net), money: money });
+    else if (payAllowStale_(draftItems, ym, st, r)) list.push({ name: r.name, old_net: payNum(old.net), new_net: payNum(r.net), money: false, allow: true });
     else {   // r9：只比請款結果；r10：逐人 2 分容差＋被支援門市累計
       const xd = payXclaimDiff_(ym, old.ot_info, r.ot_info);
       if (!xd.same || paySupFlatStale_(ym, old.ot_info, r.emp_id, st)) claim = true;   // 固定費率（第一輪外部審查擋項 1）：草稿的請款不是新規則算的＝過期
@@ -1168,6 +1330,25 @@ function payR1(v) { return Math.round(v * 10) / 10; }
 /* 數值讀取（F18，11/10 薪酬驗收，Eason 2026-11-19）：試算表裡手打的 "28,000"（千分位）、全形「２８０００」「２８，０００」
  * 以前 parseFloat 讀到逗號就停（28 元）、讀不懂全形（0 元）。現在先把全形英數符號換成半形；整串是標準千分位寫法才拿掉逗號。
  * 其他字串（"1,5"、"8H"、"abc"）照舊 parseFloat，行為不變。數字直接回傳（熱路徑不多做事）。 */
+/* 十進位精確相加（職務加給，Codex 第二輪擋項 5）：照兩個數字的十進位寫法（String(x)＝能還原成同一個數字的最短寫法）
+ * 依小數位數放大成整數（BigInt）相加，再轉回數字；不預先取到固定位數。0＋0.4999999＝0.4999999；1024.07＋(−1022.57)＝1.5。 */
+function payDecParse_(x) {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(x));
+  if (!m) return null;
+  let digits = m[2] + (m[3] || ''), scale = (m[3] || '').length - (m[4] ? parseInt(m[4], 10) : 0);
+  if (scale < 0) { digits += new Array(-scale + 1).join('0'); scale = 0; }
+  return { n: BigInt(m[1] + digits), s: scale };
+}
+function payDecAdd_(a, b) {
+  const x = payDecParse_(a), y = payDecParse_(b);
+  if (!x || !y) return a + b;
+  const s = Math.max(x.s, y.s), TEN = BigInt(10);
+  const t = x.n * (TEN ** BigInt(s - x.s)) + y.n * (TEN ** BigInt(s - y.s));
+  const neg = t < BigInt(0);
+  let d = (neg ? -t : t).toString();
+  if (s > 0) { while (d.length < s + 1) d = '0' + d; d = d.slice(0, d.length - s) + '.' + d.slice(d.length - s); }
+  return Number((neg ? '-' : '') + d);
+}
 function payNum(v) {
   if (typeof v === 'number') return isNaN(v) ? 0 : v;
   if (typeof v === 'string' && /[^\x00-\x7f]|,/.test(v)) v = payNumNorm_(v);
@@ -1259,10 +1440,25 @@ function payMasterDateBad_(rows) {
  * 轉不了的（「二萬八」「28000元」「28,00」）整批不存，回「編號 欄位名」清單（不帶使用者填的原文，同到職日那條）。
  * 全部合格才把轉好的數字寫回 rows。欄位名跟薪資頁主檔表（payroll.html EF）同一組。 */
 var PAY_MASTER_AMOUNT_FIELDS_ = [['wage', '時薪'], ['base', '底薪'], ['ot_rate', '加班費率'], ['skill_allow', '職能津貼'],
-  ['night_allow', '夜間津貼'], ['mgr_allow', '店長津貼'], ['editor_allow', '小編津貼'], ['attend_cap', '績效獎金上限'],
+  ['job_allow', '職務加給'], ['night_allow', '夜間津貼'], ['mgr_allow', '店長津貼'], ['editor_allow', '小編津貼'], ['attend_cap', '績效獎金上限'],
   ['meal_allow', '餐費補助/日'], ['gap_rate', '差額費率'], ['labor_ins', '勞保費'], ['health_ins', '健保費'], ['group_ins', '團保費'],
   ['pension', '退休金'], ['dormitory', '宿舍費'], ['co_labor', '公司負擔勞保'], ['co_health', '公司負擔健保'],
   ['co_pension', '公司負擔退休金'], ['yearend_months', '年終月數']];
+/* 職務加給（job_allow，2026-12-02）空白或 0＝沒有這項：主檔讀取回應不帶這個鍵，存過主檔（表頭多了這欄）之後再讀，回應仍跟改版前逐位元組相同（Codex 第一輪擋項 1）。
+ * 0 也省略（不像職能 0 照回）：職能欄一直都在，回 0 是現況；職務是新欄，0 跟沒填算錢一樣，回應也要一樣，畫面那格就顯示空白。 */
+function payJobBlank_(v) {
+  if (v == null) return true;
+  const t = String(v).trim();
+  return t === '' || (isFinite(Number(t)) && Number(t) === 0);
+}
+function payMasterOut_(rows) {
+  return (rows || []).map(function (r) {
+    if (!r || !Object.prototype.hasOwnProperty.call(r, 'job_allow') || !payJobBlank_(r.job_allow)) return r;
+    const o = {};
+    Object.keys(r).forEach(function (k) { if (k !== 'job_allow') o[k] = r[k]; });
+    return o;
+  });
+}
 function payMasterAmountBad_(rows) {
   const bad = [], fix = [];
   (rows || []).forEach(function (m) {
@@ -1779,7 +1975,8 @@ function payCompMonthCalc(ots, leaves, reqs, kinds) {
  * 之前月份照舊：底薪＋職能＋夜間＋店長。 */
 var PAY_LATE_ATTEND_FROM = '2026-10';
 function payLateBaseFT(e, ym, cfg) {
-  const m = payNum(e.base) + payNum(e.skill_allow) + payNum(e.night_allow) + payNum(e.mgr_allow)
+  // 職務加給（job_allow，2026-12-02）比照職能：跟職能先加在一起再進基數。十進位精確相加（payDecAdd_）：1,024.07＋(−1,022.57)＝1.5、0＋0.4999999＝0.4999999（Codex 第一、二輪擋項 4／5）；職務 0 時原值不動
+  const m = payNum(e.base) + (payNum(e.job_allow) ? payDecAdd_(payNum(e.skill_allow), payNum(e.job_allow)) : payNum(e.skill_allow)) + payNum(e.night_allow) + payNum(e.mgr_allow)
     + (String(ym) >= PAY_LATE_ATTEND_FROM ? payNum(e.attend_cap) : 0);
   return m / payCfgPos_(cfg, 'late_div_days') / payCfgPos_(cfg, 'late_div_hours') / 60;
 }
@@ -2065,7 +2262,7 @@ function payLeaveMatchOn(ym) { return String(ym || '') >= PAY_LEAVE_MATCH_FROM; 
 /** 月工資總額（不乘在職比例：費率是職位的費率） */
 function payOtMonthWage(e, cfg) {
   const meal = payCfgNum(cfg, 'ot_meal_fixed', PAY_OT_MEAL_FIXED);
-  return payNum(e.base) + payNum(e.skill_allow) + payNum(e.night_allow) + payNum(e.mgr_allow) +
+  return payNum(e.base) + (payNum(e.job_allow) ? payDecAdd_(payNum(e.skill_allow), payNum(e.job_allow)) : payNum(e.skill_allow)) + payNum(e.night_allow) + payNum(e.mgr_allow) +   // 職務加給比照職能（2026-12-02）
          payNum(e.editor_allow) + payNum(e.attend_cap) + meal;
 }
 /* ── 選舉假逐人名單（Eason 2026-11-22 定案，payroll_hol_emp 分頁，一次選舉一份）──
@@ -2448,7 +2645,7 @@ function payLeaveDeduct_(ym, withinH, overH, rate, ratio, overRatio) {
 
 /** 請假扣款與曠職扣款共用的「全薪」：底薪＋職能＋夜間＋店長加給＋績效上限（未折算；2026-11-26 從請假扣款時薪抽出來，算式不變） */
 function payLeaveFullPay_(e) {
-  return payNum(e.base) + payNum(e.skill_allow) + payNum(e.night_allow) + payNum(e.mgr_allow) + payNum(e.attend_cap);
+  return payNum(e.base) + (payNum(e.job_allow) ? payDecAdd_(payNum(e.skill_allow), payNum(e.job_allow)) : payNum(e.skill_allow)) + payNum(e.night_allow) + payNum(e.mgr_allow) + payNum(e.attend_cap);
 }
 
 function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
@@ -2472,6 +2669,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
   let otS = null;                      // 逐日統計結果（回傳給前端顯示提醒）
 
   let baseH = null, surplus = null, otPaid = null;
+  let leaveOffsetH = null;   // 可抵不足的假合計（唯讀，只給前端「超時/不足」欄顯示用；不參與任何金額，2026-12-02）
   let ptWage = 0;   // 計時同仁的有效時薪（基本＋滿勤加給＋年資加給），遲到扣款要用
   let ptAttendInfo = null;   // 計時全勤津貼的判定結果（前端顯示時薪組成用）
   let ptElecWarn = null;     // 計時選舉日出勤沒有全額加發的原因（提醒區用；沒有就不帶）
@@ -2498,6 +2696,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     // 改版前加班只看 surplus，請假只抵不足，抵完多出來的被吃掉——當月有請假的正職，
     // 某天上 8.5H 那 0.5H 永遠拿不到加班費（A 君 2026-09 實例）。不足倒扣的結果與改版前相同。
     const netH = payR2(surplus + paidLeave);
+    leaveOffsetH = payR2(paidLeave);   // 同上：只存起來給 ot_info 帶出去，下面的計算不讀它
     const otBase = String(ym) >= PAY_OT_NET_FROM ? netH : surplus;   // 生效月份前沿用舊口徑
     push(earn, 'base_salary', '底薪', null, null, payNum(e.base) * P);
     if (daily) {
@@ -2600,6 +2799,11 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
 
   const pr = ft ? P : 1;
   if (payNum(e.skill_allow))  push(earn, 'skill_allow', '職能津貼', null, null, payNum(e.skill_allow) * pr);
+  /* 職務加給（2026-12-02，主管「全部比照職能津貼」）：獨立一行、正職照在職比例折算。
+     金額＝（職能＋職務）折算後取整 − 職能折算後取整：兩行加起來一定等於「職能多 X」那一行，應收、實付、損益合計逐元相同；
+     各自取整的話月中到職會差 1 元。職能那一行不變；職能是 0 時就等於職務自己折算取整。 */
+  if (payNum(e.job_allow))    push(earn, 'job_allow', '職務加給', null, null,
+    payR0(payDecAdd_(payNum(e.skill_allow), payNum(e.job_allow)) * pr) - payR0(payNum(e.skill_allow) * pr));
   if (payNum(e.night_allow))  push(earn, 'night_allow', '夜間津貼', null, null, payNum(e.night_allow) * pr);
   if (payNum(e.mgr_allow))    push(earn, 'mgr_allow', '店長津貼', null, null, payNum(e.mgr_allow) * pr);
   if (payNum(e.editor_allow)) push(earn, 'editor_allow', '小編津貼', null, null, payNum(e.editor_allow));
@@ -2751,6 +2955,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
   if (otS) out.ot_info = { ot_h: otS.ot_month_h, over_cap: otS.ot_month_h > PAY_OT_MONTH_CAP, missing: otS.missing,
     no_show: otS.no_show, rdo: otS.rdo_dates, hol: otS.hol_dates, comp_h: otS.comp_used_h, comp_over_h: otS.comp_over_h,
     manual_sup_h: payNum(att.daily.manual_sup_h) };
+  if (otS && leaveOffsetH > 0 && surplus < 0) out.ot_info.leave_offset_h = leaveOffsetH;   // 只有「上班不足、又有可抵不足的假」才帶（其餘＝不帶，回應形狀與改版前相同）；畫面「超時/不足」欄用它把假補回去，只改顯示
   if (otS && otS.elec_dates && otS.elec_dates.length) out.ot_info.elec = otS.elec_dates.slice();   // 選舉假有算到的日子（沒有就不帶，回應形狀不變）
   if (otS && att.comp_xerr && payCompXotOn_(ym)) out.ot_info.comp_xerr = true;   // 支援店帳號的補休沒讀全（讀不到不當 0）：鎖月回 recheck_failed（沒有就不帶）
   if (otS && att.elec_nodaily) ptElecWarn = { want: 0, paid: 0, reason: 'no_daily' };   // 被勾選、班表上班日，卻沒有逐日打卡資料（純手填工時；正職計時都會）
@@ -2838,7 +3043,7 @@ function paySchedFieldsToMaster(s) {
    唯一能對起來的是姓名。傳 nameToEmp 時以它為準；沒傳時（mock 單元測試）退回用排班自己的 id。
    姓名在 roster 找不到的排班員工 → 收進 skipped、不寫入（沒有打卡身分就無法計薪）。*/
 function payMergeScheduleMaster(existing, schedEmployees, nameToEmp) {
-  const GAP = { editor_allow: 0, labor_ins: 0, health_ins: 0, group_ins: 0, pension: 0, leave_date: '', active: 'true' };
+  const GAP = { editor_allow: 0, job_allow: 0, labor_ins: 0, health_ins: 0, group_ins: 0, pension: 0, leave_date: '', active: 'true' };
   const byId = {};
   (existing || []).forEach(function (m) { byId[String(m.emp_id)] = m; });
   const updated = [], added = [], skipped = [];
@@ -3018,7 +3223,12 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
       if (dedup && payStore(r.store) !== stA) return;
       const m = String(r.ym);
       if (!/^\d{4}-\d{2}$/.test(m) || m.slice(0, 4) !== year || m >= ym) return;
-      if (dedup && !payInputSupportOnly_(r)) manualM[m] = true;
+      if (dedup && !payInputSupportOnly_(r)) {
+        if (payInputFw_(r)) {   // 逐欄手填列（2026-12-01）：只有「有填」的假別欄由手動作主，空白的照 leave 分頁算
+          const fs = payInputFwSet_(r);
+          if (manualM[m] !== true) Object.keys(legacyCol).forEach(function (c) { if (fs[legacyCol[c]]) (manualM[m] = manualM[m] || {})[c] = true; });
+        } else manualM[m] = true;
+      }
       capped.forEach(function (t) {
         const col = legacyCol[t.code];
         if (col) acc[t.code] = (acc[t.code] || 0) + payLeaveQuotaDays_(t.code, r[col], dayH);
@@ -3035,7 +3245,7 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
         const code = payLeaveCode(String(l['假別'] || ''), ltypes);
         if (!code) return;
         // 同月以手動為準、不重複計——只限手動工時有欄位的假別（事／病／生理／特休／天災）；家庭照顧、住院傷病等沒有欄位的照 leave 列算（Eason 2026-11-18 選 A）
-        if (dedup && st2 === stA && manualM[d.slice(0, 7)] && legacyCol[code]) return;
+        if (dedup && st2 === stA && legacyCol[code] && (manualM[d.slice(0, 7)] === true || (manualM[d.slice(0, 7)] && manualM[d.slice(0, 7)][code]))) return;
         if (code === 'menstrual' && payMensDayOn_(ym)) {
           if (!mensSeen[d]) acc[code] = (acc[code] || 0) + 1;
           mensSeen[d] = true;
@@ -3936,7 +4146,7 @@ function handlePayrollMasterGet(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   const stG = payStore(body.store);
   const out = { ok: true, store: stG,
-           master: payRead('master').filter(function (m) { return payStore(m.store) === stG; }),
+           master: payMasterOut_(payRead('master').filter(function (m) { return payStore(m.store) === stG; })),
            config: payConfig(stG), config_src: payConfigSource(stG),
            stores: payRead('store').filter(function (x) { return String(x.active).toLowerCase() !== 'false'; }),
            holidays: payHolidayList(stG) };
@@ -3968,7 +4178,36 @@ function handlePayrollMasterSet(body) {
   const now = nowTaipeiIso();
   const stMs = payStore(body.store);
   const mine = body.master.map(function (m) { m.updated_at = now; m.store = payStore(m.store || stMs); return m; });
-  if (!payReplaceKeep_('master', function (m) { return payStore(m.store) !== stMs; }, mine)) return PAY_BUSY_;
+  /* 職務加給（Codex 第一、二輪）：送來的列「沒有 job_allow 這個鍵」＝保留試算表現有值（舊畫面、或讀取時空白被省略）；有鍵（含空字串）＝照送來的存。
+     鎖內重讀再對（同工號＋同店）。要保留的值不是空白、但同店同工號在試算表或這次送來的列有兩列以上 → 對不準，整批不存（master_dup_emp），不猜。
+     欄位對不上（表頭重複、要寫的欄有公式或別人的東西）→ payReplaceAll 丟 pay_code，回 master_col_conflict，一格都沒寫。 */
+  const hasJob = function (m) { return Object.prototype.hasOwnProperty.call(m, 'job_allow'); };
+  let rejJob = null;
+  try {
+    if (!payWriteLocked_(['master'], function () {
+      const cur = payRead('master');
+      const lack = mine.filter(function (m) { return !hasJob(m); });
+      if (lack.length) {
+        const key = function (r) { return payStore(r.store) + '|' + String(r.emp_id).trim(); };
+        const curBy = {}, lackN = {};
+        cur.forEach(function (r) { const k = key(r); (curBy[k] = curBy[k] || []).push(r); });
+        lack.forEach(function (m) { const k = key(m); lackN[k] = (lackN[k] || 0) + 1; });
+        const dup = [];
+        Object.keys(lackN).forEach(function (k) {
+          const cs = curBy[k] || [];
+          if (cs.some(function (r) { return hasJob(r) && !payJobBlank_(r.job_allow); }) && (cs.length !== 1 || lackN[k] !== 1)) dup.push(k.split('|')[1]);
+        });
+        if (dup.length) { rejJob = { ok: false, error: 'master_dup_emp', cells: dup,
+          message: '同一家店有重複的員工編號，這幾位的職務加給對不準是哪一列，這次沒有儲存（請重新載入員工設定、刪掉重複的那一列再存）：' + dup.join('、') }; return; }
+        lack.forEach(function (m) { const cs = curBy[key(m)] || []; if (cs.length === 1 && hasJob(cs[0])) m.job_allow = cs[0].job_allow; });
+      }
+      payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));
+    })) return PAY_BUSY_;
+  } catch (err) {
+    if (err && err.pay_code) return { ok: false, error: err.pay_code, message: String(err.message || err) };
+    throw err;
+  }
+  if (rejJob) return rejJob;
   return { ok: true, count: mine.length, store: stMs };
 }
 
@@ -4729,6 +4968,42 @@ function handlePayrollHolidayPtOwn(body) {
   return { ok: true, v: 1, from: String(PAY_PT_HOL_MOVE_FROM == null ? '' : PAY_PT_HOL_MOVE_FROM).trim(), units: units };
 }
 
+/* ═════ 出勤資料存檔不凍結（2026-12-01，fix/att-save-no-freeze）═════
+   問題：薪資頁「儲存工時」會把畫面上每個人整列存成手填（hours_manual='1'），之後讀取整列用存的值、不再看打卡，
+         會計只是幫一個人填自訂加薪，全店時數就停在存檔那天。
+   新格式「逐欄手填列」hours_manual='2'：下面 9 個「打卡算得出來」的欄位，格子空白＝沿用打卡歸集、有填＝手填（之後不跟打卡）；
+         其他欄（額外加班、自訂加扣、時薪、宿舍費、全勤／餐費勾選、跨店支援）跟以前一樣照存。
+   只有新版薪資頁送 att_fmt:2、且該人帶 _edit（手改過的欄位清單）才寫新格式；舊版頁面、舊格式列（'1'／空白）、「僅 support」列（'0'）行為一字不變。
+   讀取端（payInputsBase、假別額度、特休已用）只對 '2' 列多看「格子是不是空白」，金額計算引擎不動。 */
+var PAY_ATT_FW_FROM = '2026-11';   // 這個月份起才接受新格式（之前的月份照舊整列存）；填錯（不是 YYYY-MM）一律當 '2026-11'
+var PAY_ATT_PUNCH_COLS = ['hours', 'personal_h', 'sick_h', 'menstrual_h', 'disaster_h', 'annual_h', 'deduct_days', 'work_days', 'holiday_h'];
+function payAttFwOn_(ym) {
+  const f = String(PAY_ATT_FW_FROM == null ? '' : PAY_ATT_FW_FROM).trim();
+  return String(ym) >= (/^\d{4}-\d{2}$/.test(f) ? f : '2026-11');
+}
+/** 逐欄手填列（hours_manual='2'） */
+function payInputFw_(r) { return !!r && String(r.hours_manual == null ? '' : r.hours_manual).trim() === '2'; }
+/** 格子是空白（逐欄手填列裡＝沿用打卡） */
+function payCellBlank_(v) { return v === '' || v == null; }
+/** 逐欄手填列裡「有填」的打卡欄位 → {欄位:true} */
+function payInputFwSet_(r) {
+  const o = {};
+  PAY_ATT_PUNCH_COLS.forEach(function (k) { if (!payCellBlank_(r[k])) o[k] = true; });
+  return o;
+}
+/** 這家店這個月工時列的版本（新版薪資頁存檔時帶回來比，期間有人存過／清除過就不蓋掉）。整列逐格算，沒有列＝'0-811c9dc5'。 */
+function payAttVer_(ym, st) {
+  const cols = PAY_SHEETS.input;
+  let h = 0x811c9dc5, n = 0;
+  payRead('input').forEach(function (r) {
+    if (String(r.ym) !== ym || payStore(r.store) !== st) return;
+    n++;
+    const s = cols.map(function (c) { const v = r[c]; return (v instanceof Date) ? v.toISOString() : String(v == null ? '' : v); }).join('\u0001') + '\u0002';
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  });
+  return n + '-' + (h >>> 0).toString(16);
+}
+
 /** 只歸集不計算——讓管理者先看工時對不對，再按計算 */
 /** 讀 payroll_input 分頁的手動工時覆蓋（某月）→ {emp_id:{hours,extra_ot,...,support:[]}} */
 function paySavedInputs(ym, store) {
@@ -4780,6 +5055,8 @@ function paySavedInputs(ym, store) {
     // 「僅 support」列（hours_manual='0'，只有 payroll_support_decide 會建）：只帶支援欄，本店時數照打卡歸集。
     // 舊列 hours_manual 空白＝整筆手動，物件形狀與改版前完全相同（不多一個欄位）。
     if (String(r.hours_manual == null ? '' : r.hours_manual).trim() === '0') out[String(r.emp_id)]._support_only = true;
+    // 逐欄手填列（'2'）：記下哪幾個打卡欄位有填；空白的由 payInputsBase 換成打卡歸集值。舊列不加這個欄位（物件形狀不變）。
+    else if (payInputFw_(r)) out[String(r.emp_id)]._fw = payInputFwSet_(r);
   });
   return out;
 }
@@ -4794,7 +5071,7 @@ const PAY_PUNCH_ONLY_NUM = ['late_min', 'early_min', 'forget_punch', 'forget_day
  *  cutoffDate（'YYYY-MM-DD'，選填，T15 估算端點用）：透傳給 payCollect，只影響「打卡歸集」
  *  那一半；payroll_input 手動覆蓋本來就沒有日期粒度（管理者存檔當下就是整月一筆），不受影響。
  *  既有唯一呼叫路徑 handlePayrollCalc 不傳第三參數，行為不變。 */
-function payInputsBase(ym, store, cutoffDate) {
+function payInputsBase(ym, store, cutoffDate, opt) {   // opt.punch（2026-12-01，只有新版薪資頁的讀取會帶）：舊格式手填列也附上打卡歸集值 _punch，給畫面比對；沒帶＝回應與改版前相同
   const st = payStore(store);
   const holRow = payHolidayRow(ym, st);
   const holDates = payHolidayDates(holRow);
@@ -4828,6 +5105,16 @@ function payInputsBase(ym, store, cutoffDate) {
     }
     // 整筆手動列（2026-11 起）：標給前端看，存檔時不可以因為「數值全 0」就略過（GPT #2：人工填 0 的會被刪掉、改發打卡工時）
     if (payXsupOn_(ym)) sv._manual = true;
+    /* 逐欄手填列（'2'，2026-12-01）：沒填的打卡欄位換成打卡歸集值（＝沒有這一列時會拿到的值）；有填的才用手填值。
+       _punch＝這 9 欄的打卡歸集值（畫面寫「打卡 X」、算差多少用）；舊格式列只在 opt.punch 時才附（回應形狀不變）。 */
+    const fwSet = sv._fw || null;
+    delete sv._fw;
+    if (fwSet || (opt && opt.punch)) {
+      const pv = {};
+      PAY_ATT_PUNCH_COLS.forEach(function (k) { pv[k] = payNum(col[k]); });
+      if (fwSet) PAY_ATT_PUNCH_COLS.forEach(function (k) { if (!fwSet[k]) sv[k] = pv[k]; });
+      sv._punch = pv;
+    }
     // 國定假日時數：手動工時沒填就沿用打卡歸集出來的值
     //（這個欄位是後加的，先前存過的月份都是空白，不 fallback 會全部變 0）
     if (sv.holiday_h === '' || sv.holiday_h == null) sv.holiday_h = payNum(col.holiday_h);
@@ -4859,6 +5146,12 @@ function payInputsBase(ym, store, cutoffDate) {
       sv.day_h = col.day_h || {}; sv.day_leave = col.day_leave || {};
       if (base[emp]) sv.deduct_days = payNum(col.deduct_days);
     }
+    if (fwSet) {   // 給畫面：_fmt＝2 是逐欄手填列；_hm＝實際採用手填值的欄位（缺勤天數被上面換回打卡值的就不算）
+      sv._fmt = 2;
+      sv._hm = PAY_ATT_PUNCH_COLS.filter(function (k) {
+        return fwSet[k] && !(k === 'deduct_days' && base[emp] && (leaveOnly || payOtDailyOn(ym)));
+      });
+    }
     base[emp] = sv;
   });
   return base;
@@ -4871,9 +5164,11 @@ function handlePayrollInputs(body) {
   const st = payStore(body.store);
   // 月中草稿（2026-11-17）：本月沒鎖定時只算到昨天，跟 payroll_month 同一個範圍
   const CUT = payAsOfCut_(ym, payRead('run').some(function (r) { return String(r.ym) === ym && payStore(r.store) === st && String(r.status) === 'final'; }) ? { status: 'final' } : null);
-  const inputs = CUT ? payInputsBase(ym, st, CUT) : payInputsBase(ym, st);
-  const master = payRead('master').filter(function (m) { return payStore(m.store) === st; });
+  const FW = body.att_fmt === 2;   // 新版薪資頁（2026-12-01）：附打卡歸集值與工時列版本；沒帶＝回應與改版前相同
+  const inputs = FW ? payInputsBase(ym, st, CUT || undefined, { punch: true }) : (CUT ? payInputsBase(ym, st, CUT) : payInputsBase(ym, st));
+  const master = payMasterOut_(payRead('master').filter(function (m) { return payStore(m.store) === st; }));
   const res = { ok: true, ym: ym, store: st, inputs: inputs, master: master };
+  if (FW && payAttFwOn_(ym) && payXsupOn_(ym)) { res.att_fmt = 2; res.att_ver = payAttVer_(ym, st); }   // 只有接受逐欄手填的月份才帶（前端看到才用新存法）
   const sa = CUT ? payXsupApply_(ym, st, inputs, false, CUT) : payXsupApply_(ym, st, inputs, false);   // 不產逐日明細（spec §7-10）
   if (sa) res.support_auto = sa;
   return res;
@@ -4910,9 +5205,44 @@ function handlePayrollInputSet(body) {
     catch (e) { colHome = null; }
   }
   payTmMark_('input.own_clock');   // 本店打卡歸集（判斷空白列用）
+  /* 新版薪資頁（2026-12-01）：att_fmt:2＋該人帶 _edit（手改過的打卡欄位清單）→ 寫逐欄手填列（hours_manual='2'，沒改的打卡欄位留空白＝沿用打卡）。
+     沒帶 _edit 的人（新版頁面原樣送回的舊格式列）、舊版頁面整包 → 跟以前一模一樣。att_ver：讀取時的工時列版本，存檔時對不上＝期間有人存過或清除過，不寫。 */
+  const FW = body.att_fmt === 2 && xsup && payAttFwOn_(ym);
+  /* 驗收 B／C（2026-12-01）：新版頁面（att_fmt:2）的存檔一律要帶合法的版本（payAttVer_ 的格式「列數-十六進位」），沒帶／格式不對 → 一格不寫
+     （不然送 att_fmt:2 卻不帶版本就繞過同時存檔的檢查）；有帶 _edit 卻不是陣列 → 整包拒絕、一格不寫（不可以退回整列手填把那個人凍結）。
+     沒有 att_fmt 的舊版頁面不受影響（照舊不比版本）。提示沿用版本不符那一句（請重新整理後再改），不另加畫面字句。 */
+  const verIn = body.att_fmt === 2 ? body.att_ver : null;
+  if (body.att_fmt === 2 && !(typeof verIn === 'string' && /^\d+-[0-9a-f]{1,8}$/.test(verIn))) return { ok: false, error: 'att_ver_bad', message: PAY_ATT_CONFLICT_MSG };
+  if (body.att_fmt === 2 && Object.keys(inputs).some(function (emp) { const a = inputs[emp]; return a && a._edit !== undefined && !Array.isArray(a._edit); })) return { ok: false, error: 'bad_edit', message: PAY_ATT_CONFLICT_MSG };
+  /* 時數只認整數或 .25、.5、.75（主管 2026-12-01，外部審查第一輪；前端 attQtrOk 同一條規則）；五點定案（主管 2026-12-01）：
+     額外加班、手填支援時數也套用；全勤扣減天數不套用；負數不收；單格上限 744。
+     驗「這次改的」：手填清單（_edit）裡的時數格、額外加班、手填支援列的時數，跟工時表現有那一格／那一人手填支援時數不同就要合規則；不符合 → 一格不寫。
+     既有值、出勤天數、全勤扣減天數、打卡帶入的支援列、沒帶 _edit 的舊格式列的打卡欄位不驗。 */
+  if (FW) {
+    const cur = {};
+    payRead('input').forEach(function (r) { if (String(r.ym) === ym && payStore(r.store) === st) cur[String(r.emp_id)] = r; });
+    const qBad = [];
+    Object.keys(inputs).forEach(function (emp) {
+      const a = inputs[emp];
+      if (!a) return;
+      const row = cur[emp] || null;
+      const cols = (Array.isArray(a._edit) ? a._edit.map(String) : []).filter(function (k) { return PAY_ATT_QTR_COLS[k] && k !== 'extra_ot'; }).concat(['extra_ot']);
+      cols.forEach(function (k) {
+        if (a[k] === undefined && k === 'extra_ot') return;
+        const v = payNum(a[k]), old = row ? row[k] : '';
+        if (!payCellBlank_(old) && payNum(old) === v) return;
+        if (!payAttQtrOk_(v)) qBad.push(emp + ' ' + PAY_ATT_QTR_COLS[k] + ' ' + v);
+      });
+      let oldSup = [];
+      if (row) { try { const o = (row.support === '' || row.support == null) ? [] : JSON.parse(row.support); if (Array.isArray(o)) oldSup = o; } catch (e) { oldSup = []; } }
+      paySupQtrBad_(a.support, oldSup).forEach(function (v) { qBad.push(emp + ' 支援時數 ' + v); });
+    });
+    if (qBad.length) return { ok: false, error: 'att_qtr', message: '時數只能填整數或 .25、.5、.75，這次沒有儲存。不符合的格子：' + qBad.join('、') };
+  }
+  const fwEd = {};   // 逐欄手填列：工號 → 有幾個手填的打卡欄位
   const rows = Object.keys(inputs).map(function (emp) {
     const a = inputs[emp] || {};
-    return {
+    const r = {
       ym: ym, emp_id: emp, store: st,
       hours: payNum(a.hours), extra_ot: payNum(a.extra_ot),
       personal_h: payNum(a.personal_h), sick_h: payNum(a.sick_h), menstrual_h: payNum(a.menstrual_h), disaster_h: payNum(a.disaster_h), annual_h: payNum(a.annual_h),
@@ -4928,7 +5258,17 @@ function handlePayrollInputSet(body) {
         return x && (String(x.label || '').trim() || payNum(x.amt));
       }).map(function (x) { return { label: String(x.label || ''), amt: payNum(x.amt) }; })),
     };
+    if (FW && Array.isArray(a._edit)) {
+      const ed = {};
+      a._edit.forEach(function (k) { ed[String(k)] = true; });
+      PAY_ATT_PUNCH_COLS.forEach(function (k) { if (!ed[k]) r[k] = ''; });
+      r.hours_manual = '2';
+      fwEd[emp] = PAY_ATT_PUNCH_COLS.filter(function (k) { return ed[k]; }).length;
+    }
+    return r;
   }).filter(function (r) {
+    // 逐欄手填列：打卡欄位都沒改、其他欄也都空白、沒有手填支援＝跟沒有這一列一樣，不寫（整個人照打卡）
+    if (fwEd[r.emp_id] === 0 && payInputRowBlank_(r) && r.support === '[]') return false;
     if (!colHome || colHome[r.emp_id] || !payInputRowBlank_(r)) return true;
     if (r.support === '[]') return false;
     r.hours_manual = '0';
@@ -4937,17 +5277,77 @@ function handlePayrollInputSet(body) {
   payTmMark_('input.build');   // 組工時列
   payTmCnt_('input.rows', rows.length);
   // 只換「本月＋本店」，其他月份與其他門市原封不動
-  let lockedNow = false;
+  let lockedNow = false, verConflict = false, verOut = '';
   if (!payWriteLocked_(['input', 'run'], function () {
     if (payMonthLocked_(payRead('run'), ym, st)) { lockedNow = true; return; }   // 鎖外查完到拿到寫鎖之間被鎖定
+    if (verIn !== null && payAttVer_(ym, st) !== verIn) { verConflict = true; return; }   // 開頁之後有人存過／清除過（新版頁面才比）
     payReplaceAll('input', payRead('input').filter(function (r) {
       return String(r.ym) !== ym || payStore(r.store) !== st;
     }).concat(rows));
+    if (FW) verOut = payAttVer_(ym, st);   // 寫完重讀（payReplaceAll 已清快取），回給畫面當下一次存檔的版本
   })) return PAY_BUSY_;
   payTmMark_('input.write');   // 寫回 input（含等寫鎖；整張重寫；忙碌時這段記在 rest）
+  if (verConflict) return { ok: false, error: 'att_conflict', message: PAY_ATT_CONFLICT_MSG };
   if (lockedNow) return { ok: false, error: 'locked', message: payLockedMsg_(ym, '工時') };
+  if (FW) return { ok: true, ym: ym, store: st, count: rows.length, att_ver: verOut };
   return { ok: true, ym: ym, store: st, count: rows.length };
 }
+var PAY_ATT_QTR_COLS = { hours: '本店核定時數', personal_h: '事假 H', sick_h: '病假 H', menstrual_h: '生理假 H', disaster_h: '天災假 H', annual_h: '特休 H', holiday_h: '國定假日時數', extra_ot: '額外加班 H' };
+var PAY_ATT_QTR_MAX = 744;   // 單格上限（主管 2026-12-01）
+/** 時數合規則：0.25 的倍數（整數或 .25、.5、.75；0.25 的倍數在浮點數裡是精確值）、不是負數、不超過 744 */
+function payAttQtrOk_(v) { const x = payNum(v); return Number.isInteger(x * 4) && x >= 0 && x <= PAY_ATT_QTR_MAX; }
+/** 手填支援列的「格」＝同一家支援店。外部審查第二輪擋項 1：既有值例外只認同一家店原有的時數，不可拿別家店的舊值放行（例：A 店 3.3、B 店 4 對調）。
+ *  同一家店多列：照值一對一配（列順序、刪一列再加回同值都算原值）。打卡帶入的列不算。
+ *  第三輪擋項：店名與代碼先照計薪同一套（paySupportCode_：代碼在門市表→代碼；否則店名去空白→別名表→當代碼→門市表名稱）解析成同一家店，
+ *  舊列只有店名「測試二店」、重選成有代碼的同一家店時仍是同一格。保守：店名對到兩家以上門市（同名）就不合併，維持原樣（店名或原代碼當鍵）；
+ *  解析不到的舊列也維持原樣。storeBy＝payXsupStoreBy_(門市表)。前端 attSupKey 同一套（別名表抄一份，tests/att-save-no-freeze.test.js 比兩邊一致）。 */
+function paySupQtrKey_(x, storeBy) {
+  const c = payXsupCode_(x.code), B = storeBy || {};
+  if (c && B[c]) return 'C:' + c;
+  const raw = String(x.store == null ? '' : x.store).replace(/\s+/g, '');
+  if (raw) {
+    if (PAY_SUPPORT_NAME_ALIAS[raw]) return 'C:' + PAY_SUPPORT_NAME_ALIAS[raw];
+    if (B[raw.toUpperCase()]) return 'C:' + raw.toUpperCase();
+    const hit = Object.keys(B).filter(function (k) { return String(B[k].name || '').replace(/\s+/g, '') === raw; });
+    if (hit.length === 1) return 'C:' + hit[0];
+  }
+  return c ? 'C:' + c : 'S:' + raw;
+}
+/** newList 裡這次多出來（同一家店原本沒有這個值）又不合規則的支援時數 */
+function paySupQtrBad_(newList, oldList) {
+  const left = {}, out = [];
+  let B = null;
+  const key = function (x) { if (B === null) { try { B = payXsupStoreBy_(payRead('store')); } catch (e) { B = {}; } } return paySupQtrKey_(x, B); };
+  (Array.isArray(oldList) ? oldList : []).forEach(function (x) { if (x && typeof x === 'object' && !payXsupIsAuto_(x)) (left[key(x)] = left[key(x)] || []).push(payNum(x.hours)); });
+  (Array.isArray(newList) ? newList : []).forEach(function (x) {
+    if (!x || typeof x !== 'object' || payXsupIsAuto_(x)) return;
+    const v = payNum(x.hours), l = left[key(x)] || [], i = l.indexOf(v);
+    if (i >= 0) { l.splice(i, 1); return; }
+    if (!payAttQtrOk_(v)) out.push(v);
+  });
+  return out;
+}
+/** 重算／鎖定前重算（外部審查第二輪擋項 2）：新版薪資頁（att_fmt 2）送來畫面未存的出勤值時，跟這次算的底（打卡歸集＋已存工時）不同的時數套同一條規則。
+ *  一般時數格只看前端標的「改過的格」（att_edit：{工號:[欄位]}，同存檔的 _edit；沒動、只是開頁後打卡又變的格子不驗）；額外加班、手填支援每人都比底。
+ *  回不合規則清單（空＝放行）。沒帶 att_fmt 2 的舊版頁面不經這裡（行為同改版前）。 */
+function payAttQtrCalcBad_(override, collected, edit) {
+  const qBad = [], E = (edit && typeof edit === 'object' && !Array.isArray(edit)) ? edit : {};
+  Object.keys(override || {}).forEach(function (emp) {
+    const o = override[emp];
+    if (!o || typeof o !== 'object') return;
+    const c = (collected || {})[emp] || {};
+    const cols = (Array.isArray(E[emp]) ? E[emp].map(String) : []).filter(function (k) { return PAY_ATT_QTR_COLS[k] && k !== 'extra_ot'; }).concat(['extra_ot']);
+    cols.forEach(function (k) {
+      if (o[k] === undefined) return;
+      const v = payNum(o[k]);
+      if (v === payNum(c[k])) return;
+      if (!payAttQtrOk_(v)) qBad.push(emp + ' ' + PAY_ATT_QTR_COLS[k] + ' ' + v);
+    });
+    if (o.support !== undefined) paySupQtrBad_(o.support, c.support).forEach(function (v) { qBad.push(emp + ' 支援時數 ' + v); });
+  });
+  return qBad;
+}
+var PAY_ATT_CONFLICT_MSG = '你打開這一頁之後，有人改過這個月的出勤資料（或按了清除），為了不蓋掉別人的修改，這次沒有儲存。請先記下你剛改的數字，重新整理頁面後再改一次。';
 
 /* ═══════════════════ 加班費新算法：班表與逐日資料（2026-11 起）═══════════════════
  * 班表正本＝排班管理（營運系統）發布到光復打卡試算表 sched_pub 的資料（SchedPub.gs schedPubLoad_）。
@@ -5849,6 +6249,10 @@ function handlePayrollCalc(body) {
     (bonusBy[k] = bonusBy[k] || []).push({ bonus_type: b.bonus_type, label: b.label, amount: payNum(b.amount) });
   });
   const override = body.inputs || {};   // 本次前端送來的即時編輯（未存的也要算）
+  if (body.att_fmt === 2) {   // 新版薪資頁送來的未存出勤值：時數規則同存檔（外部審查第二輪擋項 2；不寫草稿、不鎖月）
+    const qBad = payAttQtrCalcBad_(override, collected, body.att_edit);
+    if (qBad.length) return { ok: false, error: 'att_qtr', message: '時數只能填整數或 .25、.5、.75，這次沒有儲存。不符合的格子：' + qBad.join('、') };
+  }
   payTmMark_('calc.items_bonus');   // 手動明細、獎金
 
   // 假別表與「本月之前已用額度」都在迴圈外算好——逐人迴圈裡不准出現 payRead（效能鐵則）
@@ -6055,6 +6459,15 @@ function handlePayrollCalc(body) {
       });
     } catch (err) { Logger.log('hol_gap in calc: ' + err); }
   }
+  /* 總監免打卡（2026-12-01 總監排班第一包）：只動認出來的總監的 ot_info 提醒與 dir_exempt（payDirApply_），金額不動。
+     沒有名單／讀不到／不是三個總部計薪單位＝整段不做事（跟改版前逐位元組相同）。放在請款逐筆前面：請款不看這幾個欄位。 */
+  if (payOtDailyOn(ym) && PAY_DIR_STORES_.indexOf(st) >= 0) {
+    const DIRL = payDirList_();
+    if (DIRL && DIRL.length) {
+      const dm = payDirMatch_(DIRL, masterAll);
+      results.forEach(function (r) { payDirApply_(r, dm.row[st + '|' + String(r.emp_id).trim()]); });
+    }
+  }
 
   /* r7：每人這次實際採計的請款逐筆存進 ot_info.xsup（跟 payroll.html costDetail 的 sup 同形狀、同取位），鎖月快照只從這裡來。
      2026-11 起、有支援列的人才有；沒有 ot_info（沒有逐日資料）的人只為它建一個 ot_info。 */
@@ -6256,7 +6669,9 @@ function handlePayrollMonth(body) {
   /* 月中草稿（2026-11-17）：本月的出勤資料也只算到昨天，跟薪資計算同一個範圍（不然兩頁時數對不起來，
      而且「別家門市核定有沒有變」會拿算到今天的值去比算到昨天的草稿，每次開頁都重算）。已鎖定、其他月份 CUT＝''，照舊。 */
   const CUT = payAsOfCut_(ym, run);
-  const inputs = CUT ? payInputsBase(ym, stM, CUT) : payInputsBase(ym, stM);
+  const FW = body.att_fmt === 2;   // 新版薪資頁（2026-12-01）：舊格式手填列也附打卡歸集值、回應多帶工時列版本；沒帶＝回應與改版前相同
+  const inputs = FW ? payInputsBase(ym, stM, CUT || undefined, { punch: true }) : (CUT ? payInputsBase(ym, stM, CUT) : payInputsBase(ym, stM));
+  const attVer = FW ? payAttVer_(ym, stM) : '';   // 跟上面那份工時同一次讀的工時列
   payTmMark_('month.own_clock');   // 開本店打卡表、讀各分頁、歸集、已存工時
   const sa = CUT ? payXsupApply_(ym, stM, inputs, true, CUT) : payXsupApply_(ym, stM, inputs, true);   // 2026-11 起：顯示用工時帶入 auto 列＋提醒（之前回 null，輸出不變）
   payTmMark_('month.xsup');   // 跨店支援：讀別店打卡表
@@ -6347,7 +6762,7 @@ function handlePayrollMonth(body) {
   const zeroRows = payZeroRatioRows_(masterM, stM, ym, run ? run.results : null);   // 在職天數 0 卻有列的人
   payTmMark_('month.checks');   // 成本快照、名冊比對、同名、停用有時數、在職 0 天
   const resM = { ok: true, ym: ym, store: stM, has_clock: payHasClock(stM), inputs: inputs, run: run, annual: (payTmMark_('month.checks'), payAnnualInfo(ym, stM)),
-           master: (payTmMark_('month.annual'), masterM), roster_mismatch: rosterMiss.length ? rosterMiss : undefined, same_name: sameName.length ? sameName : undefined,   // 沒有就不帶（回應形狀與改版前相同）
+           master: (payTmMark_('month.annual'), payMasterOut_(masterM)), roster_mismatch: rosterMiss.length ? rosterMiss : undefined, same_name: sameName.length ? sameName : undefined,   // 沒有就不帶（回應形狀與改版前相同）
            ot_period: (function (m) { return Object.keys(m).length ? m : undefined; })(payOtPeriodMap_(stM)),   // 沒有就不帶（回應形狀與改版前相同）
            config: payConfig(stM), config_src: payConfigSource(stM),
            bonuses: payRead('bonus').filter(function (b) { return String(b.ym) === ym && payStore(b.store) === stM; }),
@@ -6363,9 +6778,11 @@ function handlePayrollMonth(body) {
   if (payElecOn_(ym)) resM.elec_vote_days = payElecVoteDaysOf_(ym);   // 本月投票日（可能是空陣列）；名單能用的月份才帶，前端說明行與確認框只讀這一份
   if (elecStale) resM.elec_stale = true;   // 草稿不是用現在的名單算的（只有這種情況才帶）
   if (payDupXacctShow_(ym, run ? run.results : null)) resM.dup_xacct_on = true;   // 跨帳號重複檢查開著才帶：關著時草稿上留著的舊 dup_xacct 畫面不顯示（Codex 第二輪），回應跟主線相同
+  { let dw = null; try { dw = (run && run.status === 'final') ? null : payDirWarnView_(stM, ym); } catch (e) { dw = null; } if (dw) resM.dir_warn = dw; }   // 總監名單對不到唯一一位（2026-12-01 總監排班第一包）：草稿、總部三個計薪單位、有名單、有對不到的才帶（已鎖定月份不帶：這行是用現在的名單即時算，不是鎖定當時的快照）
   { const hg = payHolGapView_(ym, run ? run.results : null); if (hg) resM.hol_sched_gap = hg; }   // 班表排國定假日假、清單沒有的日子：從草稿／鎖定列的 ot_info.hol_gap 彙總，不另讀班表（2026-12 起、有才帶；已鎖定月份照樣帶，同其他提醒）
   if (elecRecalc && !elecStale) resM.elec_recalc = true;   // 這次開頁因名單改過重算了草稿：前端丟掉先前預抓的趨勢（Codex 第四次 B3）
   if (heM && payElecOn_(ym)) { const od = payElecOtherDates_(payHolEmpRows_(), ym, stM); if (od.length) resM.hol_emp_other_dates = od; }   // 直接編表多出的日期（畫面提醒，Codex 複審 S3）
+  if (FW && payAttFwOn_(ym) && payXsupOn_(ym)) { resM.att_fmt = 2; resM.att_ver = attVer; }   // 新版薪資頁才帶（2026-12-01）：後端看得懂逐欄手填；att_ver 存檔時帶回來比
   payTmMark_('month.elec_tail');   // 選舉假名單、其他提示
   payTmCnt_('month.emp', masterM.length);
   return resM;
@@ -6499,14 +6916,21 @@ function handlePayrollFinalize(body) {
      起始月份 PAY_LOCK_RECHECK_FROM（2026-10；薪酬挑錯第 8 項，Eason 2026-11-11 確認），2026-09 以前的月份不動。 */
   payTmMark_('fin.sig');   // 選舉假名單快照、草稿指紋
   let LOCK_SUP = null;   // r7：後端從定案草稿列組的請款逐筆（2026-11 起），存快照時取代畫面送來的請款欄位
+  if (lock && !payLockRecheckOn(ym)) {   // 職務加給（Codex 第二輪擋項 7）：舊月份只比職能／職務明細；主檔沒有職務加給欄＝不做
+    const st7 = payAllowOnlyStale_(body, ym, stF);
+    if (st7.error) return { ok: false, error: 'recheck_failed', message: '鎖定前重算比對失敗，這次沒有鎖定，請再按一次：' + st7.error };
+    if (st7.list.length) return { ok: false, error: 'stale_run', list: st7.list,
+      message: '試算後資料有改過，下面的同仁和目前的草稿不同，不能直接鎖定。請重新計算、確認新數字後再鎖定：\n' + st7.list.slice(0, 30).map(function (x) { return x.name + '：職能津貼／職務加給明細不同'; }).join('\n') };
+  }
   if (lock && payLockRecheckOn(ym)) {
     const stale = payLockStale_(body, ym, stF);
     payTmMark_('fin.recheck_cmp');   // 鎖定前試算之後：逐人比對、請款逐筆（試算本身記在 calc.*）
+    if (stale.qtr) return stale.qtr;
     if (stale.error) return { ok: false, error: 'recheck_failed', message: '鎖定前重算比對失敗，這次沒有鎖定，請再按一次：' + stale.error };
     if (stale.list.length) return { ok: false, error: 'stale_run', list: stale.list,
       message: '試算後資料有改過，下面的同仁和目前的草稿不同，不能直接鎖定。請重新計算、確認新數字後再鎖定：\n' + stale.list.slice(0, 30).map(function (x) {
         if (x.is_new) return x.name + '：草稿沒有這個人';
-        return x.name + '：' + (x.money ? '實付 ' + x.old_net + ' → ' + x.new_net : '加班單或補休檢查結果不同');
+        return x.name + '：' + (x.money ? '實付 ' + x.old_net + ' → ' + x.new_net : x.allow ? '職能津貼／職務加給明細不同' : '加班單或補休檢查結果不同');
       }).join('\n') + (stale.list.length > 30 ? '\n…共 ' + stale.list.length + ' 人' : '') };
     /* r3（Codex 擋項 3）：草稿的請款跟現在重算的不同，或畫面送來算快照用的請款（xclaim_fp）跟重算不同 → 不鎖、不存那份快照；
        前端照 stale_run 自動重算。舊前端沒送 xclaim_fp＝只比草稿。2026-10 以前、沒有跨店的店：摘要都是空的，不會擋。 */
@@ -6582,7 +7006,7 @@ function handlePayrollFinalize(body) {
   /* 班表查不到不能鎖定（Eason 2026-11-06）：2026-11 起加班看班表判斷休息日／例假，
      某人某月有任何一天在排班管理發布的班表上查不到，就要先去補發布班表。解鎖不擋。 */
   if (lock && payOtDailyOn(ym)) {
-    const miss = paySchedMissingAll_(ym, stF);
+    const miss = payDirSchedSkip_(ym, stF, paySchedMissingAll_(ym, stF));   // 名單上的正職總監不檢查班表（2026-12-02 主管「都照推薦」甲）
     if (miss.length) return { ok: false, error: 'sched_missing', list: miss,
       message: '下面的同仁有日子在排班管理發布的班表上查不到，不能鎖定（加班要看班表判斷休息日、例假）。請先到排班管理把那幾天排好並發布：\n' +
         miss.map(function (x) { return x.name + '：' + x.days + ' 天查不到（' + x.first.slice(5) + (x.days > 1 ? '～' + x.last.slice(5) : '') + '）'; }).join('\n') };
@@ -6787,6 +7211,7 @@ function payAnnualInfo(ym, store) {
         const m = String(r.ym);
         if (!/^\d{4}-\d{2}$/.test(m)) return;
         if (!qp.ps || (m + '-31') < qp.ps || (m + '-01') >= qp.pe) return;
+        if (payInputFw_(r) && payCellBlank_(r.annual_h)) return;   // 逐欄手填列沒填特休＝沿用 leave 分頁（2026-12-01）
         inputMonths[m] = true;
         used += payAnnualManualShare_(m, r.annual_h, qp, myAnnualLeaves, noPrev);
       });
@@ -7909,7 +8334,9 @@ function handlePayrollXmapSet(body) {
   });
   if (!wrote) return PAY_BUSY_;
   if (staleSnap) return { ok: false, error: 'stale_snapshot', message: '對照快照比現有的舊，沒有寫入' };
-  return { ok: true, count: clean.length, dropped: dropped, synced_at: synced };
+  const res = { ok: true, count: clean.length, dropped: dropped, synced_at: synced };
+  if (Array.isArray(body.directors)) { const dr = payDirSave_(body.directors, synced, L, body.operator); if (dr) res.directors = dr; }   // 總監名單（2026-12-01 總監排班第一包）：沒帶＝回應與改版前相同、名單不動
+  return res;
 }
 /** 打卡對照讀取：回 rows＋synced_at（最新一筆）。有 scope 時只回 pay_store 在負責門市的列（trim 另守一次）。 */
 function handlePayrollXmapGet(body) {
@@ -7928,6 +8355,142 @@ function handlePayrollXmapGet(body) {
   // acct_only 是別店同步留下的提醒列，不代表本店同步過（Fable 複審 #4：否則前端 6 小時內不會再同步本店對照）
   rows.forEach(function (r) { if (!r.acct_only && r.synced_at > synced) synced = r.synced_at; });
   return { ok: true, rows: rows, synced_at: synced };
+}
+
+/* ═══════════════════ 總監免打卡（2026-12-01 總監排班第一包，主管「甲，只顯示」）═══════════════════
+ * 總監以上（廚藝總監除外）不打卡、不產生時數。薪資頁對他們不列「有排班沒來」，沒有任何時數的正職「超時／不足」顯示「免打卡」。
+ * 只改提醒與顯示：金額、surplus_hours、鎖月檢查都不動。依據：~/加盟名單平台/_brain_out/director-sched-1201/proposal.md 第 551–568 行（做法 ④）。
+ *  ·名單來源：管理系統（dzy StaffClock.gs payDirBuild_）跟打卡對照同一條管道帶來（payroll_dzy_xmap → payroll_xmap_set 的 directors），
+ *    存在指令碼屬性 PAY_DIR_LIST（{synced_at, rows:[{emp_no,name,title,unit}]}）。薪資頁打開、對照超過 6 小時沒同步時更新一次。
+ *  ·認人：薪資主檔裡三個總部計薪單位（HQ／MZTHQ／SSLHQ）的列（在職、停用都算），姓名去頭尾空白後完全相同、而且只有一列（跟請假只有姓名時
+ *    payLeavePicker_ 同一個比法：String(name).trim()，不另做全形半形或中間空白的轉換）。同名兩列以上、兩位總監對到同一列＝不認，照現狀顯示並提醒。
+ *  ·名單沒同步過、讀不到、是空的，或正在算的不是三個總部計薪單位 → 全部照改版前（逐位元組相同）。 */
+var PAY_DIR_PROP_ = 'PAY_DIR_LIST';
+var PAY_DIR_STORES_ = ['HQ', 'MZTHQ', 'SSLHQ'];
+var PAY_DIR_MAX_ = 100;
+/** 讀名單：回 rows 陣列；沒同步過、壞掉、不是陣列 → null（＝沒有名單，呼叫端整段不做事） */
+function payDirList_() {
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(PAY_DIR_PROP_);
+    const o = raw ? JSON.parse(raw) : null;
+    return o && typeof o === 'object' && Array.isArray(o.rows) ? o.rows : null;
+  } catch (e) { return null; }
+}
+/** 存名單（payroll_xmap_set 帶 directors 時）。L＝負責門市（null＝全部）：負責範圍不含任何總部計薪單位 → 不存。
+ *  回 {saved:n} 或 {skipped:'scope'|'bad_synced_at'|'future'|'too_many'|'stale'|'too_big'}；skipped 時名單維持原樣。
+ *  回 null＝目前有效名單是空的（沒有屬性、已存空名單、已存內容壞掉）而且這次也是空的：不寫、呼叫端回應不帶 directors（跟改版前逐位元組相同）。
+ *  非空名單再收到空名單＝清空（寫入＋稽核）。
+ *  ·synced_at 比「現在＋10 分鐘」還晚 → 拒收（不然之後每次正常同步都會被當成舊快照）；已存的若是這種未來時間，不拿來擋（下一次正常同步可以蓋掉）。
+ *  ·內容（工號、姓名、職稱、單位）有變才寫一筆稽核 dir_list_set（筆數變化、新增／移除／改了哪些工號；不記姓名）；內容沒變的例行同步只更新屬性、不寫稽核。 */
+function payDirSave_(list, synced, L, operator) {
+  const props = PropertiesService.getScriptProperties();
+  const raw = props.getProperty(PAY_DIR_PROP_);
+  const s = function (v, max) { return String(v == null ? '' : v).trim().slice(0, max); };
+  const rows = [], seen = Object.create(null);   // 用工號／姓名當鍵的物件一律沒有原型（工號或姓名剛好是 constructor、__proto__ 也不會出錯）
+  list.forEach(function (d) {
+    if (!d || typeof d !== 'object') return;
+    const r = { emp_no: s(d.emp_no, 20), name: s(d.name, 40), title: s(d.title, 20), unit: s(d.unit, 20) };
+    if (!r.emp_no || !r.name || r.title === 'rdd' || seen[r.emp_no]) return;   // 廚藝總監不算（主管 2026-12-01「廚藝總監不用」；管理系統端也已排除）
+    seen[r.emp_no] = true;
+    rows.push(r);
+  });
+  let old = null;
+  try { old = JSON.parse(raw || 'null'); } catch (e) { old = null; }
+  const oldRows = old && typeof old === 'object' && Array.isArray(old.rows) ? old.rows : [];   // 目前有效名單（沒有屬性、壞掉、不是陣列＝空）
+  if (!oldRows.length && !rows.length) return null;   // 有效名單是空的、這次也是空的＝什麼都不做、回應不多欄位（跟改版前逐位元組相同；Codex 第一、二輪擋項）
+  if (L && !PAY_DIR_STORES_.some(function (c) { return L.indexOf(c) >= 0; })) return { skipped: 'scope' };
+  const nowMs = Date.now(), tNew = Date.parse(String(synced || ''));
+  if (isNaN(tNew)) return { skipped: 'bad_synced_at', message: '名單的同步時間看不懂，沒有寫入' };   // 看不懂的時間不能拿來比先後（Codex 殘餘 b）
+  if (tNew > nowMs + 10 * 60000) return { skipped: 'future', message: '名單的同步時間比現在晚超過 10 分鐘，沒有寫入' };
+  if (rows.length > PAY_DIR_MAX_) return { skipped: 'too_many', message: '名單超過 ' + PAY_DIR_MAX_ + ' 筆，整份沒有寫入' };   // 不存前 N 筆當完整名單
+  const tOld = old ? Date.parse(String(old.synced_at || '')) : NaN;
+  if (!isNaN(tOld) && tOld <= nowMs + 10 * 60000 && tNew < tOld) return { skipped: 'stale' };   // 舊快照不蓋新快照（同打卡對照）；已存的是未來時間＝不算
+  const txt = JSON.stringify({ synced_at: String(synced || ''), rows: rows });
+  if (txt.length > 8500) return { skipped: 'too_big' };   // 屬性單格上限約 9KB
+  props.setProperty(PAY_DIR_PROP_, txt);
+  const key = function (r) { return [r.emp_no, r.name, r.title, r.unit].map(function (v) { return String(v == null ? '' : v); }).join('\u0001'); };
+  const byOld = Object.create(null), byNew = Object.create(null);
+  oldRows.forEach(function (r) { if (r && r.emp_no != null) byOld[String(r.emp_no)] = key(r); });
+  rows.forEach(function (r) { byNew[r.emp_no] = key(r); });
+  const add = Object.keys(byNew).filter(function (k) { return !(k in byOld); }).sort();
+  const del = Object.keys(byOld).filter(function (k) { return !(k in byNew); }).sort();
+  const chg = Object.keys(byNew).filter(function (k) { return (k in byOld) && byOld[k] !== byNew[k]; }).sort();
+  if (!old || add.length || del.length || chg.length) {
+    const part = function (lb, a) { return a.length ? '、' + lb + ' ' + a.length + '（' + a.slice(0, 20).join('、') + (a.length > 20 ? ' 等' : '') + '）' : ''; };
+    try {
+      payAppend('audit', [{ ts: nowTaipeiIso(), ym: '', action: 'dir_list_set', operator: String(operator || 'admin'),
+        reason: ('總監名單 ' + (old ? oldRows.length : '（第一次）') + '→' + rows.length + ' 筆' + part('新增', add) + part('移除', del) + part('改', chg)).slice(0, 300), store: '' }]);
+    } catch (e) { Logger.log('dir_list_set audit: ' + e); }   // 稽核寫不進去不擋名單（名單已存好）
+  }
+  return { saved: rows.length };
+}
+/** 認人（純函式）：rows＝名單、master＝薪資主檔全部列。判斷以「主檔列」為單位：
+ *  名單姓名在三個總部計薪單位的主檔（在職、停用都算）只對到一列，而且那一列的「計薪單位＋工號」在主檔裡只有它一列，才算認出那一列。
+ *  同一計薪單位內同一個工號有兩列以上（含停用列）＝不認（那個工號拿去查正職、查班表都可能是別人，Codex 第一輪擋項 1）。
+ *  回 { byKey:{'<計薪單位>|<主檔工號>': 管理系統工號}, row:{同一個鍵: {emp_no, ft, active}}（ft／active＝認出的那一列本身是不是正職、在職）,
+ *       warn:[{name, kind:'dup'|'dup_dir'|'loose'|'none', n}] }
+ *  kind：dup＝三個總部單位裡同名 n 列；dup_dir＝兩位以上總監對到同一列；loose＝去掉全形半形、中間空白後才對得到（寫法不同，不認）；none＝主檔沒有這個人。 */
+function payDirMatch_(rows, master) {
+  const out = { byKey: Object.create(null), row: Object.create(null), warn: [] };
+  if (!Array.isArray(rows) || !rows.length) return out;
+  const byName = Object.create(null), loose = Object.create(null), idN = Object.create(null);   // 姓名、工號當鍵：沒有原型（主檔姓名是 constructor、toString、__proto__ 也不會拿到內建屬性）
+  (master || []).forEach(function (m) {
+    const st = payStore(m && m.store);
+    if (PAY_DIR_STORES_.indexOf(st) < 0) return;
+    const k = st + '|' + String(m.emp_id).trim();
+    idN[k] = (idN[k] || 0) + 1;
+    const n = String((m && m.name) || '').trim();
+    if (!n) return;
+    (byName[n] = byName[n] || []).push({ k: k, m: m });
+    loose[payKzNm_(n)] = true;
+  });
+  const hit = Object.create(null);
+  rows.forEach(function (d) {
+    if (!d || String(d.title || '') === 'rdd') return;
+    const n = String(d.name || '').trim();
+    if (!n) return;
+    const list = byName[n] || [];
+    if (list.length === 1) { const k = list[0].k; (hit[k] = hit[k] || { m: list[0].m, d: [] }).d.push(d); }
+    else out.warn.push({ name: n, kind: list.length ? 'dup' : (loose[payKzNm_(n)] ? 'loose' : 'none'), n: list.length });
+  });
+  Object.keys(hit).forEach(function (k) {
+    const h = hit[k];
+    if (h.d.length > 1) { h.d.forEach(function (d) { out.warn.push({ name: String(d.name || '').trim(), kind: 'dup_dir', n: h.d.length }); }); return; }
+    if (idN[k] !== 1) return;   // 同一計薪單位同一工號不只一列：不認、照舊（不提醒，避免多一句會計看得到的新字）
+    out.byKey[k] = String(h.d[0].emp_no || '');
+    out.row[k] = { emp_no: out.byKey[k], ft: payIsFt(h.m), active: String(h.m.active).toLowerCase() === 'true' };
+  });
+  return out;
+}
+/** 對一位認出來的正職總監改提醒與顯示（只動 ot_info 的 no_show／absent_alert／absent_streak／dir_exempt）。h＝payDirMatch_ 的 row[鍵]（同一列主檔）。
+ *  計時、沒有逐日資料的列完全不動（Codex 第一輪殘餘 a：計時照舊）。 */
+function payDirApply_(r, h) {
+  const o = r && r.ot_info;
+  if (!o || o.ot_h === undefined || !h || !h.ft || r.is_full_time !== true) return false;
+  o.no_show = []; o.absent_alert = false; o.absent_streak = 0;
+  if (!(payNum(r.total_hours) > 0) && !(payNum(r.support_hours) > 0)) o.dir_exempt = true;
+  return true;
+}
+/** payroll_month 用：逐日算法的月份（免打卡只在這些月份生效）、三個總部計薪單位、有名單、有對不到唯一一位的 → 回 warn；否則 null（回應不帶）。
+ *  主檔用 payRead('master')（同一請求已讀過，有快取，不多讀分頁） */
+function payDirWarnView_(st, ym) {
+  if (!payOtDailyOn(ym) || PAY_DIR_STORES_.indexOf(payStore(st)) < 0) return null;
+  const rows = payDirList_();
+  if (!rows || !rows.length) return null;
+  const w = payDirMatch_(rows, payRead('master')).warn;
+  return w.length ? w : null;
+}
+/** 鎖月「班表查不到」（handlePayrollFinalize）：名單認出的正職總監不檢查班表（2026-12-02 主管「都照推薦」第 1 題甲：
+ *  「名單上的總監鎖月時不檢查班表。只放寬擋項，不換班表來源」）。只從 miss 拿掉那幾位，班表來源、paySchedMonth_、任何計算都不動。
+ *  放寬性規則，認不準一律照舊擋：名單沒有／讀不到／空的、不是三個總部計薪單位、payDirMatch_ 沒認出（同名、寫法不同、主檔沒有、廚藝總監），
+ *  以及計時（計時照時數計薪，班表日別會影響加成，保守起見只放寬正職）、同一計薪單位同一工號不只一列。認人與放寬共用 payDirMatch_ 同一份「主檔列」結果。 */
+function payDirSchedSkip_(ym, st, miss) {
+  if (!miss || !miss.length || !payOtDailyOn(ym) || PAY_DIR_STORES_.indexOf(payStore(st)) < 0) return miss;
+  const rows = payDirList_();
+  if (!rows || !rows.length) return miss;
+  const dm = payDirMatch_(rows, payRead('master'));
+  /* 拿掉的每一項都要對得上同一筆主檔列：工號在本計薪單位只有一列（payDirMatch_ 已保證）、那一列就是認出的總監、正職、在職 */
+  return miss.filter(function (x) { const h = dm.row[payStore(st) + '|' + String(x.emp_id).trim()]; return !(h && h.ft && h.active); });
 }
 /** 差異逐筆決定（spec §7-4）：{store, ym, emp_id, code, choice:'auto'|'keep', auto_h}。
  *  只改該員那一列 payroll_input 的 support 欄，不碰本店時數（不借道整份「儲存工時」，不會把歸集值凍結成手動列）。
@@ -8308,7 +8871,11 @@ function payLeaveFlatRows(store, types, nameToEmp, pickEmp, ym) {
     if (!/^\d{4}-\d{2}$/.test(m)) return;
     const emp = String(r.emp_id);
     // 「僅 support」列不蓋本店時數與假別（payInputsBase 也是照打卡歸集），不當成手動月份（2026-11-18；原本會把那個月的 leave 列整批略過）
-    if (!fix || !payInputSupportOnly_(r)) manualMonths[emp + '|' + m] = true;
+    const mk = emp + '|' + m;
+    if (payInputFw_(r)) {   // 逐欄手填列（2026-12-01）：只有「有填」的假別欄由手動作主，空白的照 leave 分頁算（不論 fix）
+      const fs = payInputFwSet_(r);
+      if (manualMonths[mk] !== true) PAY_INPUT_LEAVE_FIELDS.forEach(function (f) { if (fs[f.field]) (manualMonths[mk] = manualMonths[mk] || {})[f.code] = true; });
+    } else if (!fix || !payInputSupportOnly_(r)) manualMonths[mk] = true;
     PAY_INPUT_LEAVE_FIELDS.forEach(function (f) {
       const h = payNum(r[f.field]);
       if (!h) return;
@@ -8323,7 +8890,9 @@ function payLeaveFlatRows(store, types, nameToEmp, pickEmp, ym) {
     const emp = pickEmp ? pickEmp(l['姓名'], d) : nameToEmp[String(l['姓名'] || '').trim()];
     if (!emp) return;
     const code = payLeaveCode(String(l['假別'] || ''), types);
-    if (manualMonths[emp + '|' + String(d).slice(0, 7)] && (!fix || PAY_INPUT_LEAVE_CODE_[code])) return;   // 同月以手動為準，不重複計（手動有欄位的假別）
+    const mm = manualMonths[emp + '|' + String(d).slice(0, 7)];
+    if (mm === true && (!fix || PAY_INPUT_LEAVE_CODE_[code])) return;   // 同月以手動為準，不重複計（手動有欄位的假別）
+    if (mm && mm !== true && mm[code]) return;   // 逐欄手填列：只略過有手填的那幾種假
     out.push({ emp_id: emp, date: d, hours: Number(l['時數']) || 0, code: code });
   });
   return out;
@@ -9438,7 +10007,7 @@ function pnlEstimateClassify_(results, master, att, cfg, ym) {
     if (r.is_full_time) {
       var mo = (mEmp.yearend_months === '' || mEmp.yearend_months == null) ? payNum(cfg.yearend_months) : payNum(mEmp.yearend_months);
       if (mo > 0) {
-        var bse = payNum(mEmp.base) + payNum(mEmp.skill_allow) + payNum(mEmp.night_allow) + payNum(mEmp.mgr_allow) + payNum(mEmp.attend_cap);
+        var bse = payNum(mEmp.base) + (payNum(mEmp.job_allow) ? payDecAdd_(payNum(mEmp.skill_allow), payNum(mEmp.job_allow)) : payNum(mEmp.skill_allow)) + payNum(mEmp.night_allow) + payNum(mEmp.mgr_allow) + payNum(mEmp.attend_cap);
         g.ye += bse * mo / 12 * pr;
       }
     }
@@ -9456,7 +10025,7 @@ function pnlEstimateClassify_(results, master, att, cfg, ym) {
       if (k === 'base_salary') g.base += a;
       else if (payIsOtKey(k)) g.ot += a;
       else if (k === 'attend_bonus') g.attend += a;
-      else if (k === 'night_allow' || k === 'skill_allow') g.allow += a;
+      else if (k === 'night_allow' || k === 'skill_allow' || k === 'job_allow') g.allow += a;   // 職務加給跟職能同科目（2026-12-02）
       else if (k === 'mgr_allow') g.mgr += a;
       else if (k === 'meal_sub' || k === 'trip_meal') g.meal += a;
       else g.other += a;

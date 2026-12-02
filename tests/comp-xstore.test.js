@@ -16,7 +16,7 @@
 const fs = require('fs'), vm = require('vm'), path = require('path'), { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const C = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
-const P_NEW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
+const P_NEW = require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8')));   // 2026-12-02：拿掉「超時/不足」顯示欄位再跟基準比（該欄位由 pay-short-display.test.js 守）
 const BASE = process.env.COMP_XSTORE_BASE || '6c3a8bb';
 const P_OLD = execFileSync('git', ['show', BASE + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
 
@@ -633,32 +633,48 @@ const fnMap = (src) => {   // 頂層 function 名稱 → 原始碼（到下一�
 };
 /* 疊在上面的「補休抵加班算進支援店帳號補休」（feat/comp-ot-xstore）加的幾處先拿掉（tests/helpers/comp-ot-strip.js；那幾處的範圍由 tests/comp-ot-xstore.test.js 第 13 段守），
    這一段照舊只清點補休帳 r7 的改動範圍。這個檔在 r7 分支單獨跑時（沒有那幾處）＝原樣比。 */
-const XOT = require('./helpers/comp-ot-strip')(P_NEW);
-const P_NEW8x = XOT.missing.length === XOT.n ? P_NEW : XOT.src;
+/* 疊在上面的「總監免打卡」（2026-12-01 總監排班第一包，feat/director-pay-exempt）加的幾處也先拿掉（tests/helpers/dir-exempt-strip.js；範圍由 tests/director-exempt.test.js 守）；沒有那幾處＝原樣 */
+const DIRX = require('./helpers/dir-exempt-strip')(P_NEW);
+chk('總監免打卡那幾處：要嘛全部都在、要嘛全部都不在', DIRX.missing.length === 0 || DIRX.missing.length === DIRX.n, true);
+const XOT = require('./helpers/comp-ot-strip')(DIRX.missing.length === DIRX.n ? P_NEW : DIRX.src);
+const P_NEW8x = XOT.missing.length === XOT.n ? (DIRX.missing.length === DIRX.n ? P_NEW : DIRX.src) : XOT.src;
 // 疊在上面的跨店請款固定費率第一輪審查擋項 1 防線（paySupFlatStale_ 與 payLockStale_ 兩行呼叫）也先逐字還原（範圍由 tests/sup-flat-rate.test.js 守）；沒有那幾處＝原樣
 const FG = require('./helpers/claim-legacy.js').revertFlatGuard(P_NEW8x);
 chk('請款防線那幾處：要嘛全部都在、要嘛全部都不在', FG.missing.length === 0 || FG.missing.length === FG.n, true);
-const P_NEW8 = FG.missing.length === FG.n ? P_NEW8x : FG.src;
+/* 存檔不凍結第三輪（外部審查第二輪擋項 2）：重算／鎖定前重算對新版頁面的未存時數套時數規則，在 handlePayrollCalc、payLockStale_、handlePayrollFinalize 各插一段；
+   這裡先把那三段拿掉再比（那幾段由 tests/att-save-no-freeze.test.js §8／§7 守）。 */
+const unQtr = (x) => x.replace(/\n  if \(body\.att_fmt === 2\) \{   \/\/ 新版薪資頁送來的未存出勤值[^\n]*\n[^\n]*\n[^\n]*\n  \}/, '')
+  .replace(/\n  if \(calc && calc\.error === 'att_qtr'\) return \{ qtr: calc \};[^\n]*/, '').replace(/\n    if \(stale\.qtr\) return stale\.qtr;/, '');
+const P_NEW8 = unQtr(FG.missing.length === FG.n ? P_NEW8x : FG.src);
 chk('補休抵加班那幾處：要嘛全部都在、要嘛全部都不在', XOT.missing.length === 0 || XOT.missing.length === XOT.n, true);
 const FO = fnMap(P_OLD), FN = fnMap(P_NEW8);
 const changed = Object.keys(FN).filter((n) => FO[n] !== FN[n]).sort();
-chk('有改或新增的頂層函式只有這幾支', changed, ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
+/* 2026-12-01 疊上「出勤資料存檔不凍結」（fix/att-save-no-freeze-r7）：多改了工時存讀那幾支＋假別額度、特休讀工時列的地方（其中 payAnnualInfo、payLeaveUsedBefore 跟 r6-B 同一支）。
+   那些改動只在新格式列（hours_manual='2'）或新版頁面（att_fmt:2）才有作用；本修正的改動範圍由 tests/att-save-no-freeze.test.js §7 守，這裡兩邊都先把那 13 支拿掉再比。 */
+const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
+  'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_', 'payAttQtrCalcBad_', 'paySupQtrBad_', 'paySupQtrKey_'];
+const notFw = (n) => ATT_FW_FNS.indexOf(n) < 0;
+chk('有改或新增的頂層函式只有這幾支（存檔不凍結那 13 支除外）', changed.filter(notFw), ['handlePayrollCompPeriod', 'handlePayrollFinalize', 'payClockMissing_', 'payClockRead', 'payCompCheckAll_', 'payCompMonthBook', 'payCompPeriodBook',
   'payCompSheetKey_', 'payCompUsedRows_', 'payCompXmapRows_', 'payCompXsupBy_', 'payCompXsupRows_', 'payCompXsup_', 'payHistDedup_', 'payHistKeyCtx_', 'payHistRawKey_', 'payNextYm_', 'payReqVoided_'].concat(
   /payHistDedup_\(empStores/.test(FN.payAnnualInfo || '') ? ['payAnnualInfo', 'payLeaveUsedBefore'] : []).concat(   // r6-B（可拿掉）：特休已用、年度已用也去重
   FN.payDupUntimedFit_ ? ['payDupUntimedFit_', 'payDupXacctCore_'].concat(/nospan:/.test(FN.payDupRow_ || '') ? ['payDupRow_'] : []) : []).concat(
-  /PAY_SUP_FLAT_HQ/.test(FN.pnlSupClaimRate_ || '') ? ['paySupClaimRows_', 'pnlSupClaimRate_'].concat(FN.paySupCents_ ? ['paySupCents_'] : []) : []).sort());   // paySupCents_：請款取到分（第二輪審查）   // 疊在上面的跨店請款固定費率（2026-12-01 定案，tests/sup-flat-rate.test.js），不是這個 PR 的改動   // r6-D（可拿掉）：鎖月重複單兩張都沒時段看時數合計（tests/dup-untimed.test.js）
+  /PAY_SUP_FLAT_HQ/.test(FN.pnlSupClaimRate_ || '') ? ['paySupClaimRows_', 'pnlSupClaimRate_'].concat(FN.paySupCents_ ? ['paySupCents_'] : []) : []).sort().filter(notFw));   // paySupCents_：請款取到分（第二輪審查）   // 疊在上面的跨店請款固定費率（2026-12-01 定案，tests/sup-flat-rate.test.js），不是這個 PR 的改動   // r6-D（可拿掉）：鎖月重複單兩張都沒時段看時數合計（tests/dup-untimed.test.js）
 chk('payClockRead 只多一行「分頁不存在記下來」（拿掉後跟基準相同，回傳值不變）', FN.payClockRead.replace(/\n  else if \(ss\) PAY_CLOCK_MISSING\[key\] = true;/, '') === FO.payClockRead, true);
 chk('沒有刪掉任何函式', Object.keys(FO).filter((n) => !(n in FN)), []);
 const eng = (s) => s.slice(s.indexOf('function payR0'), s.indexOf('/* ═══════════════════ Handlers'));
 /* r6-B 只在引擎區段的 payLeaveUsedBefore 改兩處讀 leave 的迴圈（歷任單位去重）＋一行快取宣告：把這三處還原後，引擎區段跟基準逐位元組相同 */
-const engB = (x) => eng(x).replace(/payHistDedup_\((empStores\[emp\] \|\| \[stA\]), payStore\(e\.store\), HKB\)\.forEach\(function \(st2\) \{   \/\/ [^\n]*/g, '($1).forEach(function (st2) {')
+/* 存檔不凍結在這個區段裡只改了 payLeaveUsedBefore 讀工時列的兩處；先換回原句（unFw），再還原 r6-B 的三處 */
+const unFw = (s) => s.replace(/      if \(dedup && !payInputSupportOnly_\(r\)\) \{\n        if \(payInputFw_\(r\)\) \{[^\n]*\n[^\n]*\n[^\n]*\n        \} else manualM\[m\] = true;\n      \}\n/, '      if (dedup && !payInputSupportOnly_(r)) manualM[m] = true;\n')
+  .replace(/        if \(dedup && st2 === stA && legacyCol\[code\] && \(manualM\[d\.slice\(0, 7\)\] === true \|\| \(manualM\[d\.slice\(0, 7\)\] && manualM\[d\.slice\(0, 7\)\]\[code\]\)\)\) return;/,
+    '        if (dedup && st2 === stA && manualM[d.slice(0, 7)] && legacyCol[code]) return;');
+const engB = (x) => eng(unFw(x)).replace(/payHistDedup_\((empStores\[emp\] \|\| \[stA\]), payStore\(e\.store\), HKB\)\.forEach\(function \(st2\) \{   \/\/ [^\n]*/g, '($1).forEach(function (st2) {')
   .replace(/\n  let HK_ = null; const HKB = function \(\) \{ return HK_ \|\| \(HK_ = payHistKeyCtx_\(\)\); \};[^\n]*/g, '');
 chk('薪資計算引擎區段（payR0～Handlers，含 payCalcOne、payOtDailySum、paySupportAutoCore_）跟基準逐位元組相同（r6-B 的三處還原後）', engB(P_NEW8) === eng(P_OLD), true);
 const fin = (s) => fnMap(s).handlePayrollFinalize;
 chk('鎖月只多「支援店帳號讀不到 → recheck_failed」一段（拿掉那段後跟基準相同）',
   fin(P_NEW8).replace(/\n    \/\* 支援店帳號那段沒讀全[\s\S]*?請再按一次' };/, '') === fin(P_OLD), true);
 ['handlePayrollCalc', 'handlePayrollMonth', 'handlePayrollInputs', 'payInputsBase', 'payCollect', 'payLockStale_'].forEach((n) =>
-  chk(n + ' 沒有改、也沒有呼叫補休帳', [FO[n] === FN[n], /payCompMonthBook|payCompXsup_|payCompUsedRows_/.test(FN[n] || '')], [true, false]));
+  chk(n + ' 沒有改（存檔不凍結改的除外）、也沒有呼叫補休帳', [FO[n] === FN[n] || ATT_FW_FNS.indexOf(n) >= 0, /payCompMonthBook|payCompXsup_|payCompUsedRows_/.test(FN[n] || '')], [true, false]));
 
 console.log(`\n${pass} 過、${fail} 失敗`);
 if (fail) process.exit(1);
