@@ -52,7 +52,7 @@ function ctx(P, W) {
       var id = row ? String(row.clock_ss_id || '') : '';
       if (!id && c === PAY_DEFAULT_STORE) id = 'LOCAL';
       globalThis.__LOG.push(c + '|' + sheet);
-      if ((globalThis.__W.THROW || []).indexOf(c) >= 0) throw new Error('打卡試算表開不起來（測試）');   // 讀取丟錯（PR 253 防線測試用）
+      if ((globalThis.__W.THROW || []).indexOf(c) >= 0) throw new Error('打卡試算表開不起來（測試）');   // 讀取丟錯（第 5 段回歸測試用）
       if (!id) return [];
       return (((globalThis.__W.SHEETS[id] || {})[sheet]) || []).slice();
     };
@@ -147,10 +147,9 @@ const W6 = { DB: { master: [FT({ emp_id: 'Z06', name: '己員', store: 'HQ' })],
 // 手算：11 月只有 11/30 3；期間 11/29～12/26：11/30 3 ＋ 12/01 4 ＝ 7；10 月 10/31 2
 chk('跨月：11 月 3、10 月 2（基準各 6、4）', [book(P_NEW, W6, '2026-11', 'Z06', 'HQ')[1], book(P_NEW, W6, '2026-10', 'Z06', 'HQ')[1], book(P_OLD, W6, '2026-11', 'Z06', 'HQ')[1], book(P_OLD, W6, '2026-10', 'Z06', 'HQ')[1]], [3, 2, 6, 4]);
 chk('跨月期間帳 11/29～12/26：7（基準 14）', [pbook(P_NEW, W6, '2026-11-29', '2026-12-26', 'Z06', 'HQ')[1], pbook(P_OLD, W6, '2026-11-29', '2026-12-26', 'Z06', 'HQ')[1]], [7, 14]);
-// 2f 歷任單位沒有來源那家（只有 HQ）：2026-12-02 起有防線（PR 253，payMirrorSkipFn_）——來源那家這次沒讀＝鏡像列照算一次（＝基準）。
-//    加班單在央廚、這裡讀不到 → 餘額 −8.5（跟 #252 之前一樣；#252 原本是 0）。正式資料目前被鏡像的人歷任都有來源那家，不會走到這裡。
+// 2f 鏡像列永不計入：就算歷任單位沒有來源那家（只有 HQ），鏡像列也不算（正本不在讀的範圍＝補休、加班都讀不到，見 PR 說明的殘餘風險）
 const W7 = JSON.parse(JSON.stringify(W1)); W7.DB.run = [];
-chk('只有 HQ（來源不在歷任）：鏡像列照算一次 8.5（基準同）', [book(P_NEW, W7, '2026-11', 'Z01', 'HQ'), book(P_OLD, W7, '2026-11', 'Z01', 'HQ')], [[0, 8.5, -8.5], [0, 8.5, -8.5]]);
+chk('只有 HQ、鏡像列不算：這一版 0（基準 8.5）', [book(P_NEW, W7, '2026-11', 'Z01', 'HQ'), book(P_OLD, W7, '2026-11', 'Z01', 'HQ')], [[0, 0, 0], [0, 8.5, -8.5]]);
 // 2g 總部自己的列＋同一天另有鏡像列（兩筆不同的假：央廚上午、總部下午自己登記）→ 鏡像不算、總部自己那筆算
 const W8 = { DB: { master: [FT({ emp_id: 'Z08', name: '庚員', store: 'HQ' })], run: [{ ym: '2026-10', emp_id: 'Z08', store: 'CF' }], input: [], store: STORES },
   SHEETS: { 'S-CF': { requests: [], leave: [LV('2026-11-14', '庚員', '補休', 2)] },
@@ -222,60 +221,67 @@ const diff = o10.slice(0, 400).filter((x, i) => JSON.stringify(x) !== JSON.strin
 chk('對照組（加上鏡像列）：抓得到差異、而且只有補休已用變少、加班不變', [diff.length > 0,
   diff.every((x) => { const y = n10.find((z) => z[0] === x[0]); return y[1].ot_h === x[1].ot_h && y[1].used_h <= x[1].used_h && y[3].ot_h === x[3].ot_h && y[3].used_h <= x[3].used_h; })], [true, true]);
 
-/* ═══ 5) PR 253 防線（2026-12-02）：鏡像列只在來源那家這次確實讀到時才不算（payMirrorSkipFn_），否則照算一次 ═══ */
-console.log('\n══ 5) 防線：改前（main 4c21c88）改後逐字相同、來源不在清單、讀取丟錯、沒設表、沒有 leave 分頁、兩家一成一敗、別名大小寫、三個總部代號 ══');
-const PRE = process.env.COMP_GUARD_PRE || '4c21c88';   // 改前＝換基準時的 main（#252＋r7 已上線的版本）
+/* ═══ 5) 補休帳刻意「不」加 PR 253 的鏡像列防線（2026-12-02 大腦定案）：下面全是「跟現行（#252，main 4c21c88）逐字相同」的回歸斷言 ═══
+ * PR 253 給特休已用、年度上限已用加了防線（payMirrorSkipFn_：來源那家這次沒讀到＝鏡像列照算一次）。補休帳刻意不加，理由：
+ *  ・補休帳是「賺到的補休（加班單）− 已用」。加班單也在來源那家（央廚），來源不在歷任清單時，加班與正本補休兩邊都讀不到；
+ *    這時若只把鏡像列的「已用」算進來、賺到的卻算不到，會產生假的負餘額（例：已用 8.5、餘額 −8.5）並擋住鎖月——比現行更糟。
+ *  ・來源那家讀取失敗時，補休帳現行就會把這位標成讀不全（empErr；鎖月對選舉假名單上的人回 recheck_failed），鏡像列也不會被當成已用補進來。
+ * 想替補休帳加同一道防線之前，先看這段；要改就得連加班一起處理，並讓下面這些斷言跟著改。 */
+console.log('\n══ 5) 補休帳不加 PR 253 防線：各情境跟現行（main 4c21c88）逐字相同 ══');
+const PRE = process.env.COMP_GUARD_PRE || '4c21c88';   // 現行＝換基準時的 main（#252＋r7 已上線的版本）
 const P_PRE = execFileSync('git', ['show', PRE + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
-const full1 = `(function(){ var e = payRead('master').filter(function(m){ return String(m.emp_id) === 'Z01'; })[0];
+const full1 = `(function(){ var e = payRead('master')[0], id = String(e.emp_id);
   var mb = payCompMonthBook('2026-11'), pb = payCompPeriodBook('2026-11-01', '2026-11-28');
-  return [mb.forEmp(e, 'HQ'), mb.empErr('Z01'), mb.kindErr(), pb.forEmp(e, 'HQ'), payCompNegatives('2026-11', 'HQ'),
+  return [mb.forEmp(e, 'HQ'), mb.empErr(id), mb.kindErr(), pb.forEmp(e, 'HQ'), payCompNegatives('2026-11', 'HQ'),
     handlePayrollCompCheck({ admin_key: 'ADM', ym: '2026-11' }), handlePayrollCompPeriod({ svcKey: 'SVC', from: '2026-11-01', to: '2026-11-28', roster: true })]; })()`;
-// 5a 正式上唯一被鏡像的同仁的等價情境（歷任 HQ／CF／MZTHQ，CF 讀得到）：改前改後月帳、期間帳、empErr、鎖月負數名單、兩支動作逐字相同；讀表次數、各家次數相同
-const g1p = run(P_PRE, W1, full1), g1n = run(P_NEW, W1, full1);
-chk('5a 被鏡像同仁等價情境（歷任含 CF）：改前改後補休帳全部輸出逐字相同', JSON.stringify(g1n.out) === JSON.stringify(g1p.out), true);
-chk('5a 讀表次數與各家次數相同（' + g1p.log.length + ' 次）', [g1n.log.length === g1p.log.length, JSON.stringify(g1n.log.slice().sort()) === JSON.stringify(g1p.log.slice().sort())], [true, true]);
-// 以下夾具：央廚只有加班單（補休申請單拿掉），補休只在 leave——鏡像列算不算才看得出來
-const OTONLY = (W) => { const w = JSON.parse(JSON.stringify(W)); w.SHEETS['S-CF'].requests = CF_REQ.filter((r) => r.kind === 'ot'); return w; };
-const G = OTONLY(W1);
-// 5b 正常：跳過（維持 #252）→ 已用＝央廚正本 8.5（不跳過會是 17）
-chk('5b 來源正常：已用 8.5、剩 0（改前同）', [book(P_NEW, G, '2026-11', 'Z01', 'HQ'), book(P_PRE, G, '2026-11', 'Z01', 'HQ')], [[8.5, 8.5, 0], [8.5, 8.5, 0]]);
-// 5c 來源不在清單（歷任 HQ＋MZTHQ，同一份總部表）：鏡像列算一次 8.5（不是 0、不是 17）；加班單在央廚讀不到 → 加班 0
+const same = (n, W, want) => {   // 這一版與現行：全部輸出逐字相同、讀表順序逐筆相同；want＝[加班, 已用, 餘額, empErr] 手算
+  const p = run(P_PRE, W, full1), q = run(P_NEW, W, full1);
+  chk(n, [JSON.stringify(q.out) === JSON.stringify(p.out), JSON.stringify(q.log) === JSON.stringify(p.log), [q.out[0].ot_h, q.out[0].used_h, q.out[0].balance_h, q.out[1]]], [true, true, want]);
+  return q.out;
+};
+const OTONLY = (W) => { const w = JSON.parse(JSON.stringify(W)); w.SHEETS['S-CF'].requests = CF_REQ.filter((r) => r.kind === 'ot'); return w; };   // 央廚只有加班單：補休只在 leave
+// 5a 正式上唯一被鏡像的同仁的等價情境（歷任 HQ／CF／MZTHQ，央廚讀得到）
+same('5a 被鏡像同仁等價情境（歷任含 CF）：跟現行逐字相同；加班 8.5、已用 8.5、剩 0', W1, [8.5, 8.5, 0, false]);
+same('5b 央廚只有加班單（補休只在 leave）：鏡像列不算、已用＝央廚正本 8.5', OTONLY(W1), [8.5, 8.5, 0, false]);
+// 5c 來源不在歷任清單（HQ＋MZTHQ）：加班與正本都讀不到 → 已用不含鏡像列＝0、不出現負餘額、不進鎖月負數名單
 const Gc = OTONLY(W1); Gc.DB.run = [{ ym: '2026-09', emp_id: 'Z01', store: 'MZTHQ' }];
-chk('5c 來源不在清單（HQ＋MZTHQ）：已用 8.5（改前 0）', [book(P_NEW, Gc, '2026-11', 'Z01', 'HQ'), book(P_PRE, Gc, '2026-11', 'Z01', 'HQ')], [[0, 8.5, -8.5], [0, 0, 0]]);
-// 5d 來源讀取丟錯：鏡像列算一次 8.5，而且照舊標讀不全（empErr＝true，鎖月 recheck_failed 的依據）
+const oc = same('5c 來源不在歷任清單：已用 0（不含鏡像列）、餘額 0（不出現假的負餘額）', Gc, [0, 0, 0, false]);
+chk('5c 鎖月負數名單沒有這位', oc[4], []);
+// 5d 來源讀取出錯：照舊標讀不全（empErr＝true）；鏡像列照舊不算。
+//    註：現行鎖月只對「選舉假名單上的人」用 empErr 回 recheck_failed（payCompElecErrIds_）；一般同仁歷任單位讀不到照舊吞掉（payCompPeriodBook 註解「歷任單位照舊吞掉」）。
+//    這裡只守「跟現行相同」，不改那個行為。
 const Gd = OTONLY(W1); Gd.THROW = ['CF'];
-const rd = (P) => run(P, Gd, `(function(){ var e = payRead('master')[0]; var mb = payCompMonthBook('2026-11'); var c = mb.forEmp(e, 'HQ'); var pc = payCompPeriodBook('2026-11-01', '2026-11-28').forEmp(e, 'HQ');
-  return [c.ot_h, c.used_h, c.balance_h, mb.empErr('Z01'), pc.used_h]; })()`);
-const rdN = rd(P_NEW), rdP = rd(P_PRE);
-chk('5d 來源讀取丟錯：已用 8.5、empErr 照舊 true（改前已用 0、empErr true）；期間帳 8.5', [rdN.out, rdP.out], [[0, 8.5, -8.5, true, 8.5], [0, 0, 0, true, 0]]);
-chk('5d 讀表次數與各家次數相同', [rdN.log.length === rdP.log.length, JSON.stringify(rdN.log.slice().sort()) === JSON.stringify(rdP.log.slice().sort())], [true, true]);
-// 5e 來源沒設打卡表（門市表 CF 的 clock_ss_id 空白）→ 不跳過 8.5
+same('5d 來源讀取出錯：empErr 照舊 true、已用 0', Gd, [0, 0, 0, true]);
+const ee = (P) => run(P, Gd, `(function(){ var bk = payCompMonthBook('2026-11'); var e = payRead('master')[0]; bk.forEmp(e, 'HQ'); return [bk.empErr(e.emp_id), payCompNegatives('2026-11', 'HQ', bk)]; })()`).out;
+chk('5d empErr 與鎖月負數名單跟現行相同（empErr true、負數名單空）', [ee(P_NEW), JSON.stringify(ee(P_NEW)) === JSON.stringify(ee(P_PRE))], [[true, []], true]);
+// 5e 來源沒設打卡表、5f 沒有 leave 分頁：都跟現行相同（鏡像列不算）
 const Ge = OTONLY(W1); Ge.DB.store = STORES.map((x) => x.code === 'CF' ? Object.assign({}, x, { clock_ss_id: '' }) : x);
-chk('5e 來源沒設打卡表：已用 8.5', book(P_NEW, Ge, '2026-11', 'Z01', 'HQ')[1], 8.5);
-// 5f 來源表沒有 leave 分頁（payClockMissing_）→ 不跳過 8.5（忽略缺頁會是 0）
-const rf = run(P_NEW, OTONLY(W1), `(function(){ var _r = payClockRead; payClockRead = function (s, n) { if (payStore(s) === 'CF' && n === 'leave') { _r(s, n); PAY_CLOCK_MISSING['CF|leave'] = true; return []; } return _r(s, n); };
-  var e = payRead('master')[0]; return payCompMonthBook('2026-11').forEmp(e, 'HQ').used_h; })()`).out;
-chk('5f 來源沒有 leave 分頁：已用 8.5', rf, 8.5);
-// 5g 兩家來源一成一敗：央廚正本 11/18 4、墨光正本 11/24 4.5，總部表各一列鏡像；墨光丟錯 → 央廚 4＋墨光鏡像 4.5＝8.5、empErr true；都正常＝8.5；改前（一律不算）墨光丟錯＝4
+same('5e 來源沒設打卡表：跟現行相同、已用 0', Ge, [0, 0, 0, false]);
+const rfx = `(function(){ var _r = payClockRead; payClockRead = function (s, n) { if (payStore(s) === 'CF' && n === 'leave') { _r(s, n); PAY_CLOCK_MISSING['CF|leave'] = true; return []; } return _r(s, n); }; return ${full1}; })()`;
+const f5p = run(P_PRE, OTONLY(W1), rfx), f5n = run(P_NEW, OTONLY(W1), rfx);
+chk('5f 來源沒有 leave 分頁：跟現行逐字相同、已用 0', [JSON.stringify(f5n.out) === JSON.stringify(f5p.out), f5n.out[0].used_h], [true, 0]);
+// 5g 兩家來源一成一敗：央廚正本 4、墨光正本 4.5，總部表各一列鏡像；墨光丟錯 → 已用 4、empErr true
 const Gg = { DB: { master: [FT({ emp_id: 'Z01', name: '甲員', store: 'HQ' })], run: [{ ym: '2026-10', emp_id: 'Z01', store: 'CF' }, { ym: '2026-08', emp_id: 'Z01', store: 'MZTGF' }], input: [], store: STORES },
   SHEETS: { 'S-CF': { requests: [], leave: [LV('2026-11-18', '甲員', '補休', 4)] }, 'S-MZTGF': { requests: [], leave: [LV('2026-11-24', '甲員', '補休', 4.5)] },
             'S-HQ': { requests: [], leave: [LV('2026-11-18', '甲員', '補休', 4, 'CF'), LV('2026-11-24', '甲員', '補休', 4.5, 'MZTGF')] } }, SCHED: {} };
 const Gg2 = JSON.parse(JSON.stringify(Gg)); Gg2.THROW = ['MZTGF'];
-const ue = (P, W) => run(P, W, `(function(){ var mb = payCompMonthBook('2026-11'); var c = mb.forEmp(payRead('master')[0], 'HQ'); return [c.used_h, mb.empErr('Z01')]; })()`).out;
-chk('5g 兩家來源：都正常 8.5；墨光丟錯 8.5＋empErr；改前墨光丟錯 4', [ue(P_NEW, Gg), ue(P_NEW, Gg2), ue(P_PRE, Gg2)], [[8.5, false], [8.5, true], [4, true]]);
-// 5h 別名與大小寫：'cf'、' CF '、'cfx'（門市表 CFX 跟 CF 開同一份央廚表）→ 都視同央廚、跳過 8.5；CFX 是另一份表＝照算 17
+same('5g 兩家來源都正常：已用 8.5', Gg, [0, 8.5, -8.5, false]);
+same('5g 墨光讀取出錯：已用 4（鏡像列不補）、empErr true', Gg2, [0, 4, -4, true]);
+// 5h 別名、大小寫：鏡像列一律不算（跟現行相同）
 const Gh = (src, extra) => { const w = OTONLY(W1); w.SHEETS['S-HQ'].leave = CF_LV.map((l) => Object.assign({}, l, { mirror_src: src })); if (extra) w.DB.store = STORES.concat([extra]); return w; };
-chk('5h cf／ CF ／cfx 同表別名 跳過 8.5；CFX 另一份表 照算 17', [book(P_NEW, Gh('cf'), '2026-11', 'Z01', 'HQ')[1], book(P_NEW, Gh(' CF '), '2026-11', 'Z01', 'HQ')[1],
-  book(P_NEW, Gh('cfx', { code: 'CFX', name: '央廚別名', clock_ss_id: 'S-CF' }), '2026-11', 'Z01', 'HQ')[1], book(P_NEW, Gh('CFX', { code: 'CFX', name: '別的表', clock_ss_id: 'S-OTHER' }), '2026-11', 'Z01', 'HQ')[1]], [8.5, 8.5, 8.5, 17]);
-// 5i HQ／MZTHQ／SSLHQ 計薪一致：歷任三個總部代號（同一份表）＋CF → 都 [8.5, 8.5, 0]；沒有 CF → 都 [0, 8.5, -8.5]
+same('5h 來源寫成 cf：跟現行相同 8.5', Gh('cf'), [8.5, 8.5, 0, false]);
+same('5h 來源 CFX（另一份表、不在歷任）：跟現行相同 8.5（鏡像列不算）', Gh('CFX', { code: 'CFX', name: '別的表', clock_ss_id: 'S-OTHER' }), [8.5, 8.5, 0, false]);
+// 5i HQ／MZTHQ／SSLHQ 計薪：三個都跟現行相同
 const Gi = (home, withCF) => { const w = OTONLY(W1); w.DB.master[0].store = home;
   w.DB.run = [{ ym: '2026-09', emp_id: 'Z01', store: 'HQ' }, { ym: '2026-08', emp_id: 'Z01', store: 'MZTHQ' }, { ym: '2026-07', emp_id: 'Z01', store: 'SSLHQ' }].concat(withCF ? [{ ym: '2026-10', emp_id: 'Z01', store: 'CF' }] : []); return w; };
-chk('5i HQ／MZTHQ／SSLHQ：有 CF 都 [8.5,8.5,0]、沒 CF 都 [0,8.5,−8.5]', ['HQ', 'MZTHQ', 'SSLHQ'].map((h) => [book(P_NEW, Gi(h, true), '2026-11', 'Z01', h), book(P_NEW, Gi(h, false), '2026-11', 'Z01', h)]),
-  [0, 1, 2].map(() => [[8.5, 8.5, 0], [0, 8.5, -8.5]]));
-// 5j 支援店帳號那條路（by）不變：仍一律不算鏡像列（payCompUsedRows_ 沒給 skip）；比姓名那條路兩處都給了 skip
-const segC = P_NEW.slice(P_NEW.indexOf('function payCompMonthBook('), P_NEW.indexOf('/** mini 呼叫用的金鑰'));
-chk('5j 月帳、期間帳各一處 payCompUsedRows_(…, skipM)；by 路徑仍 payIsMirrorRow_', [(segC.match(/payCompUsedRows_\([^\n]*, skipM\)/g) || []).length,
-  /function takeBy[\s\S]*?if \(payIsMirrorRow_\(l\)\) return;/.test(P_NEW)], [2, true]);
+const ib = (P, h, c) => run(P, Gi(h, c), `(function(){ var e = payRead('master')[0]; var c = payCompMonthBook('2026-11').forEmp(e, ${JSON.stringify(h)}); return [c.ot_h, c.used_h, c.balance_h]; })()`).out;
+chk('5i HQ／MZTHQ／SSLHQ：有 CF 都 [8.5,8.5,0]、沒 CF 都 [0,0,0]，跟現行相同',
+  ['HQ', 'MZTHQ', 'SSLHQ'].map((h) => [ib(P_NEW, h, true), ib(P_NEW, h, false), JSON.stringify([ib(P_NEW, h, true), ib(P_NEW, h, false)]) === JSON.stringify([ib(P_PRE, h, true), ib(P_PRE, h, false)])]),
+  [0, 1, 2].map(() => [[8.5, 8.5, 0], [0, 0, 0], true]));
+// 5j 原始碼：補休帳三支（payCompUsedRows_、payCompMonthBook、payCompPeriodBook）跟現行逐字相同，也沒有呼叫 payMirrorSkipFn_
+const fnOf = (src, n) => { const i = src.indexOf('function ' + n + '('); const j = src.indexOf('\n}\n', i); return src.slice(i, j); };
+chk('5j 補休帳三支跟現行逐字相同、沒用 payMirrorSkipFn_', ['payCompUsedRows_', 'payCompMonthBook', 'payCompPeriodBook'].map((n) => [fnOf(P_NEW, n) === fnOf(P_PRE, n), /payMirrorSkipFn_/.test(fnOf(P_NEW, n))]),
+  [[true, false], [true, false], [true, false]]);
 
 console.log(`\n${pass} 過、${fail} 失敗`);
 if (fail) process.exit(1);

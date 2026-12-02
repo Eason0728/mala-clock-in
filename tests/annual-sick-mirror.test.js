@@ -192,8 +192,8 @@ chk('兩個代號同一份表（非鏡像）：兩版都 8（主線已只讀一�
 // 2i 判斷只有一個：三處都經 payMirrorSkipFn_（裡面用 payIsMirrorRow_）、沒有直接比 mirror_src
 const seg = (a, b) => P_NEW.slice(P_NEW.indexOf(a), P_NEW.indexOf(b, P_NEW.indexOf(a)));
 const sAnn = seg('function payAnnualInfo(', '/* ═══════════════════ 補休：讀資料'), sUB = seg('function payLeaveUsedBefore(', '/* ═══════════════════ 假別參數表');
-chk('特休 1 處、年度上限 2 處（含婚假）都用 payMirrorSkipFn_ 的 skipM，沒有直接比 mirror_src；補休帳月帳、期間帳也用同一個',
-  [(sAnn.match(/skipM\(l\)/g) || []).length, (sUB.match(/skipM\(l\)/g) || []).length, /mirror_src/.test(sAnn), /mirror_src/.test(sUB), (P_NEW.match(/payMirrorSkipFn_\(hist, leavesOf, function/g) || []).length, (P_NEW.match(/payMirrorSkipFn_\(function \(\) \{ return payCompReadCodes_/g) || []).length], [1, 2, false, false, 2, 2]);
+chk('特休 1 處、年度上限 2 處（含婚假）都用 payMirrorSkipFn_ 的 skipM，沒有直接比 mirror_src；payMirrorSkipFn_ 只有這兩支在用（補休帳刻意不用，見 comp-mirror-once 第 5 段）',
+  [(sAnn.match(/skipM\(l\)/g) || []).length, (sUB.match(/skipM\(l\)/g) || []).length, /mirror_src/.test(sAnn), /mirror_src/.test(sUB), (P_NEW.match(/payMirrorSkipFn_\(hist, leavesOf, leaveOk, HKB\)/g) || []).length, (P_NEW.match(/payMirrorSkipFn_\(/g) || []).length], [1, 2, false, false, 2, 3]);
 
 // 2j 拿掉後＝基準：tests/helpers/strip-annual-mirror.js（給別支清點測試用）換回原句後，payLeaveUsedBefore、payAnnualInfo～payIsMirrorRow_ 兩段跟基準逐字相同
 {
