@@ -228,7 +228,7 @@ function lineHubBindElsewhere_(userId, body, st, want) {
     return { ok: true, store_name: st.name, name: String(home.row.name), first_support: true, home_store_name: home.st.name };
   }
   return { ok: false, error: 'support_failed', home_bound: !viaLine, message: (viaLine ? '' : '已綁定你在「' + home.st.name + '」的打卡帳號，')
-    + '但沒辦法自動把你加入「' + st.name + '」的名冊，請找店長或主管協助。' };
+    + '加入「' + st.name + '」名冊這一步沒有完成，請稍等幾秒再按一次「是我，加入並打卡」；再按還是不行，請找店長或主管協助。' };
 }
 
 /** 2026-11-11（B12）：同仁的 LINE 在「別家店」被綁到原單位那一列之後，私訊原單位的值班主管，不是本人可以馬上解除。
