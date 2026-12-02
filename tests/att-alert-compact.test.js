@@ -94,7 +94,7 @@ console.log('══ fixture 對照（mini renderMessage 的輸出寫死在 fixtu
 {
   const c = make();
   for (const cs of FX.cases) chk(`render：${cs.name}`, c.render(cs.batches, { today: cs.today }), cs.messages);
-  chk('fixture 有精簡、舊版、混合各種情境', FX.cases.map(x => x.name), ['classic_1125', 'compact_1125', 'compact_failed_notes', 'compact_two_days', 'mixed_classic_old_compact_new', 'compact_old_with_empty_latest', 'compact_long_dates', 'mixed_dates_per_day', 'compact_nosched', 'classic_empty_batch_only']);
+  chk('fixture 有精簡、舊版、混合各種情境', FX.cases.map(x => x.name), ['classic_1125', 'compact_1125', 'compact_failed_notes', 'compact_two_days', 'mixed_classic_old_compact_new', 'compact_old_with_empty_latest', 'compact_long_dates', 'mixed_dates_per_day', 'compact_nosched', 'classic_empty_batch_only', 'compact_capsys', 'classic_capsys']);
 }
 
 // ═══════════════ 3 放行條件：沒有 fmt 或其他值＝舊版逐字 ═══════════════

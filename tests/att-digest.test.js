@@ -468,5 +468,61 @@ console.log('══ att_digest_data ══');
 }
 
 
+// cap_sys：系統滿 10 小時收卡名單（2026-12-02 主管定案；mala-store-ops docs/att-alert/spec.md 6.6）
+{
+  const EH = ['ts', 'emp_id', 'type', 'status', 'device_id', 'source', 'mirror_src'];
+  const ev = (d, hm, emp, type, o) => [`${d}T${hm}:00+08:00`, emp, type, (o && o.status) || 'ok', (o && o.sys) ? 'system' : 'd1', (o && o.sys) ? 'system_cap' : ((o && o.source) || ''), (o && o.mirror) || ''];
+  const mk = (rows) => makeCtx({ sheets: { events: new FakeSheet(EH, rows) } });
+  const r = mk([
+    ev('2026-11-02', '08:00', 'E01', 'in'), ev('2026-11-02', '18:00', 'E01', 'out', { sys: true }),            // 當天收卡
+    ev('2026-11-03', '20:00', 'E02', 'in'), ev('2026-11-04', '06:00', 'E02', 'out', { sys: true }),            // 跨夜：歸上班卡那天 11/03
+    ev('2026-11-04', '08:00', 'E01', 'in'), ev('2026-11-04', '18:00', 'E01', 'out', { sys: true }),
+    ev('2026-11-04', '18:01', 'E01', 'out', { sys: true }),                                                     // 同一段第二張系統卡（快速通道）：只留最早那張
+    ev('2026-11-05', '08:00', 'E03', 'in'), ev('2026-11-05', '18:00', 'E03', 'out'),                           // 本人下班卡：不算
+    ev('2026-11-05', '08:00', 'HQ-01', 'in', { mirror: 'CF' }), ev('2026-11-05', '18:00', 'HQ-01', 'out', { sys: true, mirror: 'CF' }),   // 鏡像列：不算
+    ev('2026-11-06', '08:00', 'E03', 'in'), ev('2026-11-06', '18:00', 'E03', 'out', { sys: true, status: 'rejected_dup' }),            // 被擋的列：不算
+    ev('2026-10-31', '20:00', 'E01', 'in'), ev('2026-11-01', '06:00', 'E01', 'out', { sys: true }),            // 歸 10/31：在 from 之前，不回
+    ev('2026-11-06', '10:00', 'E02', 'out', { sys: true }),                                                     // 前面 16 小時內沒有上班卡：用系統卡那天
+    ev('2026-11-07', '08:00', 'E01', 'in'), ev('2026-11-07', '18:00', 'E01', 'out', { sys: true }),            // 今天（在 to 之後）：不回
+  ]).digest(base);
+  chk('cap_sys：當天、跨夜歸上班卡那天、同段兩張只留最早、鏡像／被擋／本人下班卡／範圍外都不回', r.cap_sys.map(x => [x.date, x.emp_id, x.name, x.at, x.store, x.home_hidden]), [
+    ['2026-11-02', 'E01', 'Amy', '2026-11-02T18:00:00+08:00', 'mztjs', false],
+    ['2026-11-03', 'E02', 'Bob', '2026-11-04T06:00:00+08:00', 'mztjs', false],
+    ['2026-11-04', 'E01', 'Amy', '2026-11-04T18:00:00+08:00', 'mztjs', false],
+    ['2026-11-06', 'E02', 'Bob', '2026-11-06T10:00:00+08:00', 'mztjs', false],
+  ]);
+  chk('cap_sys 不影響 complete、沒有 cap_sys_error', [r.complete, 'cap_sys_error' in r], [true, false]);
+  // 同一批卡、source 全部清空（＝沒有系統卡）：除了 cap_sys，其他欄位逐字相同（只加欄位、不改既有欄位）
+  const plain = mk([
+    ev('2026-11-02', '08:00', 'E01', 'in'), ev('2026-11-02', '18:00', 'E01', 'out'),
+    ev('2026-11-03', '20:00', 'E02', 'in'), ev('2026-11-04', '06:00', 'E02', 'out'),
+    ev('2026-11-04', '08:00', 'E01', 'in'), ev('2026-11-04', '18:00', 'E01', 'out'), ev('2026-11-04', '18:01', 'E01', 'out'),
+    ev('2026-11-05', '08:00', 'E03', 'in'), ev('2026-11-05', '18:00', 'E03', 'out'),
+    ev('2026-11-05', '08:00', 'HQ-01', 'in', { mirror: 'CF' }), ev('2026-11-05', '18:00', 'HQ-01', 'out', { mirror: 'CF' }),
+    ev('2026-11-06', '08:00', 'E03', 'in'), ev('2026-11-06', '18:00', 'E03', 'out', { status: 'rejected_dup' }),
+    ev('2026-10-31', '20:00', 'E01', 'in'), ev('2026-11-01', '06:00', 'E01', 'out'),
+    ev('2026-11-06', '10:00', 'E02', 'out'),
+    ev('2026-11-07', '08:00', 'E01', 'in'), ev('2026-11-07', '18:00', 'E01', 'out'),
+  ]).digest(base);
+  const strip = (x) => JSON.stringify(Object.assign({}, x, { cap_sys: undefined }));
+  chk('有系統卡 vs 同一批卡沒有系統卡：cap_sys 以外逐字相同', strip(r) === strip(plain), true);
+  chk('沒有系統卡：cap_sys 空陣列', plain.cap_sys, []);
+  // 上班卡比系統卡早超過 16 小時：不歸那張上班卡
+  const r2 = mk([ev('2026-11-02', '08:00', 'E01', 'in'), ev('2026-11-03', '01:00', 'E01', 'out', { sys: true })]).digest(base);
+  chk('上班卡在 16 小時外：用系統卡那天', r2.cap_sys.map(x => x.date), ['2026-11-03']);
+  // 舊表沒有 source 欄：沒有系統卡
+  chk('沒有 source 欄的舊 events：cap_sys 空陣列', makeCtx().digest(base).cap_sys, []);
+  // 算失敗：cap_sys 空陣列＋cap_sys_error，其他欄位與 complete 不受影響
+  const c3 = makeCtx();
+  const before = JSON.stringify(Object.assign({}, c3.digest(base), { cap_sys: undefined }));
+  vm.runInContext("attDigestCapSys_ = function(){ throw new Error('boom'); };", c3.sb);
+  const r3 = c3.digest(base);
+  chk('算失敗：cap_sys []、cap_sys_error、complete 照舊 true', [r3.cap_sys, r3.cap_sys_error, r3.complete], [[], 'boom', true]);
+  chk('算失敗：其他欄位逐字相同', JSON.stringify(Object.assign({}, r3, { cap_sys: undefined, cap_sys_error: undefined })) === before, true);
+  writes.n = 0; mk([ev('2026-11-02', '08:00', 'E01', 'in'), ev('2026-11-02', '18:00', 'E01', 'out', { sys: true })]).digest(base);
+  chk('cap_sys 唯讀（不呼叫寫入 API）', writes.n, 0);
+}
+
+
 console.log(`\n${fail ? '❌' : '✅'} pass ${pass} / fail ${fail}`);
 process.exit(fail ? 1 : 0);
