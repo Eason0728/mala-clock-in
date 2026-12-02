@@ -180,6 +180,9 @@ def h_hol_emp_set(data, body):
 
 
 def h_master_set(data, body):
+    # 同仁名單自動同步（2026-12-02，正式版 handlePayrollMasterAutosync）：mock 不模擬判斷，回「沒有要改的」，絕不能當成整批覆寫把主檔清空
+    if body.get('mode') == 'autosync':
+        return {'ok': True, 'store': body.get('store') or '', 'autosync': {'added': [], 'changed': [], 'flags': [], 'recent': []}}
     data.setdefault('payroll', {})['master'] = body.get('master') or []
     return {'ok': True, 'saved': len(body.get('master') or [])}
 

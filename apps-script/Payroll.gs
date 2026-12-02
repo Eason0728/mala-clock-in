@@ -4176,6 +4176,7 @@ function payHolEmpFor_(st, ym) {
 
 function handlePayrollMasterSet(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  if (body && body.mode === 'autosync') return handlePayrollMasterAutosync(body);   // 同仁名單自動同步（2026-12-02），見 handlePayrollMasterAutosync
   if (!Array.isArray(body.master)) return { ok: false, error: 'master_required' };
   if (body.master.some(function (m) { return !PAY_EMP_ID_RE_.test(String(m && m.emp_id != null ? m.emp_id : '').trim()); })) return PAY_BAD_EMP_ID_;
   /* 到職日／離職日只收空白或 YYYY-MM-DD 的真實日期，有一格不合就整批不存（薪酬挑錯第 13 項，Eason 2026-11-11 確認）。
@@ -4220,6 +4221,263 @@ function handlePayrollMasterSet(body) {
   }
   if (rejJob) return rejJob;
   return { ok: true, count: mine.length, store: stMs };
+}
+
+/* ═════ 同仁名單 → 薪資主檔 自動同步（2026-12-02 Eason：新增／離職要自動帶入、自動停用，不靠會計手按）═════
+ * 觸發：薪資頁（嵌在管理系統）每次讀到某店的同仁名單（payroll_dzy_staff），就把那份名單原樣送 payroll_master_set {mode:'autosync', roster}。
+ *   沿用 payroll_master_set 這個名字＝沿用管理系統既有的寫入白名單、payroll.write 權限、試跑模式攔截、門市範圍守門，管理系統不必改、沒有部署先後問題。
+ * 只做「有正面證據、而且有日期」的事：
+ *   ・新人：同仁名單在職、本店主檔沒有、有本店打卡編號、有職稱、有到職日、打卡名冊有這個編號而且在職、姓名一致、
+ *     別家店主檔沒有同名在職（或到職月以後才離職）的人、別家店的薪資資料沒用過這個編號 → 加一列；金額欄全部空白（＝待補，鎖定會擋）。
+ *   ・離職日：同仁名單的「最後上班日」→ 主檔 leave_date（同一天；payRatio、特休折算都含當天）。
+ *     主檔空白才寫；主檔已有日期而且不是自動同步寫的（手填）→ 不改、列待確認。
+ *   ・停用：同仁名單已離職（最後上班日已過）或已停用、主檔離職日已經是那一天 → active=false（離職月仍在名單裡，見 payInRosterYm_）。
+ *   ・撤銷離職：主檔離職日是自動同步寫的、同仁名單已經沒有最後上班日 → 清掉。
+ * 不自動做（回 flags，畫面列「待確認」）：沒有日期的停用、復職、跨店調動、名冊對不上、離職日落在已鎖定月份、手填的離職日跟名單不同。
+ * 已鎖定月份：離職日（舊值或新值）所在月份已鎖定 → 不動。新增的人到職月已鎖定 → 照加（不改已鎖定的數字），列提醒。
+ * 冪等：重跑不會再有變動；金額欄、到職日、正職／計時、姓名，既有列一律不碰。每一筆變動寫一列操作紀錄（action＝master_auto_*）。 */
+var PAY_MSYNC_FROM = '2026-12';      // 鎖定時「金額未填」擋下的起始月份（之前的月份照改版前）
+var PAY_MSYNC_ACTIONS = ['master_auto_add', 'master_auto_leave', 'master_auto_stop'];
+var PAY_MSYNC_MAX_STOP = 5;          // 一次要自動停用超過這個人數、而且超過本店在職三成＝名單可能壞了，這次停用全部不做（列待確認）
+
+function payMsyncNorm_(v) { return String(v == null ? '' : v).replace(/[\s　]+/g, ''); }
+/** 名單或主檔的日期 → 'YYYY-MM-DD'；空白或不是真實日期回 ''。 */
+function payMsyncYmd_(v) { const c = payMasterDateCheck_(v); return (c.ok && c.value) ? c.value : ''; }
+function payMsyncOn_(m) { return String(m && m.active).toLowerCase() === 'true' || (m && m.active === true); }
+
+/** 操作紀錄裡每個編號「最後一次由自動同步寫進主檔的離職日」：{emp_id: 'YYYY-MM-DD' 或 ''（自動清掉）}。
+ *  理由欄尾端的 [leave:編號:日期] 是給這裡認的標記（新增時帶了離職日也會記）。 */
+function payMsyncAutoLeave_(auditRows, st) {
+  const out = {};
+  (auditRows || []).forEach(function (a) {
+    if ((String(a.action) !== 'master_auto_leave' && String(a.action) !== 'master_auto_add') || payStore(a.store) !== st) return;
+    const m = /\[leave:([A-Za-z0-9_-]{1,32}):(\d{4}-\d{2}-\d{2})?\]/.exec(String(a.reason || ''));
+    if (m) out[m[1]] = m[2] || '';
+  });
+  return out;
+}
+
+/** 純函式：算這次要做什麼。o＝{ st, roster:{staff:[…]}, masterAll：主檔全部門市, runs, inputs, clock:{編號:名冊列}|null（null＝本店沒有打卡表，不檢查）,
+ *  prefix, autoLeave }。回 { adds:[新列], sets:[{row, kind:'leave'|'stop', leave_date?, old?, last?}], flags:[{code, emp_id, emp_no, name, msg}] }。
+ *  sets 的 row 就是 o.masterAll 裡的那個物件（套用時直接改它）。 */
+function payMsyncPlan_(o) {
+  const st = o.st, staff = (o.roster && Array.isArray(o.roster.staff)) ? o.roster.staff : [];
+  const mine = [], other = [];
+  (o.masterAll || []).forEach(function (m) { (payStore(m && m.store) === st ? mine : other).push(m); });
+  const byId = {}, dupId = {};
+  mine.forEach(function (m) {
+    const k = String(m.emp_id == null ? '' : m.emp_id).trim();
+    if (!k) return;
+    if (byId[k]) dupId[k] = 1;
+    byId[k] = m;
+  });
+  const pre = String(o.prefix || '').trim();
+  const keyOf = function (id) { return byId[id] ? id : (pre && byId[pre + id] ? pre + id : ''); };
+  const locked = function (ym) { return !!ym && payMonthLocked_(o.runs || [], ym, st); };
+  const usedElse = {};   // 別家店的主檔、工時已經用過的編號 → 那家店
+  other.forEach(function (m) { const k = String(m.emp_id == null ? '' : m.emp_id).trim(); if (k && !usedElse[k]) usedElse[k] = payStore(m.store); });
+  (o.inputs || []).forEach(function (r) {
+    if (payStore(r && r.store) === st) return;
+    const k = String(r.emp_id == null ? '' : r.emp_id).trim(); if (k && !usedElse[k]) usedElse[k] = payStore(r.store);
+  });
+  const autoLeave = o.autoLeave || {};
+  const adds = [], sets = [], flags = [], stops = [];
+  const flag = function (code, p, row, msg) {
+    flags.push({ code: code, emp_id: String((row && row.emp_id) || (p && p.emp_id) || '').trim(), emp_no: String((p && p.emp_no) || ''),
+                 name: String((p && p.name) || (row && row.name) || ''), msg: msg });
+  };
+  /** 主檔離職日對齊名單；回 true＝已經一致或排了要改；false＝不動（已列 flag） */
+  function leave(p, row, target) {
+    const raw = payDateStr(row.leave_date), cur = payMsyncYmd_(row.leave_date);
+    if (raw && !cur) { flag('leave_bad', p, row, '主檔離職日「' + raw + '」不是正確日期，系統沒有處理，請到員工設定改'); return false; }
+    if (cur === target) return true;
+    const lk = [cur.slice(0, 7), target.slice(0, 7)].filter(function (y) { return locked(y); });
+    if (lk.length) {
+      flag('leave_locked', p, row, '同仁名單最後上班日是 ' + (target || '（沒有）') + '、主檔離職日是 ' + (cur || '（空白）') + '，牽涉已鎖定的 ' + lk[0]
+        + '，系統不改已鎖定月份：要改請先解鎖，再到員工設定改'); return false;
+    }
+    const rid = String(row.emp_id).trim();
+    if (cur && autoLeave[rid] !== cur) {
+      flag('leave_mismatch', p, row, '主檔離職日 ' + cur + '（手填）跟同仁名單' + (target ? '的最後上班日 ' + target : '（沒有登記離職）') + '不同，系統不改手填的日期，請確認哪個對');
+      return false;
+    }
+    const hire = payMsyncYmd_(row.hire_date);
+    if (target && hire && target < hire) { flag('leave_before_hire', p, row, '同仁名單最後上班日 ' + target + ' 早於主檔到職日 ' + hire + '，系統沒有處理，請確認'); return false; }
+    sets.push({ row: row, kind: 'leave', leave_date: target, old: cur });
+    return true;
+  }
+  function addNew(p, id, nm, hire, last) {
+    const why = [];
+    if (!PAY_EMP_ID_RE_.test(id)) why.push('打卡編號格式不對');
+    if (!String(p.title || '').trim()) why.push('同仁名單沒有職稱，無法判斷正職／計時');
+    if (!hire) why.push('同仁名單沒有到職日');
+    if (last && hire && last < hire) why.push('最後上班日早於到職日');
+    const sameHere = mine.filter(function (m) { return payMsyncOn_(m) && payMsyncNorm_(m.name) && payMsyncNorm_(m.name) === payMsyncNorm_(nm); });
+    if (sameHere.length) why.push('本店主檔已有同名「' + sameHere[0].name + '」（編號 ' + sameHere[0].emp_id + '），請先確認是不是同一人');
+    if (usedElse[id]) why.push('編號 ' + id + ' 已經出現在 ' + usedElse[id] + ' 的薪資資料');
+    const hireYm = hire ? hire.slice(0, 7) : '';
+    const sameOther = other.filter(function (m) {
+      if (!payMsyncNorm_(m.name) || payMsyncNorm_(m.name) !== payMsyncNorm_(nm)) return false;
+      if (payMsyncOn_(m)) return true;
+      const l = payMsyncYmd_(m.leave_date);
+      return !!l && (!hireYm || l.slice(0, 7) >= hireYm);
+    });
+    if (sameOther.length) why.push('別家店（' + payStore(sameOther[0].store) + '）主檔有同名的人還在職或剛離職，可能是跨店調動：請先在原店填最後一天，再到這裡手動帶入並確認到職日（不然兩家店各發一次底薪）');
+    if (o.clock) {
+      const c = o.clock[id];
+      if (!c) why.push('本店打卡名冊找不到編號 ' + id + '（薪資工號必須等於打卡編號）');
+      else if (!payMsyncOn_(c)) why.push('本店打卡名冊的 ' + id + ' 已停用');
+      else if (payMsyncNorm_(c.name) !== payMsyncNorm_(nm)) why.push('本店打卡名冊 ' + id + ' 的姓名是「' + String(c.name || '') + '」，跟同仁名單不同');
+    }
+    if (why.length) { flag('new_blocked', p, null, '沒有自動帶入：' + why.join('；')); return; }
+    const row = {};
+    PAY_SHEETS.master.forEach(function (k) { row[k] = ''; });   // 金額欄全部空白＝待補
+    row.emp_id = id; row.name = nm; row.is_full_time = String(p.title).trim() === 'pt' ? 'false' : 'true';   // 同 payroll.html syncAdd：職稱 pt＝計時
+    row.hire_date = hire; row.leave_date = last; row.active = 'true'; row.store = st;
+    adds.push(row);
+    if (locked(hireYm)) flag('hire_locked', p, row, '已自動帶入，但到職月 ' + hireYm + ' 已鎖定，鎖定的薪資沒有這位：要補發請解鎖重算');
+  }
+  staff.forEach(function (p) {
+    if (!p || typeof p !== 'object') return;
+    const id = String(p.emp_id == null ? '' : p.emp_id).trim(), nm = String(p.name == null ? '' : p.name).trim(), state = String(p.state || '');
+    const last = payMsyncYmd_(p.last_day), hire = payMsyncYmd_(p.hire_date);
+    if (p.last_day && !last) { flag('bad_date', p, null, '同仁名單的最後上班日格式不對，系統沒有處理'); return; }
+    if (!id) { if (state === 'active') flag('no_clock_id', p, null, '還沒有本店打卡編號，打卡帳號建好後才會自動帶入'); return; }
+    if (dupId[id] || (pre && dupId[pre + id])) { flag('dup_master', p, null, '本店主檔有兩列都是編號 ' + id + '，自動同步不處理這位，請先刪掉重複的那一列'); return; }
+    const k = keyOf(id), row = k ? byId[k] : null;
+    if (state === 'active') {
+      if (!row) { addNew(p, id, nm, hire, last); return; }
+      if (!payMsyncOn_(row)) { flag('rehire', p, row, '同仁名單是在職、薪資主檔是停用（復職？）。系統不自動復職：請按「重新啟用」並填復職日'); return; }
+      leave(p, row, last);   // 預先登記的離職（最後上班日還沒到）先寫離職日，在職照舊；撤銷離職則清掉自動寫的日期
+      return;
+    }
+    if (state !== 'left' && state !== 'disabled') return;
+    if (!row) return;   // 本店主檔本來就沒有這個人
+    if (!payMsyncOn_(row)) {   // 已經停用：只補「空白」的離職日（未鎖定月份），其他不動也不提醒
+      if (last && !payDateStr(row.leave_date) && !locked(last.slice(0, 7))) sets.push({ row: row, kind: 'leave', leave_date: last, old: '' });
+      return;
+    }
+    if (!last) { flag('stop_no_date', p, row, (state === 'disabled' ? '同仁名單已停用' : '同仁名單已離職') + '，但沒有最後上班日，系統不知道薪水算到哪一天，沒有自動停用：請按「停用」填在本店的最後一天'); return; }
+    if (leave(p, row, last)) stops.push({ p: p, row: row, last: last });
+  });
+  const onN = mine.filter(payMsyncOn_).length;
+  if (stops.length > PAY_MSYNC_MAX_STOP && stops.length > onN * 0.3) {
+    const skip = stops.map(function (s) { return s.row; });
+    for (let i = sets.length - 1; i >= 0; i--) if (skip.indexOf(sets[i].row) >= 0) sets.splice(i, 1);
+    stops.forEach(function (s) { flag('too_many_stop', s.p, s.row, '這次同仁名單有 ' + stops.length + ' 人要停用（本店在職 ' + onN + ' 人），超過安全上限，全部先不自動停用，請確認名單後手動處理'); });
+  } else {
+    stops.forEach(function (s) { sets.push({ row: s.row, kind: 'stop', last: s.last }); });
+  }
+  return { adds: adds, sets: sets, flags: flags };
+}
+
+/** 照計畫改主檔列（就地改 sets 的 row），回要寫的操作紀錄列。 */
+function payMsyncApply_(plan, st, now, operator) {
+  const audit = [];
+  plan.adds.forEach(function (r) {
+    r.updated_at = now;
+    audit.push({ ts: now, ym: String(r.hire_date).slice(0, 7), action: 'master_auto_add', operator: operator, store: st,
+      reason: '新增 ' + r.emp_id + ' ' + r.name + '（' + (r.is_full_time === 'true' ? '正職' : '計時') + '，到職 ' + r.hire_date
+        + (r.leave_date ? '，最後上班日 ' + r.leave_date : '') + '；底薪／時薪等金額待補）' + (r.leave_date ? ' [leave:' + r.emp_id + ':' + r.leave_date + ']' : '') });
+  });
+  plan.sets.forEach(function (s) {
+    const r = s.row, id = String(r.emp_id).trim();
+    r.updated_at = now;
+    if (s.kind === 'leave') {
+      r.leave_date = s.leave_date;
+      audit.push({ ts: now, ym: String(s.leave_date || s.old).slice(0, 7), action: 'master_auto_leave', operator: operator, store: st,
+        reason: '離職日 ' + id + ' ' + r.name + '：' + (s.old || '（空白）') + ' → ' + (s.leave_date || '（空白，同仁名單撤銷離職）') + ' [leave:' + id + ':' + s.leave_date + ']' });
+    } else if (s.kind === 'stop') {
+      r.active = 'false';
+      audit.push({ ts: now, ym: String(s.last).slice(0, 7), action: 'master_auto_stop', operator: operator, store: st,
+        reason: '停用 ' + id + ' ' + r.name + '（同仁名單已離職或停用，最後上班日 ' + s.last + '；離職月照算到這一天）' });
+    }
+  });
+  return audit;
+}
+
+/** 最近 62 天這家店的自動異動（新的在前，最多 60 筆）；理由去掉機器用的 [leave:…] 標記。讀不到回 []。 */
+function payMsyncRecent_(st, today) {
+  let rows = [];
+  try { rows = payRead('audit'); } catch (e) { return []; }
+  const d = new Date(String(today) + 'T00:00:00'); d.setDate(d.getDate() - 62);
+  const from = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  return rows.filter(function (a) {
+    return PAY_MSYNC_ACTIONS.indexOf(String(a.action)) >= 0 && payStore(a.store) === st && String(a.ts).slice(0, 10) >= from;
+  }).map(function (a) {
+    return { ts: String(a.ts), ym: String(a.ym), action: String(a.action), reason: String(a.reason || '').replace(/\s*\[leave:[^\]]*\]/g, '') };
+  }).reverse().slice(0, 60);
+}
+
+/** payroll_master_set {mode:'autosync', store, roster:{store, staff:[…]}, operator?}（呼叫端已驗管理金鑰；門市範圍由 payScopeGuard_ 照 payroll_master_set 守）。
+ *  回 { ok, store, autosync:{ added:[…], changed:[…], flags:[…], recent:[…] } }。沒有要改的＝不進寫鎖。 */
+function handlePayrollMasterAutosync(body) {
+  const st = payStore(body.store);
+  const ro = body.roster;
+  if (!ro || typeof ro !== 'object' || !Array.isArray(ro.staff)) return { ok: false, error: 'roster_required', message: '沒有帶同仁名單，這次沒有自動同步' };
+  if (String(ro.store == null ? '' : ro.store).trim().toUpperCase() !== String(st).toUpperCase())
+    return { ok: false, error: 'roster_store_mismatch', message: '同仁名單是別家店的，這次沒有自動同步' };
+  if (ro.staff.length > 3000) return { ok: false, error: 'roster_too_big', message: '同仁名單太大，這次沒有自動同步' };
+  const now = nowTaipeiIso(), today = todayTaipeiStr();
+  const prefix = String((payStoreRow(st) || {}).emp_prefix || '').trim();
+  let clock = null;
+  if (payHasClock(st)) {
+    let rows;
+    try { rows = payClockRead(st, 'roster') || []; } catch (e) { return { ok: false, error: 'clock_read_failed', message: '讀不到本店打卡名冊，這次沒有自動同步' }; }
+    clock = {};
+    rows.forEach(function (r) { const k = String(r && r.emp_id != null ? r.emp_id : '').trim(); if (k) clock[k] = r; });
+  }
+  const op = '同仁名單自動同步' + (String(body.operator || '').trim() ? '（' + String(body.operator).trim().slice(0, 40) + ' 開薪資頁）' : '');
+  let master = null;
+  const mk = function () {
+    let audit = [], inputs = [];
+    try { audit = payRead('audit'); } catch (e) { audit = []; }   // 讀不到＝當作離職日都是手填（只會少改、不會多改）
+    try { inputs = payRead('input'); } catch (e) { inputs = []; }
+    master = payRead('master');
+    return payMsyncPlan_({ st: st, roster: ro, masterAll: master, runs: payRead('run'), inputs: inputs, clock: clock, prefix: prefix,
+                           autoLeave: payMsyncAutoLeave_(audit, st) });
+  };
+  let plan = mk(), done = null;
+  if (plan.adds.length || plan.sets.length) {
+    try {
+      if (!payWriteLocked_(['master', 'run', 'audit', 'input'], function () {
+        plan = mk();   // 鎖內重讀再算一次：別台剛同步完就什麼都不做（不重複加、不重複記）
+        if (!plan.adds.length && !plan.sets.length) return;
+        const audit = payMsyncApply_(plan, st, now, op);
+        payReplaceAll('master', master.concat(plan.adds));
+        payAppend('audit', audit);
+        done = plan;
+      })) return PAY_BUSY_;
+    } catch (err) {
+      if (err && err.pay_code) return { ok: false, error: err.pay_code, message: String(err.message || err) };
+      throw err;
+    }
+  }
+  const res = { added: [], changed: [], flags: plan.flags, recent: payMsyncRecent_(st, today) };
+  if (done) {
+    res.added = done.adds.map(function (r) { return { emp_id: r.emp_id, name: r.name, is_full_time: r.is_full_time, hire_date: r.hire_date, leave_date: r.leave_date }; });
+    res.changed = done.sets.map(function (s) {
+      return { emp_id: String(s.row.emp_id).trim(), name: String(s.row.name || ''), kind: s.kind, leave_date: s.kind === 'leave' ? s.leave_date : s.last, old: s.old || '' };
+    });
+  }
+  return { ok: true, store: st, autosync: res };
+}
+
+/** 鎖定前／開頁提醒：這個月有薪資列、主檔金額卻沒填（正職底薪 ≤ 0；計時時薪 ≤ 0 而且本月有時數、也沒填本月時薪）的人。
+ *  rows＝[{emp_id, total_hours}]（這家店這個月的月結列或計算結果）；wageOvr(emp_id)＝本月工時分頁填的時薪（沒有回 0）。
+ *  PAY_MSYNC_FROM 以前的月份一律回 []（不改舊月份的行為）。 */
+function payMasterAmountMissing_(masterRows, rows, ym, st, wageOvr) {
+  if (String(ym) < PAY_MSYNC_FROM) return [];
+  const by = {};
+  (masterRows || []).forEach(function (m) { if (payStore(m.store) === st) by[String(m.emp_id).trim()] = m; });
+  const out = [];
+  (rows || []).forEach(function (r) {
+    const id = String(r && r.emp_id != null ? r.emp_id : '').trim(), m = by[id];
+    if (!m) return;
+    if (payIsFt(m)) { if (!(payNum(m.base) > 0)) out.push({ emp_id: id, name: String(m.name || ''), field: 'base' }); return; }
+    if (!(payNum(m.wage) > 0) && !(payNum(wageOvr ? wageOvr(id) : 0) > 0) && payNum(r.total_hours) > 0) out.push({ emp_id: id, name: String(m.name || ''), field: 'wage' });
+  });
+  return out;
 }
 
 /* ── 選舉假名單的投票日清單（2026-11-22 Eason 選項 7B）──
@@ -6913,6 +7171,21 @@ function handlePayrollFinalize(body) {
       return { ok: false, error: 'stale_run', list: [], message: '草稿還是月中（只算到某一天）的數字，不能直接鎖定。請按「重新計算」換成整月數字、確認後再鎖定。' };
   }
   payTmMark_('fin.precheck');   // 已鎖定、月中草稿
+  /* 主檔金額未填不能鎖定（2026-12-02 同仁名單自動同步：自動帶入的新人金額是空白，不能默默用 0 元定案）。
+     PAY_MSYNC_FROM 以前的月份不擋（跟改版前一樣）；解鎖不擋。 */
+  if (lock && String(ym) >= PAY_MSYNC_FROM) {
+    const runsA = payRead('run').filter(function (r) { return String(r.ym) === ym && payStore(r.store) === stF; });
+    let inpA = [];
+    try { inpA = payRead('input'); } catch (e) { inpA = []; }
+    const ovrA = function (id) {
+      const x = inpA.filter(function (r) { return String(r.ym) === ym && payStore(r.store) === stF && String(r.emp_id).trim() === id; }).pop();
+      return x ? payNum(x.wage_override) : 0;
+    };
+    const missA = payMasterAmountMissing_(payRead('master'), runsA, ym, stF, ovrA);
+    if (missA.length) return { ok: false, error: 'master_amount_missing', list: missA,
+      message: '下面這幾位薪資主檔的金額還沒填，算出來會是 0 元，不能鎖定。請到「員工設定」填好、儲存，重新計算後再鎖定：\n'
+        + missA.map(function (x) { return x.name + '（' + x.emp_id + '）：' + (x.field === 'base' ? '正職底薪' : '計時時薪'); }).join('\n') };
+  }
   // 選舉假名單：在草稿比對之前固定一份快照（後面的試算、補休檢查都用這一份），寫鎖內再跟表上現況比一次（Codex B1、複審 K1a）
   PAY_ELEC_PIN_ = null;
   const ELEC_FP0 = (lock && payElecOn_(ym)) ? payElecFp_((PAY_ELEC_PIN_ = payHolEmpRows_().slice()), ym, stF) : null;
