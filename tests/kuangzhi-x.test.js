@@ -28,7 +28,7 @@ const eq = (got, want, m) => {
   if (g === w) { pass++; console.log('✓ ' + m); } else { fail++; console.log('✗ ' + m + '\n   實際 ' + String(g).slice(0, 1500) + '\n   預期 ' + String(w).slice(0, 1500)); }
 };
 const J = (x) => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
-const cur = (f) => fs.readFileSync(path.join(AS, f), 'utf8');
+const cur = (f) => { const t = fs.readFileSync(path.join(AS, f), 'utf8'); return f === 'Payroll.gs' ? require('./helpers/strip-no-trip-meal')(t) : t; };   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
 const old = (f) => cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/' + f], { encoding: 'utf8', maxBuffer: 64 << 20 });
 const SRC = { now: {}, base: {} };
 ['Code.gs', 'Payroll.gs', 'Requests.gs', 'SchedPub.gs', 'Sched.gs'].forEach((f) => { SRC.now[f] = cur(f); SRC.base[f] = old(f); });

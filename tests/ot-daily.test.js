@@ -20,7 +20,7 @@ const E = {};
 new Function('exports', 'function pad2(n){return ("0"+n).slice(-2)}\n' + GS.slice(a, b) +
   '\nexports.payCalcOne=payCalcOne;exports.payOtDayBreak=payOtDayBreak;exports.payOtDailySum=payOtDailySum;exports.payOtKindOf=payOtKindOf;exports.payIsOtKey=payIsOtKey;')(E);
 const cfg = { daily_hours: 8, leave_div_days: 30, leave_div_hours: 8, attend_deduct_per_day: 100, sick_ratio: 0.5,
-  late_deduct: 'true', late_div_days: 30, late_div_hours: 8 };
+  late_deduct: 'true', late_div_days: 30, late_div_hours: 8, ot_meal_fixed: 2000 };   // 伙食費 2026-12-02 起預設 0（伙食津貼取消）；這支的手算含伙食 2,000，改由參數 ot_meal_fixed 寫明，守的仍是原本的規則
 // 月工資＝30000＋2000（職能）＋3000（績效上限）＋2000（伙食費）＝37,000；加班時薪 37000/240＝154.1667；一日工資 37000/30＝1233.33
 const FT = { emp_id: 'A', name: '正職', is_full_time: true, base: 30000, skill_allow: 2000, night_allow: 0, mgr_allow: 0, editor_allow: 0,
   attend_cap: 3000, ot_rate: 240, wage: 0, labor_ins: 0, health_ins: 0, group_ins: 0, pension: 0, dormitory: 0,
@@ -121,7 +121,7 @@ const PUB = {
 const DB = {
   master: [{ emp_id: 'E01', name: '甲君', store: 'SSLGF', is_full_time: 'true', base: 30000, skill_allow: 2000, night_allow: 0, mgr_allow: 0, editor_allow: 0,
     attend_cap: 3000, ot_rate: 240, wage: 0, labor_ins: 0, health_ins: 0, group_ins: 0, pension: 0, dormitory: 0, hire_date: '2020-01-01', leave_date: '', meal_allow: 0, active: 'true' }],
-  run: [], item: [], config: [], leave_type: [], bonus: [], input: [], xmap: [], audit: [],
+  run: [], item: [], config: [{ key: 'ot_meal_fixed', value: 2000, note: '', store: '' }], leave_type: [], bonus: [], input: [], xmap: [], audit: [],   // 伙食 2,000 改由參數寫明（同上方 cfg）
   holiday: [{ ym: '2026-11', store: '', red_days: 9, dates: '' }],
   store: [{ code: 'SSLGF', name: '小辛辣光復', clock_ss_id: '', active: true, support_group: 'sxl' }, { code: 'CF', name: '央廚', clock_ss_id: 'X', emp_prefix: 'CF', active: true }],
 };
