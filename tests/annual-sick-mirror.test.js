@@ -192,8 +192,8 @@ chk('兩個代號同一份表（非鏡像）：兩版都 8（主線已只讀一�
 // 2i 判斷只有一個：三處都經 payMirrorSkipFn_（裡面用 payIsMirrorRow_）、沒有直接比 mirror_src
 const seg = (a, b) => P_NEW.slice(P_NEW.indexOf(a), P_NEW.indexOf(b, P_NEW.indexOf(a)));
 const sAnn = seg('function payAnnualInfo(', '/* ═══════════════════ 補休：讀資料'), sUB = seg('function payLeaveUsedBefore(', '/* ═══════════════════ 假別參數表');
-chk('特休 1 處、年度上限 2 處（含婚假）都用 payMirrorSkipFn_ 的 skipM，沒有直接比 mirror_src',
-  [(sAnn.match(/skipM\(l\)/g) || []).length, (sUB.match(/skipM\(l\)/g) || []).length, /mirror_src/.test(sAnn), /mirror_src/.test(sUB), (P_NEW.match(/payMirrorSkipFn_\(hist, leavesOf, leaveOk, HKB\)/g) || []).length], [1, 2, false, false, 2]);
+chk('特休 1 處、年度上限 2 處（含婚假）都用 payMirrorSkipFn_ 的 skipM，沒有直接比 mirror_src；補休帳月帳、期間帳也用同一個',
+  [(sAnn.match(/skipM\(l\)/g) || []).length, (sUB.match(/skipM\(l\)/g) || []).length, /mirror_src/.test(sAnn), /mirror_src/.test(sUB), (P_NEW.match(/payMirrorSkipFn_\(hist, leavesOf, function/g) || []).length, (P_NEW.match(/payMirrorSkipFn_\(function \(\) \{ return payCompReadCodes_/g) || []).length], [1, 2, false, false, 2, 2]);
 
 // 2j 拿掉後＝基準：tests/helpers/strip-annual-mirror.js（給別支清點測試用）換回原句後，payLeaveUsedBefore、payAnnualInfo～payIsMirrorRow_ 兩段跟基準逐字相同
 {
@@ -256,6 +256,29 @@ const W4j = JSON.parse(JSON.stringify(W1));
 const r4j = run(P_NEW, W4j, `(function(){ PAY_CLOCK_MISSING['CF|leave'] = true; var _r = payClockRead; payClockRead = function (s, n) { var x = _r(s, n); if (payStore(s) === 'CF' && n === 'leave') return []; return x; };
   return payAnnualInfo('2026-11', 'HQ')['Z01'].used_h; })()`).out;
 chk('4j 來源表沒有 leave 分頁：不跳過 → 16', r4j, 16);
+
+/* 4k–4p 驗收員點名覆蓋偏薄的 6 道變異，各補一項獨立斷言 */
+// 4k 不去空白：mirror_src＝' CF '（前後空白）→ 視同 CF、跳過 → 16（不 trim 會對不上 → 照算 32）
+const W4k = JSON.parse(JSON.stringify(W1)); W4k.SHEETS['S-HQ'].leave = MIR(CF_LV, ' CF ');
+chk('4k 來源代碼前後空白（" CF "）：跳過 → 特休 16、病假 2 天', [annual(P_NEW, W4k, '2026-11', 'HQ', 'Z01')[0], before(P_NEW, W4k, '2026-11', 'HQ', 'Z01', 'sick').used_before_days], [16, 2]);
+// 4l 不分大小寫：mirror_src＝'Cf'（年度上限那條路）→ 跳過 → 病假 2 天（分大小寫會照算 4）
+const W4l = JSON.parse(JSON.stringify(W1)); W4l.SHEETS['S-HQ'].leave = MIR(CF_LV, 'Cf');
+chk('4l 來源代碼大小寫不同（"Cf"）：病假 2 天、特休 16', [before(P_NEW, W4l, '2026-11', 'HQ', 'Z01', 'sick').used_before_days, annual(P_NEW, W4l, '2026-11', 'HQ', 'Z01')[0]], [2, 16]);
+// 4m memo：同一個來源的鏡像列 1 列與 12 列，payHistRawKey_ 呼叫次數相同（每位同仁每個來源只判斷一次；拿掉 memo 會隨列數變多）
+const cntRK = (W) => run(P_NEW, W, `(function(){ var n = 0, _k = payHistRawKey_; payHistRawKey_ = function (c, L) { n++; return _k(c, L); }; payAnnualInfo('2026-11', 'HQ'); return n; })()`).out;
+const W4m1 = JSON.parse(JSON.stringify(W1)); W4m1.SHEETS['S-HQ'].leave = [LV('2026-09-10', '甲員', '特休假', 8, 'CF')];
+const W4m12 = JSON.parse(JSON.stringify(W1)); W4m12.SHEETS['S-HQ'].leave = Array.from({ length: 12 }, (_, i) => LV('2026-08-' + String(10 + i), '甲員', '特休假', 1, 'CF'));
+chk('4m 同一來源 1 列與 12 列鏡像：payHistRawKey_ 次數相同（memo）', [cntRK(W4m1) === cntRK(W4m12), cntRK(W4m1) > 0], [true, true]);
+// 4n 歷任兩家不同的表、都不是來源（HQ＋MZTGF，來源 CF）→ 照算一次 16（不是只有「歷任 1 家」才防）
+const W4n = JSON.parse(JSON.stringify(W1)); W4n.DB.run = [{ ym: '2026-08', emp_id: 'Z01', store: 'MZTGF' }];
+chk('4n 歷任 HQ＋MZTGF（兩份表、都不是來源）：特休 16、病假 2 天', [annual(P_NEW, W4n, '2026-11', 'HQ', 'Z01')[0], before(P_NEW, W4n, '2026-11', 'HQ', 'Z01', 'sick').used_before_days], [16, 2]);
+// 4o srcKey 備援：mirror_src＝'cfx'（小寫；門市表只有大寫 CFX，跟 CF 開同一份央廚表），歷任只有 CF → 用大寫再查一次表識別 → 同一份 → 跳過 16（沒有備援會照算 32）
+const W4o = JSON.parse(JSON.stringify(W1)); W4o.SHEETS['S-HQ'].leave = MIR(CF_LV, 'cfx'); W4o.DB.store = STORES.concat([{ code: 'CFX', name: '央廚別名', clock_ss_id: 'S-CF' }]);
+chk('4o 小寫別名 cfx（同一份央廚表）：跳過 → 特休 16', annual(P_NEW, W4o, '2026-11', 'HQ', 'Z01')[0], 16);
+// 4p payIsMirrorRow_ 要 trim：mirror_src 只有空白＝不是鏡像列（總部自己的列）→ 照算。歷任 HQ＋光復（預設店，本系統表）：不 trim 會把來源當成空字串＝預設店、跳過 → 少算
+const W4p = { DB: { master: [FT({ emp_id: 'Z12', name: '子員', hire_date: '2020-03-01' })], run: [{ ym: '2026-08', emp_id: 'Z12', store: 'SSLGF' }], input: [], item: [], store: STORES },
+  SHEETS: { 'S-HQ': { leave: [LV('2026-09-15', '子員', '特休假', 8, '   ')] } } };
+chk('4p mirror_src 只有空白＝總部自己的列：payIsMirrorRow_ false、特休 8', [run(P_NEW, W4p, `payIsMirrorRow_({ mirror_src: '   ' })`).out, annual(P_NEW, W4p, '2026-11', 'HQ', 'Z12')[0]], [false, 8]);
 
 /* ═══ 3) 沒有鏡像列：隨機對照兩版逐位元組相同 ═══ */
 console.log('\n══ 3) 沒有鏡像列（含三個總部代號共用總部表）：隨機對照基準逐位元組相同 ══');
