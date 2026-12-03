@@ -380,6 +380,43 @@ const rcRes = RC.map(([n, W, f]) => { const a = rc(P_NEW, W, f), o = rc(P_OLD, W
 console.log('   讀取次數（這一版／基準／第 1 版）：' + rcRes.map((x) => x[0] + ' ' + x[1] + '／' + x[2] + '／' + x[3]).join('；'));
 chk('6k 有鏡像的人：讀取次數與各家次數跟基準相同（5 個情境）', rcRes.map((x) => x[1] === x[2] && x[4]), [true, true, true, true, true]);
 
+/* ═══ 7) 驗收第 2 輪（2026-12-03）：正本清單以「實際那一份表」為單位——mirror_src 寫法不同但指同一份表，共用清單，一筆正本只抵一列鏡像 ═══
+ * 每項列 這一版／基準 afb860c。隨機對照（含這幾類混在一起）在 tests/annual-sick-mirror-fuzz.test.js。 */
+console.log('\n══ 7) 同一份表共用正本清單：別名、大小寫空白、抄到兩份表、自己抄自己、歷任多代號合併、生理假 ══');
+const ST7 = STORES.concat([{ code: 'CF2', name: '央廚別名', clock_ss_id: 'S-CF' }, { code: 'CF3', name: '央廚別名三', clock_ss_id: 'S-CF' }]);
+const W7 = (cf, hq, o) => { const w = { DB: { master: [FT({ emp_id: 'Z15', name: '辰員', hire_date: '2020-03-01' })], run: [{ ym: '2026-10', emp_id: 'Z15', store: 'CF' }], input: [], item: [], store: ST7 },
+  SHEETS: { 'S-CF': { leave: cf }, 'S-HQ': { leave: hq } } }; if (o) o(w); return w; };
+const O7 = [LV('2026-09-10', '辰員', '特休假', 8)];
+const mir7 = (srcs, d, t, h) => srcs.map((x) => LV(d || '2026-09-10', '辰員', t || '特休假', h || 8, x));
+const two = (W, f) => [f(P_NEW, W), f(P_OLD, W)];
+const usedA = (P, W) => annual(P, W, '2026-11', 'HQ', 'Z15')[0];
+// 7a 別名：CF、CF2（同一份央廚表）各一列鏡像、1 筆正本 → 只抵 1 列：8＋8＝16（基準 24；7a9212e 是 8）；三個別名 CF／CF2／CF3 → 8＋16＝24（基準 32）
+chk('7a 別名 CF＋CF2：16／24；CF＋CF2＋CF3：24／32', [two(W7(O7, mir7(['CF', 'CF2'])), usedA), two(W7(O7, mir7(['CF', 'CF2', 'CF3'])), usedA)], [[16, 24], [24, 32]]);
+// 7b 大小寫與空白：'CF'、' cf '、'Cf' 三列鏡像、1 筆正本 → 只抵 1 列：8＋16＝24（基準 32）
+chk('7b mirror_src 大小寫／空白（CF、 cf 、Cf）：24／32', two(W7(O7, mir7(['CF', ' cf ', 'Cf'])), usedA), [24, 32]);
+// 7c 同一筆被抄到兩份不同的表（總部表、墨光表各一列，歷任含 MZTGF）→ 只抵 1 列：16（基準 24）
+const W7c = W7(O7, mir7(['CF']), (w) => { w.DB.run.push({ ym: '2026-08', emp_id: 'Z15', store: 'MZTGF' }); w.SHEETS['S-MZTGF'] = { leave: mir7([' cf ']) }; });
+chk('7c 同一筆抄到總部表與墨光表：16／24', two(W7c, usedA), [16, 24]);
+// 7d 自己抄自己：總部表有總部自己的正本 8H，另有兩列鏡像 mirror_src＝HQ、MZTHQ（都是總部表）→ 正本抵 1 列：16（基準 24）；只有一列鏡像（HQ）→ 8（基準 16）
+const W7d = W7([], [LV('2026-09-10', '辰員', '特休假', 8)].concat(mir7(['HQ', 'MZTHQ'])), (w) => { w.DB.run = []; });
+const W7d1 = W7([], [LV('2026-09-10', '辰員', '特休假', 8)].concat(mir7(['HQ'])), (w) => { w.DB.run = []; });
+chk('7d 自己抄自己（HQ＋MZTHQ 兩列）：16／24；只有 HQ 一列：8／16', [two(W7d, usedA), two(W7d1, usedA)], [[16, 24], [8, 16]]);
+// 7e 歷任多代號同表被 payHistDedup_ 合併：歷任 CF、CF2、MZTHQ（HQ／MZTHQ 同表、CF／CF2 同表），鏡像寫 CF2 與 CF、1 筆正本 → 16（基準 24）；計薪店掛 MZTHQ 也一樣
+const W7e = W7(O7, mir7(['CF2', 'CF']), (w) => { w.DB.run.push({ ym: '2026-08', emp_id: 'Z15', store: 'CF2' }, { ym: '2026-07', emp_id: 'Z15', store: 'MZTHQ' }); });
+const W7e2 = JSON.parse(JSON.stringify(W7e)); W7e2.DB.master[0].store = 'MZTHQ';
+chk('7e 歷任 CF／CF2／MZTHQ 合併後：計薪 HQ 16／24、計薪 MZTHQ 16／24',
+  [two(W7e, usedA), [annual(P_NEW, W7e2, '2026-11', 'MZTHQ', 'Z15')[0], annual(P_OLD, W7e2, '2026-11', 'MZTHQ', 'Z15')[0]]], [[16, 24], [16, 24]]);
+// 7f 年度上限與婚假也共用同一份表的清單：病假 1 筆正本、鏡像 CF＋CF2 → 2 天（基準 3）；婚假（W2e 型：結婚日 10/20）1 筆正本、鏡像 CF＋CF2 → 2 天（基準 3）
+const W7f = W7([LV('2026-04-01', '辰員', '病假', 8)], mir7(['CF', 'CF2'], '2026-04-01', '病假'));
+const W7f2 = W7([LV('2026-10-22', '辰員', '婚假', 8)], mir7(['CF', 'CF2'], '2026-10-22', '婚假'), (w) => { w.DB.leave_event = [{ store: 'HQ', emp_id: 'Z15', code: 'marriage', event_date: '2026-10-20', updated_at: '2026-10-01' }]; });
+chk('7f 病假別名：2／3 天；婚假別名：2／3 天',
+  [two(W7f, (P, W) => before(P, W, '2026-11', 'HQ', 'Z15', 'sick').used_before_days), two(W7f2, (P, W) => before(P, W, '2026-11', 'HQ', 'Z15', 'marriage').used_before_days)], [[2, 3], [2, 3]]);
+// 7g 生理假（一天算一次）經過關卡：同一天正本＋別名兩列鏡像 → 兩版都 1；正本 10/08、鏡像 10/08（CF）＋10/09（CF2，沒有正本）→ 兩版都 2（10/09 那列照算）
+const W7g = W7([LV('2026-10-08', '辰員', '生理假', 8)], mir7(['CF', 'CF2'], '2026-10-08', '生理假'));
+const W7g2 = W7([LV('2026-10-08', '辰員', '生理假', 8)], [LV('2026-10-08', '辰員', '生理假', 8, 'CF'), LV('2026-10-09', '辰員', '生理假', 8, 'CF2')]);
+chk('7g 生理假：同一天別名兩列 1／1；另一天沒有正本 2／2',
+  [two(W7g, (P, W) => before(P, W, '2026-11', 'HQ', 'Z15', 'menstrual').used_before_days), two(W7g2, (P, W) => before(P, W, '2026-11', 'HQ', 'Z15', 'menstrual').used_before_days)], [[1, 1], [2, 2]]);
+
 /* ═══ 3) 沒有鏡像列：隨機對照兩版逐位元組相同 ═══ */
 console.log('\n══ 3) 沒有鏡像列（含三個總部代號共用總部表）：隨機對照基準逐位元組相同 ══');
 const N = Number(process.env.ANNUAL_MIRROR_N || 600);

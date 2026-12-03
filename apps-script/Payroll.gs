@@ -7627,29 +7627,40 @@ function payIsMirrorRow_(r) { return !!String((r && r.mirror_src) || '').trim();
  *    同月手動作主…全在裡面），回 null 或 { code, d, h }。正本用同一個 claim 認領，不另寫一套比對。
  *  正本＝來源那家的非鏡像列：hist 裡有代碼（去空白、不分大小寫）跟 mirror_src 相同，或兩者開的是同一份表（payHistRawKey_，同 payHistDedup_ 的合併依據），
  *    而且那家這次讀成功（leaveOk）、有打卡表（payHasClock）、分頁存在（payClockMissing_）。
+ *  正本清單以「實際那一份表」為單位（2026-12-03 驗收第 2 輪）：hist 已經過 payHistDedup_（每份表只留一個代碼），所以 mirror_src 對到的那個 hist 代碼
+ *    就是那份表；寫法不同的 mirror_src（大小寫、空白、別名 CF／CF2、HQ／MZTHQ）只要指到同一份表就共用同一個清單，一筆正本在這位同仁的這次計算裡只抵一列鏡像，
+ *    不論鏡像在哪一份表、mirror_src 怎麼寫。
  *  逐筆：鍵＝假別｜日期｜時數；每一筆被認領的正本只抵一列同鍵的鏡像（同日多筆照數量配對）。配不到——正本不存在或已刪、姓名不同認不到、
  *    假別／日期／時數不同、日期無效、來源不在 hist、讀取丟錯、沒設表、沒有分頁——照算鏡像。
  *  讀取：第一次遇到要判斷的鏡像列時先照 hist 的順序把每家讀過一次（leavesOf 有快取，呼叫端接著照同一順序讀＝次數與順序不變）；
- *    沒有鏡像列的人不會走到這裡、不多讀。每位同仁每個來源只建一次正本清單（L＝payHistKeyCtx_ 或回傳它的函式，要用到才建）。
+ *    沒有鏡像列的人不會走到這裡、不多讀。每位同仁每份表只建一次正本清單（L＝payHistKeyCtx_ 或回傳它的函式，要用到才建）。
  *  回 function(l, st)：true＝這列是鏡像、而且已有一筆同鍵的正本算給這位同仁 → 不算。呼叫端要先用 claim 過濾、再問這裡。 */
 function payMirrorGate_(hist, leavesOf, leaveOk, L, claim) {
-  const pools = {};   // 來源代號（大寫）→ { 鍵: 還沒抵掉的正本筆數 }
+  const srcAt = {};   // mirror_src（去空白轉大寫）→ 對到的 hist 代碼（＝那一份表）；'' ＝對不到或那份表這次沒讀成功
+  const pools = {};   // hist 代碼（一份表一個）→ { 鍵: 還沒抵掉的正本筆數 }
   let read = false;
   const keyOf = function (x) { return x.code + '|' + x.d + '|' + x.h; };
   function poolOf(rawSrc) {
     const src = String(rawSrc).trim(), up = src.toUpperCase();
-    if (up in pools) return pools[up];
-    if (!read) { (hist || []).forEach(function (c) { leavesOf(c); }); read = true; }
-    let ctx = null, srcKey = '';
-    const pool = {};
-    (hist || []).forEach(function (c) {
-      const cc = String(c);
-      let same = cc.trim().toUpperCase() === up;
-      if (!same) {
-        if (!ctx) { ctx = typeof L === 'function' ? L() : L; srcKey = payHistRawKey_(src, ctx) || payHistRawKey_(up, ctx); }
-        same = !!srcKey && payHistRawKey_(cc, ctx) === srcKey;
-      }
-      if (!(same && leaveOk[cc] === true && payHasClock(cc) && !payClockMissing_(cc, 'leave'))) return;
+    if (!(up in srcAt)) {
+      if (!read) { (hist || []).forEach(function (c) { leavesOf(c); }); read = true; }
+      let ctx = null, srcKey = '';
+      srcAt[up] = '';
+      (hist || []).forEach(function (c) {
+        if (srcAt[up]) return;
+        const cc = String(c);
+        let same = cc.trim().toUpperCase() === up;
+        if (!same) {
+          if (!ctx) { ctx = typeof L === 'function' ? L() : L; srcKey = payHistRawKey_(src, ctx) || payHistRawKey_(up, ctx); }
+          same = !!srcKey && payHistRawKey_(cc, ctx) === srcKey;
+        }
+        if (same && leaveOk[cc] === true && payHasClock(cc) && !payClockMissing_(cc, 'leave')) srcAt[up] = cc;
+      });
+    }
+    const cc = srcAt[up];
+    if (!cc) return null;
+    if (!(cc in pools)) {
+      const pool = {};
       leavesOf(cc).forEach(function (o) {
         if (payIsMirrorRow_(o)) return;
         const x = claim(o, cc);
@@ -7657,15 +7668,16 @@ function payMirrorGate_(hist, leavesOf, leaveOk, L, claim) {
         const k = keyOf(x);
         pool[k] = (pool[k] || 0) + 1;
       });
-    });
-    return (pools[up] = pool);
+      pools[cc] = pool;
+    }
+    return pools[cc];
   }
   return function (l, st) {
     if (!payIsMirrorRow_(l)) return false;
     const x = claim(l, st);
     if (!x || !x.d) return false;
     const pool = poolOf(l.mirror_src), k = keyOf(x);
-    if (!(pool[k] > 0)) return false;
+    if (!pool || !(pool[k] > 0)) return false;
     pool[k]--;
     return true;
   };
