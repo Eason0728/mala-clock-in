@@ -65,16 +65,50 @@ function lineHubPickStore_(fix, stores) {
       !isFinite(fix.lat) || !isFinite(fix.lng)) return { status: 'no_fix' };
   var r1 = function (v) { return Math.round(v * 10) / 10; };
   var acc = (typeof fix.accuracy_m === 'number' && isFinite(fix.accuracy_m) && fix.accuracy_m >= 0) ? r1(fix.accuracy_m) : 0;
-  var hits = [], nearest = null, nearestD = Infinity;
+  var hits = [], nearest = null, nearestD = Infinity, nearestPt = null;
   (stores || []).forEach(function (s) {
     if (typeof s.lat !== 'number') return;
     var d = lineHubDistanceM_(fix.lat, fix.lng, s.lat, s.lng);
-    if (d < nearestD) { nearestD = d; nearest = s; }
-    if (Math.max(0, r1(r1(d) - Math.min(acc, LINE_HUB_ACC_CAP_M))) <= s.radius_m) hits.push({ store: s, d: d });   // 相減後再取到 0.1（B20，同 Code.gs handleClock）
+    var ok = Math.max(0, r1(r1(d) - Math.min(acc, LINE_HUB_ACC_CAP_M))) <= s.radius_m, pt = null;   // 相減後再取到 0.1（B20，同 Code.gs handleClock）
+    // 額外打卡點（2026-12-03）：每個點同一條算式，任一點過＝這家店過（同一家店只算一次）；距離取最近那個點
+    lineHubExtraPoints_(s).forEach(function (p) {
+      var dp = lineHubDistanceM_(fix.lat, fix.lng, p.lat, p.lng);
+      if (Math.max(0, r1(r1(dp) - Math.min(acc, LINE_HUB_ACC_CAP_M))) <= p.radius_m) ok = true;
+      if (dp < d) { d = dp; pt = p; }
+    });
+    if (d < nearestD) { nearestD = d; nearest = s; nearestPt = pt; }
+    if (ok) hits.push({ store: s, d: d, pt: pt });
   });
-  if (hits.length === 1) return { status: 'ok', store: hits[0].store, distance_m: Math.round(hits[0].d * 10) / 10 };
+  var res;
+  if (hits.length === 1) {
+    res = { status: 'ok', store: hits[0].store, distance_m: Math.round(hits[0].d * 10) / 10 };
+    if (hits[0].pt) res.point = hits[0].pt;   // 最近的是額外點才帶；沒有額外點＝回傳跟以前一模一樣
+    return res;
+  }
   if (hits.length > 1) return { status: 'ambiguous', candidates: hits.map(function (h) { return h.store.code; }) };
-  return { status: 'none', nearest: nearest, distance_m: nearest ? Math.round(nearestD) : null };
+  res = { status: 'none', nearest: nearest, distance_m: nearest ? Math.round(nearestD) : null };
+  if (nearestPt) res.nearest_point = nearestPt;
+  return res;
+}
+/** 額外打卡點：店家表（LineHubConfig.js）某家的 extra_points 裡格式正確的點；壞掉的點略過、原點照常；radius_m 沒寫＝那家店的半徑。
+ *  與 Code.gs clockExtraPoints_、clock-line-core.js extraPoints、快速通道 predict.js 同一套檢查。 */
+function lineHubExtraPoints_(s) {
+  var list = s && Array.isArray(s.extra_points) ? s.extra_points : [], out = [];
+  list.forEach(function (p) {
+    if (!p || typeof p !== 'object') return;
+    if (typeof p.lat !== 'number' || typeof p.lng !== 'number' || !isFinite(p.lat) || !isFinite(p.lng)) return;
+    if (Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return;
+    var r = (p.radius_m === undefined || p.radius_m === null) ? s.radius_m : p.radius_m;
+    if (typeof r !== 'number' || !isFinite(r) || r <= 0) return;
+    out.push({ name: String(p.name || ''), lat: p.lat, lng: p.lng, radius_m: r });
+  });
+  return out;
+}
+
+/** 失敗畫面的「最近的店」：名稱用店名，地圖座標用最近那個點（沒有額外點＝店家原點，跟以前一樣）。 */
+function lineHubMapPt_(st, pt) {
+  var m = pt || st;
+  return { name: st.name, lat: m.lat, lng: m.lng, radius_m: m.radius_m };
 }
 
 /** 姓名比對：去掉所有空白（半形、全形）。 */
@@ -346,7 +380,7 @@ function lineHubResolve_(userId, body, opts) {
     return { fail: { ok: false, code: 'out_of_range',
       reason: '你不在任何打卡地點範圍內（最近的是' + (pick.nearest ? pick.nearest.name : '—') + '，約 ' + pick.distance_m + ' 公尺）',
       hint: '人在店裡的話，請開啟「精確位置」與 Wi‑Fi 後再試一次',
-      nearest: pick.nearest ? { name: pick.nearest.name, lat: pick.nearest.lat, lng: pick.nearest.lng, radius_m: pick.nearest.radius_m } : null } };
+      nearest: pick.nearest ? lineHubMapPt_(pick.nearest, pick.nearest_point) : null } };
   }
   var st = pick.store, ss;
   try { ss = lineHubSS_(st); } catch (e) { return { fail: { ok: false, store_name: st.name, reason: '「' + st.name + '」的系統暫時連不上', hint: '請稍後再試；一直不行請告知主管' } }; }
@@ -384,7 +418,7 @@ function lineHubResolve_(userId, body, opts) {
           var me2 = lineHubSheetRows_(ss, 'roster').filter(function (r) {
             return lineHubActive_(r) && r.line_user_id && String(r.line_user_id) === String(userId);
           })[0];
-          if (me2) return { fix: fix, st: st, ss: ss, me: me2, events: liffEvents_(ss, liffStatusSince_()), first_support: true };
+          if (me2) return { fix: fix, st: st, ss: ss, me: me2, events: liffEvents_(ss, liffStatusSince_()), first_support: true, pt: pick.point };
         }
       }
     }
@@ -396,7 +430,7 @@ function lineHubResolve_(userId, body, opts) {
              hint: '請在打卡畫面輸入你的全名完成綁定；名冊上沒有你請主管把你加進去' } };
   }
   var events = liffEvents_(ss, liffStatusSince_());   // 只讀今天＋前 12 小時（2026-10-12）
-  return { fix: fix, st: st, ss: ss, me: me, events: events };
+  return { fix: fix, st: st, ss: ss, me: me, events: events, pt: pick.point };   // pt：挑到的是額外打卡點才有值（地圖圈用），否則 undefined
 }
 
 /* ── 7A 首次跨店自動加入（spec §4.4 v2）──
@@ -553,7 +587,7 @@ function handleLineHubStatus_(body) {
     .map(function (e) { return { type: String(e.type), hm: lineHubHm_(e.ts), status: String(e.status) }; });
   var g = lineHubGuard_(r.events, r.me.emp_id);
   return { ok: true, status: 'ready', name: String(r.me.name),
-           store: { code: r.st.code, name: r.st.name, lat: r.st.lat, lng: r.st.lng, radius_m: r.st.radius_m },
+           store: { code: r.st.code, name: r.st.name, lat: (r.pt || r.st).lat, lng: (r.pt || r.st).lng, radius_m: (r.pt || r.st).radius_m },   // 額外打卡點：地圖圈畫在最近那個點；店名照舊
            shift_in: normShiftTime(r.me.shift_in), shift_out: normShiftTime(r.me.shift_out),
            today: mine, guard: { blocked: g.blocked, lock: g.lock, last: g.last, now: Date.now() } };
 }
