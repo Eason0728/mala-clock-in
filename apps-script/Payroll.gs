@@ -8429,7 +8429,7 @@ function payAttStatusLabel(status) {
   if (s === 'rejected_device') return '裝置不符，被系統擋下';
   return '未入帳（' + s + '）';
 }
-function payAttendanceBuild(ym, rosterRows, eventRows, approvedRows, leaveRows, onlyEmp, requestRows, store) {
+function payAttendanceBuild(ym, rosterRows, eventRows, approvedRows, leaveRows, onlyEmp, requestRows, store, noteRows) {
   const y = Number(ym.slice(0, 4)), mo = Number(ym.slice(5, 7));
   const dim = new Date(Date.UTC(y, mo, 0)).getUTCDate();
   const dates = [];
@@ -8478,6 +8478,40 @@ function payAttendanceBuild(ym, rosterRows, eventRows, approvedRows, leaveRows, 
     missList[emp].forEach(function (x) { days[x.dt] = true; });
     Object.keys(days).sort().forEach(function (dt, i) { (missBy[emp] = missBy[emp] || {})[dt] = i + 1; });
   });
+  // 備注顯示用（2026-12-03，只給畫面「狀態」欄；不影響上面的 miss_n、miss_count，也不碰核定、時數、金額）：
+  //  ①忘打卡單補什麼：只收已核准、本月、補上班（in）／補下班（out）／上下班（both）；break（中間休息）維持原樣不顯示。
+  //    「核准、本月」的條件與上面 miss_n 那圈相同。
+  //  ②加班單時數：kind=ot、已核准、沒作廢（payReqVoided_，同薪資端 payCompXsupRows_）、時數>0；日期＝單上的日期（同 payOtFormsMonth_），同日多張合計。
+  //  noteRows 由 handler 傳 payRequestsFor_（總部這類鏡像門市連央廚裡本店同仁的單，同 payOtFormsMonth_）；沒傳＝用 requestRows。
+  const missNoteBy = {}, otHBy = {};
+  (noteRows || requestRows || []).forEach(function (q) {
+    const dt = normCellDate(q.date);
+    if (String(q.status) !== 'approved' || dt.slice(0, 7) !== ym) return;
+    const emp = String(q.emp_id);
+    if (String(q.kind) === 'ot') {
+      const h = payNum(q.hours);
+      if (payReqVoided_(q) || !(h > 0)) return;
+      (otHBy[emp] = otHBy[emp] || {})[dt] = payR2(((otHBy[emp] || {})[dt] || 0) + h);
+      return;
+    }
+    const mt = String(q.miss_type || '');
+    if (String(q.kind) !== 'miss' || (mt !== 'in' && mt !== 'out' && mt !== 'both')) return;
+    const list = ((missNoteBy[emp] = missNoteBy[emp] || {})[dt] = (missNoteBy[emp][dt] || []));
+    const hmIn = payDupHm_(q.start), hmOut = payDupHm_(q.end);
+    if (mt === 'in' || mt === 'both') list.push({ hm: hmIn, t: '補' + (hmIn ? ' ' + hmIn + ' ' : '') + '上班' });
+    if (mt === 'out' || mt === 'both') list.push({ hm: hmOut, t: '補' + (hmOut ? ' ' + hmOut + ' ' : '') + '下班' });
+  });
+  function missNoteText_(emp, dt) {   // 同一天多張：依時間先後、相同字樣只留一個，用「、」串
+    const list = ((missNoteBy[emp] || {})[dt] || []).slice().sort(function (a, b) {
+      if (a.hm === b.hm) return a.t < b.t ? -1 : a.t > b.t ? 1 : 0;
+      if (!a.hm) return 1;
+      if (!b.hm) return -1;
+      return a.hm < b.hm ? -1 : 1;
+    });
+    const out = [];
+    list.forEach(function (x) { if (out.indexOf(x.t) < 0) out.push(x.t); });
+    return out.join('、');
+  }
   const people = rosterRows.filter(function (r) {
     const emp = String(r.emp_id);
     if (onlyEmp && onlyEmp !== emp) return false;
@@ -8505,7 +8539,9 @@ function payAttendanceBuild(ym, rosterRows, eventRows, approvedRows, leaveRows, 
         manager: rec ? String(rec.manager_name || '') : '',
         leave: lv, leave_hours: Math.round(lvH * 100) / 100,
         attach: (attachBy[emp] || {})[dt] || [],
-        miss_n: (missBy[emp] || {})[dt] || null   // 這天是本月第幾天有核准的忘打卡（同一天多張算同一天；第 3 天起畫面與 Excel 標記）
+        miss_n: (missBy[emp] || {})[dt] || null,   // 這天是本月第幾天有核准的忘打卡（同一天多張算同一天；第 3 天起畫面與 Excel 標記）
+        miss_note: missNoteText_(emp, dt),         // 備注顯示用：這天核准的上班／下班忘刷單補什麼（例「補 14:00 下班」）；沒有＝''
+        ot_h: (otHBy[emp] || {})[dt] || null       // 備注顯示用：這天核准的加班單時數合計（例 0.5）；沒有＝null。不是核定時數，不進任何合計
       };
       if (row.approved_hours != null) { apprH += row.approved_hours; if (row.approved_hours > 0) workDays++; }
       else if (seg.length) pendingDays++;
@@ -8528,7 +8564,7 @@ function handlePayrollAttendanceExport(body) {
     message: '門市 ' + st + ' 尚未連結打卡系統，沒有出勤紀錄可匯出。' };
   const srow = payStoreRow(st) || {};
   const built = payAttendanceBuild(ym, payClockRead(st, 'roster'), payClockRead(st, 'events'),
-    payClockRead(st, 'approved'), payClockRead(st, 'leave'), body.emp_id ? String(body.emp_id) : '', payClockRead(st, 'requests'), st);
+    payClockRead(st, 'approved'), payClockRead(st, 'leave'), body.emp_id ? String(body.emp_id) : '', payClockRead(st, 'requests'), st, payRequestsFor_(st));
   return { ok: true, store: st, store_name: String(srow.name || st), ym: ym,
     generated_at: nowTaipeiIso(), employees: built.employees };
 }

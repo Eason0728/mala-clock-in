@@ -3918,6 +3918,23 @@ function attStatusText(d){
   if(!d.approved&&(d.segments||[]).length) return '待主管核定';
   return '';
 }
+/* 備注補一項「忘刷卡（補 14:00 下班）」（2026-12-03 主管同意）：出差日等核定狀態沒寫忘刷，但當天有已核准的上班／下班忘刷單。
+   後端 miss_note 只收已核准的 in／out／both 單（break 不算）；核定狀態原本已有「忘刷」「無打卡」字樣就不重複加（逐字同現行）。
+   純顯示：不動核定、時數、金額、忘刷計次；項目間用「、」（同 status_text 內多項的連接）。 */
+function attMissNote(d){
+  const n=d.miss_note?String(d.miss_note):'';
+  if(!n||/忘刷|無打卡/.test(String(d.status_text||''))) return '';
+  return '忘刷卡（'+n+'）';
+}
+/* 備注補一項「加班 0.5H」（2026-12-03 主管同意）：後端 ot_h＝當天已核准、沒作廢的加班單時數合計（不是核定時數，不進任何合計）。
+   舊後端沒有 ot_h／miss_note → 兩項都不出現，備注與現行逐字相同。 */
+function attOtNote(d){
+  const h=Number(d.ot_h);
+  return h>0?'加班 '+(Math.round(h*100)/100)+'H':'';
+}
+function attStatusFull(d){
+  return [attStatusText(d),attMissNote(d),attOtNote(d)].filter(Boolean).join('、');
+}
 /* 一天 → 表格各欄的純文字（Excel 與畫面共用同一份，避免兩邊不一致）。
    sep＝同一格內多筆的分隔：畫面用換行（預設）；Excel 用「、」——社群版 SheetJS 不能設儲存格自動換行，
    換行字元在 Excel 裡會看起來擠成一行。 */
@@ -3931,7 +3948,7 @@ function attDayCells(d,sep){
     hours:d.approved_hours==null?'':d.approved_hours,
     leave:attLeaveText(d),
     // 忘打卡補登第 3 天起標記（2026-11-10 Eason；後端 miss_n＝這天是本月第幾天有核准的忘打卡，同一天多張算同一天）
-    status:attStatusText(d)+(d.miss_n>=3?(attStatusText(d)?j:'')+'⚠ 本月第 '+d.miss_n+' 天忘刷':''),
+    status:attStatusFull(d)+(d.miss_n>=3?(attStatusFull(d)?j:'')+'⚠ 本月第 '+d.miss_n+' 天忘刷':''),
     proof:(d.attach||[]).length?'附證明':''   // 已核准申請有附證明（2026-10-30）
   };
 }
