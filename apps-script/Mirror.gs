@@ -92,14 +92,27 @@ function mirrorSelect_(table, data, prefix, names) {
     if (table.idCol) hit = id ? id.indexOf(prefix) === 0 : (nm !== '' && names[nm] === true);
     else hit = nm !== '' && names[nm] === true;
     if (!hit) return;
-    var o = {};
-    H.forEach(function (h, i) {
-      if (!h) return;
-      o[h] = table.norm[h] ? mirrorNorm_(table.norm[h], r.cells[i]) : r.cells[i];
-    });
-    picked.push(o);
+    picked.push(mirrorPickObj_(table, H, r.cells));
   });
   return picked;
+}
+
+/** 來源一列 → 以來源表頭為鍵的物件（日期時間欄已正規化）。每日重抄（mirrorSelect_）與作廢同步（mirrorPushRevoke_）共用同一支。 */
+function mirrorPickObj_(table, H, cells) {
+  var o = {};
+  H.forEach(function (h, i) {
+    if (!h) return;
+    o[h] = table.norm[h] ? mirrorNorm_(table.norm[h], cells[i]) : cells[i];
+  });
+  return o;
+}
+
+/** 物件 → 依目標實際表頭排成要寫進目標的一列（來源沒有的欄＝空白；mirror_src 欄填來源代碼）。每日重抄（mirrorPlan_）與作廢同步共用同一支。 */
+function mirrorTargetRow_(headers, mirrorIdx, o, code) {
+  return headers.map(function (h, i) {
+    if (i === mirrorIdx) return code;
+    return (h in o) ? o[h] : '';
+  });
 }
 
 /**
@@ -188,12 +201,7 @@ function mirrorPlan_(sources, ss) {
       var sp = picked[src.code][t.sheet];
       var dropped = sp.headers.filter(function (h) { return h && headers.indexOf(h) === -1; });
       if (dropped.length) tp.warnings.push(src.code + '.' + t.sheet + ' 來源有、目標沒有的欄位（未複製）：' + dropped.join('、'));
-      tp.add[src.code] = sp.rows.map(function (o) {
-        return headers.map(function (h, i) {
-          if (i === mirrorIdx) return src.code;
-          return (h in o) ? o[h] : '';
-        });
-      });
+      tp.add[src.code] = sp.rows.map(function (o) { return mirrorTargetRow_(headers, mirrorIdx, o, src.code); });
     });
     plan.tables[t.sheet] = tp;
   });
@@ -318,3 +326,177 @@ var MIRROR_HANDLERS = {
   mirror_run: handleMirrorRun,
   mirror_setup_trigger: handleMirrorSetupTrigger,
 };
+
+/* ══ 作廢申請時，同步拿掉別家抄過去的鏡像列（2026-12-03 主管選「乙，作廢時同步拿掉」）══
+ * 部署在「被抄的那家」（來源，例：央廚）。每日重抄是抄入方（總部）來「拉」，來源本來不知道自己被誰抄，
+ * 所以來源另放設定檔 MirrorPushConfig.js（不進公開 repo；形狀見 MirrorPushConfig.example.gs）：
+ *   MIRROR_PUSH_TARGETS = [{ label: '總部', ss_id: '<抄入方打卡試算表 ID>', codes: ['CF'], emp_prefix: 'HQ-' }]
+ *   codes＝抄入方 MirrorConfig 裡指到「本店這份表」的所有代碼（兩個代碼指同一份表就兩個都填）；emp_prefix 同抄入方設定。
+ *   沒有這個設定檔（其他七店、總部、mini 核定引擎）＝這段完全不做事。
+ * 誰呼叫：Requests.gs handleMgrReqVoid_，在「本店留底搬完、單子已標作廢」之後（作廢本身先完成）。開關 REVOKE_MIRROR_SYNC 在 Requests.gs。
+ * 拿掉哪些：只拿掉「這次作廢在本店實際搬走的那幾列」在抄入方的鏡像——mirror_src 是 codes 之一，而且整列內容等於每日重抄
+ *   會寫出的那一列（同一支 mirrorPickObj_／mirrorTargetRow_ 算；日期時間欄用 mirrorNorm_ 比）。對不到就不動；
+ *   抄入方自己的列（mirror_src 空白）、別的來源代碼的列永遠不動。被搬走的列本店已經沒有了，下次重抄也不會再寫回去，
+ *   所以拿掉後的樣子＝下次重抄後的樣子（只是提前）。
+ * 怎麼刪：先整張讀一次找出要刪的列，再由下往上逐列「先讀那一列確認還是它、才刪」；對不上就停在那張表，剩下的留給重抄。
+ * 什麼時候不做：03:45–05:15。抄入方每天 04 點重抄，它刪舊列用的是先算好的列號，這段時間別的專案刪列會讓它刪錯列。
+ * 失敗（開不了、沒權限、逾時、刪到一半出錯）：作廢照樣成功（不回頭）；寫 mirror_push_log；下一次 04:00 重抄整批重寫、自然修正。
+ * 每一次都寫本店 mirror_push_log 分頁（被拿掉那列的內容也在裡面，要復原照抄回抄入方即可）。 */
+var MIRROR_PUSH_LOG_ = 'mirror_push_log';
+var MIRROR_PUSH_LOG_HEAD_ = ['at', 'req_id', 'emp_id', 'date', 'target', 'sheet', 'code', 'result', 'detail', 'row'];
+var MIRROR_PUSH_QUIET_ = { from: '03:45', to: '05:15' };
+var MIRROR_PUSH_SHEETS_ = ['approved', 'leave'];   // 作廢只搬這兩張（Requests.gs reqRevokeFinal_）；events 不動
+
+/** 讀推送設定。null＝沒設定（不做事）；{ok:false, detail}＝設定寫錯；{ok:true, targets}。 */
+function mirrorPushTargets_() {
+  if (typeof MIRROR_PUSH_TARGETS === 'undefined' || MIRROR_PUSH_TARGETS === null) return null;
+  if (!Array.isArray(MIRROR_PUSH_TARGETS)) return { ok: false, detail: 'MIRROR_PUSH_TARGETS 不是陣列' };
+  if (!MIRROR_PUSH_TARGETS.length) return null;
+  var self = '';
+  try { self = typeof spreadsheetId === 'function' ? String(spreadsheetId() || '') : ''; } catch (e) { self = ''; }
+  var out = [];
+  for (var i = 0; i < MIRROR_PUSH_TARGETS.length; i++) {
+    var t = MIRROR_PUSH_TARGETS[i] || {};
+    var label = String(t.label || ('第' + (i + 1) + '個抄入方')).trim();
+    var id = String(t.ss_id || '').trim(), prefix = String(t.emp_prefix || '').trim();
+    var codes = Array.isArray(t.codes) ? t.codes.map(function (c) { return String(c == null ? '' : c).trim(); }).filter(function (c) { return c; }) : [];
+    if (!id || id.indexOf('PASTE') === 0) return { ok: false, detail: label + ' 的 ss_id 還是佔位' };
+    if (self && id === self) return { ok: false, detail: label + ' 的 ss_id 就是本試算表' };
+    if (!prefix) return { ok: false, detail: label + ' 的 emp_prefix 不可為空' };
+    if (!codes.length) return { ok: false, detail: label + ' 沒有 codes' };
+    out.push({ label: label, ss_id: id, codes: codes, emp_prefix: prefix });
+  }
+  return { ok: true, targets: out };
+}
+
+function mirrorPushQuiet_(iso) {
+  var hm = String(iso || '').slice(11, 16);
+  return hm >= MIRROR_PUSH_QUIET_.from && hm < MIRROR_PUSH_QUIET_.to;
+}
+function mirrorCellKey_(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'object' && typeof v.getTime === 'function') return 'D' + v.getTime();
+  return String(v);
+}
+/** 目標上的一列（cells）是不是 exp（mirrorTargetRow_ 算出來的那一列）：mirror 欄比代碼；日期時間欄先過 mirrorNorm_；其餘照字面比。 */
+function mirrorRowIs_(table, headers, mi, cells, exp) {
+  for (var i = 0; i < headers.length; i++) {
+    var a = cells[i];
+    if (i === mi) { if (String(a == null ? '' : a).trim() !== exp[i]) return false; continue; }
+    var k = table.norm[headers[i]];
+    if (k) a = mirrorNorm_(k, a);
+    if (mirrorCellKey_(a) !== mirrorCellKey_(exp[i])) return false;
+  }
+  return true;
+}
+/** 「同一天同一個人」的鍵（只用來數「像是這筆、但內容對不上沒刪」的列，不拿來決定刪哪列）：approved 用 date＋emp_id，leave 用 日期＋姓名。 */
+function mirrorPushDayKey_(sheet, headers, cells) {
+  var iD = headers.indexOf(sheet === 'leave' ? '日期' : 'date'), iP = headers.indexOf(sheet === 'leave' ? '姓名' : 'emp_id');
+  if (iD === -1 || iP === -1) return '';
+  return normCellDate(cells[iD]) + '|' + String(cells[iP] == null ? '' : cells[iP]).trim();
+}
+/** 被拿掉那列的原樣（寫進 mirror_push_log，要復原照抄回去）：數字維持數字；日期物件寫成 ISO 字串。 */
+function mirrorRowObjLog_(headers, cells) {
+  var o = {};
+  headers.forEach(function (h, i) {
+    if (!h) return;
+    var v = cells[i];
+    o[h] = (v && typeof v === 'object' && typeof v.toISOString === 'function') ? v.toISOString() : (v == null ? '' : v);
+  });
+  return o;
+}
+
+/** 一個抄入方。L(target, sheet, code, result, detail, row) 記錄。回 {target, removed:{approved, leave}, mismatch, error?}。 */
+function mirrorPushOne_(t, moved, L) {
+  var res = { target: t.label, removed: { approved: 0, leave: 0 }, mismatch: 0 };
+  var ss;
+  try { ss = SpreadsheetApp.openById(t.ss_id); }
+  catch (e) { res.error = 'open_failed'; L(t.label, '', '', 'open_failed', String(e && e.message || e)); return res; }
+  MIRROR_PUSH_SHEETS_.forEach(function (name) {
+    var mine = moved.filter(function (m) { return m.sheet === name; });
+    if (!mine.length) return;
+    var table = MIRROR_TABLES.filter(function (x) { return x.sheet === name; })[0];
+    try {
+      var sh = ss.getSheetByName(name);
+      if (!sh) return;
+      var data = mirrorRead_(sh), headers = data.headers, mi = headers.indexOf(MIRROR_COL);
+      if (mi === -1) return;   // 抄入方這張表從沒抄過＝沒有鏡像列
+      var exps = [], dayKeys = {};
+      mine.forEach(function (m) {
+        var o = mirrorPickObj_(table, m.head, m.vals);
+        t.codes.forEach(function (c) { exps.push({ code: c, row: mirrorTargetRow_(headers, mi, o, c) }); });
+        dayKeys[mirrorPushDayKey_(name, m.head, m.vals)] = true;
+      });
+      var hits = [];
+      data.rows.forEach(function (r) {
+        var code = String(r.cells[mi] == null ? '' : r.cells[mi]).trim();
+        if (t.codes.indexOf(code) === -1) return;
+        var e = exps.filter(function (x) { return x.code === code && mirrorRowIs_(table, headers, mi, r.cells, x.row); })[0];
+        if (e) hits.push({ row: r.row, exp: e.row, code: code });
+        else if (dayKeys[mirrorPushDayKey_(name, headers, r.cells)]) res.mismatch++;
+      });
+      for (var j = hits.length - 1; j >= 0; j--) {   // 由下往上：前面要刪的列號不會位移
+        var h = hits[j];
+        var cur = sh.getRange(h.row, 1, 1, headers.length).getValues()[0];
+        if (!mirrorRowIs_(table, headers, mi, cur, h.exp)) {
+          res.error = res.error || 'changed';
+          L(t.label, name, h.code, 'changed', '要刪之前那一列已經不是它（抄入方剛好在改表）；這張表剩下的留給下次重抄');
+          break;
+        }
+        sh.deleteRow(h.row);
+        res.removed[name]++;
+        L(t.label, name, h.code, 'removed', '', mirrorRowObjLog_(headers, cur));
+      }
+      if (res.mismatch) L(t.label, name, '', 'mismatch', '同一天同一人有 ' + res.mismatch + ' 列鏡像內容對不上（可能被手改過），沒動、留給下次重抄');
+    } catch (e2) {
+      res.error = res.error || 'write_failed';
+      L(t.label, name, '', 'failed', String(e2 && e2.message || e2));
+    }
+  });
+  if (!res.removed.approved && !res.removed.leave && !res.error && !res.mismatch) L(t.label, '', '', 'none', '抄入方沒有這次搬走的列的鏡像');
+  return res;
+}
+
+/** 寫本店 mirror_push_log（一次寫完；寫不進去只記執行紀錄，不影響作廢）。 */
+function mirrorPushLog_(rows) {
+  if (!rows.length) return;
+  try {
+    var ss = getSS(), sh = ss.getSheetByName(MIRROR_PUSH_LOG_), n = MIRROR_PUSH_LOG_HEAD_.length;
+    if (!sh) { sh = ss.insertSheet(MIRROR_PUSH_LOG_); sh.getRange(1, 1, 1, n).setValues([MIRROR_PUSH_LOG_HEAD_]); }
+    var start = sh.getLastRow() + 1;
+    sh.getRange(start, 1, rows.length, n).setNumberFormat('@');   // 全部存成文字（日期不轉型、內容不會被當公式）
+    sh.getRange(start, 1, rows.length, n).setValues(rows);
+  } catch (e) { console.log('mirror_push_log 寫不進去：' + e + ' ' + JSON.stringify(rows)); }
+}
+
+/** 作廢同步本體。ctx：{req_id, emp_id, date, moved:[{sheet:'approved'|'leave', head:[…], vals:[…]}]}（本店這次實際搬走的列）。
+ *  回 null＝不用做（沒設定、這個人不是被抄的人、這次沒搬到列）；否則回摘要（作廢回應的 mirror 欄）。不丟錯。 */
+function mirrorPushRevoke_(ctx) {
+  var cfg = mirrorPushTargets_();
+  if (!cfg) return null;
+  var moved = (ctx && ctx.moved) || [];
+  if (!moved.length) return null;
+  var emp = String(ctx.emp_id == null ? '' : ctx.emp_id).trim();
+  var now = nowTaipeiIso(), log = [], out;
+  var L = function (target, sheet, code, result, detail, row) {
+    log.push([now, String(ctx.req_id || ''), emp, String(ctx.date || ''), target, sheet, code, result, detail || '', row ? JSON.stringify(row) : '']);
+  };
+  if (!cfg.ok) {
+    L('', '', '', 'bad_config', cfg.detail);
+    out = { result: 'failed', error: 'bad_config' };
+  } else {
+    var targets = cfg.targets.filter(function (t) { return emp && emp.indexOf(t.emp_prefix) === 0; });
+    if (!targets.length) return null;   // 不是被抄的人：抄入方不會有他的列（姓名相同的別人在重抄時就被剔除了）
+    if (mirrorPushQuiet_(now)) {
+      targets.forEach(function (t) { L(t.label, '', '', 'skipped', '抄入方每天 04 點重抄的時段（' + MIRROR_PUSH_QUIET_.from + '–' + MIRROR_PUSH_QUIET_.to + '）不動它的表，留給重抄'); });
+      out = { result: 'skipped', reason: 'mirror_window' };
+    } else {
+      var res = targets.map(function (t) { return mirrorPushOne_(t, moved, L); });
+      var bad = res.some(function (r) { return r.error || r.mismatch; });
+      var any = res.some(function (r) { return r.removed.approved || r.removed.leave; });
+      out = { result: !bad ? 'done' : any ? 'partial' : 'failed', targets: res };
+    }
+  }
+  mirrorPushLog_(log);
+  return out;
+}
