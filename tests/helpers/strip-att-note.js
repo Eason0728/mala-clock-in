@@ -12,7 +12,7 @@ const ROW_NEW_RE = /        miss_n: \(missBy\[emp\] \|\| \{\}\)\[dt\] \|\| null,
 const CALL_NEW = "payClockRead(st, 'requests'), st, payRequestsFor_(st));";
 const CALL_OLD = "payClockRead(st, 'requests'), st);";
 module.exports = function stripAttNote(src) {
-  let s = String(src);
+  let s = require('./strip-web-payslip')(src);   // 網頁版我的薪資只看本人的（2026-12-04）也先換回
   const a = s.indexOf(BLK_BEGIN);
   const found = [s.includes(SIG_NEW), a >= 0, ROW_NEW_RE.test(s), s.includes(CALL_NEW)].filter(Boolean).length;
   if (found === 0) return s;

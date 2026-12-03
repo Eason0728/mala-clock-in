@@ -7,15 +7,10 @@ const { buildWorld, R, H, SS } = require('./helpers/gs-world');
 const { check, done, T } = H;
 
 const SRC = fs.readFileSync(path.join(H.ROOT, 'apps-script/Payroll.gs'), 'utf8');
-const cut = (name) => { const i = SRC.indexOf('function ' + name + '('), j = SRC.indexOf('\n}\n', i); return SRC.slice(i, j + 2); };
-const NEW_FN = cut('payMyPayslipFor_');
-const OLD_PICK = `  const run = payRead('run').filter(function (r) {
-    return String(r.ym) === ym && String(r.emp_id) === String(me.emp_id) && payStore(r.store) === stMy;
-  })[0];
-`;
-const a = NEW_FN.indexOf('  // 哪些薪資列是本人的'), b = NEW_FN.indexOf('  const annual = payAnnualInfo(');
-check('0', '對得到要換掉的那一段', a > 0 && b > a, true);
-const OLD = NEW_FN.slice(0, a) + OLD_PICK + NEW_FN.slice(b);
+const strip = require('./helpers/strip-web-payslip');
+const OLD_SRC = strip(SRC), i0 = OLD_SRC.indexOf('function payMyPayslipFor_(');
+const OLD = OLD_SRC.slice(i0, OLD_SRC.indexOf('\n}\n', i0) + 2);
+check('0-a', '拿掉這次改動後只差這一段；再套一次不變', [OLD_SRC !== SRC, OLD.includes(strip.OLD), strip(OLD_SRC) === OLD_SRC], [true, true, true]);
 
 const PAYSTORES = [
   { code: 'SSLGF', name: '小辛辣 新竹光復', clock_ss_id: '', active: 'true', sort: 1, brand: 'sxl' },
