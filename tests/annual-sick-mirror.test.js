@@ -14,7 +14,7 @@
  * 主線 4c21c88（同一份表只讀一次之後）：央廚正本＋總部表一次鏡像＝2 份 → 已用 32H（正確 16H）；病假本年已用 4 天（正確 2 天）。
  *
  * 這支測：
- *  1) 重現（基準版＝git 4c21c88＝2026-12-02 換基準時的 main，ANNUAL_MIRROR_BASE 可換；重產：ANNUAL_MIRROR_BASE=4c21c88 node tests/annual-sick-mirror.test.js）：
+ *  1) 重現（基準版＝git afb860c＝2026-12-03 PR 253 換基準時的 main（原 4c21c88），ANNUAL_MIRROR_BASE 可換；重產：ANNUAL_MIRROR_BASE=4c21c88 node tests/annual-sick-mirror.test.js）：
  *     特休 32→16、剩 88→104、週年折算 88→104；病假 4→2 天；
  *     接進 handlePayrollCalc（試算）：特休未休折算金額、病假逾上限扣款跟著變
  *  2) 鏡像來源店認不得、來源單作廢（央廚正本已刪、鏡像還沒同步）、同一筆多家來源、歷任沒有來源店（殘餘風險）、
@@ -26,7 +26,7 @@ const fs = require('fs'), vm = require('vm'), path = require('path'), { execFile
 const ROOT = path.join(__dirname, '..');
 const C = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
 const P_NEW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
-const BASE = process.env.ANNUAL_MIRROR_BASE || '4c21c88';   // 2026-12-02 換基準（原 491c23e；主線之後加了 payHistDedup_，基準份數 3→2）
+const BASE = process.env.ANNUAL_MIRROR_BASE || 'afb860c';   // 2026-12-02 換基準（原 491c23e；主線之後加了 payHistDedup_，基準份數 3→2）；2026-12-03 PR 253 換基準 4c21c88→afb860c（重複份數不變，仍 2 份）
 const P_OLD = execFileSync('git', ['show', BASE + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
 
 let pass = 0, fail = 0;
@@ -120,11 +120,13 @@ const calc = (P, W, ym, st, emp) => run(P, W, `(function(){ var r = handlePayrol
   if (!r.ok) return r; var x = (r.results || []).filter(function(o){ return String(o.emp_id) === ${JSON.stringify(emp)}; })[0] || {};
   return [].concat(x.earn || [], x.ded || []).filter(function(i){ return /annual|sick/.test(i.item_key); }).map(function(i){ return [i.item_key, i.qty, i.amount]; }); })()`).out;
 const W1d = JSON.parse(JSON.stringify(W1c)); W1d.DB.holiday = HOL;
-// 手算：特休折算時薪＝月工資（底薪 30000＋伙食費 2000，PAY_OT_MEAL_FIXED）÷ 30 ÷ 8 ＝ 133.333…（2026-11 起不取整、最後才四捨五入）。
-//       104H × 133.333… ＝ 13866.67 → 13867；基準 88H × 133.333… ＝ 11733.33 → 11733（少 2134）
+// 手算：特休折算時薪＝月工資（底薪 30000＋伙食費 PAY_OT_MEAL_FIXED）÷ 30 ÷ 8（2026-11 起不取整、最後才四捨五入）。
+//   2026-12-03 換基準到 afb860c：主線 #278（3f4eb8b）把 PAY_OT_MEAL_FIXED 內建預設 2000→0（夾具參數表沒填 ot_meal_fixed＝用預設），
+//   時薪 133.333…→125；本件改的只有時數（88→104，見上一項），金額跟著主線的時薪重算：
+//       104H × 125 ＝ 13000；基準 88H × 125 ＝ 11000（少 2000）。（原 4c21c88 時代：13867／11733）
 const c1o = calc(P_OLD, W1d, '2026-11', 'HQ', 'Z01'), c1n = calc(P_NEW, W1d, '2026-11', 'HQ', 'Z01');
-chk('試算 特休未休折算：基準 88H／11733、這一版 104H／13867',
-  [c1o.filter((i) => i[0] === 'annual_payout'), c1n.filter((i) => i[0] === 'annual_payout')], [[['annual_payout', 88, 11733]], [['annual_payout', 104, 13867]]]);
+chk('試算 特休未休折算：基準 88H／11000、這一版 104H／13000',
+  [c1o.filter((i) => i[0] === 'annual_payout'), c1n.filter((i) => i[0] === 'annual_payout')], [[['annual_payout', 88, 11000]], [['annual_payout', 104, 13000]]]);
 
 // 1d 病假上限：本月之前正本 28 天（央廚），11 月再請 2 天 → 正確累計 30 天、還在上限內；基準 28×2＝56 天（央廚正本＋總部表一次鏡像）→ 11 月 2 天全落在上限外
 const sickRows = [];

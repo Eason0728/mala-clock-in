@@ -103,7 +103,12 @@ if (OLD) {
 if (OLD) {
   const gs = f => cp.execFileSync('git', ['show', '1651e50:apps-script/' + f], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const strip = require('./helpers/strip-att-note');
-  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(require('./helpers/strip-dir-dup-warn')(read('apps-script/Payroll.gs'))) === gs('Payroll.gs'), true);   // PR 274 的 dup_id 三行也在 Payroll.gs 裡：先換回舊寫法
+  /* 疊在上面的「特休已用、年度上限已用不算鏡像列」（PR 253）也先換回原句（tests/helpers/strip-annual-mirror.js；範圍由 tests/annual-sick-mirror.test.js 守）；沒有那幾處＝原樣。
+     2026-12-03 PR 253 換基準到 afb860c 時補上，同該 PR 對 att-save-no-freeze／comp-xstore／director-exempt 的做法 */
+  const AMX = require('./helpers/strip-annual-mirror')(read('apps-script/Payroll.gs'));
+  chk('鏡像列排除那幾處：要嘛全部都在、要嘛全部都不在', AMX.missing.length === 0 || AMX.missing.length === AMX.n, true);
+  const curP = AMX.missing.length === AMX.n ? read('apps-script/Payroll.gs') : AMX.src;
+  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(require('./helpers/strip-dir-dup-warn')(curP)) === gs('Payroll.gs'), true);   // PR 274 的 dup_id 三行也在 Payroll.gs 裡：先換回舊寫法
   chk('strip-att-note 對已經是舊寫法的原始碼原樣回傳', strip(gs('Payroll.gs')) === gs('Payroll.gs'), true);
   chk('Code.gs 沒動（跟 1651e50 逐位元組相同）', read('apps-script/Code.gs') === gs('Code.gs'), true);
 }
