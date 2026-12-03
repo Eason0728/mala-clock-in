@@ -73,6 +73,18 @@ try {
     [0, [NEW], true, true, false]);
   r = tool('cf', '--hub', '--remove', '--apply');
   check('T-13', 'LineHubConfig --remove --apply：回到原本一模一樣', [r.code, fs.readFileSync(hubFile, 'utf8') === HUB], [0, true]);
+  // 設定工具擋壞資料（2026-12-03 審查）：每種寫一次 stores.json、跑只檢查，都要拒絕且不動檔
+  const badPts = [['半徑 500', Object.assign({}, NEW, { radius_m: 500 })], ['半徑寫 null', Object.assign({}, NEW, { radius_m: null })],
+    ['半徑是布林', Object.assign({}, NEW, { radius_m: true })], ['緯度不在台灣', Object.assign({}, NEW, { lat: 2.4 })], ['經度不在台灣', Object.assign({}, NEW, { lng: 12.05 })],
+    ['座標是布林', Object.assign({}, NEW, { lat: true })], ['name 不是字串', Object.assign({}, NEW, { name: 5 })]];
+  const sjPath = path.join(TMP, 'repo', 'tools', 'stores.json'), sjKeep = fs.readFileSync(sjPath, 'utf8');
+  const refused = badPts.filter(([, pt]) => {
+    fs.writeFileSync(sjPath, JSON.stringify(STORES.map((s) => (s.code === 'cf' ? Object.assign({}, s, { extra_points: [pt] }) : s)), null, 2));
+    const rr = tool('cf', '--apply');
+    return rr.code !== 0 && fs.readFileSync(codeFile, 'utf8') === CODE;
+  }).length;
+  fs.writeFileSync(sjPath, sjKeep);
+  check('T-15', '設定工具：' + badPts.map((x) => x[0]).join('、') + ' 都拒絕、不動檔', refused, badPts.length);
   r = tool('mztmc');
   check('T-14', '沒有 extra_points 的店：工具拒絕（不動檔）', r.code !== 0 && /沒有 extra_points/.test(r.out), true);
 } finally {

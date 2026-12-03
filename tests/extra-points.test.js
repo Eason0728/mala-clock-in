@@ -145,6 +145,8 @@ console.log('\n════ B2. 設定壞掉：只略過那個點，原點照常
     ['少經度', [{ name: 'a', lat: NEW.lat, radius_m: 50 }]], ['緯度超出範圍', [{ name: 'a', lat: 124.2, lng: NEW.lng, radius_m: 50 }]],
     ['半徑負數', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: -5 }]], ['半徑是字串', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: '50' }]],
     ['半徑 0', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: 0 }]], ['座標 NaN', [{ name: 'a', lat: NaN, lng: NEW.lng }]],
+    ['半徑寫 null（算壞掉，不繼承）', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: null }]], ['半徑 500（超過上限 200）', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: 500 }]],
+    ['半徑是布林', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: true }]],
   ];
   bads.forEach(([label, v], i) => {
     const cfg = { EXTRA_POINTS: v };
@@ -155,6 +157,17 @@ console.log('\n════ B2. 設定壞掉：只略過那個點，原點照常
     const atNew = [B.clock(bodyOf(NEW, 10)).status, core.pickStore(fixOf(NEW, 10), ST).status];
     check('B2-' + String(i + 1).padStart(2, '0'), label + ' → 原點照常可打、新點不算（壞的點被略過）', [atMain, atNew], [['ok', 'ok', 'ok'], ['rejected_out_of_range', 'none']]);
   });
+  // name 是怪物件（toString 被蓋掉）：不能讓整家店打不了卡；點照常算（名稱當空字串）
+  const weird = [{ name: { toString: null }, lat: NEW.lat, lng: NEW.lng, radius_m: 50 }];
+  const Bw = backend({ EXTRA_POINTS: weird });
+  const STw = storesWith(weird);
+  let hubOk;
+  try { hubOk = Bw.m.sb.lineHubPickStore_(fixOf(NEW, 10), STw).status; } catch (e) { hubOk = 'throw'; }
+  let coreOk;
+  try { coreOk = [core.pickStore(fixOf(off(CF, 20, 30), 10), STw).status, core.pickStore(fixOf(NEW, 10), STw).status]; } catch (e) { coreOk = 'throw'; }
+  let beOk;
+  try { beOk = [Bw.clock(bodyOf(off(CF, 20, 30), 10)).status, Bw.clock(bodyOf(NEW, 10)).status]; } catch (e) { beOk = 'throw'; }
+  check('B2-19', 'name 是 {toString:null} → 不丟例外；原點、新點照常（後端、打卡頁、LINE 挑店）', [beOk, coreOk, hubOk], [['ok', 'ok'], ['ok', 'ok'], 'ok']);
   // 一個壞、一個好：好的照常
   const mix = [{ name: 'bad', lat: 'x', lng: 1 }, NEW];
   const B = backend({ EXTRA_POINTS: mix });
@@ -167,7 +180,8 @@ console.log('\n════ C. 三處格式檢查逐案相同 ════');
   const cases = [undefined, null, 'x', 5, {}, [], [null], [1], ['a'], [{}], [{ lat: 1 }], [{ lat: 1, lng: 2 }], [{ lat: 1, lng: 2, radius_m: 30, name: 'p' }],
     [{ lat: -90, lng: 180 }], [{ lat: 90.0001, lng: 0 }], [{ lat: 0, lng: -180.5 }], [{ lat: 1, lng: 2, radius_m: null }], [{ lat: 1, lng: 2, radius_m: 0 }],
     [{ lat: 1, lng: 2, radius_m: -1 }], [{ lat: 1, lng: 2, radius_m: '9' }], [{ lat: '1', lng: 2 }], [{ lat: true, lng: 2 }], [{ lat: 1, lng: 2, name: 7 }],
-    [{ lat: 1, lng: 2 }, { lat: 'bad' }, { lat: 3, lng: 4, radius_m: 9 }], [{ lat: 1, lng: 2, radius_m: 1e9 }]];
+    [{ lat: 1, lng: 2 }, { lat: 'bad' }, { lat: 3, lng: 4, radius_m: 9 }], [{ lat: 1, lng: 2, radius_m: 1e9 }], [{ lat: 1, lng: 2, radius_m: 200 }], [{ lat: 1, lng: 2, radius_m: 200.01 }],
+    [{ lat: 1, lng: 2, name: { toString: null } }], [{ lat: 1, lng: 2, name: ['x'] }], [{ lat: 1, lng: 2, radius_m: false }]];
   let diff = 0;
   cases.forEach((c) => {
     m.sb.__epCase = c === undefined ? undefined : JSON.parse(JSON.stringify(c));

@@ -42,10 +42,12 @@ def main(argv):
         if not isinstance(pts, list) or not pts:
             sys.exit(f'✗ tools/stores.json 的 {args[0]} 沒有 extra_points（要拿掉請加 --remove）')
         for p in pts:
-            if not (isinstance(p, dict) and isinstance(p.get('lat'), (int, float)) and isinstance(p.get('lng'), (int, float))
-                    and abs(p['lat']) <= 90 and abs(p['lng']) <= 180
-                    and (p.get('radius_m') is None or (isinstance(p['radius_m'], (int, float)) and p['radius_m'] > 0))):
-                sys.exit('✗ extra_points 每一點要有數字 lat／lng（經緯度範圍內）、radius_m 是正數或不寫')
+            num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float('inf')
+            if not (isinstance(p, dict) and num(p.get('lat')) and num(p.get('lng'))
+                    and 21 <= p['lat'] <= 26 and 119 <= p['lng'] <= 123
+                    and ('radius_m' not in p or (num(p['radius_m']) and 0 < p['radius_m'] <= 200))
+                    and isinstance(p.get('name', ''), str)):
+                sys.exit('✗ extra_points 每一點要有數字 lat／lng（台灣範圍：緯度 21–26、經度 119–123）、radius_m 是 0～200 的數字或不寫（不能寫 null）、name 是字串')
     if '--hub' in argv:
         return hub(code, args[0], pts, apply, remove)
     f = GAS / st['gas_dir'] / '程式碼.js'

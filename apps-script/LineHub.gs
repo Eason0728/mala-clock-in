@@ -98,9 +98,9 @@ function lineHubExtraPoints_(s) {
     if (!p || typeof p !== 'object') return;
     if (typeof p.lat !== 'number' || typeof p.lng !== 'number' || !isFinite(p.lat) || !isFinite(p.lng)) return;
     if (Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return;
-    var r = (p.radius_m === undefined || p.radius_m === null) ? s.radius_m : p.radius_m;
-    if (typeof r !== 'number' || !isFinite(r) || r <= 0) return;
-    out.push({ name: String(p.name || ''), lat: p.lat, lng: p.lng, radius_m: r });
+    var r = p.radius_m === undefined ? s.radius_m : p.radius_m;   // 沒寫才用店家半徑；null 算壞掉（同後端）
+    if (typeof r !== 'number' || !isFinite(r) || r <= 0 || r > 200) return;   // 半徑上限 200 公尺（同後端）
+    out.push({ name: typeof p.name === 'string' ? p.name : '', lat: p.lat, lng: p.lng, radius_m: r });
   });
   return out;
 }

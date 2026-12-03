@@ -80,10 +80,10 @@ def extra_points_of(pts, default_r):
             continue
         if not (math.isfinite(la) and math.isfinite(ln)) or abs(la) > 90 or abs(ln) > 180:
             continue
-        r = default_r if p.get("radius_m") is None else p.get("radius_m")
-        if isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r) or r <= 0:
+        r = p["radius_m"] if "radius_m" in p else default_r   # 沒寫才用店家半徑；寫了 null 算壞掉（同 Code.gs）
+        if isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r) or r <= 0 or r > 200:
             continue
-        out.append({"name": str(p.get("name") or ""), "lat": la, "lng": ln, "radius_m": r})
+        out.append({"name": p.get("name") if isinstance(p.get("name"), str) else "", "lat": la, "lng": ln, "radius_m": r})
     return out
 
 
