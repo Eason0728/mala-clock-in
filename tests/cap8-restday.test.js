@@ -113,6 +113,53 @@ console.log('\n════ 三、班表讀不到＝照 10 ════');
   }
 }
 
+console.log('\n════ 三之二、寫卡、擋卡前重讀最新班表（外部審查第 1 輪擋項 2）════');
+{
+  const ev = [[D + 'T10:00:00', 'E01', 'in']];
+  const m = world(D + 'T17:59:00', ev, { sched: sched(H) });
+  check('K2A', '17:59 開頁（暖快取，休息日 H）→ 還沒鎖', status(m).locked, false);
+  const row = m.self.sh.sched_pub.values[1];
+  row[3] = JSON.stringify(sched(W)); row[5] = '2026-12-05T09:59:30.000Z';   // 17:59:30 重發成上班日
+  m.setNow(D + 'T18:01:00');
+  const p = punch(m, 'out');
+  check('K2B', '18:01 按下班（快取還是 H）→ 寫卡前重讀到 W → 收本人卡、沒有系統卡', [p.ok, sysHm(m)], [true, []]);
+  m.setNow(D + 'T18:06:00');
+  check('K2C', '18:06 再開頁 → 沒鎖', [status(m).locked, status(m).in_block], [false, false]);
+}
+{
+  const ev = [[D + 'T10:00:00', 'E01', 'in']];
+  const m = world(D + 'T17:59:00', ev, { sched: sched(W) });
+  status(m);
+  const row = m.self.sh.sched_pub.values[1];
+  row[3] = JSON.stringify(sched(H)); row[5] = '2026-12-05T09:59:30.000Z';   // 反方向：W 重發成 H、快取還是 W
+  m.setNow(D + 'T18:01:00');
+  check('K2D', '反方向 W→H（快取 W）：18:01 照 10 不鎖', status(m).locked, false);
+  m.setNow(D + 'T19:00:00');
+  check('K2E', '同上 19:00（快取已過期、讀到 H，但 17:59:30 才發布、晚於上班卡）→ 這段照 10 不鎖', status(m).locked, false);
+  m.setNow(D + 'T20:05:00');
+  check('K2F', '同上 20:05 → 照 10 小時鎖在 20:00', status(m).sys_hm, '20:00');
+}
+{
+  // 有人直接改了表、發布時間沒變（快取形狀合法但內容舊）→ 寫卡前重讀照新內容
+  const m = world(D + 'T17:59:00', [[D + 'T10:00:00', 'E01', 'in']], { sched: sched(H) });
+  status(m);
+  m.self.sh.sched_pub.values[1][3] = JSON.stringify(sched(W));
+  m.setNow(D + 'T18:04:00');
+  check('K2G', '發布時間沒變、內容改成 W、快取還是 H → 18:04 重讀後照 10 不鎖', status(m).locked, false);
+}
+{
+  const ev = [[D + 'T10:00:00', 'E01', 'in']];
+  const two = (rows) => { const x = sched(H); x.rows = rows; return x; };
+  const rowOf = (c) => { const r = []; for (let i = 0; i < 28; i++) r.push(c[i] || { t: '' }); return r; };
+  check('K2H', '同一工號兩列、內容不一樣（W 在前、H 在後）→ 不確定照 10', lockAt(D + 'T18:04:00', ev, { sched: two([{ emp_id: 'E01', cells: rowOf(W) }, { emp_id: 'E01', cells: rowOf(H) }]) }).locked, false);
+  check('K2I', '同一工號兩列、內容一樣（都是 H）→ 照用 8', lockAt(D + 'T18:04:00', ev, { sched: two([{ emp_id: 'E01', cells: rowOf(H) }, { emp_id: 'E01', cells: rowOf(H) }]) }).sys, '18:00');
+  check('K2J', '格子 t 不是字串（["H"]）→ 照 10', lockAt(D + 'T18:04:00', ev, { sched: sched({ [IDX]: { t: ['H'] } }) }).locked, false);
+  const m = world(D + 'T18:04:00', ev, { sched: sched(H) });
+  m.self.sh.sched_pub.appendRow(['', 'T02', 2, '', 'op2', '2026-11-29T02:00:00.000Z']);   // 同店同期又一列墓碑
+  check('K2K', '同店同期兩列（舊 H＋後面墓碑）→ 當沒發布照 10', status(m).locked, false);
+  check('K2L', '發布時間帶毫秒 09:40:00.500（取到秒＝剛好前 20 分）→ 8，跟 mini 收到截到秒的值一致', lockAt(D + 'T18:04:00', ev, { sched: sched(H), updated: '2026-12-05T01:40:00.500Z' }).sys, '18:00');
+}
+
 console.log('\n════ 四、發布要穩定（當天中途才發布＝這段照 10）════');
 {
   const ev = [[D + 'T10:00:00', 'E01', 'in']];
@@ -242,7 +289,13 @@ console.log('\n════ 八、讀取次數（開關關＝不多讀）══�
   };
   check('K70', '開關沒設：sched_pub／payroll_holiday 一次都不讀（只多讀一次開關屬性）', count({ CAP8_REST_ON: undefined }), { n: 0, cap8: 1 });
   check('K71', '收卡關：連開關屬性都不讀', count({ REST_CAP_ON: undefined }), { n: 0, cap8: 0 });
-  check('K72', '開關開：只讀一次班表（之後走快取），payroll_holiday 一次都不讀', count({}), { n: 1, cap8: 1 });
+  check('K72', '開關開、18:30 要照 8 寫系統卡：快取那次讀一次班表＋寫卡前重讀一次（擋項 2），payroll_holiday 一次都不讀', count({}), { n: 2, cap8: 1 });
+  {
+    const m = world(D + 'T15:00:00', ev, { sched: sched(H) });
+    let n = 0; const orig = m.self.getSheetByName; m.self.getSheetByName = (nm) => { if (nm === 'sched_pub') n++; return orig(nm); };
+    status(m); status(m);
+    check('K72b', '開關開、還沒到 8：只讀一次班表（第二次走快取），不重讀', n, 1);
+  }
 }
 
 console.log('\n════ 九、門檻只經 capNeedH_／capDayRule_（掃原始碼）════');
@@ -256,7 +309,7 @@ console.log('\n════ 九、門檻只經 capNeedH_／capDayRule_（掃原�
   const tens = lines.filter((l) => /[^\d.]10 \* 3600000|\b10\s*\*\s*3600000|>=\s*10\b|36000000\b/.test(l));
   check('K81', '沒有別處直接寫 10 小時（10 * 3600000、>= 10、36000000）', tens.map((l) => l.trim()), []);
   const judge = lines.filter((l) => /\* 3600000/.test(l) && /need|CAP_H|CAP_REST_H/.test(l)).map((l) => l.trim());
-  check('K82', '門檻換成毫秒只在 capJudge_（needH）、capCheck_（tNeed）、capLockNeedH_（字句）、capReach_ 預設', judge.filter((l) => !/needH \* 3600000|tNeed \* 3600000|capNeedH_\(null\) \* 3600000|CAP_H \* 3600000 \? CAP_REST_H/.test(l)), []);
+  check('K82', '門檻換成毫秒只在 capJudge_（needH）、capCheck_（tNeed、寫卡前重讀的條件）、capLockNeedH_（字句）、capReach_ 預設', judge.filter((l) => !/needH \* 3600000|tNeed \* 3600000|capNeedH_\(null\) \* 3600000|CAP_H \* 3600000 \? CAP_REST_H|r\.today_ms >= CAP_REST_H \* 3600000/.test(l)), []);
 }
 
 done();

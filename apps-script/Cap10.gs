@@ -856,38 +856,40 @@ function capNeedH_(needOf, day, refMs, store) {
   if (typeof needOf !== 'function' || store) return CAP_H;
   try { return needOf(day, refMs) === CAP_REST_H ? CAP_REST_H : CAP_H; } catch (e) { return CAP_H; }
 }
-/** 鎖住時字句要講幾小時（不影響鎖）：系統卡收的那段在本店＝那段那天的門檻；在別家店＝那天時數（不扣休息）沒滿 10 就是 8 小時日收的。 */
+/** 鎖住時字句要講幾小時（不影響鎖）：照那張系統卡本身推——那一刻那天的時數沒滿 10 就是 8 小時日收的。
+ *  不重讀班表（審查第 1 輪殘餘：班表重發後同一張卡會改講別的門檻）；卡列不另記門檻（不改試算表欄位）。 */
 function capLockNeedH_(needOf, segs, lastSys, brk, leaves) {
   try {
     var s = null;
     segs.forEach(function (x) { if (!x.lone && x.out === lastSys.ms) s = x; });
     if (!s) return CAP_H;
     var day = capDay_(s.in);
-    if (!s.store) return capNeedH_(needOf, day, s.in, '');
     return capDayMs_(segs, null, lastSys.ms, day, brk, capLiveLeaves_(leaves, day, null, brk)).total < CAP_H * 3600000 ? CAP_REST_H : CAP_H;
   } catch (e) { return CAP_H; }
 }
 /** 開關值 → needOf(day, refMs)（回 8 或 10）或 null（關）。同一個 needOf 內同一天、同一個參考時刻只算一次。 */
-function capMakeNeed_(me, v8) {
+function capMakeNeed_(me, v8, fresh) {
   if (v8 !== '1') return null;
-  var memo = {}, self = null;
+  var memo = {}, self = null, pubs = {};   // pubs：同一個 needOf 內同一店＋期只讀一次（fresh 也是：一次判斷重讀一次）
   return function (day, refMs) {
     var mk = day + '|' + refMs;
     if (Object.prototype.hasOwnProperty.call(memo, mk)) return memo[mk];
     var h = CAP_H;
     try {
       if (self === null) self = capSelf_();
-      if (self.code) h = capRestDayH_(self.code === 'gf' ? '' : self.code, String(me.emp_id), day, refMs);
+      if (self.code) h = capRestDayH_(self.code === 'gf' ? '' : self.code, String(me.emp_id), day, refMs, fresh, pubs);
     } catch (e) { h = CAP_H; }
     memo[mk] = h;
     return h;
   };
 }
 /** 本店（班表店別 alias）本人某天的門檻：8（休息日 H、例假 R）或 10。 */
-function capRestDayH_(alias, empId, day, refMs) {
+function capRestDayH_(alias, empId, day, refMs, fresh, pubs) {
   var pi = capSchedPeriod_(day);
   if (!pi) return CAP_H;
-  var data = capRestSched_(alias, pi.p);
+  var pk = alias + '|' + pi.p, data;
+  if (pubs && Object.prototype.hasOwnProperty.call(pubs, pk)) data = pubs[pk];
+  else { data = capRestSched_(alias, pi.p, fresh); if (pubs) pubs[pk] = data; }
   if (!data || typeof data.u !== 'number' || !(data.u + CAP8_STABLE_MIN * 60000 <= refMs)) return CAP_H;   // ③④
   var cells = Object.prototype.hasOwnProperty.call(data.e, empId) ? data.e[empId] : null;
   if (typeof cells !== 'string' || cells.length <= pi.idx) return CAP_H;
@@ -896,8 +898,8 @@ function capRestDayH_(alias, empId, day, refMs) {
 }
 /** sched_pub 一格 → 一個字：R／H／W／L（含 L國）、其他（空白、壞）＝'_'。 */
 function capRestCellCh_(c) {
-  if (!capGraceObj_(c)) return '_';
-  var t = String(c.t === undefined || c.t === null ? '' : c.t);
+  if (!capGraceObj_(c) || typeof c.t !== 'string') return '_';   // t 一定要是字串（["H"] 這種不認，審查第 1 輪）
+  var t = c.t;
   return (t === 'R' || t === 'H' || t === 'W' || t === 'L') ? t : '_';
 }
 /** sched_pub 一列 → {u: 發布時間毫秒|null, e:{工號: 28 個字}}；資料壞或沒發布（墓碑）回 null。 */
@@ -907,23 +909,25 @@ function capRestSlim_(dataStr, updatedAt) {
   try { data = JSON.parse(String(dataStr)); } catch (e) { return null; }
   if (!capGraceObj_(data) || !Array.isArray(data.rows)) return null;
   var u = capMs_(String(updatedAt === null || updatedAt === undefined ? '' : (Object.prototype.toString.call(updatedAt) === '[object Date]' ? updatedAt.toISOString() : updatedAt)));
-  var out = { u: isNaN(u) ? null : u, e: {} };
+  // 發布時間取到秒（審查第 1 輪：Sheets 若存成帶毫秒的日期物件，relay_pull 會截到秒；兩邊一律取到秒才會算出同一個結果）
+  var out = { u: isNaN(u) ? null : Math.floor(u / 1000) * 1000, e: {} }, BAD = new Array(29).join('_');
   data.rows.forEach(function (r) {
     if (!capGraceObj_(r)) return;
-    var cells = Array.isArray(r.cells) ? r.cells : [], ch = '';
+    var cells = Array.isArray(r.cells) ? r.cells : [], ch = '', id = String(r.emp_id);
     for (var i = 0; i < 28; i++) ch += capRestCellCh_(cells[i]);
-    out.e[String(r.emp_id)] = ch;   // 同一個工號兩列：後面那列為準（同 capSchedSegs_）
+    // 同一個工號兩列：內容一樣照用；不一樣＝不確定 → 整列當空白（＝10）（審查第 1 輪：原本後面那列為準，[W, H] 會用 H）
+    out.e[id] = Object.prototype.hasOwnProperty.call(out.e, id) && out.e[id] !== ch ? BAD : ch;
   });
   return out;
 }
 function capRestOk_(x) {
   return capGraceObj_(x) && x.v === 1 && (x.u === null || typeof x.u === 'number') && capGraceObj_(x.e) &&
-    Object.keys(x.e).every(function (k) { return typeof x.e[k] === 'string' && x.e[k].length === 28; });
+    Object.keys(x.e).every(function (k) { return typeof x.e[k] === 'string' && /^[RHWL_]{28}$/.test(x.e[k]); });
 }
 /** 某店某期（8 小時日用的精簡版）；沒發布回 null。讀 sched_pub（光復試算表）丟的錯往外丟（呼叫端＝10）。快取 CAP_SCHED_CACHE_S。 */
-function capRestSched_(alias, period) {
+function capRestSched_(alias, period, fresh) {
   var k = alias + '|' + period, cache = CacheService.getScriptCache(), idx;
-  try { idx = capGraceParse_(cache.get(CAP8_CK + 'i')); } catch (e) { idx = undefined; }
+  try { idx = fresh ? undefined : capGraceParse_(cache.get(CAP8_CK + 'i')); } catch (e) { idx = undefined; }   // fresh＝寫卡、擋卡前確認：不用快取（讀完照樣重寫快取）
   if (capGraceObj_(idx) && idx.v === 1 && capGraceObj_(idx.k)) {
     if (!Object.prototype.hasOwnProperty.call(idx.k, k)) return null;
     var hit;
@@ -933,13 +937,15 @@ function capRestSched_(alias, period) {
   var me = capSelf_(), ss = null;
   try { ss = me.isGf ? getSS() : (me.gfSs ? SpreadsheetApp.openById(me.gfSs) : null); } catch (e) { ss = null; }
   if (!ss) return null;
-  var sh = ss.getSheetByName('sched_pub'), all = {}, put = {}, ik = {};
+  var sh = ss.getSheetByName('sched_pub'), all = {}, put = {}, ik = {}, seen = {};
   if (sh) {
     var vals = sh.getDataRange().getValues();
     for (var r = 1; r < vals.length; r++) {
-      var slim = capRestSlim_(vals[r][3], vals[r][5]);
-      if (!slim) continue;
       var kk = String(vals[r][0]) + '|' + String(vals[r][1]);
+      // 同一店＋期出現兩列（正常一店一期一列，SchedPub.gs 就地更新）＝不確定 → 當沒發布（＝10）；墓碑、壞資料也是沒發布（審查第 1 輪：舊 H 列＋後面墓碑時舊 H 不可再用）
+      var slim = seen[kk] ? null : capRestSlim_(vals[r][3], vals[r][5]);
+      seen[kk] = true;
+      if (!slim) { delete all[kk]; delete ik[kk]; delete put[CAP8_CK + 'd:' + kk]; continue; }
       slim.v = 1; all[kk] = slim; ik[kk] = 1;
       put[CAP8_CK + 'd:' + kk] = JSON.stringify(slim);
     }
@@ -1044,9 +1050,16 @@ function capCheck_(ss, me, nowMs, ownRows, mode) {
     // 8 小時日（2026-12-03）：收卡開著才讀這個開關；不是 '1'＝needOf null＝門檻一律 10、不扣班別休息、不多讀任何表（跟改版前一樣）
     var v8 = null;
     try { v8 = PropertiesService.getScriptProperties().getProperty(CAP8_PROP); } catch (e) { v8 = null; }
-    var needOf = capMakeNeed_(me, v8);
-    var r = capJudge_(ev, now, fillOn ? capMakeFillAll_(me, true) : capMakeFill_(me.emp_id), brk, lv, needOf);
-    if (fillOn) r = capFillPick_(r, capJudge_(ev, now, capMakeFillAll_(me), brk, lv, needOf));   // 跨店補時（'3'／'4'，見 capFillPick_）
+    var judge = function (nf) {
+      var x = capJudge_(ev, now, fillOn ? capMakeFillAll_(me, true) : capMakeFill_(me.emp_id), brk, lv, nf);
+      if (fillOn) x = capFillPick_(x, capJudge_(ev, now, capMakeFillAll_(me), brk, lv, nf));   // 跨店補時（'3'／'4'，見 capFillPick_）
+      return x;
+    };
+    var r = judge(capMakeNeed_(me, v8));
+    // 8 小時日寫卡、擋卡之前再確認一次（2026-12-03 外部審查擋項 2）：快取裡的班表可能還是重發前的 H／R。
+    // 會用 8 做決定（正在上班那段用 8 而且到了、或擋上班卡靠 8）→ 不用快取、當下重讀已發布班表再判一次；重讀後不是 8 就照 10（讀不到也是 10）。
+    // mini 擋卡引擎：重讀的是它的班表副本（略過 Cap10 自己的 5 分鐘快取）。
+    if (r.need === CAP_REST_H && r.due || (!r.lock && !r.open && r.today_need === CAP_REST_H && r.today_ms >= CAP_REST_H * 3600000 && r.today_punch_ms > 0)) r = judge(capMakeNeed_(me, v8, true));
     // today_h 是畫面上「你今天已經上班 X 小時」的 X：打卡時數取整到 15 分後的小時數（2026-11-23 主管：顯示取整後的時數，跟核定參考時數一樣，例 9.75）；
     // 判斷用 today_ms＝含假單的新定義
     var st = { locked: false, in_block: false, today_h: capH2_(r.today_punch_ms) };

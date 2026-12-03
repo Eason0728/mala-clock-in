@@ -50,8 +50,9 @@ function scenario() {
     ev.length = 0; ev.push([isoT(firstIn), 'E01', 'in'], [isoT(firstIn + (7.5 + Math.floor(rnd() * 13) / 4) * 3600000 + Math.floor(rnd() * 15) * 60000), 'E01', 'out']);
     now = firstIn + (11 + rnd() * 3) * 3600000;
   }
-  const upd = pick(['old', 'old', 'old', 'recent', 'late', 'bad', 'blank']);
-  const updated = upd === 'old' ? '2026-11-28T02:00:00.000Z' : upd === 'recent' ? new Date(firstIn - (5 + rnd() * 30) * 60000).toISOString()
+  const upd = pick(['old', 'old', 'old', 'recent', 'late', 'bad', 'blank', 'datems']);
+  const updated = upd === 'old' ? '2026-11-28T02:00:00.000Z' : upd === 'datems' ? new Date(firstIn - 20 * 60000 + Math.floor(rnd() * 3) * 500 - 500)   // 帶毫秒的日期物件（Sheets 自動轉型時）、落在 20 分鐘邊界前後
+    : upd === 'recent' ? new Date(firstIn - (5 + rnd() * 30) * 60000).toISOString()
     : upd === 'late' ? new Date(firstIn + rnd() * 6 * 3600000).toISOString() : upd === 'bad' ? 'x' : '';
   const holMode = pick(['none', 'str', 'date', 'own', 'other', 'nosheet']);
   const v8 = pick(['1', '1', '1', '1', '1', '1', '0', '', 'true', undefined]);
@@ -109,6 +110,24 @@ for (let i = 0; i < N; i++) {
 console.log('跑了 ' + N + ' 組（' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒）；涵蓋 ' + JSON.stringify(cov));
 diffs.slice(0, 5).forEach((d) => console.log('  ✗ ' + JSON.stringify(d)));
 check('X01', 'Google 與 mini：' + N + ' 組隨機日程，開頁判斷（鎖不鎖、系統卡時間、解鎖時間、字句、8／10、今日時數）全部相同', [cov.n, diffs.length], [N, 0]);
+{
+  // 擋項 2 在 mini：引擎裡 Cap10 的班表快取還是 H、副本已換成重發後的 W（relay_pull 帶回）→ 寫卡前略過快取重讀副本 → 照 10
+  const sc = scenario(); sc.v8 = '1'; sc.pubMode = 'ok'; sc.updated = '2026-11-28T02:00:00.000Z'; sc.holMode = 'none';
+  sc.cells = sc.cells.slice(); sc.cells[sc.idx] = { t: 'H' }; sc.ev = [[sc.D + 'T10:00:00', 'E01', 'in']]; sc.now = T(sc.D + 'T17:59:00');
+  const g = google(sc);
+  let clk = sc.now;
+  const eng = makeEngine({ gasRoot: TMP, clock: () => clk });
+  eng.addStore('', 'fake-gf');
+  const feed = () => { const p = g.sb.handleRelayPull_({ relay_key: RK, with: { roster: true, sheets: true, props: true } }); eng.replaceData('', { heads: p.headers, events: p.events, roster: p.roster, sheets: p.sheets, props: p.props }); };
+  feed();
+  const msb = eng.sandbox(''), me2 = { emp_id: 'E01', name: '測試一' };
+  const a0 = msb.capCheck_(msb.getSS(), me2, clk, null, 'auto');
+  const row = g.self.sh.sched_pub.values[1], cells = sc.cells.slice(); cells[sc.idx] = { t: 'W', s: 'N' };
+  row[3] = JSON.stringify({ start: '2026-11-29', shifts: SHIFTS, rows: [{ emp_id: 'E01', name: '測試一', cells }] }); row[5] = new Date(T(sc.D + 'T17:59:30')).toISOString();
+  feed(); clk = T(sc.D + 'T18:01:00');
+  const a1 = msb.capCheck_(msb.getSS(), me2, clk, null, 'out');
+  check('X05', 'mini：17:59 暖快取（H）→ 副本換成 W → 18:01 按下班不鎖、不寫系統卡', [a0.locked, a1.locked, eng.eventsOf('').filter((e) => e.source === 'system_cap').length], [false, false, 0]);
+}
 check('X02', '涵蓋：8 小時日有鎖、有擋上班卡、國定假日清單有這天時照 10 鎖、有不穩定發布', [cov.locked8 > 50, cov.in8 > 10, cov.dateHol > 5, cov.unstable > 300], [true, true, true, true]);
 
 // 反向對照：relay_pull 沒帶開關（舊 RelayG）→ 兩邊一定有差（證明 X01 真的比得出差異）
