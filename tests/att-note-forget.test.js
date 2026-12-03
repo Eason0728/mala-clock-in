@@ -100,6 +100,14 @@ if (OLD) {
   chk('沒有任何單的輸入：整個回應去掉新欄位後＝基準', JSON.stringify(strip(build(NEW, []))) === JSON.stringify(strip(build(OLD, []))), true);
 }
 
+if (OLD) {
+  const gs = f => cp.execFileSync('git', ['show', '4d3d9bb:apps-script/' + f], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const strip = require('./helpers/strip-att-note');
+  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 4d3d9bb 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(read('apps-script/Payroll.gs')) === gs('Payroll.gs'), true);
+  chk('strip-att-note 對已經是舊寫法的原始碼原樣回傳', strip(gs('Payroll.gs')) === gs('Payroll.gs'), true);
+  chk('Code.gs 沒動（跟 4d3d9bb 逐位元組相同）', read('apps-script/Code.gs') === gs('Code.gs'), true);
+}
+
 console.log('\n══ 前端：attDayCells 狀態欄 ══');
 const H = read('payroll.html');
 const a0 = H.indexOf('/* ATTX-PURE-BEGIN */'), b0 = H.indexOf('/* ATTX-PURE-END */');

@@ -8,7 +8,7 @@ module.exports = function stripHqMirrorReq(src) {
     [/  try \{ rows = payRequestsFor_\(st\); \} catch \(e\) \{ return null; \}/, "  try { rows = payClockRead(st, 'requests'); } catch (e) { return null; }"],
     [/  \(payRequestsFor_\(st\) \|\| \[\]\)\.forEach\(function \(r\) \{   \/\/ 鏡像門市（總部）連來源店裡本店同仁的單（2026-12-03）/, "  (payClockRead(st, 'requests') || []).forEach(function (r) {"],
   ];
-  let s = require('./strip-msync-clock-elsewhere')(src);   // PR 282（別家店有打卡不列 no_clock_id）也在 Payroll.gs 裡：先換回 82f7c99 的寫法，這樣 ⑦ 與別支「跟 82f7c99 比」的測試不受它影響（已拿掉就原樣）
+  let s = require('./strip-att-note')(require('./strip-msync-clock-elsewhere')(src));   // 出勤紀錄表備注（strip-att-note）也先換回；   // PR 282（別家店有打卡不列 no_clock_id）也在 Payroll.gs 裡：先換回 82f7c99 的寫法，這樣 ⑦ 與別支「跟 82f7c99 比」的測試不受它影響（已拿掉就原樣）
   rules.forEach((r) => { if (!r[0].test(s)) throw new Error('strip-hq-mirror-req：找不到要拿掉的句子 ' + r[0]); s = s.replace(r[0], r[1]); });
   return s;
 };
