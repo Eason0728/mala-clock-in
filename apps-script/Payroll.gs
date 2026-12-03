@@ -9358,9 +9358,12 @@ function payMyPayslipFor_(me, meStore, ym) {
   // 員工所屬門市（主檔為準；找不到就用打卡名冊所在門市）
   const mineMaster = payMineMaster_(me, meStore);
   const stMy = payStore((mineMaster && mineMaster.store) || meStore);
-  const run = payRead('run').filter(function (r) {
-    return String(r.ym) === ym && String(r.emp_id) === String(me.emp_id) && payStore(r.store) === stMy;
-  })[0];
+  // 哪些薪資列是本人的：跟 LINE 薪資明細同一個判斷（LineHub.gs lineHubPayRuns_；同店同工號換過人時，前一位已鎖定的月份不給現任看，2026-12-04）。
+  // 沒部署 LineHub 的環境（不該發生）＝只看工號與門市。
+  const mineRuns = typeof lineHubPayRuns_ === 'function' ? lineHubPayRuns_({ me: me, store: meStore }) : payRead('run').filter(function (r) {
+    return String(r.emp_id) === String(me.emp_id) && payStore(r.store) === stMy;
+  });
+  const run = mineRuns.filter(function (r) { return String(r.ym) === ym; })[0];
   const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;
   /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。
      回空陣列，前端 payLeaveCard 的 `if (!list || !list.length) return ''` 就整張卡不畫。
