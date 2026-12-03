@@ -7,7 +7,20 @@
  *
  * leave_hours（days／newly_approved 每列）＝當天該同仁 leave 分頁（已核准）的請假時數總和，不含出差；沒有＝0。
  *   與 mgr_day 的 leaves 同一支 leaveByDateName_（Code.gs），一次讀表、依日期＋姓名建表。
- * 唯讀、一輪讀 events／approved／requests／roster，不迴圈呼叫 mgr_day。
+ * first_approved_at／revoked（days 每列；revoked 也加在 unapproved 每列，2026-12-01 月結「核定逾期次數」用，主管：乙，改九店）：
+ *   first_approved_at ＝ approved 與 approved_revoked（被打回的核定整列搬去的留底分頁，Requests.gs reqRevokeFinal_／bind_revoke／ft8_revoke）
+ *                       同 (日期, emp_id) 所有列裡最早的 entered_at；沒有任何一列＝null。approved_at 的意思不變（仍是最新一筆）。
+ *   revoked           ＝ approved_revoked 有這個 (日期, emp_id) 的列＝true（曾有核定被打回，之後有沒有重新核定都一樣）。
+ *   兩者都排除鏡像列（mirror_src 有值）。approved_revoked 分頁不存在＝當空（沒人被打回過），不影響 complete；讀取丟錯才 complete:false。
+ *   系統重算列（manager_name 結尾 RECHECK_MARK）不排除：同 approved_at 的現行寫法；它一定接在已存在的核定之後（時間較晚），不會成為最早一筆。
+ *   只列「有打卡或有核定」的人日（不變）：只剩留底分頁有列、當天沒打卡也沒核定的人日不會出列。
+ * 唯讀、一輪讀 events／approved／approved_revoked／requests／roster，不迴圈呼叫 mgr_day。
+ *
+ * cap_sys（2026-12-02 主管定案「系統滿 10 小時收卡」名單，mala-store-ops docs/att-alert/spec.md 6.6）：
+ *   [{store, date, emp_id, name, at, home_hidden}]＝events 分頁裡 Cap10.gs 寫的系統下班卡（type out、source system_cap、狀態不是 rejected_*），
+ *   跳過 mirror_src 鏡像列（同 attDigestOwnRow_）。date＝這段上班的上班卡那天（同 Cap10.gs「段落歸上班卡那天，跨夜算開始那天」：
+ *   系統卡往前最近一張算數的上班卡、16 小時內＝CAP_PAIR_H；中間只隔著別張系統卡也照找；找不到用系統卡自己那天），只回 from–to 之間的。
+ *   同一人同一天多張（Google 與快速通道各寫一張）只回一列、at＝最早那張。只加欄位、不改既有欄位；算失敗＝cap_sys:[]＋cap_sys_error（不影響 complete）。
  * 算法全部沿用既有函式，不另寫一套：
  *   punch_hours ＝ mgr_day 的 reference（dayPunchSegments＋dayReferenceHours_，與 handleMgrDay 同一支）
  *   approved    ＝ buildLatestApprovedMap（每日最新一筆）
@@ -42,6 +55,42 @@ function attDigestCmp_(a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
  *  不排除的話，吳佳宜（央廚 HQ-01）會被總部再回一份 hq:HQ-01，mini 當成另一個人。同 Cap10.gs／Requests.gs reqPeerMine_。 */
 function attDigestOwnRow_(r) { return !String((r && r.mirror_src) || '').trim(); }
 
+var ATT_DIGEST_CAP_SRC = 'system_cap';   // 同 Cap10.gs CAP_SRC
+var ATT_DIGEST_CAP_PAIR_H = 16;          // 同 Cap10.gs CAP_PAIR_H（上班卡到系統卡最多幾小時）
+/** 系統滿 10 小時收卡名單（見檔頭 cap_sys）。eventRows 已跳過鏡像列、ts 已正規化。nm／hidden 同 days。 */
+function attDigestCapSys_(eventRows, from, to, store, nm, hidden) {
+  const by = {};
+  (eventRows || []).forEach(function (e) {
+    const type = String(e.type);
+    if (type !== 'in' && type !== 'out') return;
+    if (String(e.status || '').indexOf('rejected_') === 0) return;   // 同 Cap10.gs capCounted_：被擋的卡不算數
+    const ms = attDigestMs_(e.ts);
+    if (ms === null) return;
+    const emp = String(e.emp_id);
+    (by[emp] = by[emp] || []).push({ ms: ms, type: type, sys: type === 'out' && String(e.source || '') === ATT_DIGEST_CAP_SRC, ts: String(e.ts) });
+  });
+  const pick = {};
+  Object.keys(by).forEach(function (emp) {
+    const evs = by[emp].sort(function (a, b) { return a.ms - b.ms; });
+    evs.forEach(function (x, i) {
+      if (!x.sys) return;
+      let d = tsDateStr(x.ts);
+      for (let j = i - 1; j >= 0; j--) {
+        if (evs[j].sys) continue;   // 同一段的另一張系統卡：再往前找上班卡
+        if (evs[j].type === 'in' && x.ms - evs[j].ms <= ATT_DIGEST_CAP_PAIR_H * 3600000) d = tsDateStr(evs[j].ts);
+        break;
+      }
+      if (d < from || d > to) return;
+      const k = d + '|' + emp;
+      if (!pick[k] || x.ms < pick[k].ms) pick[k] = { ms: x.ms, ts: x.ts, date: d, emp: emp };
+    });
+  });
+  return Object.keys(pick).sort().map(function (k) {
+    const p = pick[k];
+    return { store: store, date: p.date, emp_id: p.emp, name: nm(p.emp), at: p.ts, home_hidden: hidden(p.emp) };
+  });
+}
+
 /** approved 的 doc_flags（Code.gs handleMgrApprove 寫的 JSON 陣列，第 4 批 A01）→ 只留認得的代碼（Requests.gs REQ_RELAX_RULES_ 的格式：小寫英文＋底線）；空白、壞掉＝[] */
 function attDigestDocFlags_(raw) {
   const s = String(raw == null ? '' : raw).trim();
@@ -66,6 +115,24 @@ function attDigestLeaveMap_(ss) {
     (byName[nm] = byName[nm] || []).push({ type: t, hours: l['時數'] === '' || l['時數'] == null ? '' : Number(l['時數']) });
   });
   return out;
+}
+
+/** 同人日第一次核定：approved 與 approved_revoked 的列一起取最小 entered_at（空白或解析不了的不參與）；revoked 另記（留底分頁有列就算，不看時間）。
+ *  鍵＝'yyyy-MM-dd|emp_id'；firstAt[k]＝{ms, s}；兩張表傳進來前都已排除鏡像列。缺 date／emp_id 的列略過。 */
+function attDigestFirstApproved_(approvedRows, revokedRows, firstAt, revokedSet) {
+  const add = function (r, isRevoked) {
+    const emp = String(r.emp_id == null ? '' : r.emp_id);   // 不 trim：與 buildLatestApprovedMap／days 的鍵一致
+    const d = normCellDate(r.date);
+    if (!emp || !d) return;
+    const k = d + '|' + emp;
+    if (isRevoked) revokedSet[k] = true;
+    const s = String(normCellTs(r.entered_at) || '').trim();
+    const ms = attDigestMs_(s);
+    if (ms === null) return;
+    if (!firstAt[k] || ms < firstAt[k].ms) firstAt[k] = { ms: ms, s: s };
+  };
+  approvedRows.forEach(function (r) { add(r, false); });
+  revokedRows.forEach(function (r) { add(r, true); });
 }
 
 function handleAttDigestData(body) {
@@ -112,6 +179,11 @@ function handleAttDigestData(body) {
     const sh = ss.getSheetByName('approved');
     return sh ? readSheetAsObjects(sh).rows.filter(attDigestOwnRow_) : [];
   }, []);
+  // 被打回的核定留底（approved_revoked，整列複製 approved 表頭＋revoked_at／revoke_reason）：沒這分頁＝沒人被打回過＝空；欄位缺的列當沒有
+  const revokedRows = guarded(function () {
+    const sh = ss.getSheetByName('approved_revoked');
+    return sh ? readSheetAsObjects(sh).rows.filter(attDigestOwnRow_) : [];
+  }, []);
   // 請假時數：沿用 mgr_day 的 leaves 同一支 helper（Code.gs leaveByDateName_，讀 leave 分頁一次），依 日期＋姓名 建表。
   // leave 分頁是主管核定時才寫入的「已核准」結果；待審／退回的假、加班單都還沒進這分頁。出差（TRIP_NOTE）不算請假。
   // 時數空白＝0（同薪資 mgr_req_month）。讀失敗＝complete:false（不能靜默回 0 讓 mini 誤報）。
@@ -127,6 +199,9 @@ function handleAttDigestData(body) {
   }, []);
 
   const approvedMap = buildLatestApprovedMap(approvedRows);
+  // 第一次核定時間（approved＋approved_revoked 同人日最早）與是否曾被打回；時間用毫秒比、輸出沿用 normCellTs 字串（同 approved_at 格式）
+  const firstAt = {}, revokedSet = {};
+  attDigestFirstApproved_(approvedRows, revokedRows, firstAt, revokedSet);
   // 值班主管在 mgr_day 看不到的人（REQ_HOME_EMPS）；沒有 Requests.gs、讀不到、或本店沒設＝都不隱藏
   // 名單讀壞（reqEmpListProp_ 回 {'*':true}）或丟錯時，不能讓全員隱藏：改全員 false＋回 home_list_error
   let homeListError = '';
@@ -181,6 +256,8 @@ function handleAttDigestData(body) {
       punch_blocked: blocked,
       approved_hours: rec ? (Number(rec.approved_hours) || 0) : null,
       approved_at: at ? at : null,
+      first_approved_at: firstAt[d + '|' + emp] ? firstAt[d + '|' + emp].s : null,
+      revoked: !!revokedSet[d + '|' + emp],
       home_hidden: hidden(emp),
       leave_hours: leaveHoursOf(d, emp),
     };
@@ -217,7 +294,7 @@ function handleAttDigestData(body) {
       monthPendingApprovalDates(rawBy[emp], approvedMap, emp, ym, today).forEach(function (d) {
         if (d > yesterday) return;
         if (d < uFrom) older++;
-        else unapproved.push({ store: store, date: d, emp_id: emp, name: nm(emp), home_hidden: hidden(emp) });
+        else unapproved.push({ store: store, date: d, emp_id: emp, name: nm(emp), home_hidden: hidden(emp), revoked: !!revokedSet[d + '|' + emp] });
       });
     });
   });
@@ -230,11 +307,16 @@ function handleAttDigestData(body) {
       return { id: String(r.id), emp_id: String(r.emp_id), name: String(r.name), kind: String(r.kind), created_at: String(r.created_at) };
     });
 
+  // ── cap_sys：系統滿 10 小時收卡（2026-12-02；只加欄位）。算失敗不影響其他欄位與 complete，改回空陣列＋cap_sys_error ──
+  let capSys = [], capSysError = '';
+  try { capSys = attDigestCapSys_(eventRows, from, to, store, nm, hidden); } catch (e) { capSys = []; capSysError = String((e && e.message) || e); }
+
   const out = {
     ok: true, store: store, asOf: nowTaipeiIso(), complete: complete,
     days: days, newly_approved: newly, unapproved: unapproved, unapproved_older_count: older,
-    requests_pending: pending,
+    requests_pending: pending, cap_sys: capSys,
   };
+  if (capSysError) out.cap_sys_error = capSysError;
   if (homeListError) out.home_list_error = homeListError;
 
   // ── xmap（光復薪資模組的打卡對照；要求才給，沒這分頁就不回欄位；不含姓名）──
