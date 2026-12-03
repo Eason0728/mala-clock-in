@@ -17,7 +17,7 @@ var RELAYG_EVENT_COLS_ = ['ts', 'emp_id', 'type', 'lat', 'lng', 'distance_m', 'w
 var RELAYG_ROSTER_COLS_ = ['emp_id', 'name', 'key', 'device_id', 'device_bound_at', 'active', 'shift_in', 'shift_out', 'removed_at', 'line_user_id', 'line_bound_at', 'line_ok_at'];
 var RELAYG_PULL_MAX_ = 4000;           // relay_pull 一次最多回幾列
 var RELAYG_SHEETS_ = ['ot_month', 'sched_pub'];   // mini 擋卡規則會讀的其他分頁（Rest.gs 加班上限、Cap10.gs 班表）
-var RELAYG_PROPS_ = ['REST_RULE_ON', 'REST_CAP_ON', 'REST_OT_ON', 'KUANGZHI_FROM'];   // KUANGZHI_FROM（2026-11-26 曠職生效日）：mini 核定引擎跟 Google 同一個開關（有設才帶）
+var RELAYG_PROPS_ = ['REST_RULE_ON', 'REST_CAP_ON', 'REST_OT_ON', 'KUANGZHI_FROM', 'CAP8_REST_ON'];   // CAP8_REST_ON（2026-12-03 休息日 8 小時，Cap10.gs）：有設才帶   // KUANGZHI_FROM（2026-11-26 曠職生效日）：mini 核定引擎跟 Google 同一個開關（有設才帶）
 // P2-B 開頁只問 mini（2026-11-21）：公告副本跟 sheets 同一趟帶。只給打卡頁要的欄（不給 created_by）；分頁不存在也回表頭（mini 才知道「這家店沒有公告」）
 var RELAYG_NOTICE_COLS_ = ['id', 'text', 'active', 'ends_on', 'created_at'];
 // P3-1 原始列副本（2026-11-21，契約 dzy-mini-playbook docs/clock-to-mini/contracts/r-line.md）：with.rows／with.fp 才回，沒帶＝回應不變。
@@ -29,6 +29,11 @@ var RELAYG_SECRET_COL_RE_ = /(^|_)(key|token|secret|pass|password|device_id|line
 function relayGHash_(v, key) {
   if (v === '' || v === null || v === undefined) return '';
   return relayUidHash_(String(v), key);   // Liff.gs：HMAC-SHA256(RELAY_KEY, 值) 十六進位
+}
+/** 休息日 8 小時（2026-12-03，Cap10.gs capHolRows_）開著時，mini 也要有國定假日清單（光復 payroll_holiday）。
+ *  開關不是 '1'＝不多帶（relay_pull 回應跟改版前一樣）；只有光復有這張表，別家店 getSheetByName 是 null 照樣不帶。 */
+function relayGCap8Sheets_() {
+  try { return PropertiesService.getScriptProperties().getProperty('CAP8_REST_ON') === '1' ? ['payroll_holiday'] : []; } catch (e) { return []; }
 }
 function relayGCell_(v) {
   if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, 'Asia/Taipei', "yyyy-MM-dd'T'HH:mm:ssXXX");
@@ -276,7 +281,7 @@ function handleRelayPull_(body) {
   }
   if (w.sheets) {
     out.sheets = {};
-    RELAYG_SHEETS_.forEach(function (nm) {
+    RELAYG_SHEETS_.concat(relayGCap8Sheets_()).forEach(function (nm) {
       var s = ss.getSheetByName(nm);
       if (s) out.sheets[nm] = s.getDataRange().getValues().map(function (row) { return row.map(relayGCell_); });
     });

@@ -494,7 +494,8 @@
       // 10 分鐘過了同型那顆還是灰的（後端這時是收的，按下去會先跳確認框）。沒有鎖定時間的舊格式才照 blocked。
       var stale = !!(g && g.lock && g.lock[t]);
       b.disabled = !ready || (g && g.blocked === t && !stale) || left > 0 || rb || cb;
-      b.textContent = cb ? label + (status.cap.until ? '（' + hmOf(status.cap.until) + ' 後）' : '（今天已滿 10 小時）')
+      // cap_h（2026-12-03 休息日／例假／國定假日 8 小時，後端 Cap10.gs）：只有 8 小時日才帶 8，其他照舊 10
+      b.textContent = cb ? label + (status.cap.until ? '（' + hmOf(status.cap.until) + ' 後）' : '（今天已滿 ' + (status.cap.cap_h === 8 ? 8 : 10) + ' 小時）')
         : left > 0 ? label + '（' + Math.ceil(left / 60000) + ' 分後）'
         : rb && status.rest.until ? label + '（' + hmOf(status.rest.until) + ' 後）' : label;
     });
