@@ -1753,7 +1753,7 @@ function handleMgrReqVoid_(body, viaAuth) {
     reqSetCells_(sh, r.__rowIndex, { status: 'voided', voided_at: nowTaipeiIso(), voided_by: actor, void_reason: reason });
     var out = { ok: true, id: String(r.id), status: 'voided', date: String(r.date), revoked: revoked };
     // 作廢已經完成（留底搬完、單子標作廢）之後，才去拿掉別家抄過去的鏡像列（2026-12-03 主管選乙）；失敗不影響作廢、留給 04:00 重抄
-    var mp = moved ? reqMirrorPush_(r, moved) : null;
+    var mp = moved ? reqMirrorPush_(ss, r, moved) : null;
     if (mp) out.mirror = mp;
     return out;
   } finally { lock.releaseLock(); }
@@ -1770,9 +1770,9 @@ function reqRevokeMirrorOn_() {
   return String(v == null ? '' : v).trim().toLowerCase() !== 'off';
 }
 /** 呼叫 Mirror.gs 的作廢同步；沒載入 Mirror.gs 的店回 null。絕不丟錯（作廢已經完成）。 */
-function reqMirrorPush_(r, moved) {
+function reqMirrorPush_(ss, r, moved) {
   if (!moved || !moved.length || typeof mirrorPushRevoke_ !== 'function') return null;
-  try { return mirrorPushRevoke_({ req_id: String(r.id), emp_id: String(r.emp_id), date: String(r.date), moved: moved }); }
+  try { return mirrorPushRevoke_({ req_id: String(r.id), emp_id: String(r.emp_id), date: String(r.date), moved: moved, ss: ss }); }
   catch (e) { console.log('mgr_req_void 作廢同步失敗（作廢已完成，留給重抄）：' + e); return { result: 'failed', error: 'push_error' }; }
 }
 

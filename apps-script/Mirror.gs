@@ -408,7 +408,7 @@ function mirrorRowObjLog_(headers, cells) {
 
 /** 一個抄入方。L(target, sheet, code, result, detail, row) 記錄。回 {target, removed:{approved, leave}, mismatch, error?}。 */
 function mirrorPushOne_(t, moved, L) {
-  var res = { target: t.label, removed: { approved: 0, leave: 0 }, mismatch: 0 };
+  var res = { target: t.label, removed: { approved: 0, leave: 0 }, mismatch: 0, other: 0 };
   var ss;
   try { ss = SpreadsheetApp.openById(t.ss_id); }
   catch (e) { res.error = 'open_failed'; L(t.label, '', '', 'open_failed', String(e && e.message || e)); return res; }
@@ -427,14 +427,18 @@ function mirrorPushOne_(t, moved, L) {
         t.codes.forEach(function (c) { exps.push({ code: c, row: mirrorTargetRow_(headers, mi, o, c) }); });
         dayKeys[mirrorPushDayKey_(name, m.head, m.vals)] = true;
       });
-      var hits = [];
+      var hits = [], mm = 0, ot = 0;
       data.rows.forEach(function (r) {
         var code = String(r.cells[mi] == null ? '' : r.cells[mi]).trim();
-        if (t.codes.indexOf(code) === -1) return;
+        if (t.codes.indexOf(code) === -1) {   // 別的來源代碼：不動；同一天同一人卻有別的代碼＝可能是設定少填了別名，記下來
+          if (code && dayKeys[mirrorPushDayKey_(name, headers, r.cells)]) ot++;
+          return;
+        }
         var e = exps.filter(function (x) { return x.code === code && mirrorRowIs_(table, headers, mi, r.cells, x.row); })[0];
         if (e) hits.push({ row: r.row, exp: e.row, code: code });
-        else if (dayKeys[mirrorPushDayKey_(name, headers, r.cells)]) res.mismatch++;
+        else if (dayKeys[mirrorPushDayKey_(name, headers, r.cells)]) mm++;
       });
+      res.mismatch += mm; res.other += ot;
       for (var j = hits.length - 1; j >= 0; j--) {   // 由下往上：前面要刪的列號不會位移
         var h = hits[j];
         var cur = sh.getRange(h.row, 1, 1, headers.length).getValues()[0];
@@ -447,7 +451,8 @@ function mirrorPushOne_(t, moved, L) {
         res.removed[name]++;
         L(t.label, name, h.code, 'removed', '', mirrorRowObjLog_(headers, cur));
       }
-      if (res.mismatch) L(t.label, name, '', 'mismatch', '同一天同一人有 ' + res.mismatch + ' 列鏡像內容對不上（可能被手改過），沒動、留給下次重抄');
+      if (mm) L(t.label, name, '', 'mismatch', '同一天同一人有 ' + mm + ' 列鏡像內容對不上（可能被手改過），沒動、留給下次重抄');
+      if (ot) L(t.label, name, '', 'other_code', '同一天同一人有 ' + ot + ' 列是別的來源代碼抄的，沒動；若那個代碼也指到本店，請把它加進 MirrorPushConfig 的 codes');
     } catch (e2) {
       res.error = res.error || 'write_failed';
       L(t.label, name, '', 'failed', String(e2 && e2.message || e2));
@@ -458,10 +463,11 @@ function mirrorPushOne_(t, moved, L) {
 }
 
 /** 寫本店 mirror_push_log（一次寫完；寫不進去只記執行紀錄，不影響作廢）。 */
-function mirrorPushLog_(rows) {
+function mirrorPushLog_(rows, ss) {
   if (!rows.length) return;
   try {
-    var ss = getSS(), sh = ss.getSheetByName(MIRROR_PUSH_LOG_), n = MIRROR_PUSH_LOG_HEAD_.length;
+    ss = ss || getSS();
+    var sh = ss.getSheetByName(MIRROR_PUSH_LOG_), n = MIRROR_PUSH_LOG_HEAD_.length;
     if (!sh) { sh = ss.insertSheet(MIRROR_PUSH_LOG_); sh.getRange(1, 1, 1, n).setValues([MIRROR_PUSH_LOG_HEAD_]); }
     var start = sh.getLastRow() + 1;
     sh.getRange(start, 1, rows.length, n).setNumberFormat('@');   // 全部存成文字（日期不轉型、內容不會被當公式）
@@ -469,7 +475,7 @@ function mirrorPushLog_(rows) {
   } catch (e) { console.log('mirror_push_log 寫不進去：' + e + ' ' + JSON.stringify(rows)); }
 }
 
-/** 作廢同步本體。ctx：{req_id, emp_id, date, moved:[{sheet:'approved'|'leave', head:[…], vals:[…]}]}（本店這次實際搬走的列）。
+/** 作廢同步本體。ctx：{req_id, emp_id, date, moved:[{sheet:'approved'|'leave', head:[…], vals:[…]}]（本店這次實際搬走的列）, ss?（本店試算表，免得再開一次）}。
  *  回 null＝不用做（沒設定、這個人不是被抄的人、這次沒搬到列）；否則回摘要（作廢回應的 mirror 欄）。不丟錯。 */
 function mirrorPushRevoke_(ctx) {
   var cfg = mirrorPushTargets_();
@@ -497,6 +503,6 @@ function mirrorPushRevoke_(ctx) {
       out = { result: !bad ? 'done' : any ? 'partial' : 'failed', targets: res };
     }
   }
-  mirrorPushLog_(log);
+  mirrorPushLog_(log, ctx.ss);
   return out;
 }
