@@ -649,7 +649,7 @@ console.log('\n── §7 改動範圍 ──');
      （tests/pay-read-batch-shadow.test.js 六：工作樹拿掉那包的行後＝基準 commit 逐字相同）。工作樹有那包時，這一節改拿固定 commit 的 Payroll.gs
      （＝那包合併前的主線）來清點本 PR 的範圍，不拿會變動的 origin/main；沒有那包＝照舊比工作樹。固定 commit 在 tests/helpers/bshadow-base.js（ATT_FW_INV_REF 可覆蓋）。 */
   const SRC7B = /function paySelfSS_\(/.test(NEW_SRC)
-    ? require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(require('./helpers/bshadow-base').src(process.env.ATT_FW_INV_REF)))
+    ? require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(require('./helpers/strip-master-autosync')(require('./helpers/strip-no-trip-meal')(require('./helpers/strip-hq-mirror-req')(require('./helpers/bshadow-base').src(process.env.ATT_FW_INV_REF))))))   // 2026-12-03 換基準 afb860c：跟 NEW_SRC 同一串 strip（主線 #278／#280／#283 加的）
     : NEW_SRC;
   /* 疊在上面的「總監免打卡」（2026-12-01 總監排班第一包）加的幾處先拿掉再清點（tests/helpers/dir-exempt-strip.js；範圍由 tests/director-exempt.test.js 守）；沒有那幾處＝原樣 */
   const DIRX = require('./helpers/dir-exempt-strip')(SRC7B);
