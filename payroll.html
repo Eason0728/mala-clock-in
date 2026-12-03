@@ -696,6 +696,8 @@ let MON_UNSURE={}, RES_GEN={}, LOAD_INFLIGHT=null;
    成本分類頁的公司負擔／年終提列／跨店請款改讀這份，鎖定後改主檔或參數不會讓已鎖定月份的數字跟著變。
    null＝草稿，或已鎖定但鎖定時沒有快照（畫面照舊即時算，並標「即時值（鎖定時沒有快照）」）。 */
 let COST_SNAP=null;
+/* XSUPCOST（2026-12-03 主管定案）：跨店支援成本兩邊顯示。後端 payroll_month／payroll_calc 回的 xsup_cost（2026-11 起才有）；null＝不顯示新的三列（舊後端、舊月份） */
+let XSUP_COST=null;
 let SAME_NAME=[];   // 本月有請假、名冊同名的人（payroll_month same_name，2026-11-09）
 let ASOF=null;   // 本月草稿算到哪一天（後端 asof：{as_of,days_elapsed,days_in_month,run_at,unapproved} 或 {day1:true}）；其他月份 null
 let ROSTER_MISS=[];   // 主檔工號在打卡名冊找不到的人（payroll_month roster_mismatch，2026-11-06）
@@ -1242,6 +1244,7 @@ async function loadRun(){
   if(r.ok&&r.run){setResults(r.run.results||[],reqStore);STATUS=r.run.status||'draft'}
   else{RESULTS=[];STATUS='draft'}
   COST_SNAP=(r.ok&&r.run&&r.run.status==='final'&&r.run.cost_snap)||null;
+  XSUP_COST=null;   // XSUPCOST：payroll_get 不帶，不顯示（切月份走 loadMonth 才有）
   renderRun();renderSlipSel();
 }
 /* 切月份一次到位：一個請求回工時＋月結（必要時後端自動算），比原本三次往返快很多 */
@@ -1351,6 +1354,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     HOLEMP=Array.isArray(r.hol_emp)?r.hol_emp:[]; HOLEMP_OTHER=Array.isArray(r.hol_emp_other_dates)?r.hol_emp_other_dates:[]; ELEC_DAYS=Array.isArray(r.elec_vote_days)?r.elec_vote_days.map(String):null; ELEC_KEY=STORE+'|'+ym(); renderElec();   // ELEC_DAYS＝本月投票日（後端 PAY_ELEC_VOTE_DAYS，唯一來源）；舊後端沒帶＝null（不顯示說明、不跳確認框）   // 選舉假名單隨門市、月份、鎖定狀態重畫
     ASOF=r.asof||null;
     COST_SNAP=(r.run&&r.run.status==='final'&&r.run.cost_snap)||null;   // 已鎖定月份的成本快照（沒有就即時算＋標記）
+    XSUP_COST=r.xsup_cost||null;   // XSUPCOST
     renderAtt();renderRun();renderSlipSel();
     renderBonus();
     if($('p-punch')&&$('p-punch').classList.contains('on')) loadPunch();
@@ -1396,7 +1400,7 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
     if(LOAD_INFLIGHT&&LOAD_INFLIGHT.key===reqKey) MON_UNSURE[reqKey]=1;   // 有月資料在路上：重讀套用成功前匯出、鎖定先擋
     if(pendSeq&&ELEC_PEND[reqKey]===pendSeq) delete ELEC_PEND[reqKey];   // 該店月存後重算成功（序號相符）才解除
     elecBtns();
-    setResults(r.results,STORE);STATUS='draft';CFG=r.config||CFG;COST_SNAP=null;ELEC_STALE=false;   // 上面已確認 STORE+'|'+ym() 仍是發出時的店月：這份結果屬於 STORE
+    setResults(r.results,STORE);STATUS='draft';CFG=r.config||CFG;COST_SNAP=null;ELEC_STALE=false;XSUP_COST=r.xsup_cost||null;   // XSUPCOST   // 上面已確認 STORE+'|'+ym() 仍是發出時的店月：這份結果屬於 STORE
     asofFromCalc(r);
     NOT_IN_PAY=r.not_in_payroll||[];
     ZERO_RATIO=r.zero_ratio_with_data||[];
@@ -1460,6 +1464,9 @@ function allocGapHours(hoursArr, gap){
  *   2026-10 以前回 null＝照舊兩段式（缺口×差額費率＋其餘×支援門市費率）。後端 pnlSupClaimRate_ 逐字同一套。 */
 const SUP_CLAIM_FROM='2026-11';
 const SUP_FLAT_HQ=['HQ','MZTHQ','SSLHQ'];
+/* 跨店請款固定費率「從某月起生效」（2026-12-03）：取 from ≤ 該月的最後一列；要調費率在最後加一列新的 from（不改舊列）。後端 PAY_SUP_RATE_TABLE 要一起加。 */
+const SUP_RATE_TABLE=[{from:'2026-11',hq:300,other:250}];
+function supRateAt(ymv){ let t=null; SUP_RATE_TABLE.forEach(x=>{ if(String(ymv||'')>=x.from&&(!t||x.from>t.from)) t=x; }); return t; }
 /* 跨店請款金額（2026-11 起固定費率）取到分：回「整數分」＝ 時數 × 費率 × 100 四捨五入，不受二進位浮點誤差影響（1.02598×250＝256.495 → 25650 分）。
  * 後端 Payroll.gs paySupCents_ 逐字同一份（做法與正確範圍見那邊的說明；測試比對本體）。 */
 function supCents(h, rt) {
@@ -1479,8 +1486,9 @@ function supCents(h, rt) {
   return (m[1] && cents) ? -cents : cents;
 }
 function supClaimRate(ymv, r, m, cfg){
-  if(!(String(ymv||'')>=SUP_CLAIM_FROM)) return null;
-  return SUP_FLAT_HQ.indexOf(String((m&&m.store)==null?'':m.store).trim().toUpperCase())>=0?300:250;
+  const t=supRateAt(ymv);
+  if(!t) return null;
+  return SUP_FLAT_HQ.indexOf(String((m&&m.store)==null?'':m.store).trim().toUpperCase())>=0?t.hq:t.other;
 }
 /* 跨店請款的加成（2026-11-22 N4、定案 D1–D4）：引擎 ot_info 有 xr 戳記才用新公式——xclaim 每家店的
    平日 1.34／1.67 段（現行）＋休息日三段、例假／國定假日／選舉日超過 8 小時那段、正職加發（d8）、計時加倍（hx）；
@@ -1508,6 +1516,56 @@ function supNoCodeN(g){
   if(!(String(typeof ym==='function'?ym():'')>=SUP_CLAIM_FROM)) return 0;
   // code＝null：本版上線前鎖的快照逐筆明細本來就沒有 code 欄（舊快照），不算「沒有門市代碼」、不提醒
   return (g.sup||[]).filter(x=>!x.storeOnly&&x.code!==null&&!String(x.code||'').trim()).length;
+}
+/* ═══ XSUPCOST：跨店支援成本兩邊顯示（2026-12-03 主管定案「乙」、Q1–Q4 甲；原文見 _brain_out/xsup-cost-design-1203/design.md）═══
+ * 被支援門市加（他店支援人力成本／轉入）、派出門市扣（支援他店／轉出）。兩邊的數字都來自後端同一份請款帳（XSUP_COST）：
+ * 派出門市已鎖定＝鎖定時存的請款明細；還沒鎖＝派出門市目前草稿存的請款（畫面標「暫估」）。這裡只顯示、不算薪資、不進鎖定快照（costStable／costDetail 不動）。 */
+function xsupShown(){ const X=XSUP_COST; return !!(X&&X.ym===ym()&&X.store===STORE&&((X.out.rows||[]).length||(X.out.nocode||[]).length||(X.in.from||[]).length||(X.in.pending||[]).length||(X.drift||[]).length)); }
+function xsupNetRows(total){
+  if(!xsupShown()) return [];
+  const X=XSUP_COST, inT=n(X.in.total), outT=n(X.out.total), net=total+inT-outT;
+  const est=(X.in.from||[]).some(f=>f.status!=='final');
+  const out=[['h','跨店支援 · 成本跟著人走：在哪家做事就算哪家的成本（被支援門市加、派出門市扣，集團合計不變）']];
+  if((X.in.from||[]).length||(X.in.pending||[]).length) out.push(['他店支援人力成本（轉入）'+(est?'（含暫估）':''),inT]);
+  if((X.out.rows||[]).length) out.push(['支援他店（轉出）'+(X.out.status==='final'?'':'（暫估，本店還沒鎖定）'),-outT]);
+  out.push(['n','本店人事成本（含跨店支援，對應損益表）',net]);
+  if(net<0) out.push(['h','本店人事成本是負數：派出支援的請款（時數 × 固定費率）比本店實際發的薪資多，照實顯示、不截成 0']);
+  return out;
+}
+/** 派出門市草稿：畫面上的請款明細（還沒重新計算的修改）跟已存草稿不同 → 被支援門市看到的是已存草稿那份 */
+function xsupOutHint(g){
+  if(!xsupShown()||STATUS==='final'||(g.sup||[]).some(x=>x.storeOnly)) return [];
+  const mine=(g.sup||[]).filter(x=>String(x.code||'').trim()).reduce((a,x)=>a+Math.round(n(x.amount)*100),0);
+  return mine===Math.round(n(XSUP_COST.out.total)*100)?[]:[['h','上面的請款明細跟已存的草稿不一樣（還沒按「重新計算」），被支援門市看到的是已存草稿的數字；按「重新計算」後兩邊才會一致']];
+}
+function xsupInRows(){
+  if(!xsupShown()) return [];
+  const X=XSUP_COST, rows=[], from=X.in.from||[], pend=X.in.pending||[], names=a=>a.map(x=>esc(x.store_name||x.store)).join('、');
+  if(from.length){
+    rows.push(['h','他店支援本店明細（轉入）· 計入上方「本店人事成本」（時數 × 固定費率，不含任何人的薪水）']);
+    from.forEach(f=>{
+      const tag=f.status==='final'?'':'　暫估';
+      if(f.store_only) rows.push([`${esc(f.store_name)}（鎖定快照只存門市合計）${tag}`,n(f.total)]);
+      (f.rows||[]).forEach(x=>rows.push([`${esc(x.name)}（${esc(f.store_name)}）　${r2(n(x.hours))}H × ${nf(x.rate)}${tag}`,n(x.amount)]));
+    });
+    rows.push(['s','轉入小計',n(X.in.total)]);
+    const dr=from.filter(f=>f.status!=='final');
+    if(dr.length) rows.push(['h','暫估：'+names(dr)+' 還沒鎖定，上面是那幾家目前草稿的數字，鎖定後自動換成正式數字']);
+    const old=from.filter(f=>f.status!=='final'&&(f.old_rule||f.legacy));
+    if(old.length) rows.push(['h',names(old)+' 的草稿是舊規則算的，數字可能不準，請那幾家重新計算']);
+  }
+  const noRun=pend.filter(x=>x.why==='no_run'), noDet=pend.filter(x=>x.why==='no_detail'), leg=pend.filter(x=>x.why==='legacy');
+  if(noRun.length) rows.push(['h',names(noRun)+' 這個月還沒算薪資，那幾家派來本店支援的費用還沒進來']);
+  if(noDet.length) rows.push(['h',names(noDet)+' 的鎖定快照沒有逐筆明細，拆不出派來本店的金額']);
+  if(leg.length) rows.push(['h',names(leg)+' 的草稿是舊規則算的，數字可能不準，請那幾家重新計算']);
+  if(X.out.old_rule&&STATUS!=='final') rows.push(['h','本店草稿的請款是舊規則算的，請按「重新計算」']);
+  const D=X.drift||[];
+  if(D.length){
+    const who=[...new Set(D.map(d=>d.from_name||d.from))].map(esc).join('、');
+    rows.push(['h','⚠ 鎖定的支援時數跟目前的打卡核定不一樣（數字仍照鎖定那份）：'+D.map(d=>`${esc(d.name)}（${esc(d.from_name)}）在${esc(d.at_name)} ${r2(n(d.locked_h))}H → ${r2(n(d.now_h))}H，差 ${nf(d.diff)}`).join('、')+'；要更新請 '+who+' 解鎖、重新計算後再鎖定']);
+  }
+  if(X.drift_failed) rows.push(['h','（這次沒讀到打卡核定，鎖定後時數有沒有變動沒檢查到）']);
+  return rows;
 }
 function costTotals(){
   // dorm／dormBy：宿舍代扣（2026-08-24 Eason 改口徑）——從薪資費用扣除，並在下方獨立列成租金收入。
@@ -1693,6 +1751,7 @@ function costRows(g){
               ['年終獎金提列／正職',Math.round(g.ye)],
               ['s','提列小計',Math.round(g.ye)]]:[]),
     ['g','人事總成本（薪資費用＋保險成本'+(g.ye?'＋年終提列':'')+'）',salaryCost+coTotal+g.ins+Math.round(g.ye)],
+    ...xsupNetRows(salaryCost+coTotal+g.ins+Math.round(g.ye)),   // XSUPCOST：跨店支援轉入／轉出／本店人事成本（2026-11 起、有跨店支援才有）
     ...(reduceRows.length?[['h','（參考）請假／不足扣款明細 · 已扣在上方各科目內']].concat(reduceRows):[]),
     ...((g.custAdd||g.custDed)?[['h','自訂加薪／扣款 · 不計入上方薪資費用，請依性質自行歸科目']]
         .concat(g.custAddBy.map(([nm,ft,lb,amt])=>[`${esc(nm)}（${ft?'正職':'計時'}）　${esc(lb)}`,amt]))
@@ -1703,7 +1762,7 @@ function costRows(g){
     ...(g.dorm?[['h','宿舍收入 · 已從上方薪資費用扣除，損益表勿重複計列']]
         .concat(g.dormBy.map(([nm,ft,amt])=>[`${esc(nm)}（${ft?'正職':'計時'}）`,amt]))
         .concat([['s','宿舍收入小計',g.dorm]]):[]),
-    ...(g.sup&&g.sup.length?[['h','跨店支援請款 · 向支援門市收款，與本店薪資費用無關']]
+    ...(g.sup&&g.sup.length?[['h',xsupShown()?'支援他店明細（轉出）· 已從上方「本店人事成本」扣除、計入被支援門市（時數 × 固定費率）':'跨店支援請款 · 向支援門市收款，與本店薪資費用無關']]
         .concat(g.sup.map(x=>[x.storeOnly
             ? `${esc(x.store)}（鎖定快照只存門市合計）`
             : x.fixed
@@ -1713,7 +1772,9 @@ function costRows(g){
                 : `${esc(x.name)} → ${esc(x.store)}　${r2(x.hours)}H × ${nf(x.rate)}`)+(n(x.otAdd)>0?`　＋加班／假日加成 ${r2(x.otH)}H（${nf(Math.round(x.otAdd))}）`:''), x.amount]))
         .concat([['s','請款小計',g.supTotal]])
         // 沒有門市代碼的支援列（舊手填列）：損益端點的他店支援人力成本（xsup_cost）認不出是哪家，不會算進去（2026-11-22）
-        .concat(supNoCodeN(g)?[['h','有 '+supNoCodeN(g)+' 筆支援列沒有門市代碼，這幾筆不會算進被支援門市的損益成本']]:[]):[]),
+        .concat(supNoCodeN(g)?[['h',xsupShown()?'有 '+supNoCodeN(g)+' 筆支援列沒有門市代碼，這幾筆不會算進被支援門市的人事成本，也不會從本店扣除（鎖定前要選好門市）':'有 '+supNoCodeN(g)+' 筆支援列沒有門市代碼，這幾筆不會算進被支援門市的損益成本']]:[])
+        .concat(xsupOutHint(g)):[]),
+    ...xsupInRows(),   // XSUPCOST：他店支援本店明細（轉入）、暫估／未算／時數變動提示
   ];
 }
 /* 損益系統快照（T14，mala-pnl-auto#15，Eason 2026-09-25 選方案 C）：按「鎖定本月」時，
@@ -1770,6 +1831,7 @@ function renderCost(){
     if(r[0]==='h')return `<tr style="background:#faf7f3;font-weight:900"><td colspan="2">${r[1]}</td></tr>`;
     if(r[0]==='s')return `<tr style="font-weight:900"><td>${r[1]}</td><td>${nf(r[2])}</td></tr>`;
     if(r[0]==='g')return `<tr style="font-weight:900;background:var(--black);color:#fff"><td>${r[1]}</td><td style="color:var(--gold)">${nf(r[2])}</td></tr>`;
+    if(r[0]==='n')return `<tr style="font-weight:900;background:var(--black);color:#fff"><td>${r[1]}</td><td style="color:${n(r[2])<0?'#ff9b9b':'var(--gold)'}">${nf(r[2])}</td></tr>`;   // XSUPCOST：本店人事成本（含跨店支援）
     if(r[0]==='d')return `<tr><td style="padding-left:22px;color:var(--bad)">${r[1]}</td><td style="color:var(--bad)">−${nf(Math.abs(r[2]))}</td></tr>`;
     return `<tr><td style="padding-left:22px">${r[0]}</td><td>${nf(r[1])}</td></tr>`;
   }).join('')+'</tbody>';
@@ -1800,6 +1862,9 @@ function costAudit(){
   const gRow=rows.find(r=>r[0]==='g');
   if(gRow){ head('小計相加 ＝ 人事總成本');
     ok('薪資費用＋保險成本＋年終提列', pick('薪資費用小計')+pick('保險成本小計')+pick('提列小計'), gRow[2]); }
+  const nRow=rows.find(r=>r[0]==='n');   // XSUPCOST
+  if(gRow&&nRow&&XSUP_COST){ head('跨店支援 · 本店人事成本');
+    ok('人事總成本 ＋ 轉入 − 轉出 ＝ 本店人事成本（含跨店支援）', n(gRow[2])+n(XSUP_COST.in.total)-n(XSUP_COST.out.total), nRow[2]); }
 
   head('錢的總量守恆 · 每一筆只出現一次');
   const sum=(k,f)=>RESULTS.reduce((a,r)=>a+(f?f(r):n(r[k])),0);
@@ -3880,7 +3945,7 @@ function exportExcel(){
   let cost=`<table border="1"><tr><th>科目</th><th>金額</th></tr>`;
   costRows(costTotals()).forEach(r=>{
     if(r[0]==='h') cost+=`<tr><td colspan="2"><b>${esc(r[1])}</b></td></tr>`;
-    else if(r[0]==='s'||r[0]==='g') cost+=`<tr><td><b>${esc(r[1])}</b></td><td><b>${Math.round(r[2])}</b></td></tr>`;
+    else if(r[0]==='s'||r[0]==='g'||r[0]==='n') cost+=`<tr><td><b>${esc(r[1])}</b></td><td><b>${Math.round(r[2])}</b></td></tr>`;   // n：XSUPCOST 本店人事成本
     else if(r[0]==='d') cost+=`<tr><td>${esc(r[1])}</td><td>${Math.round(r[2])}</td></tr>`;
     else cost+=`<tr><td>${esc(r[0])}</td><td>${Math.round(r[1])}</td></tr>`;
   });

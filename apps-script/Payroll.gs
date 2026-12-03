@@ -6892,6 +6892,7 @@ function handlePayrollCalc(body) {
   /* 請假單和請假登記對不上（1113 紅燈 a1）：畫面先標紅，鎖定時會擋。讀不到不影響試算；沒有就不帶。 */
   try { const LM = payLeaveMismatch_(ym, st); if (LM.length) res.leave_mismatch = LM; } catch (e) { Logger.log('leave_mismatch in calc: ' + e); }
   payTmMark_('calc.leave_mismatch');   // 請假單對不上
+  { let xc = null; try { xc = payXsupCostView_(ym, st, false); } catch (e) { xc = null; } if (xc) res.xsup_cost = xc; }   // XSUPCOST：重算後畫面的跨店支援三列跟著更新（2026-11 起才帶）
   return res;
 }
 
@@ -7110,6 +7111,7 @@ function handlePayrollMonth(body) {
   if (elecRecalc && !elecStale) resM.elec_recalc = true;   // 這次開頁因名單改過重算了草稿：前端丟掉先前預抓的趨勢（Codex 第四次 B3）
   if (heM && payElecOn_(ym)) { const od = payElecOtherDates_(payHolEmpRows_(), ym, stM); if (od.length) resM.hol_emp_other_dates = od; }   // 直接編表多出的日期（畫面提醒，Codex 複審 S3）
   if (FW && payAttFwOn_(ym) && payXsupOn_(ym)) { resM.att_fmt = 2; resM.att_ver = attVer; }   // 新版薪資頁才帶（2026-12-01）：後端看得懂逐欄手填；att_ver 存檔時帶回來比
+  { let xc = null; try { xc = payXsupCostView_(ym, stM, true); } catch (e) { xc = null; } if (xc) resM.xsup_cost = xc; }   // XSUPCOST：跨店支援成本兩邊顯示（2026-11 起才帶；之前月份回應形狀不變）
   payTmMark_('month.elec_tail');   // 選舉假名單、其他提示
   payTmCnt_('month.emp', masterM.length);
   return resM;
@@ -7363,6 +7365,7 @@ function handlePayrollFinalize(body) {
         un.slice(0, 30).map(function (x) { return (+x.date.slice(5, 7)) + '/' + (+x.date.slice(8, 10)) + ' ' + x.name; }).join('、') + (un.length > 30 ? ' 等' : '') };
   }
   payTmMark_('fin.unapproved');   // 有打卡沒核定
+  if (lock) { let xg = null; try { xg = payXsupLockGate_(ym, stF, LOCK_SUP); } catch (err) { xg = { ok: false, error: 'xsup_gate_check_failed', message: '檢查跨店支援資料失敗，這次沒有鎖定，請再按一次：' + err }; } if (xg) return xg; }   // XSUPCOST：跨店支援②③④在派出店鎖月時擋（2026-12-03 Q4 甲；PAY_XSUP_LOCK_GATE＝off 不擋）
   /* 請假單和請假登記對不上不能鎖定（1113 紅燈 a1，Eason 2026-11-13 選 A；PAY_LEAVE_MATCH_FROM 起）：已核准的假單那天沒登記、或登記了卻沒有已核准的單。解鎖不擋。 */
   if (lock && payLeaveMatchOn(ym)) {
     let lm;
@@ -10152,6 +10155,243 @@ function pnlXsupCost_(ym, st) {
   return out;
 }
 
+/* ═══════════ XSUPCOST BEGIN：跨店支援成本兩邊顯示＋派出店鎖月擋項（2026-12-03 主管定案「乙」、Q1–Q4 甲） ═══════════
+ * 定案原文見 ~/加盟名單平台/_brain_out/xsup-cost-design-1203/design.md「主管定案」。
+ * 被支援門市加（他店支援人力成本／轉入）、派出門市扣（支援他店／轉出），集團合計不變。
+ * 兩邊永遠同一份資料（payXsupLedger_）：
+ *   派出門市已鎖定＝鎖定時存的請款逐筆（快照 detail_json.sup；逐筆被截斷時用截斷前的門市合計 sup_code；鎖定了卻沒有快照＝鎖定的薪資列 ot_info.xsup）；
+ *   還沒鎖＝派出門市目前草稿每列存的請款逐筆（ot_info.xsup：算草稿時 paySupClaimRows_ 算好的，鎖定時存進快照的就是這份）→ 畫面標「暫估」。
+ * 這段全部唯讀：不寫任何表、不改任何同仁的薪資、不改快照既有欄位。PAY_XSUP_COST_FROM 以前回 null（回應形狀不變）。
+ * 鎖月擋項（payXsupLockGate_）：②支援那天主管沒核定、③打卡帳號對照沒確認、④支援列沒填門市，在派出門市鎖月時擋；
+ *   ①派出門市還沒鎖只在被支援門市頁提示（不擋）。開關：指令碼屬性 PAY_XSUP_LOCK_GATE＝off 才不擋（沒填、填別的值＝擋）。 */
+var PAY_XSUP_COST_FROM = '2026-11';
+function payXsupCostOn_(ym) { ym = String(ym == null ? '' : ym); return /^\d{4}-\d{2}$/.test(ym) && ym >= PAY_XSUP_COST_FROM; }
+/** 鎖月擋項開關：PAY_XSUP_LOCK_GATE 去空白、不分大小寫等於 off 才關；沒填、讀不到、填錯值一律開（保護性檢查預設開）。 */
+function payXsupGateOn_() {
+  let v = '';
+  try { v = String(PropertiesService.getScriptProperties().getProperty('PAY_XSUP_LOCK_GATE') || ''); } catch (e) { v = ''; }
+  return v.trim().toLowerCase() !== 'off';
+}
+function payXsupCent_(v) { return Math.round(payNum(v) * 100); }
+function payXsupLedgerRow_(x) {
+  return { emp_id: String(x.emp_id == null ? '' : x.emp_id).trim(), code: payXsupCode_(x.code), store: String(x.store == null ? '' : x.store),
+           hours: payR2(payNum(x.hours)), rate: payNum(x.rate), cent: payXsupCent_(x.amount),
+           old: !!x.fixed || payNum(x.otAdd) !== 0 || payNum(x.gapH) !== 0 };
+}
+/** 全集團某月的請款帳：{ 派出門市: { store, status:'final'|'draft', src, rows:[{emp_id,code,store,hours,rate,cent}], store_only:{代碼:分}|null, legacy:[工號], old_rule:bool } }。
+ *  src：snapshot＝鎖定快照逐筆；snapshot_sum＝快照逐筆被截斷，只有門市合計；snapshot_nodetail＝快照沒有逐筆（拆不出門市）；run_final＝鎖定但沒有快照，用鎖定的薪資列；draft＝草稿。 */
+function payXsupLedger_(ym) {
+  const idx = payCostSnapIndex_(), by = {};
+  payRead('run').forEach(function (r) {
+    if (String(r.ym) !== ym) return;
+    const s = payStore(r.store);
+    if (!by[s]) by[s] = { runs: [], final: true };
+    by[s].runs.push(r);
+    if (r.status !== 'final') by[s].final = false;
+  });
+  const out = {};
+  Object.keys(by).sort().forEach(function (s) {
+    const o = by[s], L = { store: s, status: o.final ? 'final' : 'draft', src: '', rows: [], store_only: null, legacy: [], old_rule: false };
+    const snap = o.final ? idx[ym + '|' + s] : null;
+    let d = null;
+    if (snap) { try { d = JSON.parse(snap.detail_json || 'null'); } catch (e) { d = null; } }
+    if (snap && d && d.sup_trunc && d.sup_code && typeof d.sup_code === 'object') {
+      L.src = 'snapshot_sum'; L.store_only = {};
+      Object.keys(d.sup_code).forEach(function (k) { const c = payXsupCode_(k); if (c) L.store_only[c] = (L.store_only[c] || 0) + payXsupCent_(d.sup_code[k]); });
+    } else if (snap && d && Array.isArray(d.sup)) {
+      L.src = 'snapshot';
+      d.sup.forEach(function (x) { if (x) L.rows.push(payXsupLedgerRow_(x)); });
+    } else if (snap) {
+      L.src = 'snapshot_nodetail';
+    } else {
+      L.src = o.final ? 'run_final' : 'draft';
+      const want = pnlSupClaimRate_(ym, {}, { store: s }, null);
+      o.runs.forEach(function (rw) {
+        let oi = rw.ot_info; if (typeof oi === 'string') { try { oi = JSON.parse(oi || '{}'); } catch (e) { oi = {}; } }
+        oi = oi || {};
+        if (Array.isArray(oi.xsup)) oi.xsup.forEach(function (x) {
+          if (!x) return;
+          const row = payXsupLedgerRow_(x);
+          if (row.old || (want != null && row.rate !== want)) L.old_rule = true;   // 草稿是固定費率上線前算的：照實顯示，提示派出門市重新計算
+          L.rows.push(row);
+        });
+        else if (payNum(rw.support_hours) > 0) L.legacy.push(String(rw.emp_id));   // 很舊的草稿沒有請款逐筆：拆不出來，提示重新計算
+      });
+    }
+    out[s] = L;
+  });
+  return out;
+}
+/** 目前打卡核定的支援時數（只給已鎖定的派出門市比「鎖定後有沒有變」用）：{ '工號|被支援門市代碼': 時數 }。
+ *  only＝只看這一家被支援門市（被支援門市頁用：只讀自己那份打卡表，跟開頁已讀的同一份）；沒給＝全部（派出門市頁用）。 */
+function payXsupLive_(ym, S, only) {
+  const d = payXsupData_(false);
+  if (only) {
+    const sb = payXsupStoreBy_(d.stores), kOnly = payXsupClockKey_(only, sb) || ('C:' + payXsupCode_(only)), full = d.approvedMap;
+    d.approvedMap = function (code) { const k = payXsupClockKey_(code, sb) || ('C:' + payXsupCode_(code)); return k === kOnly ? full(code) : {}; };
+  }
+  d.events = function () { return []; };
+  const auto = paySupportAutoCore_(ym, S, d), out = {};
+  if (!auto) return out;
+  Object.keys(auto.byEmp).forEach(function (id) {
+    ((auto.byEmp[id] || {}).stores || []).forEach(function (r) { const k = String(id).trim() + '|' + payXsupCode_(r.code); out[k] = payR2((out[k] || 0) + payNum(r.hours)); });
+  });
+  return out;
+}
+/** 薪資頁「人事成本分類」的跨店支援三列與明細（payroll_month／payroll_calc 回應的 xsup_cost）。金額是元（逐筆已取到分，合計用整數分加）。
+ *  out＝本店派出（扣）；in＝別家派來本店（加）；drift＝派出門市已鎖定、但鎖定的支援時數跟目前打卡核定不一樣（數字照鎖定那份，兩邊頁面都列）。 */
+function payXsupCostView_(ym, st, withDrift) {
+  if (!payXsupCostOn_(ym)) return null;
+  st = payStore(st);
+  const stK = payXsupCode_(st), L = payXsupLedger_(ym);
+  const sName = {}, nm = {};
+  payRead('store').forEach(function (s) { const c = payXsupCode_(s.code); if (c) sName[c] = String(s.name || c); });
+  payRead('master').forEach(function (m) { nm[payStore(m.store) + '|' + String(m.emp_id == null ? '' : m.emp_id).trim()] = String(m.name || ''); });
+  const sn = function (c) { c = payXsupCode_(c); return sName[c] || c; };
+  const nameOf = function (s, id) { return nm[s + '|' + id] || id; };
+  const yuan = function (c) { return c / 100; };
+  const me = L[st];
+  const out = { status: me ? me.status : 'none', src: me ? me.src : '', rows: [], total: 0, nocode: [], legacy: me ? me.legacy.length : 0, old_rule: !!(me && me.old_rule) };
+  let outC = 0;
+  if (me && me.store_only) Object.keys(me.store_only).sort().forEach(function (c) {
+    if (c === stK) return;
+    out.rows.push({ to: c, to_name: sn(c), amount: yuan(me.store_only[c]), store_only: true }); outC += me.store_only[c];
+  });
+  if (me) me.rows.forEach(function (x) {
+    if (!x.code) { if (x.hours || x.cent) out.nocode.push({ emp_id: x.emp_id, name: nameOf(st, x.emp_id), store: x.store, hours: x.hours, amount: yuan(x.cent) }); return; }
+    if (x.code === stK) return;
+    out.rows.push({ emp_id: x.emp_id, name: nameOf(st, x.emp_id), to: x.code, to_name: sn(x.code), hours: x.hours, rate: x.rate, amount: yuan(x.cent) }); outC += x.cent;
+  });
+  out.total = yuan(outC);
+  const inn = { from: [], total: 0, pending: [] };
+  let inC = 0;
+  Object.keys(L).sort().forEach(function (s) {
+    if (s === st) return;
+    const G = L[s], grp = { store: s, store_name: sn(s), status: G.status, src: G.src, rows: [], total: 0, store_only: false, legacy: G.legacy.length, old_rule: G.old_rule };
+    let gC = 0;
+    if (G.store_only && G.store_only[stK]) { grp.store_only = true; gC += G.store_only[stK]; }
+    G.rows.forEach(function (x) {
+      if (x.code !== stK) return;
+      grp.rows.push({ emp_id: x.emp_id, name: nameOf(s, x.emp_id), hours: x.hours, rate: x.rate, amount: yuan(x.cent) }); gC += x.cent;
+    });
+    if (grp.rows.length || grp.store_only) { grp.total = yuan(gC); inn.from.push(grp); inC += gC; }
+    else if (G.src === 'snapshot_nodetail') inn.pending.push({ store: s, store_name: sn(s), why: 'no_detail' });
+    else if (G.status === 'draft' && G.legacy.length) inn.pending.push({ store: s, store_name: sn(s), why: 'legacy' });
+  });
+  /* 還沒算薪資的派出門市：打卡對照上有同仁的打卡帳號在本店、本月在本店有核定時數，但那家這個月連草稿都沒有 → 那家派來的錢還沒進來 */
+  try {
+    const storeBy = payXsupStoreBy_(payRead('store')), myKey = payXsupClockKey_(stK, storeBy);
+    if (myKey) {
+      const amap = buildLatestApprovedMap(payClockRead(st, 'approved')), hasH = {};
+      Object.keys(amap).forEach(function (day) { if (String(day).slice(0, 7) !== ym) return; Object.keys(amap[day] || {}).forEach(function (id) { if (payNum((amap[day][id] || {}).approved_hours)) hasH[payXsupId_(id)] = true; }); });
+      const seen = {};
+      payXsupPayRows_(payRead('xmap')).forEach(function (r) {
+        if (!payXsupConfirmed_(r) || payXsupBool_(r.not_support)) return;
+        const P = payXsupCode_(r.pay_store);
+        if (!P || P === stK || L[payStore(P)] || seen[P]) return;
+        if (payXsupClockKey_(r.acct_store, storeBy) !== myKey || payXsupClockKey_(P, storeBy) === myKey) return;
+        if (!paySameGroup_((storeBy[P] || {}).support_group, (storeBy[stK] || {}).support_group)) return;
+        if (!hasH[payXsupId_(r.emp_id)]) return;
+        seen[P] = true; inn.pending.push({ store: P, store_name: sn(P), why: 'no_run' });
+      });
+    }
+  } catch (e) { /* 讀不到打卡表：只是少一句提示，不影響金額 */ }
+  inn.total = yuan(inC);
+  const view = { v: 1, ym: ym, store: st, out: out, in: inn, drift: [] };
+  if (withDrift) {
+    const pairs = function (s, rows, only) {   // 已鎖定派出門市 s 的逐筆，照 (工號, 被支援門市) 合計後跟目前打卡核定比
+      const agg = {}, keys = [];
+      rows.forEach(function (x) { if (!x.code || x.code === payXsupCode_(s) || (only && x.code !== only)) return; const k = x.emp_id + '|' + x.code; if (!agg[k]) { agg[k] = { h: 0, rate: x.rate, emp_id: x.emp_id, code: x.code }; keys.push(k); } agg[k].h = payR2(agg[k].h + x.hours); });
+      if (!keys.length) return;
+      const live = payXsupLive_(ym, s, only || null);
+      keys.forEach(function (k) {
+        if (!(k in live)) return;   // 這位同仁在那家沒有已確認的打卡帳號（手填的支援）：沒有打卡核定可比
+        const a = agg[k], now = live[k];
+        if (Math.abs(now - a.h) < 0.005) return;
+        view.drift.push({ from: s, from_name: sn(s), emp_id: a.emp_id, name: nameOf(s, a.emp_id), at: a.code, at_name: sn(a.code),
+                          locked_h: a.h, now_h: now, diff: paySupCents_(payR2(now - a.h), a.rate) / 100 });
+      });
+    };
+    try {
+      if (me && me.status === 'final' && me.rows.length) pairs(st, me.rows, null);
+      Object.keys(L).sort().forEach(function (s) { if (s !== st && L[s].status === 'final' && L[s].rows.length) pairs(s, L[s].rows, stK); });
+    } catch (e) { view.drift_failed = true; }
+  }
+  return view;
+}
+/** 派出門市鎖月擋項（Q4 甲②③④）。沒事回 null；要擋回 { ok:false, error:'xsup_gate', list, message }。
+ *  ②支援那天主管沒核定：同支援群組、會帶進本店薪資的別家打卡帳號，本月有打卡、那天沒有核定紀錄（同自動帶入「還有沒核定的日子」的判斷）。
+ *  ③打卡帳號對照沒確認：打卡對照是「建議」狀態、而且那個帳號本月在那家有打卡或核定時數（沒打卡的舊建議不擋）。
+ *  ④支援列沒填門市：要定案的請款逐筆裡，有時數或金額、卻沒有門市代碼的列。 */
+function payXsupLockGate_(ym, st, lockSup) {
+  if (!payXsupCostOn_(ym) || !payXsupGateOn_()) return null;
+  st = payStore(st);
+  const d = payXsupData_(true), auto = paySupportAutoCore_(ym, st, d);
+  const storeBy = payXsupStoreBy_(d.stores), homeK = payXsupClockKey_(st, storeBy), homeG = (storeBy[payXsupCode_(st)] || {}).support_group;
+  const nm = {}, nmId = {};
+  d.master.forEach(function (m) { if (payStore(m.store) !== st) return; const id = String(m.emp_id == null ? '' : m.emp_id).trim(); nm[id] = String(m.name || ''); nmId[payXsupId_(id)] = String(m.name || ''); });
+  const sn = function (c) { c = payXsupCode_(c); return String((storeBy[c] || {}).name || c); };
+  const md = function (day) { return (+String(day).slice(5, 7)) + '/' + (+String(day).slice(8, 10)); };
+  const list = [], lines = [];
+  const amapOf = {}, evOf = {};
+  const amap = function (c) { return amapOf[c] || (amapOf[c] = (function () { const raw = d.approvedMap(c) || {}, o = {}; Object.keys(raw).forEach(function (day) { o[day] = {}; Object.keys(raw[day] || {}).forEach(function (id) { o[day][payXsupId_(id)] = raw[day][id]; }); }); return o; })()); };
+  const evDays = function (c, eid) {
+    if (!evOf[c]) { evOf[c] = {}; (d.events(c) || []).forEach(function (e) { const day = d.tsDate(e.ts); if (String(day).slice(0, 7) !== ym || day >= d.today) return; const id = payXsupId_(e.emp_id); (evOf[c][id] = evOf[c][id] || {})[day] = true; }); }
+    return Object.keys(evOf[c][eid] || {}).sort();
+  };
+  if (auto) {
+    /* ② */
+    Object.keys(auto.byEmp).sort().forEach(function (id) {
+      ((auto.byEmp[id] || {}).stores || []).forEach(function (r) {
+        if (!payNum(r.pending_days) || !r.acct) return;
+        const A = amap(r.code), days = evDays(r.code, payXsupId_(r.acct)).filter(function (day) { return !(A[day] && A[day][payXsupId_(r.acct)]); });
+        if (!days.length) return;
+        const name = nm[String(id).trim()] || id;
+        list.push({ kind: 'unapproved', emp_id: id, name: name, code: r.code, store_name: sn(r.code), dates: days });
+        lines.push('・' + name + '：' + days.map(md).join('、') + ' 在' + sn(r.code) + '有打卡、主管還沒核定 → 請' + sn(r.code) + '主管先核定');
+      });
+    });
+    /* ③ */
+    const seen3 = {};
+    (auto.unmapped || []).forEach(function (u) {
+      const S = payXsupCode_(u.acct_store), sk = payXsupClockKey_(S, storeBy);
+      if (!sk || sk === homeK || !paySameGroup_(homeG, (storeBy[S] || {}).support_group)) return;   // 本店自己的帳號、沒有打卡表、跨品牌（不由本店發薪）：不影響本店薪水
+      const eid = payXsupId_(u.emp_id), k = S + '|' + eid + '|' + u.emp_no;
+      if (seen3[k]) return; seen3[k] = true;
+      const A = amap(S), hasAp = Object.keys(A).some(function (day) { return String(day).slice(0, 7) === ym && A[day][eid]; });
+      if (!hasAp && !evDays(S, eid).length) return;
+      let name = '';   // 本人在本店的打卡帳號（同一個管理系統編號、打卡店＝本店）→ 本店主檔姓名
+      payXsupPayRows_(d.xmap).forEach(function (x) {
+        if (name || String(x.emp_no) !== String(u.emp_no) || payXsupCode_(x.pay_store) !== payXsupCode_(st) || payXsupClockKey_(x.acct_store, storeBy) !== homeK) return;
+        name = nmId[payXsupId_(x.emp_id)] || '';
+      });
+      name = name || ('管理系統編號 ' + u.emp_no);
+      list.push({ kind: 'unmapped', emp_no: String(u.emp_no), name: name, code: S, store_name: sn(S), acct: String(u.emp_id) });
+      lines.push('・' + name + '：在' + sn(S) + '的打卡帳號 ' + String(u.emp_id) + ' 對照還沒確認 → 請到管理系統「同仁名單 → 打卡對照」確認');
+    });
+  }
+  /* ④ */
+  let rows = lockSup && Array.isArray(lockSup.rows) ? lockSup.rows : null;
+  if (!rows) {
+    rows = [];
+    payRead('run').forEach(function (rw) {
+      if (String(rw.ym) !== ym || payStore(rw.store) !== st) return;
+      let oi = rw.ot_info; if (typeof oi === 'string') { try { oi = JSON.parse(oi || '{}'); } catch (e) { oi = {}; } }
+      ((oi && Array.isArray(oi.xsup)) ? oi.xsup : []).forEach(function (x) { rows.push(x); });
+    });
+  }
+  rows.forEach(function (x) {
+    if (!x || payXsupCode_(x.code) || !(payNum(x.hours) || payNum(x.amount))) return;
+    const id = String(x.emp_id == null ? '' : x.emp_id).trim(), name = nm[id] || id, raw = String(x.store == null ? '' : x.store).trim();
+    list.push({ kind: 'nocode', emp_id: id, name: name, store: raw, hours: payR2(payNum(x.hours)) });
+    lines.push('・' + name + '：有一筆跨店支援沒有選門市（門市欄「' + (raw && raw !== '（未指定）' ? raw : '空白') + '」，' + payR2(payNum(x.hours)) + ' 小時）→ 請到「工時」的跨店支援明細選好門市、按「儲存工時」，重新計算後再鎖定');
+  });
+  if (!list.length) return null;
+  return { ok: false, error: 'xsup_gate', list: list,
+    message: '下面的跨店支援資料還沒處理好，不能鎖定（會影響支援同仁的薪水，也會影響被支援門市的人事成本）：\n' + lines.slice(0, 30).join('\n') + (lines.length > 30 ? '\n…共 ' + lines.length + ' 筆' : '') };
+}
+/* ═══════════ XSUPCOST END ═══════════ */
+
 // ---------- 損益系統唯讀端點（T15，mala-pnl-auto，月中人事成本估算） ----------
 // pnlPayroll（上面）只在「鎖定本月」時回鎖定快照的定案數字；損益系統想在月中就先看一份
 // 估算值（給草稿損益表參考），本端點就是給這個用的：即時重算「當月 1 日至昨天（台北）」
@@ -10278,9 +10518,18 @@ function paySupCents_(h, rt) {
   }
   return (m[1] && cents) ? -cents : cents;
 }
+/* 跨店請款固定費率「從某月起生效」（2026-12-03 主管定案後改成表）：每列 {from:'YYYY-MM', hq:總部同仁, other:門市／央廚同仁}，取 from ≤ 該月的最後一列。
+   要調費率＝在最後加一列新的 from（不要改舊列，已鎖定月份的快照存的是當時的 rate，未鎖的舊月份也不會跟著變）。payroll.html SUP_RATE_TABLE 要一起加。 */
+var PAY_SUP_RATE_TABLE = [{ from: '2026-11', hq: 300, other: 250 }];
+function paySupRateAt_(ym) {
+  var t = null; ym = String(ym || '');
+  PAY_SUP_RATE_TABLE.forEach(function (x) { if (ym >= x.from && (!t || x.from > t.from)) t = x; });
+  return t;
+}
 function pnlSupClaimRate_(ym, r, m, cfg) {
-  if (!(String(ym || '') >= '2026-11')) return null;
-  return PAY_SUP_FLAT_HQ.indexOf(payXsupRowStore_(m && m.store)) >= 0 ? 300 : 250;
+  var t = paySupRateAt_(ym);
+  if (!t) return null;
+  return PAY_SUP_FLAT_HQ.indexOf(payXsupRowStore_(m && m.store)) >= 0 ? t.hq : t.other;
 }
 /** 跨店請款加成：payroll.html supXAddAll 的逐字 port（2026-11-22；r3 Codex 擋項 1）。有 xr 戳記用 xclaim（含休息日／例假／國定假日／選舉日），沒有照舊 cross_ot。
  *  引擎的 xclaim／cross_ot 已經是「這個人、這家店、整月」的合計 → 每家店只入帳一次：給同一家店「沒有指定金額」的支援列（有門市代碼的優先，r4）；
