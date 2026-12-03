@@ -1993,13 +1993,15 @@ const OT_MONTH_CAP=54;
 /* 總監免打卡（2026-12-01 總監排班第一包）：後端認出總監、而且本月沒有任何時數的正職才帶 ot_info.dir_exempt；薪資表與 CSV／Excel 的「超時／不足」直接寫 (r.ot_info&&r.ot_info.dir_exempt) 判斷（不另包函式：既有測試會單獨抽出 renderRun／匯出函式來跑）。只改顯示，surplus_hours 數值照存 */
 /** 總監名單對不到唯一一位的提醒列（只提示、不擋鎖定、不改金額）。主檔找不到的併成一行灰字（不在這裡發薪就不用處理） */
 function dirWarnRows(list){
-  const out=[],none=[];
+  const out=[],none=[],dupId=[];
   (list||[]).forEach(x=>{const nm=esc(x.name),n=Number(x.n)||0;
     if(x.kind==='none'){none.push(nm);return}
+    if(x.kind==='dup_id'){dupId.push(nm);return}
     const why=x.kind==='dup'?`總部三個計薪單位的員工設定有 ${n} 位同名，分不出是哪一位`
       :x.kind==='dup_dir'?`管理系統的總監名單有 ${n} 位同名，對到員工設定的同一個人`
       :'員工設定的姓名寫法跟管理系統不同（空白或全形半形）';
     out.push(`<li><b style="color:#b7791f">總監 ${nm}</b>：<span style="color:#b7791f">${why}，這位照一般同仁顯示（沒有「免打卡」）。請確認員工設定的姓名。這個提醒不會擋鎖定、不影響金額。</span></li>`)});
+  if(dupId.length) out.push(`<li style="color:var(--muted)">主檔工號重複，這位不當總監處理：${dupId.join('、')}</li>`);
   if(none.length) out.push(`<li style="color:var(--muted)">管理系統總監名單有 ${none.length} 位在總部三個計薪單位的員工設定找不到同名的人：${none.join('、')}（不在這裡發薪就不用處理）</li>`);
   return out;
 }

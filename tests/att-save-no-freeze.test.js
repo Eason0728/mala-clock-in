@@ -645,10 +645,16 @@ console.log('\n── §7 改動範圍 ──');
     while ((mm = re.exec(src))) idx.push([mm[1], mm.index]);
     idx.forEach(([nm, i], k) => { o[nm] = src.slice(i, k + 1 < idx.length ? idx[k + 1][1] : src.length).replace(/\n\/\*[\s\S]*$/, ''); });
     return o; };
+  /* 疊在上面的「薪資頁加速第 2 步第一包」（perf/pay-read-batch-shadow；看得到 paySelfSS_）有自己的改動清點
+     （tests/pay-read-batch-shadow.test.js 六：工作樹拿掉那包的行後＝基準 commit 逐字相同）。工作樹有那包時，這一節改拿固定 commit 的 Payroll.gs
+     （＝那包合併前的主線）來清點本 PR 的範圍，不拿會變動的 origin/main；沒有那包＝照舊比工作樹。固定 commit 在 tests/helpers/bshadow-base.js（ATT_FW_INV_REF 可覆蓋）。 */
+  const SRC7B = /function paySelfSS_\(/.test(NEW_SRC)
+    ? require('./helpers/strip-job-allow')(require('./helpers/strip-short-display')(require('./helpers/bshadow-base').src(process.env.ATT_FW_INV_REF)))
+    : NEW_SRC;
   /* 疊在上面的「總監免打卡」（2026-12-01 總監排班第一包）加的幾處先拿掉再清點（tests/helpers/dir-exempt-strip.js；範圍由 tests/director-exempt.test.js 守）；沒有那幾處＝原樣 */
-  const DIRX = require('./helpers/dir-exempt-strip')(NEW_SRC);
+  const DIRX = require('./helpers/dir-exempt-strip')(SRC7B);
   ok(DIRX.missing.length === 0 || DIRX.missing.length === DIRX.n, '§7 總監免打卡那幾處：要嘛全部都在、要嘛全部都不在', DIRX.missing);
-  const NEW7 = DIRX.missing.length === DIRX.n ? NEW_SRC : DIRX.src;
+  const NEW7 = DIRX.missing.length === DIRX.n ? SRC7B : DIRX.src;
   const FO = fnMap(BASE_SRC), FN = fnMap(NEW7);
   const ATT_FW_FNS = ['handlePayrollInputSet', 'handlePayrollInputs', 'handlePayrollMonth', 'payAnnualInfo', 'payAttFwOn_', 'payAttVer_', 'payCellBlank_',
     'payInputFwSet_', 'payInputFw_', 'payInputsBase', 'payLeaveFlatRows', 'payLeaveUsedBefore', 'paySavedInputs', 'payAttQtrOk_',   // payAttQtrOk_：時數只認 0.25 倍數（第二輪）
@@ -664,7 +670,7 @@ console.log('\n── §7 改動範圍 ──');
   const unFw = (x) => x.replace(/      if \(dedup && !payInputSupportOnly_\(r\)\) \{\n        if \(payInputFw_\(r\)\) \{[^\n]*\n[^\n]*\n[^\n]*\n        \} else manualM\[m\] = true;\n      \}\n/, '      if (dedup && !payInputSupportOnly_(r)) manualM[m] = true;\n')
     .replace(/        if \(dedup && st2 === stA && legacyCol\[code\] && \(manualM\[d\.slice\(0, 7\)\] === true \|\| \(manualM\[d\.slice\(0, 7\)\] && manualM\[d\.slice\(0, 7\)\]\[code\]\)\)\) return;/,
       '        if (dedup && st2 === stA && manualM[d.slice(0, 7)] && legacyCol[code]) return;');
-  ok(eng(NEW7) !== eng(BASE_SRC) && unFw(eng(NEW7)) === eng(BASE_SRC), '§7 薪資計算引擎區段（payR0～Handlers）：換回 payLeaveUsedBefore 兩處原句後跟基準逐位元組相同（其他引擎改動都會讓這項紅）');
+  ok(eng(NEW7) !== eng(BASE_SRC) && unFw(eng(NEW7)) === eng(BASE_SRC) && eng(NEW_SRC) === eng(SRC7B), '§7 薪資計算引擎區段（payR0～Handlers）：換回 payLeaveUsedBefore 兩處原句後跟基準逐位元組相同（其他引擎改動都會讓這項紅）');
   // 頂層（函式以外）只多了存檔不凍結的常數／var
   const top = (x) => x.split('\n').filter((l) => /^(var|const|let) /.test(l));
   eq(top(NEW7).filter((l) => top(BASE_SRC).indexOf(l) < 0).map((l) => l.split('=')[0].trim()), ['var PAY_ATT_FW_FROM', 'var PAY_ATT_PUNCH_COLS', 'var PAY_ATT_QTR_COLS', 'var PAY_ATT_QTR_MAX', 'var PAY_ATT_CONFLICT_MSG'], '§7 頂層只多五個存檔不凍結的常數');
