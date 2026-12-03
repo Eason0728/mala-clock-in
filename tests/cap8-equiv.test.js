@@ -1,9 +1,10 @@
-/* 休息日 8 小時（2026-12-03）不變式：
+/* 休息日／例假 8 小時（2026-12-03；國定假日改定同正常出勤＝10）不變式：
  *  ① 開關關（沒設、填錯值）＝現行：跟主線（CAP8_BASE，預設 afb860c）逐位元組相同——每一步回應、寫進的列、讀表次數、快取鍵；
  *     屬性讀取只多「CAP8_REST_ON」那一次（收卡開著時才讀），relay_pull 回應相同。
  *  ② 開關開、不是 8 小時日（上班日、請假日、空白、沒發布、發布不穩定、讀不到）＝現行：回應與寫入跟開關關相同。
  *  ③ 開關開、8 小時日：鎖卡時刻＝主線演算法把門檻換成 8 算出的時刻（主線檔案只把 CAP_H 改 8 跑），其餘相同。
  *  ⑤ 原本 10 小時會鎖住的人，開關開不會變成不鎖，而且系統卡不會比較晚。
+ *  ⑥ 一般上班日與國定假日（薪資清單有這天、格子是 W／L國／其他請假／空白）都不會被 8 小時鎖：開關開跟開關關每一步相同。
  * 用真函式跑（Code／Liff／Rest／Requests／Cap10／RelayG）；隨機日程、名字一律假名。 */
 'use strict';
 const path = require('path');
@@ -31,15 +32,15 @@ const dayStr = (ms) => { const x = new Date(ms + 8 * 3600000); return x.getUTCFu
 const hm = (ms) => { const x = new Date(ms + 8 * 3600000); return z(x.getUTCHours()) + ':' + z(x.getUTCMinutes()); };
 const isoT = (ms) => { const x = new Date(ms + 8 * 3600000); return dayStr(ms) + 'T' + z(x.getUTCHours()) + ':' + z(x.getUTCMinutes()) + ':' + z(x.getUTCSeconds()); };
 const SHIFTS = [{ id: 'A', name: 'A', start: '10:00', end: '19:00', break_min: 60 }, { id: 'N', name: 'N', start: '08:00', end: '17:00', break_min: 0 }];
-const REST = [{ t: 'R' }, { t: 'H' }, { t: 'H', s: 'A' }, { t: 'L', l: '國' }];
-const OTHER = [{ t: '' }, { t: 'W', s: 'N' }, { t: 'W', s: 'A' }, { t: 'L', l: '特' }, null];
+const REST = [{ t: 'R' }, { t: 'H' }, { t: 'H', s: 'A' }];
+const OTHER = [{ t: '' }, { t: 'W', s: 'N' }, { t: 'W', s: 'A' }, { t: 'L', l: '特' }, { t: 'L', l: '國' }, null];
 
 function scenario(kind) {
   const base = T('2026-11-29T00:00:00') + (1 + Math.floor(rnd() * 25)) * 86400000;
   const D = dayStr(base), idx = Math.round((T(D + 'T00:00:00') - T('2026-11-29T00:00:00')) / 86400000);
   const cells = []; for (let i = 0; i < 28; i++) cells.push(pick(REST.concat(OTHER)));
-  cells[idx] = kind === 'rest' ? pick(REST) : kind === 'other' ? pick(OTHER) : pick(REST.concat(OTHER));
-  const hol = kind === 'other' ? 'none' : pick(['none', 'none', 'day']);
+  cells[idx] = kind === 'rest' ? pick(REST) : (kind === 'other' || kind === 'hol') ? pick(OTHER) : pick(REST.concat(OTHER));
+  const hol = kind === 'hol' ? 'day' : pick(['none', 'none', 'day']);   // 國定假日清單一律不看（⑥）
   const firstIn = T(D + 'T00:00:00') + (5 + Math.floor(rnd() * 56) / 4) * 3600000 + Math.floor(rnd() * 15) * 60000;
   const ev = []; let t = firstIn, type = 'in';
   const n = pick([1, 1, 2, 3, 3, 4]);
@@ -141,6 +142,20 @@ console.log('\n════ ③ 8 小時日＝主線演算法換成 8 ═══�
   bad.slice(0, 3).forEach((x) => console.log('  ✗ ' + JSON.stringify(x)));
   check('E20', '休息日／例假／國定假日 ' + N + ' 串：系統卡時刻、鎖不鎖、解鎖時間跟「主線 CAP_H 改 8」相同', bad.length, 0);
   check('E20c', '涵蓋：8 小時日真的寫了系統卡', n8 > 50, true);
+}
+
+console.log('\n════ ⑥ 一般上班日、國定假日不會被 8 小時鎖 ════');
+{
+  const bad = []; let locked = 0;
+  for (let i = 0; i < N; i++) {
+    const sc = scenario('hol'); sc.updated = '2026-11-28T02:00:00.000Z';
+    const a = run(world(sc, NEW.cap, NEW.relay, undefined), sc), b = run(world(sc, NEW.cap, NEW.relay, '1'), sc);
+    if (JSON.stringify(a.out) !== JSON.stringify(b.out) || JSON.stringify(a.rows) !== JSON.stringify(b.rows)) bad.push([i, sc.cells[sc.idx], JSON.stringify(a.out).slice(0, 160), JSON.stringify(b.out).slice(0, 160)]);
+    locked += a.rows.filter((r) => r.indexOf('system_cap') >= 0).length;
+  }
+  bad.slice(0, 3).forEach((x) => console.log('  ✗ ' + JSON.stringify(x)));
+  check('E40', '國定假日（薪資清單有這天）格子 W／L國／L特／空白，' + N + ' 串：開關開跟關每一步回應、寫入列都相同（照 10 小時）', bad.length, 0);
+  check('E40c', '涵蓋：這些日子照 10 小時有寫系統卡', locked > 20, true);
 }
 
 console.log('\n════ ⑤ 原本會被 10 小時鎖住的，開關開不會不鎖、也不會比較晚 ════');

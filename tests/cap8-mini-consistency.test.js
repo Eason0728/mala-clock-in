@@ -1,7 +1,7 @@
-/* 休息日 8 小時（2026-12-03）：Google 與快速通道（mini 擋卡引擎）對同一筆判定要一致。
+/* 休息日／例假 8 小時（2026-12-03；國定假日同正常出勤）：Google 與快速通道（mini 擋卡引擎）對同一筆判定要一致。
  * Google＝測試沙盒（gs-sandbox，Date 物件照 Google 一樣存在試算表格子裡）；
- * mini＝mala-clock-relay 的真引擎（server/lib/engine.js），資料只靠 Google 這份 RelayG.gs relay_pull 回的內容（屬性、班表、國定假日清單都經 relay_pull）。
- * 兩邊載的是同一份 Cap10.gs／Code.gs／Liff.gs／Rest.gs，比的是：屬性有沒有傳過去（RELAYG_PROPS_）、分頁有沒有傳過去（RELAYG_SHEETS_＋payroll_holiday）、
+ * mini＝mala-clock-relay 的真引擎（server/lib/engine.js），資料只靠 Google 這份 RelayG.gs relay_pull 回的內容（屬性、班表都經 relay_pull）。
+ * 兩邊載的是同一份 Cap10.gs／Code.gs／Liff.gs／Rest.gs，比的是：屬性有沒有傳過去（RELAYG_PROPS_）、班表有沒有傳過去（RELAYG_SHEETS_ 原本就有 sched_pub）、
  * 格子經 relayGCell_ 轉成文字之後（Date → ISO 字串）判出來的是不是同一個門檻、同一張系統卡。
  * 需要 mala-clock-relay 工作資料夾（RELAY_REPO，預設 ~/dev/mala-clock-relay）；找不到整組跳過並大聲印出（REQUIRE_RELAY=1 時直接失敗）。
  * 不含：假單（mini 本來就沒有 requests 副本，已知接受的限制）、跨店（跨店讀卡另有測試）。名字一律假名、試算表 ID 全是假的。 */
@@ -102,14 +102,14 @@ for (let i = 0; i < N; i++) {
   cov.n++;
   if (gst && gst.need_h === 8) { cov.need8++; if (gst.locked) cov.locked8++; if (gst.in_block) cov.in8++; } else cov.need10++;
   if (sc.holMode === 'str' || sc.holMode === 'date' || sc.holMode === 'own') cov.hol++;
-  if (sc.holMode === 'date' && sc.v8 === '1' && gst && gst.need_h === 8) cov.dateHol++;
+  if (sc.holMode !== 'none' && sc.holMode !== 'nosheet' && sc.v8 === '1' && gst && gst.locked && !gst.need_h) cov.dateHol++;   // 國定假日清單有這天、照 10 鎖
   if (sc.updated !== '2026-11-28T02:00:00.000Z') cov.unstable++;
   if (a !== b) diffs.push([i, sc.D, sc.v8, sc.holMode, sc.pubMode, a, b]);
 }
 console.log('跑了 ' + N + ' 組（' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒）；涵蓋 ' + JSON.stringify(cov));
 diffs.slice(0, 5).forEach((d) => console.log('  ✗ ' + JSON.stringify(d)));
 check('X01', 'Google 與 mini：' + N + ' 組隨機日程，開頁判斷（鎖不鎖、系統卡時間、解鎖時間、字句、8／10、今日時數）全部相同', [cov.n, diffs.length], [N, 0]);
-check('X02', '涵蓋：8 小時日有鎖、有擋上班卡、國定假日清單（含 Sheets 日期物件）判到 8、有不穩定發布', [cov.locked8 > 50, cov.in8 > 10, cov.dateHol > 5, cov.unstable > 300], [true, true, true, true]);
+check('X02', '涵蓋：8 小時日有鎖、有擋上班卡、國定假日清單有這天時照 10 鎖、有不穩定發布', [cov.locked8 > 50, cov.in8 > 10, cov.dateHol > 5, cov.unstable > 300], [true, true, true, true]);
 
 // 反向對照：relay_pull 沒帶開關（舊 RelayG）→ 兩邊一定有差（證明 X01 真的比得出差異）
 {
@@ -126,11 +126,11 @@ check('X02', '涵蓋：8 小時日有鎖、有擋上班卡、國定假日清單�
   check('X03', '反向對照：mini 沒拿到開關（舊 RelayG.js）時抓得到不一致', caught > 0, true);
 }
 {
-  // 開關 '1' 時 relay_pull 有帶 payroll_holiday、沒開時不帶（回應跟改版前一樣）
+  // relay_pull：開關開才多帶 CAP8_REST_ON；任何時候都不帶 payroll_holiday（國定假日不看）
   const sc = scenario(); sc.holMode = 'str';
   sc.v8 = '1'; const p1 = google(sc).sb.handleRelayPull_({ relay_key: RK, with: { sheets: true, props: true } });
   sc.v8 = undefined; const p0 = google(sc).sb.handleRelayPull_({ relay_key: RK, with: { sheets: true, props: true } });
-  check('X04', 'relay_pull：開關開才帶 payroll_holiday 與 CAP8_REST_ON；沒開時 sheets 只有原本那幾張、props 沒有這個鍵',
-    [!!p1.sheets.payroll_holiday, p1.props.CAP8_REST_ON, Object.keys(p0.sheets).sort(), 'CAP8_REST_ON' in p0.props], [true, '1', ['notices', 'ot_month', 'sched_pub'].filter((k) => k in p0.sheets).sort(), false]);
+  check('X04', 'relay_pull：開關開 props 有 CAP8_REST_ON、沒開沒有；兩種都不帶 payroll_holiday、sheets 一樣',
+    [p1.props.CAP8_REST_ON, 'CAP8_REST_ON' in p0.props, 'payroll_holiday' in p1.sheets, JSON.stringify(Object.keys(p1.sheets).sort()) === JSON.stringify(Object.keys(p0.sheets).sort())], ['1', false, false, true]);
 }
 done();

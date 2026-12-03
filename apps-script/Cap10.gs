@@ -43,8 +43,8 @@
    - 2026-11-24 跨店補時（主管「現行版本就有的跨店時數漏算。繼續做」，設計 docs/cap10-newdef/peer-fill.md）：REST_CAP_ON '3'＝收卡＋跨店補時、'4'＝再加班表寬限；
      別家店那段缺卡也用那家店的班表補（capMakeFillAll_）；只在本店那段／沒在上班時用（capFillPick_），別家店那段照 38d0340。'1'／'2' 不變。
      屬性用 REST_CAP_ON 的值（而不是新屬性）：mini 擋卡引擎只拉 RELAYG_PROPS_ 那三個屬性，新屬性 mini 看不到、兩邊會判得不一樣。
-   - 2026-12-03 休息日／例假／國定假日 8 小時（主管「排定休假加班的人在出勤時間第八個小時系統自動鎖卡（比照現行10小時）」
-     「實際工時滿 8 小時（扣休息）」「國定假日出勤算在內」「班表還沒排、或系統讀不到班表時，不要鎖」；設計 ~/加盟名單平台/_brain_out/cap8-1203/progress.md）：
+   - 2026-12-03 休息日／例假 8 小時（主管「排定休假加班的人在出勤時間第八個小時系統自動鎖卡（比照現行10小時）」
+     「實際工時滿 8 小時（扣休息）」「班表還沒排、或系統讀不到班表時，不要鎖」；國定假日改定「國定假日是同正常出勤」＝10；設計 ~/加盟名單平台/_brain_out/cap8-1203/progress.md）：
      獨立開關 CAP8_REST_ON 恰為 '1' 才開（其他值、沒設＝關，關著跟改版前逐位元組相同）；mini 經 RELAYG_PROPS_ 拿到同一個值。
      門檻一律經 capNeedH_（8 或 10），算法、取整、假單、寬限、補時、寫卡、鎖 11 小時都跟 10 小時同一套，只有門檻不同。詳見下方「8 小時日」一節。
    九店整檔共用；動作掛在 Liff.gs LIFF_HANDLERS，不改各店 程式碼.js。 */
@@ -829,12 +829,13 @@ function capGraceSingle_(me) {
   } catch (e) { Logger.log('CAP 寬限讀名冊失敗（照舊）：' + e); return false; }
 }
 
-/* ── 8 小時日：休息日、例假、國定假日（2026-12-03）──
+/* ── 8 小時日：休息日、例假（2026-12-03）──
    主管原話：「我要同仁是排定休假加班的人在出勤時間第八個小時系統自動鎖卡（比照現行10小時），做得到嗎」
-            「實際工時滿 8 小時（扣休息）。」「國定假日出勤算在內。」「班表還沒排、或系統讀不到班表時，不要鎖。」
-            「門市也要扣休息」→ 一度定「乙，照班表班別的休息分鐘」→ 最後定案「鎖卡要依照打卡紀錄」（讀法二：兩條都只照打卡紀錄，8 小時也不看班別休息）。
-   規則（一句話）：開關開著、本店那段上班卡那天在本店已發布班表上是休息日 H／例假 R／國定假日（格子 L＋國，或薪資 payroll_holiday 的日期），
-     門檻就是 8 小時；已達時數跟 10 小時同一個算法、同一支函式（capDayMs_：打卡每張取整 15 分＋已核准請假／出差；央廚、總部扣固定不打卡休息；門市不另扣）；其他一律照 10 小時。
+            「實際工時滿 8 小時（扣休息）。」「班表還沒排、或系統讀不到班表時，不要鎖。」
+            休息：「鎖卡要依照打卡紀錄」（讀法二：兩條都只照打卡紀錄，不看班別休息分鐘）。
+            國定假日：一度說「國定假日出勤算在內」，改定「國定假日是同正常出勤」＝國定假日照 10。
+   規則（一句話）：開關開著、本店那段上班卡那天在本店已發布班表上那一格是休息日 H 或例假 R → 門檻 8 小時；其他（上班 W、請假 L 含 L國、空白）一律 10。
+     已達時數跟 10 小時同一個算法、同一支函式（capDayMs_：打卡每張取整 15 分＋已核准請假／出差；央廚、總部扣固定不打卡休息；門市不另扣）。
    ①開關：指令碼屬性 CAP8_REST_ON 恰為 '1'（屬「新增限制」：沒設、填錯＝關）。只在 REST_CAP_ON 開著時才讀（capCheck_），關著＝needOf 不給＝逐位元組跟改版前一樣。
      mini 經 RelayG.gs RELAYG_PROPS_ 拿到同一個值（mini 擋卡引擎的屬性只有那幾個）。
    ②哪天：看「那段上班卡那天」（跨午夜算開始那天，同收卡）；擋上班卡（沒在上班）看今天。只看本店（REST_PEERS_ 本店代碼）本人工號的已發布班表格子。
@@ -842,18 +843,12 @@ function capGraceSingle_(me) {
    ③班表要「穩定」：那期發布時間（sched_pub updated_at）要早於「那段上班卡（擋上班卡時＝現在）」至少 CAP8_STABLE_MIN 分鐘。
      當天中途才發布、或剛重發 → 這段照 10（不追溯鎖）；也讓 mini（班表副本最多晚約 10 分）跟 Google 看到同一版才生效。
    ④讀不到、沒發布、沒有這個人、格子空白、updated_at 讀不懂 → 10。
-   ⑤國定假日：格子 L＋國（同 Payroll.gs payOtKindOf），或日期在光復 payroll_holiday 那個月的日期（同 payHolidayRow／payHolidayDates：本店專屬列優先、否則集團共用列）。
-     格子要有內容（R/H/W/L）才看清單（班表沒排＝不要鎖）。清單讀不到＝只看格子。⚠ 薪資的「同期 L國 移假」（payHolMoved_）、計時「節日當天」（payPtHolDates_）沒有照做：
-     移假的正職在原國定假日上班也是 8（比薪資嚴），待主管確認；計時與正職不分（大腦預設）。
-   ⑥休息：只照打卡紀錄（主管 12/03「鎖卡要依照打卡紀錄」讀法二）。同仁打了休息卡離開的那段不算，沒打就照打卡時數算；央廚、總部照現行扣固定休息帶。
-     班表只用來判斷是不是 8 小時日，不讀班別的休息分鐘。 */
+   ⑤國定假日剛好排成 H 或 R → 照格子（8）；國定假日排上班、排 L國 卻來上班 → 10。不讀薪資的國定假日清單。 */
 var CAP_REST_H = 8;
 var CAP8_PROP = 'CAP8_REST_ON';
 var CAP8_STABLE_MIN = 20;          // ③：Google 快取 5 分；mini 班表副本 5 分＋快取 5 分；留餘裕
 var CAP_LEAVE_ODD_H = 10;          // 假單本身 ≥ 這麼多小時＝資料異常（capLiveLeaves_）；是資料檢查界線，不是門檻，不隨 8 小時日變（變了反而讓 8 小時日少算假單、可能比 10 小時晚鎖）
 var CAP8_CK = 'cap8s1:';           // 8 小時日用的班表快取（只留格子種類、發布時間；跟寬限 capgr1:／補缺卡 capfl1: 分開，'1'／'2' 的快取一個字不動）
-var CAP8_HOL_CK = 'cap8h1:';
-var CAP_PAY_DEFAULT_ = 'SSLGF';    // 同 Payroll.gs PAY_DEFAULT_STORE（payroll_holiday 的光復店別；其他店＝班表店別大寫，同 paySchedCode_ 的反向）
 
 /** 門檻（小時）：所有用到門檻的地方都經這裡（tests/cap8-restday.test.js 掃原始碼鎖住）。
  *  needOf 沒給＝10；別家店那段（store 有值）＝10；needOf 回的不是 8 一律 10；任何錯＝10。 */
@@ -888,7 +883,7 @@ function capMakeNeed_(me, v8) {
     return h;
   };
 }
-/** 本店（班表店別 alias）本人某天的門檻：8（休息日 H、例假 R、國定假日）或 10。 */
+/** 本店（班表店別 alias）本人某天的門檻：8（休息日 H、例假 R）或 10。 */
 function capRestDayH_(alias, empId, day, refMs) {
   var pi = capSchedPeriod_(day);
   if (!pi) return CAP_H;
@@ -897,15 +892,13 @@ function capRestDayH_(alias, empId, day, refMs) {
   var cells = Object.prototype.hasOwnProperty.call(data.e, empId) ? data.e[empId] : null;
   if (typeof cells !== 'string' || cells.length <= pi.idx) return CAP_H;
   var c = cells.charAt(pi.idx);
-  if ('RHWLG'.indexOf(c) < 0) return CAP_H;                                 // 空白、不認得＝班表沒排
-  return (c === 'R' || c === 'H' || c === 'G' || capHolOn_(alias, day)) ? CAP_REST_H : CAP_H;
+  return (c === 'R' || c === 'H') ? CAP_REST_H : CAP_H;                    // 上班、請假（含 L國）、空白、不認得＝10
 }
-/** sched_pub 一格 → 一個字：R／H／W／L、L＋國＝G、其他（空白、壞）＝'_'。 */
+/** sched_pub 一格 → 一個字：R／H／W／L（含 L國）、其他（空白、壞）＝'_'。 */
 function capRestCellCh_(c) {
   if (!capGraceObj_(c)) return '_';
   var t = String(c.t === undefined || c.t === null ? '' : c.t);
-  if (t === 'L') return String(c.l || '') === '國' ? 'G' : 'L';
-  return (t === 'R' || t === 'H' || t === 'W') ? t : '_';
+  return (t === 'R' || t === 'H' || t === 'W' || t === 'L') ? t : '_';
 }
 /** sched_pub 一列 → {u: 發布時間毫秒|null, e:{工號: 28 個字}}；資料壞或沒發布（墓碑）回 null。 */
 function capRestSlim_(dataStr, updatedAt) {
@@ -955,48 +948,6 @@ function capRestSched_(alias, period) {
   try { cache.putAll(put, CAP_SCHED_CACHE_S); } catch (e) { Logger.log('CAP8 班表快取寫不進去（下次再讀）：' + e); }
   return Object.prototype.hasOwnProperty.call(all, k) ? all[k] : null;
 }
-/** 這天是不是國定假日（薪資 payroll_holiday 那個月的日期；本店專屬列優先、否則集團共用列，同 payHolidayRow／payHolidayDates）。讀不到＝false。 */
-function capHolOn_(alias, day) {
-  try {
-    var rows = capHolRows_();
-    if (!rows) return false;
-    var ym = day.slice(0, 7), st = alias === '' ? CAP_PAY_DEFAULT_ : alias.toUpperCase(), own = null, glob = null;
-    rows.forEach(function (h) {
-      if (h.ym !== ym) return;
-      if (h.st === st && st !== '' && !own) own = h;
-      if (h.st === '' && !glob) glob = h;
-    });
-    var row = own || glob;
-    return !!row && row.d.indexOf(day) >= 0;
-  } catch (e) { return false; }
-}
-/** payroll_holiday（光復試算表）→ [{ym, st, d:[日期]}]；沒有這張表或表頭不對回 null。快取 CAP_SCHED_CACHE_S。
- *  ym、store 跟 Payroll.gs 一樣用 String(格子) 比；日期：Date 物件＝台北日期、文字＝逗號／空白切開後每段取前 10 字（同 payDateStr）。 */
-function capHolRows_() {
-  var cache = CacheService.getScriptCache(), hit;
-  try { hit = capGraceParse_(cache.get(CAP8_HOL_CK + 'v')); } catch (e) { hit = undefined; }
-  if (capGraceObj_(hit) && hit.v === 1 && (hit.rows === null || Array.isArray(hit.rows))) return hit.rows;
-  var me = capSelf_(), ss = null, rows = null;
-  try { ss = me.isGf ? getSS() : (me.gfSs ? SpreadsheetApp.openById(me.gfSs) : null); } catch (e) { ss = null; }
-  if (!ss) return null;
-  var sh = ss.getSheetByName('payroll_holiday');
-  if (sh) {
-    var vals = sh.getDataRange().getValues(), head = (vals[0] || []).map(function (x) { return String(x); });
-    var iy = head.indexOf('ym'), is = head.indexOf('store'), id = head.indexOf('dates');
-    if (iy >= 0 && is >= 0 && id >= 0) {
-      rows = [];
-      for (var r = 1; r < vals.length; r++) {
-        var v = vals[r][id], d;
-        if (Object.prototype.toString.call(v) === '[object Date]') d = [Utilities.formatDate(v, 'Asia/Taipei', 'yyyy-MM-dd')];
-        else d = String(v === null || v === undefined ? '' : v).split(/[,，\s]+/).filter(Boolean).map(function (x) { return String(x).trim().slice(0, 10); });
-        rows.push({ ym: String(vals[r][iy]), st: String(vals[r][is] === null || vals[r][is] === undefined ? '' : vals[r][is]), d: d });
-      }
-    }
-  }
-  try { cache.put(CAP8_HOL_CK + 'v', JSON.stringify({ v: 1, rows: rows }), CAP_SCHED_CACHE_S); } catch (e) {}
-  return rows;
-}
-
 /* ── 讀寫 ── */
 
 /** 本店不打卡休息時段（央廚 12:00–13:00、總部 14:00–15:00；其他店空白＝null） */
@@ -1107,7 +1058,7 @@ function capCheck_(ss, me, nowMs, ownRows, mode) {
       // '4'（寬限＋補時）：有別家店的卡＝多店，不給寬限（兩份名冊快取版本不同時偏安全；#234 審查殘餘）
       if ((mode === 'auto' || mode === 'in') && !r.due.store && capGraceOn_() && !(fillOn && capPeerPunchToday_(ev, now)) && !capGraceMultiCached_(me) && capGraceLate_(me.emp_id, r.due.in, r.due.at) && capGraceSingle_(me)) {
         st.grace = r.due.at;
-        if (r.need === CAP_REST_H) st.need_h = CAP_REST_H;   // 8 小時日（國定假日上班日才可能走到寬限）：打卡頁提示講「已滿 8 小時」
+        if (r.need === CAP_REST_H) st.need_h = CAP_REST_H;   // 8 小時日（寬限只認上班格，休息日／例假實際走不到；留著讓字句跟門檻一致）
         return st;
       }
       sys = r.due.at; needH = r.need === CAP_REST_H ? CAP_REST_H : CAP_H;

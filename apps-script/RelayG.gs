@@ -30,11 +30,6 @@ function relayGHash_(v, key) {
   if (v === '' || v === null || v === undefined) return '';
   return relayUidHash_(String(v), key);   // Liff.gs：HMAC-SHA256(RELAY_KEY, 值) 十六進位
 }
-/** 休息日 8 小時（2026-12-03，Cap10.gs capHolRows_）開著時，mini 也要有國定假日清單（光復 payroll_holiday）。
- *  開關不是 '1'＝不多帶（relay_pull 回應跟改版前一樣）；只有光復有這張表，別家店 getSheetByName 是 null 照樣不帶。 */
-function relayGCap8Sheets_() {
-  try { return PropertiesService.getScriptProperties().getProperty('CAP8_REST_ON') === '1' ? ['payroll_holiday'] : []; } catch (e) { return []; }
-}
 function relayGCell_(v) {
   if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, 'Asia/Taipei', "yyyy-MM-dd'T'HH:mm:ssXXX");
   return v;
@@ -281,7 +276,7 @@ function handleRelayPull_(body) {
   }
   if (w.sheets) {
     out.sheets = {};
-    RELAYG_SHEETS_.concat(relayGCap8Sheets_()).forEach(function (nm) {
+    RELAYG_SHEETS_.forEach(function (nm) {
       var s = ss.getSheetByName(nm);
       if (s) out.sheets[nm] = s.getDataRange().getValues().map(function (row) { return row.map(relayGCell_); });
     });
