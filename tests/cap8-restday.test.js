@@ -260,7 +260,14 @@ console.log('\n════ 七之二、班表寬限（國定假日上班日才�
 {
   const m = world(D + 'T18:30:00', [], { sched: sched(H) });
   m.sb.capCheck_ = () => ({ locked: false, in_block: false, grace: T(D + 'T18:00:00'), need_h: 8 });
-  check('K67', '寬限沒代記、8 小時日：開頁回 grace_hm＋cap_h 8', m.sb.capStatusFor_(m.self, ME, null), { locked: false, in_block: false, grace_hm: '18:00', cap_h: 8 });
+  check('K67', '（字句保險）寬限結果帶 need_h 8 時開頁回 cap_h 8', m.sb.capStatusFor_(m.self, ME, null), { locked: false, in_block: false, grace_hm: '18:00', cap_h: 8 });
+  // 8 小時日不給寬限：前一天排跨夜上班格、REST_CAP_ON '2'、寬限條件全部成立（stub）→ 照樣在第 8 小時寫卡
+  const gw = world(D + 'T08:20:00', [[D + 'T00:15:00', 'E01', 'in']], { sched: sched({ [IDX - 1]: { t: 'W', s: 'NG' }, [IDX]: { t: 'H' } }), props: { REST_CAP_ON: '2' } });
+  ['capGraceLate_', 'capGraceSingle_'].forEach((f) => { gw.sb[f] = () => true; }); gw.sb.capGraceMultiCached_ = () => false;
+  check('K67b', '休息日（前一天跨夜上班格、寬限條件都成立）08:20 開頁 → 不給寬限、08:15 寫系統卡', [status(gw).sys_hm, sysHm(gw)], ['08:15', ['12-05 08:15']]);
+  const g2 = world(D + 'T10:20:00', [[D + 'T00:15:00', 'E01', 'in']], { sched: sched({ [IDX - 1]: { t: 'W', s: 'NG' }, [IDX]: { t: 'H' } }), props: { REST_CAP_ON: '2', CAP8_REST_ON: undefined } });
+  ['capGraceLate_', 'capGraceSingle_'].forEach((f) => { g2.sb[f] = () => true; }); g2.sb.capGraceMultiCached_ = () => false;
+  check('K67c', '同上、開關關：照現行給寬限（回 grace_hm、不寫卡）', [status(g2).grace_hm, sysHm(g2)], ['10:15', []]);
   m.sb.capCheck_ = () => ({ locked: false, in_block: false, grace: T(D + 'T20:00:00') });
   check('K68', '寬限沒代記、10 小時日：回應跟改版前逐字相同（沒有 cap_h）', m.sb.capStatusFor_(m.self, ME, null), { locked: false, in_block: false, grace_hm: '20:00' });
   // 打卡頁：抽出兩個字句函式實跑（不開瀏覽器）

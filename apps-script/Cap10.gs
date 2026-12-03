@@ -1069,9 +1069,9 @@ function capCheck_(ss, me, nowMs, ownRows, mode) {
       // 班表寬限（檔頭①③⑤）：只停「系統主動代記」（auto 掃描／開頁、in 按上班）；只對本店那一段、而且姓名只在本店名冊在職的同仁；
       // 寬限關著時這行永遠不成立（capGraceOn_ 在前、只讀屬性）。其他情況（含跨店、多店名冊）下面整段跟 38d0340 一樣。
       // '4'（寬限＋補時）：有別家店的卡＝多店，不給寬限（兩份名冊快取版本不同時偏安全；#234 審查殘餘）
-      if ((mode === 'auto' || mode === 'in') && !r.due.store && capGraceOn_() && !(fillOn && capPeerPunchToday_(ev, now)) && !capGraceMultiCached_(me) && capGraceLate_(me.emp_id, r.due.in, r.due.at) && capGraceSingle_(me)) {
+      // 8 小時日不給寬限（2026-12-03 外部審查殘餘：前一天跨夜上班格會讓休息日借到寬限）；r.need 只有開關開才有值，關著這個條件永遠成立
+      if ((mode === 'auto' || mode === 'in') && !r.due.store && r.need !== CAP_REST_H && capGraceOn_() && !(fillOn && capPeerPunchToday_(ev, now)) && !capGraceMultiCached_(me) && capGraceLate_(me.emp_id, r.due.in, r.due.at) && capGraceSingle_(me)) {
         st.grace = r.due.at;
-        if (r.need === CAP_REST_H) st.need_h = CAP_REST_H;   // 8 小時日（寬限只認上班格，休息日／例假實際走不到；留著讓字句跟門檻一致）
         return st;
       }
       sys = r.due.at; needH = r.need === CAP_REST_H ? CAP_REST_H : CAP_H;
