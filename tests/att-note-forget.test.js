@@ -105,7 +105,7 @@ if (OLD) {
   const strip = require('./helpers/strip-att-note');
   chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(require('./helpers/strip-dir-dup-warn')(read('apps-script/Payroll.gs'))) === gs('Payroll.gs'), true);   // PR 274 的 dup_id 三行也在 Payroll.gs 裡：先換回舊寫法
   chk('strip-att-note 對已經是舊寫法的原始碼原樣回傳', strip(gs('Payroll.gs')) === gs('Payroll.gs'), true);
-  chk('Code.gs 沒動（跟 1651e50 逐位元組相同）', read('apps-script/Code.gs') === gs('Code.gs'), true);
+  chk('Code.gs 沒動（跟 1651e50 逐位元組相同；額外打卡點 2026-12-03 用 helpers/strip-extra-points 拿掉後比）', require('./helpers/strip-extra-points')(read('apps-script/Code.gs')) === gs('Code.gs'), true);
 }
 
 console.log('\n══ 前端：attDayCells 狀態欄 ══');
