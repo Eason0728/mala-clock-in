@@ -869,8 +869,8 @@ async function bootRun(){
 async function autoCalc(){
   if(STATUS==='final' || RESULTS.length) return;
   const reqStore=STORE;   // 結果是這個單位的：等回應時畫面可能已切走，標題跟著結果走
-  const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(cb[1].length) return;   // 未存的時數不合規則：不自動試算（外部審查第二輪擋項 2）
-  const r=await post('payroll_calc',Object.assign({ym:ym(),inputs:ci,xsup_cost:1},cb[0]));   // xsup_cost:1（XSUPCOST）
+  const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(cb[1].length) return; cb[0].xsup_cost=1;   // 未存的時數不合規則：不自動試算（外部審查第二輪擋項 2）；xsup_cost:1（XSUPCOST）：後端才回跨店支援成本
+  const r=await post('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]));
   if(r&&r.ok){setResults(r.results,reqStore);STATUS='draft';XSUP_COST=r.xsup_cost||null;ELEC_STALE=false;asofFromCalc(r);CFG=r.config||CFG;NOT_IN_PAY=r.not_in_payroll||[];ZERO_RATIO=r.zero_ratio_with_data||[];LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];renderRun();renderSlipSel()}
 }
 /* ═════ 未儲存提醒（2026-08-23）═════
@@ -1386,8 +1386,8 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
   setBusy(true);
   try{
     const reqKey=STORE+'|'+ym();
-    const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(attQtrStop(cb[1])) return false;   // 未存的時數不合規則：不重算、不寫草稿（外部審查第二輪擋項 2）
-    const r=await wpost('payroll_calc',Object.assign({ym:ym(),inputs:ci,xsup_cost:1},cb[0]),{noToast:true});   // xsup_cost:1（XSUPCOST）
+    const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(attQtrStop(cb[1])) return false; cb[0].xsup_cost=1;   // 未存的時數不合規則：不重算、不寫草稿（外部審查第二輪擋項 2）
+    const r=await wpost('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]),{noToast:true});   // cb[0].xsup_cost＝1（XSUPCOST，上一行）
     if(STORE+'|'+ym()!==reqKey) return false;   // 等回應時切到別家店／別個月：不套用（Codex 複審 S5）
     if(ELEC_PEND[reqKey]&&ELEC_PEND[reqKey]!==pendSeq) return false;   // 這個店月的名單存檔／存後重算還沒確認：這份可能是舊名單算的，不套用（Codex 第四、五次）
     if(!r.ok){
@@ -2209,7 +2209,7 @@ async function toggleLock(){
     else if(r.ok&&lock&&r.already){ const ok=await loadMonth(); toast(ok?'這個月已經鎖定了':'已鎖定，但重新讀取這個月失敗：請重新整理頁面、確認金額後再匯出',!ok); }
     // 鎖定：後端寫好快照會帶回 cost_snap，成本分類頁立刻改讀；解鎖：快照已清掉，回到即時算
     // 鎖定成功：一律重讀這個月，畫面與匯出用的就是鎖進去的那份（不沿用鎖定前的 RESULTS，Codex 第五次 B2）
-    else if(r.ok&&lock){ if(STORE+'|'+ym()===lockKey) STATUS=r.status; const ok=await loadMonth(); toast(ok?'已鎖定'+xsupLockNote():'已鎖定，但重新讀取這個月失敗：請重新整理頁面、確認金額後再匯出',!ok); }   // 重讀失敗：留著讀取錯誤、匯出與鎖定鈕先擋（Codex 第六次 13b）
+    else if(r.ok&&lock){ if(STORE+'|'+ym()===lockKey) STATUS=r.status; const ok=await loadMonth(); toast(ok?'已鎖定'+(typeof xsupLockNote==='function'?xsupLockNote():''):'已鎖定，但重新讀取這個月失敗：請重新整理頁面、確認金額後再匯出',!ok); }   // 重讀失敗：留著讀取錯誤、匯出與鎖定鈕先擋（Codex 第六次 13b）
     else if(r.ok){STATUS=r.status;COST_SNAP=(lock&&r.cost_snap)||null;vClear();renderRun();renderElec();toast(lock?'已鎖定':'已解鎖'); if(!lock&&STORE+'|'+ym()===lockKey) await loadMonth();}   // 解鎖成功也重讀（跟鎖定一樣以後端為準，2026-11-23）
     // 補休帳是負的不能鎖定（2026-11-01）：名單可能好幾行，用對話框列清楚
     else if(lock&&(r.error==='comp_negative'||r.error==='comp_over'||r.error==='ot_form_missing'||r.error==='sched_missing'||r.error==='unapproved'||r.error==='leave_mismatch'||r.error==='dup_xacct'||r.error==='dup_xacct_check_failed')) alert(r.message);
