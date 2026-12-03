@@ -32,7 +32,8 @@ const eq = (got, want, msg) => assert.deepStrictEqual(JSON.parse(JSON.stringify(
 /* ── 假資料 ── */
 const CFG = { daily_hours: 8, attend_deduct_per_day: 100, late_deduct: 'true', late_deduct_from: '', late_div_days: 30, late_div_hours: 8,
   attend_void_forget: 0, attend_deduct_basis: 'all', attend_forget_unit: 'punch', attend_void_late_min: 0, attend_void_early_min: 0,
-  leave_div_days: 30, leave_div_hours: 8, sick_ratio: 0.5, pt_attend_min_hours: 100, pt_attend_plus: 10, pt_tenure_plus: 10, pt_tenure_months: 6, meal_min_hours: 6 };
+  leave_div_days: 30, leave_div_hours: 8, sick_ratio: 0.5, pt_attend_min_hours: 100, pt_attend_plus: 10, pt_tenure_plus: 10, pt_tenure_months: 6, meal_min_hours: 6,
+  ot_meal_fixed: 2000 };   // 伙食費 2026-12-02 起預設 0（伙食津貼取消）；這支的手算含伙食 2,000，改由參數 ot_meal_fixed 寫明，守的仍是原本的規則
 // 正職甲：底薪 30000＋職能 3000＋夜間 3000＋全勤上限 3000；加班費率 240；勞保 758、健保 470、宿舍 2000
 const FT = (o) => Object.assign({ emp_id: 'T01', name: '測試甲', is_full_time: true, base: 30000, skill_allow: 3000, night_allow: 3000, mgr_allow: 0, editor_allow: 0,
   attend_cap: 3000, ot_rate: 240, wage: 0, labor_ins: 758, health_ins: 470, group_ins: 0, pension: 0, dormitory: 2000, meal_allow: 80,

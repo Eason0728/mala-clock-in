@@ -173,7 +173,7 @@ function sameAs(B, label, opt) {
 }
 
 console.log('\n══ 乙 本分支、開關＝預設 ══');
-const BR = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
+const BR = require('./helpers/strip-no-trip-meal')(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8'));   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
 for (const [nm, props] of [['沒設', {}], ['gov', { PAY_HOL_SOURCE: 'gov' }], ['亂填 minii', { PAY_HOL_SOURCE: 'minii' }], ['空白', { PAY_HOL_SOURCE: '  ' }]]) {
   const s = env(BR, Object.assign({ PAY_HOL_SVC_KEY: SVC }, props));
   sameAs(runAll(s, 'sync'), 'PAY_HOL_SOURCE ' + nm);

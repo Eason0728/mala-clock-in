@@ -1,5 +1,5 @@
 /* 2026-11-17 Eason 三項更正（2026-11 薪資起）：
- * ①出差餐費：六個地點不給；其他地點那天固定 100（正職計時都給、不再另算餐費補助）；沒有申請單＝不給、列提醒
+ * ①出差餐費（2026-12-02 拿掉；這支開退回開關守當初規則）：六個地點不給；其他地點那天固定 100（正職計時都給、不再另算餐費補助）；沒有申請單＝不給、列提醒
  * ②同品牌支援門市的遲到、早退、忘刷併進績效獎金（缺勤天數、歸零門檻、計時滿勤加給）
  * ③跨店請款（前端 costTotals）另在 tests/cost-basis.test.js；請款時薪 2026-11 起改固定費率（2026-12-01 定案，詳見 tests/sup-flat-rate.test.js）
  * 全部虛構門市與同仁。 */
@@ -12,6 +12,9 @@ const sb = { console, SpreadsheetApp: { flush: () => {}, getActive: () => ({ get
   Logger: { log() {} }, PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty() {} }) },
   LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) } };
 vm.createContext(sb); vm.runInContext(C + '\n' + P, sb);
+// ①出差餐費 2026-12-02 已拿掉（PAY_TRIP_MEAL_OFF_FROM＝2026-11，新規則由 tests/no-trip-meal-1202.test.js 守）；
+// 這支繼續守「當初的規則」＝退回開關打開（改成 9999-12）時要能完整回到 11/17 的算法。
+vm.runInContext("PAY_TRIP_MEAL_OFF_FROM = '9999-12';", sb);
 sb.__CLOCK = {}; sb.__TAB = {};
 vm.runInContext(`payClockRead=function(s,sh){return (globalThis.__CLOCK[sh]||[]);};
   payRead=function(n){return (globalThis.__TAB[n]||[]).map(function(r){return Object.assign({},r);});};`, sb);

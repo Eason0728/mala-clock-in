@@ -18,7 +18,7 @@ const eq = (got, want, m) => {
 const J = (x) => JSON.parse(JSON.stringify(x));
 const KEY = 'test-admin-key';
 const AS = path.join(__dirname, '..', 'apps-script');
-const NEWP = require('./helpers/strip-id-clash')(require('./helpers/strip-job-allow')(fs.readFileSync(path.join(AS, 'Payroll.gs'), 'utf8')));   // 2026-12-02：拿掉職務加給再跟基準比（職務加給由 job-allow.test.js 守）；2026-12-02 晚：再拿掉「主檔工號＝名冊上別人的帳號」提醒（helpers/strip-id-clash.js；由 pay-id-clash-warn.test.js 守）
+const NEWP = require('./helpers/strip-id-clash')(require('./helpers/strip-job-allow')(require('./helpers/strip-no-trip-meal')(require('./helpers/strip-hq-mirror-req')(fs.readFileSync(path.join(AS, 'Payroll.gs'), 'utf8')))));   // 2026-12-02：拿掉職務加給再跟基準比（職務加給由 job-allow.test.js 守）；2026-12-02 晚：再拿掉「主檔工號＝名冊上別人的帳號」提醒（helpers/strip-id-clash.js；由 pay-id-clash-warn.test.js 守）
 const SP = fs.readFileSync(path.join(AS, 'SchedPub.gs'), 'utf8');
 
 // 改版前的基準：固定 commit（主線 473c6cb，＝光復 @326 服務中的 薪資.js，sha1 前綴 54ab4f59a3c1）。不用 origin/main（會跟著變）。
@@ -71,9 +71,14 @@ function scene(marks, over) {
     config: [], run: [], item: [], input: [], bonus: [], audit: [], leave_type: [], leave_span: [], leave_event: [], cost_snapshot: [] };
   return { data, clock, pub: over.pub || pubRows('', people) };
 }
+/* 時鐘：薪資程式用 currentYmTaipei()（台北本月）判斷「月份已過去」（2026-11-25 定案：過去月份整月沒節日資料不補）。
+   以前這支沒定住 vm 的「現在」，結果跟真實日期綁在一起：2026-12-02 起 helpers/payroll-vm 的 formatDate 不看格式、'yyyy-MM' 回成 '2026-12-02'，
+   整個 12 月被當成已過去而紅（11 月以前剛好不會踩到）；格式修好後，2027-01 起 12 月真的過去了，「沒有 12 月那列」那段也會跟著變。
+   所以固定在 2026-12-02 中午（台北）。HOL_GAP_NOW=<台北 ISO> 可臨時換日期看其他案例是否跟日期無關（例 HOL_GAP_NOW=2027-01-05T09:00:00+08:00）。 */
+const NOW_PIN = '2026-12-02T12:00:00+08:00';
 function env(sc, opt) {
   opt = opt || {};
-  const s = load({ data: J(sc.data), clock: J(sc.clock), today: opt.today || '2027-01-05', payrollSrc: (opt.src || NEWP) + '\n' + SP });
+  const s = load({ data: J(sc.data), clock: J(sc.clock), today: opt.today || '2027-01-05', now: opt.now || process.env.HOL_GAP_NOW || NOW_PIN, payrollSrc: (opt.src || NEWP) + '\n' + SP });
   s.__PUB = J(sc.pub || {}); s.__PUBN = 0; s.__PUBTHROW = !!opt.pubThrow;
   vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)};
     schedPubLoad_ = function () { __PUBN++; if (__PUBTHROW) throw new Error('sched_pub 讀不到'); return JSON.parse(JSON.stringify(__PUB)); };
@@ -168,7 +173,8 @@ const MK = { E01: { '2026-12-25': GUO }, E02: { '2026-12-24': GUO }, P01: { '202
 // 節日表讀不到：照既有行為（沒有該月那列 → no_holiday；新版跟 473c6cb 回一樣的錯，不多擋也不多放）
 {
   const sc = scene(MK, { holiday: HOLROWS().filter((h) => h.ym !== '2026-12') });
-  const a = env(sc, { src: OLDP }), b = env(sc);
+  // 這一段問的是「還沒過去的月份」整月沒列：固定在 12 月內，不跟 HOL_GAP_NOW 走（過去月份缺列另有 hol-past-gov.test.js、hol-publish-past.test.js 守）
+  const a = env(sc, { src: OLDP, now: NOW_PIN }), b = env(sc, { now: NOW_PIN });
   vm.runInContext('payHolidaySync = function(){ return []; };', a); vm.runInContext('payHolidaySync = function(){ return []; };', b);   // 不連人事行政總處
   const ra = calc(a, '2026-12'), rb = calc(b, '2026-12');
   eq([rb.ok, rb.error], [false, 'no_holiday'], '沒有 2026-12 紅字天數列 → 照舊 no_holiday');

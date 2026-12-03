@@ -25,7 +25,7 @@ const r2 = (x) => Math.round(x * 100) / 100;
 let baseSrc = null;
 try { baseSrc = execFileSync('git', ['show', BASE + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch (e) {}
 if (!baseSrc) { console.log('✗ 讀不到基準 ' + BASE + ' 的 Payroll.gs'); console.log('\n❌ 跨店請款不變量：0 過、1 失敗'); process.exit(1); }
-const S = H.load({ today: '2026-12-05' });
+const S = H.load({ today: '2026-12-05', payrollSrc: require('./helpers/strip-no-trip-meal')(require('fs').readFileSync(require('path').join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8')) });   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
 const S0 = H.load({ today: '2026-12-05', payrollSrc: baseSrc });
 vm.runInContext('var __XC = null; (function(){ var o = payOtCrossClaim_; payOtCrossClaim_ = function(){ __XC = Array.prototype.slice.call(arguments); return o.apply(this, arguments); }; globalThis.__XC_ORIG = o; })();', S);
 const LT = S.call('payLeaveTypes', 'MZTGF'), LT0 = S0.call('payLeaveTypes', 'MZTGF');
