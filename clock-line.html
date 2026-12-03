@@ -284,7 +284,7 @@
     {"code": "mztrg", "name": "墨竹亭 內湖瑞光", "lat": 25.07576149513664, "lng": 121.57662528711998, "radius_m": 50, "api": "https://script.google.com/macros/s/AKfycbycCVHMW6nLzNvVN5nt6V12pQ-7cZO4vVPQEEvVZiX9Jng1gfUuPZzxgpOl1wmRYqCG/exec", "relay": false},
     {"code": "mztwx", "name": "墨竹亭 台中文心", "lat": 24.174834951429464, "lng": 120.68876140822387, "radius_m": 50, "api": "https://script.google.com/macros/s/AKfycbzRdL_u2jRkMkcY_ExpXc0mLw1MLbCOiIvf7uReG8T4Qhbk60SX-kPbyj7BxV-JXe0F/exec", "relay": false},
     {"code": "hq", "name": "鼎兆元 總部", "lat": 24.776352585623435, "lng": 121.01992421142127, "radius_m": 50, "api": "https://script.google.com/macros/s/AKfycbyiocazNgn9M249CCkPzJsRvMJ35uh_Wjp_ju1y1sB2TZ_IWH3RD6pKUsHXsUJR-4N9TQ/exec", "relay": true},
-    {"code": "cf", "name": "鼎兆元 中央廚房", "lat": 24.12274490856511, "lng": 120.7102176960625, "radius_m": 50, "api": "https://script.google.com/macros/s/AKfycby-IzOBTrUK-usZxEUVRAcvPqagfAbHpvLevIWnk6drBpIuHwh1IlEun4bdsS9o-CIB/exec", "relay": true}
+    {"code": "cf", "name": "鼎兆元 中央廚房", "lat": 24.12274490856511, "lng": 120.7102176960625, "radius_m": 50, "api": "https://script.google.com/macros/s/AKfycby-IzOBTrUK-usZxEUVRAcvPqagfAbHpvLevIWnk6drBpIuHwh1IlEun4bdsS9o-CIB/exec", "relay": true, "extra_points": [{"name": "央廚第二打卡點", "lat": 24.226006126221623, "lng": 120.5732824970065, "radius_m": 50}]}
   ];
   /* STORES:END */
   /** 那家店的後端網址；本機測試（?api=）時對到 mock 的 /api/<店代碼>。 */
@@ -578,15 +578,21 @@
     refreshButtons();
   }
   var curStore = null;   // 這次畫面挑到、要直接打的那家店
+  var curPoint = null;   // 挑到的是那家店的額外打卡點（2026-12-03）才有值；只用來畫地圖圈
+  /** 畫面用的店家資料：座標用挑到的那個點（額外打卡點），沒有就用店家原點＝跟以前一樣。 */
+  function storeView(st) {
+    var m = (curPoint && curStore && curStore.code === st.code) ? curPoint : st;
+    return { code: st.code, name: st.name, lat: m.lat, lng: m.lng, radius_m: m.radius_m };
+  }
   /** 挑不到店時的畫面（字句與光復 LineHub.gs lineHubResolve_ 相同）。 */
   function pickFail(pick) {
     if (pick.status === 'no_fix') return { status: 'fail', result: { ok: false, code: 'no_fix', reason: '抓不到手機定位', hint: '請允許 LINE 使用定位後再試一次' } };
     if (pick.status === 'ambiguous') return { status: 'fail', result: { ok: false, code: 'ambiguous', reason: '定位不夠準，分不出你在哪一家店', hint: '請開啟手機的「精確位置」與 Wi‑Fi 後再試一次' } };
-    var n = pick.nearest;
+    var n = pick.nearest, np = pick.nearest_point || n;   // 額外打卡點：地圖圈畫在最近那個點，店名照舊（沒有額外點＝np 就是 n）
     return { status: 'fail', result: { ok: false, code: 'out_of_range',
       reason: '你不在任何打卡地點範圍內（最近的是' + (n ? n.name : '—') + '，約 ' + pick.distance_m + ' 公尺）',
       hint: '人在店裡的話，請開啟「精確位置」與 Wi‑Fi 後再試一次',
-      nearest: n ? { name: n.name, lat: n.lat, lng: n.lng, radius_m: n.radius_m } : null } };
+      nearest: n ? { name: n.name, lat: np.lat, lng: np.lng, radius_m: np.radius_m } : null } };
   }
   /* LINE 登入逾時（後端回 invalid_id_token，2026-10-30 審查）：LINE 裡 liff.login() 不能用（不是沒反應就是丟錯），
      原本畫面會卡在「讀取中」或兩個鍵一直灰、只能找主管。現在統一走這裡：
@@ -695,8 +701,8 @@
     say('讀取中…', '', '');
     if (qrToken) return loadStatusFor(curStore);
     var pick = ClockLineCore.pickStore(fixForPick(), STORES);
-    if (pick.status !== 'ok') { curStore = null; render(pickFail(pick)); omReport('fail', 'pick_' + String(pick.status)); return Promise.resolve(); }
-    curStore = pick.store;
+    if (pick.status !== 'ok') { curStore = null; curPoint = null; render(pickFail(pick)); omReport('fail', 'pick_' + String(pick.status)); return Promise.resolve(); }
+    curStore = pick.store; curPoint = pick.point || null;
     var use = pre && pre.st.code === pick.store.code ? pre : null;
     om.pre = !!use;
     return loadStatusFor(pick.store, use);
@@ -709,7 +715,7 @@
         if (gen !== stGen) return;   // 這份回來之前畫面已經重讀或同仁已動手（例：粗略放行後校正出來不在這家店）：晚到的不准再動畫面
         var r = x.r;
         if (r && r.ok && r.status === 'ready') {
-          r.store = { code: st.code, name: st.name, lat: st.lat, lng: st.lng, radius_m: st.radius_m };
+          r.store = storeView(st);
           om.st = tmNow(); om.src = x.src; om.only = (f.only === true ? '1' : (f.only === 'cmp' ? 'cmp' : '')) + (f.hedged ? '+h' : '');
           render(r); rememberStore(st);
           om.ready = tmNow();
@@ -1208,7 +1214,7 @@
     else say('連線不穩，正在確認剛才那筆有沒有進去…', '', '請不要關閉，也不要再按');
     return readRetry(storeApi(st), { action: 'liff_status', id_token: liff.getIDToken() }).then(function (r) {
       if (!r || !r.ok || r.status !== 'ready') throw new Error('confirm_failed');
-      r.store = { code: st.code, name: st.name, lat: st.lat, lng: st.lng, radius_m: st.radius_m };
+      r.store = storeView(st);
       var gl = r.guard && r.guard.last;
       var viaLast = !!(gl && gl.type === type && String(gl.ts) !== before.lastTs);
       if (countToday(r, type) > before.n || viaLast) {
@@ -1322,7 +1328,7 @@
     var tag = String(tok).split('~')[0], code = tag === 'gk' ? '' : tag;
     var st = STORES.filter(function (x) { return x.code === code; })[0];
     if (!st) { say('看不懂這個 QR 碼', 'warn', '請值班主管在管理系統「考勤管理 → 核定工時」按「打卡 QR」重新顯示。'); return; }
-    qrToken = String(tok); curStore = st;
+    qrToken = String(tok); curStore = st; curPoint = null;
     $('qrBanner').hidden = false;
     showStore(st);
     say('讀取中…', '', '');

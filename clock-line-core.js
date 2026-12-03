@@ -21,21 +21,51 @@
     return Math.max(0, r1(r1(d) - Math.min(acc, ACCURACY_CREDIT_CAP_M)));   // 相減後再取到 0.1：32.2 − 12.2 才會剛好是 20（2026-11-11 B20，後端同步）
   }
 
+  /* 額外打卡點（2026-12-03，例：央廚第二打卡點）：店家表某一家多一欄 extra_points:[{name,lat,lng,radius_m}]。
+     格式正確的點才算；單一點壞掉只略過那一點（原點照常）；radius_m 沒寫＝用那家店的 radius_m。
+     與後端 Code.gs clockExtraPoints_、LineHub.gs lineHubExtraPoints_、快速通道 predict.js 同一套檢查。 */
+  function extraPoints(s) {
+    var list = s && Array.isArray(s.extra_points) ? s.extra_points : [], out = [];
+    list.forEach(function (p) {
+      if (!p || typeof p !== 'object') return;
+      if (typeof p.lat !== 'number' || typeof p.lng !== 'number' || !isFinite(p.lat) || !isFinite(p.lng)) return;
+      if (Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return;
+      var r = (p.radius_m === undefined || p.radius_m === null) ? s.radius_m : p.radius_m;
+      if (typeof r !== 'number' || !isFinite(r) || r <= 0) return;
+      out.push({ name: String(p.name || ''), lat: p.lat, lng: p.lng, radius_m: r });
+    });
+    return out;
+  }
+
   function pickStore(fix, stores) {
     if (!fix || typeof fix.lat !== 'number' || typeof fix.lng !== 'number' ||
         !isFinite(fix.lat) || !isFinite(fix.lng)) return { status: 'no_fix' };
-    var hits = [], nearest = null, nearestD = Infinity;
+    var hits = [], nearest = null, nearestD = Infinity, nearestPt = null;
     (stores || []).forEach(function (s) {
       var d = distanceM(fix.lat, fix.lng, s.lat, s.lng);
-      if (d < nearestD) { nearestD = d; nearest = s; }
-      if (effectiveDistance(d, fix.accuracy_m) <= s.radius_m) hits.push({ store: s, d: d });
+      var ok = effectiveDistance(d, fix.accuracy_m) <= s.radius_m, pt = null;
+      // 額外打卡點：每個點同一條算式，任一點過＝這家店過（同一家店只算一次，不會變成「兩家都符合」）；距離取最近那個點
+      extraPoints(s).forEach(function (p) {
+        var dp = distanceM(fix.lat, fix.lng, p.lat, p.lng);
+        if (effectiveDistance(dp, fix.accuracy_m) <= p.radius_m) ok = true;
+        if (dp < d) { d = dp; pt = p; }
+      });
+      if (d < nearestD) { nearestD = d; nearest = s; nearestPt = pt; }
+      if (ok) hits.push({ store: s, d: d, pt: pt });
     });
-    if (hits.length === 1) return { status: 'ok', store: hits[0].store, distance_m: Math.round(hits[0].d * 10) / 10 };
+    var res;
+    if (hits.length === 1) {
+      res = { status: 'ok', store: hits[0].store, distance_m: Math.round(hits[0].d * 10) / 10 };
+      if (hits[0].pt) res.point = hits[0].pt;   // 最近的是額外點才帶（地圖圈畫在這裡）；沒有額外點＝回傳跟以前一模一樣
+      return res;
+    }
     if (hits.length > 1) return { status: 'ambiguous', candidates: hits.map(function (h) { return h.store.code; }) };
-    return { status: 'none', nearest: nearest, distance_m: nearest ? Math.round(nearestD) : null };
+    res = { status: 'none', nearest: nearest, distance_m: nearest ? Math.round(nearestD) : null };
+    if (nearestPt) res.nearest_point = nearestPt;
+    return res;
   }
 
-  var api = { pickStore: pickStore, distanceM: distanceM, effectiveDistance: effectiveDistance,
+  var api = { pickStore: pickStore, distanceM: distanceM, effectiveDistance: effectiveDistance, extraPoints: extraPoints,
               ACCURACY_CREDIT_CAP_M: ACCURACY_CREDIT_CAP_M };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ClockLineCore = api;
