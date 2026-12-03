@@ -1062,7 +1062,10 @@ function lineHubAttendanceData_(userId) {
 function lineHubPayslipFor_(userId, ym) {
   var pick = lineHubPayPick_(userId);
   if (!pick) return null;
-  return payMyPayslipFor_(pick.me, pick.store, ym || currentYmTaipei());
+  var m = ym || currentYmTaipei(), j = payMyPayslipFor_(pick.me, pick.store, m);
+  // 那個月的薪資單是同工號前一位的 → 不給看（假別額度、補休照樣回）
+  if (j && j.ready && !lineHubPayRuns_(pick).some(function (r) { return String(r.ym) === m; })) { j.ready = false; delete j.result; j.message = '本月薪資尚未結算'; }
+  return j;
 }
 /* LINE 上查薪資明細／假別額度：2026-11-05 Eason 開放全部門市（原本只開小辛辣光復、央廚，2026-10-10 起）。
    還沒有已定案薪資單的人，薪資卡顯示「結算定案後這裡就會顯示明細」；薪資有接的店都找不到這個人＝LINE_HUB_NO_PAYROLL_TEXT。 */
@@ -1140,11 +1143,12 @@ function lineHubPayPickFresh_(userId) {
   if (!ids.length) return pick;
   return { me: pick.me, store: pick.store, ids: ids.map(function (h) { return { me: { emp_id: String(h.me.emp_id), name: String(h.me.name) }, store: h.store }; }) };
 }
-/** 某個身分的薪資列（run）。沒有主檔可以對人時，薪資列上的姓名要對得上（同一個工號可能是別人的）。 */
+/** 某個身分本人的薪資列（run）：月份清單、指定月份、單張薪資單都從這裡拿。
+ *  同店同工號換過人時，已鎖定的舊月份還是前一位的：列上有姓名就一定要是本人；列上沒有姓名才看有沒有對得到的主檔。 */
 function lineHubPayRuns_(h) {
-  var mm = payMineMaster_(h.me, h.store), st = lineHubPaySt_(h);
+  var mm = payMineMaster_(h.me, h.store), st = lineHubPaySt_(h), own = lineHubNormName_(h.me.name) || lineHubNormName_(mm && mm.name);
   return payRead('run').filter(function (r) {
-    return String(r.emp_id) === String(h.me.emp_id) && payStore(r.store) === st && (mm || lineHubPaySameName_(r.name, h.me.name));
+    return String(r.emp_id) === String(h.me.emp_id) && payStore(r.store) === st && (lineHubNormName_(r.name) ? !!own && lineHubPaySameName_(r.name, own) : !!mm);
   });
 }
 /** 某個身分已定案的月份（可能重複、沒排序） */

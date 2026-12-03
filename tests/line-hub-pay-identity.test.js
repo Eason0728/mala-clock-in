@@ -217,4 +217,50 @@ console.log('════ 7. 讀表次數不增加 ════');
   check('7-a', '一個身分：新舊相同', cnt(world(one)), cnt(world(one, true)));
   check('7-b', '兩個身分：跟一個身分時相同（同一個請求每張分頁只讀一次）', cnt(world(MERGE)), cnt(world(one)));
 }
+
+console.log('════ 8. 同店同工號換過人、主檔已改成現任：前一位已鎖定的月份不給現任看 ════');
+modes.forEach(([nm, off], i) => {
+  const one = (o) => { const w = world(Object.assign({ rosters: { mztgf: [R({ emp_id: 'G04', name: '測試甲', key: 'K2', line_user_id: 'U1' })] }, master: [M('G04', '測試甲', 'MZTGF')] }, o)); off(w); return w; };
+  const g = (ym, name, n, st) => run(ym, 'G04', name, 'MZTGF', n, st);
+  // 前一位的 11 月比本人的 10 月新：不可以變成預設月份，也不可以出現在按鈕、打得開
+  let w = one({ runs: [g('2026-11', '測試丁', 88888), g('2026-10', '測試甲', 30000), g('2026-09', '測試丁', 77777), g('2026-08', '測試甲', 29000)] });
+  check('8-' + i + 'a', nm + '：預設＝本人的 10 月，按鈕只有本人的 8 月', [title(w.card('U1')), net(w.card('U1')), months(w.card('U1'))], [10, 30000, ['2026-08']]);
+  check('8-' + i + 'b', nm + '：指定前一位的月份也打不開', [net(w.card('U1', '2026-11')), net(w.card('U1', '2026-09')), /88,888|77,777/.test(w.card('U1') + w.card('U1', '2026-11') + w.card('U1', '2026-09'))], [null, null, false]);
+  w = one({ runs: [g('2026-11', '測試丁', 88888)] });
+  check('8-' + i + 'c', nm + '：只有前一位的月份＝沒有已定案的薪資單', [title(w.card('U1')), net(w.card('U1')), months(w.card('U1'))], [12, null, []]);
+  // 同一個月，本人的在另一個身分底下
+  w = one({ rosters: MOVED.rosters, master: MOVED.master, runs: [g('2026-11', '測試丁', 88888), run('2026-11', 'J01', '測試甲', 'MZTJS', 29000)] });
+  check('8-' + i + 'd', nm + '：同一個月前一位在新工號、本人在舊工號 → 給本人那張', net(w.card('U1')), 29000);
+  // 單張薪資單（payMyPayslipFor_ 那條）
+  const slip = (runs) => { const x = one({ runs }); x.clear(); return JSON.parse(x.hub.run('JSON.stringify(lineHubPayslipFor_("U1"))')); };
+  const bad = slip([g('2026-12', '測試丁', 88888)]), good = slip([g('2026-12', '測試甲', 31000)]);
+  check('8-' + i + 'e', nm + '：單張薪資單：前一位的不給、本人的照給；假別額度照樣回', [bad.ready, bad.result, /88888/.test(JSON.stringify(bad)), JSON.stringify(bad.leave_quota) === JSON.stringify(good.leave_quota), good.ready, good.result.net], [false, undefined, false, true, true, 31000]);
+  // 姓名有全形、半形空白＝同一個人；列上沒有姓名＝看主檔
+  w = world({ rosters: { mztgf: [R({ emp_id: 'G04', name: '測試　甲', key: 'K2', line_user_id: 'U1' })] }, master: [M('G04', '測 試甲', 'MZTGF')], runs: [g('2026-11', '測試甲　', 31000), g('2026-10', '測試 甲', 30000)] }); off(w);
+  check('8-' + i + 'f', nm + '：姓名含全形、半形空白仍是本人', [net(w.card('U1')), net(w.card('U1', '2026-10'))], [31000, 30000]);
+  check('8-' + i + 'g', nm + '：薪資列沒有姓名：有主檔看得到、沒有主檔看不到', [net(one({ runs: [g('2026-11', '', 31000)] }).card('U1')), net(one({ master: [], runs: [g('2026-11', '', 31000)] }).card('U1'))], [31000, null]);
+});
+
+console.log('════ 9. 挑身分的細節 ════');
+modes.forEach(([nm, off], i) => {
+  const r = (emp_id, k) => R({ emp_id, name: '測試甲', key: k, line_user_id: 'U1' });
+  // 沒有使用中主檔：排前面的帳號沒有主檔 → 用有（停用）主檔的
+  let w = world({ rosters: { '': [r('E09', 'K1')], mztjs: [r('J01', 'K2')] }, master: [M('J01', '測試甲', 'MZTJS', false)], runs: [] }); off(w);
+  check('9-' + i + 'a', nm + '：都沒有使用中主檔 → 要有主檔的那個', w.pick('U1').me.emp_id, 'J01');
+  // 三個身分：挑中光復；另外兩個同一個月都定案 → 使用中的優先（停用的排在前面的店）
+  w = world({ rosters: { '': [r('E02', 'K1')], mztjs: [r('J01', 'K2')], mztgf: [r('G04', 'K3')] }, master: [M('E02', '測試甲', 'SSLGF'), M('J01', '測試甲', 'MZTJS', false), M('G04', '測試甲', 'MZTGF')],
+    runs: [run('2026-09', 'J01', '測試甲', 'MZTJS', 11111), run('2026-09', 'G04', '測試甲', 'MZTGF', 22222)] }); off(w);
+  check('9-' + i + 'b', nm + '：其他身分同一個月都定案 → 使用中的優先', [w.pick('U1').me.emp_id, net(w.card('U1'))], ['E02', 22222]);
+  // 主檔的使用中欄是字串
+  w = world(Object.assign({}, MOVED, { master: [Object.assign(M('J01', '測試甲', 'MZTJS'), { active: 'FALSE' }), Object.assign(M('G04', '測試甲', 'MZTGF'), { active: 'TRUE' })] })); off(w);
+  check('9-' + i + 'c', nm + "：使用中欄是字串 'TRUE'／'FALSE'", w.pick('U1').me.emp_id, 'G04');
+  // 別店同工號是別人（正職、使用中）；本人在自己店沒有主檔
+  w = world({ rosters: { mztjs: [r('E01', 'K1')], mztlzl: [R({ emp_id: 'E01', name: '測試丙', key: 'K3', line_user_id: 'U3' })] },
+    master: [M('E01', '測試丙', 'MZTLZL')], runs: [run('2026-11', 'E01', '測試甲', 'MZTJS', 31000), run('2026-11', 'E01', '測試丙', 'MZTLZL', 99999)] }); off(w);
+  check('9-' + i + 'd', nm + '：別店同工號的主檔不會害本人的帳號被當成別人的', net(w.card('U1')), 31000);
+  w.clear();
+  check('9-' + i + 'e', nm + '：補休帳不拿別店同工號的主檔來算', JSON.parse(w.hub.run('JSON.stringify(lineHubCompFor_("U1"))')), { allowed: false, known: false });
+  w.clear();
+  check('9-' + i + 'f', nm + '：補休帳（本人有主檔）照算', JSON.parse(w.hub.run('JSON.stringify(lineHubCompFor_("U3"))')).allowed, true);
+});
 done();
