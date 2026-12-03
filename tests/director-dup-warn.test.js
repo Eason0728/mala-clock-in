@@ -2,7 +2,7 @@
  * 總監名單上的人因「同計薪單位主檔工號重複」不被認成總監 → 提醒會計（2026-12-02 主管「都照推薦」）
  *  字句：「主檔工號重複，這位不當總監處理：○○○」（多位用「、」分隔），灰字一行，只在真的有這種人時出現。
  *  ①payDirMatch_：工號重複 → warn 多一筆 kind:'dup_id'；其他情形（含沒重複、名單空）warn、byKey、row 跟改版前逐位元組相同
- *  ②payroll_month dir_warn：有這種人才帶；名單空／沒重複／已鎖定月份跟改版前（2252ebb）逐位元組相同；金額、鎖月判斷不動
+ *  ②payroll_month dir_warn：有這種人才帶；名單空／沒重複／已鎖定月份跟改版前（1651e50）逐位元組相同；金額、鎖月判斷不動
  *  ③畫面 dirWarnRows：字句原文、姓名經過 esc()、多位合併一行、沒有就不多一行、舊的 none／dup 提醒字不變
  * 全部虛構門市與同仁；期望值手寫。
  */
@@ -21,8 +21,9 @@ const AS = path.join(__dirname, '..', 'apps-script');
 const NEWP = fs.readFileSync(path.join(AS, 'Payroll.gs'), 'utf8');
 const SP = fs.readFileSync(path.join(AS, 'SchedPub.gs'), 'utf8');
 
-// 改版前的基準：固定 commit 2252ebb（PR 269 合併後的 origin/main，總監免打卡上線版）。不用 origin/main（會跟著變）。
-const BASE_COMMIT = '2252ebb', BASE_SHA1 = '020ec1103146';
+// 改版前的基準：固定 commit 1651e50（2026-12-03 gf@358 上線版的 origin/main，含 #278 #280 #282 #283）。不用 origin/main（會跟著變）。
+// 前版是 2252ebb（020ec1103146，PR 269）；換基準時只換這個基準，本包對 Payroll.gs 的改動仍只有 payDirMatch_ 的 +3 −3。
+const BASE_COMMIT = '1651e50', BASE_SHA1 = '668cdc8a5049';
 function loadBase() {
   let src;
   try { src = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_COMMIT + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }); }
