@@ -200,16 +200,21 @@ const noteFb = (bounds, side, t, g) => { if (!bounds.fb) return g; const m = bou
  *    （例 班表到 14:00、加班單 14:00–14:15、14:15 打下班卡 → 原本算到 14:00；14:16 打卡反而算到 14:15）。
  *  只改這一種：卡對到班表邊界 b，而且有已核准加班單從 b 接出去（下班：單的開始＝b；上班：單的結束＝b）、打卡把那張單整張蓋到 → 算到單的另一頭；一張接一張的照順序接。
  *  打卡沒到單的另一頭、沒有已核准的單 → 照班表邊界（2026-11-16「上班前 15 分鐘、下班後 15 分鐘打卡都不算」仍有效）。
- *  結果一定落在班表邊界和那張卡中間，不會超過打卡。bounds.tie＝{ st: 班表開始, en: 班表結束, ot: 已核准加班單 } */
+ *  bounds.tie＝{ st: 班表開始, en: 班表結束, ot: 已核准加班單 }。
+ *  2026-12-03 第 2 輪（Codex 審查擋項 A、B）：對齊、取整碎段、遲到早退一律照改之前算（snapIn／snapOut 不接單），只在最後的核定時段上把那張單整段補上去（corePass 的 tieExt）。
+ *    第 1 輪把卡直接對到單的另一頭，原本會被當碎段丟掉的那段變長、碎段檢查放過，連帶留住班表內不該算的 10 分鐘
+ *    （班表 09:00–13:55、打卡 13:39–14:10、單 13:55–14:10 → 多出 13:45–13:55）。
+ *    補上去的條件：核定時段裡有一段正好結束在 b（上班：正好從 b 開始）、那段不是碎段、單的那段整段有真的打卡（含已核准忘打卡單補的卡，不含照班表猜的）；
+ *    補上去的只有單本身（扣掉不打卡休息帶、假單時段），所以跟改之前比，多出來的分鐘只會落在這張單裡。 */
 const tieOut = (t, b, { en, ot }) => { if (en.includes(b)) for (let x; (x = ot.find((y) => y[0] === b && y[1] <= t));) b = x[1]; return b; };
 const tieIn = (t, b, { st, ot }) => { if (st.includes(b)) for (let x; (x = ot.find((y) => y[1] === b && y[0] >= t));) b = x[0]; return b; };
 function snapIn(t, bounds) {
   if (bounds.pin && bounds.pin.has('i' + t)) return bounds.pin.get('i' + t);
-  const b = nearBound(t, bounds.st); return b != null ? tieIn(t, b, bounds.tie) : noteFb(bounds, 'i', t, Math.ceil(t / 15) * 15);
+  const b = nearBound(t, bounds.st); return b != null ? b : noteFb(bounds, 'i', t, Math.ceil(t / 15) * 15);
 }
 function snapOut(t, bounds) {
   if (bounds.pin && bounds.pin.has('o' + t)) return bounds.pin.get('o' + t);
-  const b = nearBound(t, bounds.en); return b != null ? tieOut(t, b, bounds.tie) : noteFb(bounds, 'o', t, Math.floor(t / 15) * 15);
+  const b = nearBound(t, bounds.en); return b != null ? b : noteFb(bounds, 'o', t, Math.floor(t / 15) * 15);
 }
 
 /**
@@ -452,8 +457,10 @@ function corePeriodsRaw(o) {
   //   否則改用原本那輪、只把碎段那幾段拿掉（其他欄位都照原本那輪，遲到早退自然一樣）。
   //   拿掉之後整天一段都不剩（唯一的核定段就是碎段）→ 照原本那輪不動（保留碎段）：空時段在畫面上是「整天請假／上班時段全被假單蓋掉」的意思，
   //   回空的或 null 會讓主管看不到遲到早退，所以這類不修。
+  // 緊貼班表的加班單（tieOut，2026-12-03 第 2 輪）：上面整段照改之前決定；決定好用哪一輪，有接得上的單才把那一輪重算一次、補上單的那段
+  const fin = (r, p) => (r[2] ? corePass(o, p, true) : r);
   const first = corePass(o, null);
-  if (!first[1].length) return first[0];
+  if (!first[1].length) return fin(first, null)[0];
   const pin = new Map();
   let out = first;
   for (let k = 0; k < 4 && out[1].length; k++) {
@@ -463,8 +470,9 @@ function corePeriodsRaw(o) {
     out = corePass(o, pin);
   }
   const a = first[0], b = out[0];
-  if (b && !out[1].length && b.periods.length && minsOf(b) <= minsOf(a) && ['late', 'early', 'gapLate', 'restLate', 'overMin', 'leaveOver'].every((k) => b[k] === a[k])) return b;
-  return dropFrags(a, first[1]) || a;
+  if (b && !out[1].length && b.periods.length && minsOf(b) <= minsOf(a) && ['late', 'early', 'gapLate', 'restLate', 'overMin', 'leaveOver'].every((k) => b[k] === a[k])) return fin(out, pin)[0];
+  const t = fin(first, null)[0];      // 碎段只補在不是碎段的時段上（見 corePass），dropFrags 照樣認得出碎段
+  return dropFrags(t, first[1]) || t;
 }
 const minsOf = (r) => (r ? total(r.periods.map((p) => span(toMin(p.start), toMin(p.end)))) : 0);
 /** 原本那輪只拿掉碎段：時段、時數跟著改；遲到早退、說明、要補加班單照原本那輪（說明裡「班表外多做／比班表多 N 小時」與 leaveOver 是含碎段算的，最多差 14 分）。一段都不剩回 null（呼叫端照原本那輪） */
@@ -475,7 +483,7 @@ function dropFrags(r, frags) {
   return Object.assign({}, r, { periods, hours: Math.round(minsOf({ periods }) / 60 * 100) / 100 });
 }
 
-function corePass(o, pin) {
+function corePass(o, pin, tieOn) {
   const plan = o.plan && o.plan.work && Array.isArray(o.plan.segs) ? o.plan.segs : [];
   const S = merge(plan.map((x) => span(toMin(x.start), toMin(x.end))));
   // 沒有班表（這家店沒排他，例：到別店支援；或班表時段是空的）＋有已核准加班單（2026-11-18 Eason，張淳 11/17 金山）：照打卡算，加班單只標示哪段是加班、不截斷時段。
@@ -629,7 +637,14 @@ function corePass(o, pin) {
   // 2026-11-21 A'：分成上班卡用的開始類（st）、下班卡用的結束類（en），見 snapIn／snapOut
   const head = (g) => g.map((x) => x[0]), tail = (g) => g.map((x) => x[1]);
   const bounds = { st: [head(S), head(OT), tail(BRK), tail(LV)], en: [tail(S), tail(OT), head(BRK), head(LV)], tie: { st: head(S), en: tail(S), ot: otTie }, pin, fb: { i: new Map(), o: new Map() } };      // 休息帶、假單：結束＝該回來上班（開始類），開始＝該下班（結束類）
-  W = merge(W.map(([a, b]) => [snapIn(a, bounds), snapOut(b, bounds)]));
+  // 緊貼班表的加班單（見 tieOut）：卡照改之前對齊；對到班表邊界、又接得上已核准加班單的，記下單的那段（[開始, 結束, 'o'下班｜'i'上班]），最後才補
+  const tieExt = [];
+  W = merge(W.map(([a, b]) => {
+    const sa = snapIn(a, bounds), sb = snapOut(b, bounds);
+    if (!(pin && pin.has('o' + b)) && nearBound(b, bounds.en) === sb) { const e = tieOut(b, sb, bounds.tie); if (e !== sb) tieExt.push([sb, e, 'o']); }
+    if (!(pin && pin.has('i' + a)) && nearBound(a, bounds.st) === sa) { const s = tieIn(a, sa, bounds.tie); if (s !== sa) tieExt.push([s, sa, 'i']); }
+    return [sa, sb];
+  }));
 
   // 2. 班表＋已核准加班單裡的打卡照算；都沒有（排休、沒排班又沒加班單）就照打卡（打卡端回要加班單）
   const A = merge(S.concat(OT));
@@ -750,6 +765,15 @@ function corePass(o, pin) {
   else if (BRK.length) core = merge(intersect(core, S).concat(minus(minus(core, S), BRK)));      // 半天班：班表裡不扣，班表外多出來的照扣
   if (RESTS.length) core = minus(core, RESTS);
   core = merge(core);
+  // 4b. 緊貼班表的已核准加班單（tieOut，2026-12-03 第 2 輪）：核定時段有一段正好結束在班表結束（上班：正好從班表開始）、那段不是取整碎段、
+  //     單的那段整段有真的打卡 → 補上單本身（扣不打卡休息帶、假單）。遲到早退、8 小時額度、要補加班單都在上面照改之前算好了，這裡不動
+  if (tieOn && tieExt.length && core.length) {
+    const frag = new Set(fragPins(core, bounds, BRK).map((f) => f.p + '-' + f.q));
+    const punched = merge(raw.filter((x) => x.in != null && x.out != null && !x.guess).map((x) => span(x.in, x.out)));
+    const add = tieExt.filter(([s, e, side]) => total(intersect([[s, e]], punched)) === e - s
+      && core.some((c) => (side === 'o' ? c[1] === s : c[0] === e) && !frag.has(c[0] + '-' + c[1])));
+    if (add.length) core = merge(core.concat(minus(add.map(([s, e]) => [s, e]), BRK.concat(LV))));
+  }
   if (!core.length && lvAll) return [{ periods: [], hours: 0, notes, late: 0, early: 0, over: [], overMin: 0, leaveOver: 0 }, []];      // 照假單登記、上班時段空（2026-11-18 驗收：原本回 null 不預填）
   if (!core.length) return [null, []];
 
@@ -783,7 +807,7 @@ function corePass(o, pin) {
   // 假單沒填時段、上班＋假單比班表多（2026-11-18 第 5 題）：只提醒、不擋。班表＝扣不打卡休息帶與班別休息；加班單那段不算
   let leaveOver = 0;
   if (untimedLeave && S.length) leaveOver = Math.max(0, Math.round(total(minus(core, OT)) + leaveMin - total(minus(minus(S, BRKcut), RESTS))));
-  return [{ periods, hours: Math.round(total(core) / 60 * 100) / 100, notes, late: late + gapLate + restLate, early, over, overMin, leaveOver, gapLate, restLate }, fragPins(core, bounds, BRK)];
+  return [{ periods, hours: Math.round(total(core) / 60 * 100) / 100, notes, late: late + gapLate + restLate, early, over, overMin, leaveOver, gapLate, restLate }, fragPins(core, bounds, BRK), tieExt.length];
 }
 
 /** 取整碎段（見 corePeriods）：最後的核定時段裡，不到 15 分、一頭是「卡取整出來的點」（不是任何邊界）的那段，
