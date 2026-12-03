@@ -19,7 +19,7 @@ const eq = (got, want, m) => {
 };
 const BASE = process.env.COMP_XSTORE_TIMING_BASE || '6c3a8bb';
 const BASE_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
-const NEW_SRC = require('./helpers/strip-job-allow')(H.R('apps-script/Payroll.gs'));   // 2026-12-02：拿掉職務加給再跟基準比（職務加給由 job-allow.test.js 守）
+const NEW_SRC = require('./helpers/strip-job-allow')(require('./helpers/strip-no-trip-meal')(H.R('apps-script/Payroll.gs')));   // 2026-12-02：拿掉職務加給再跟基準比（職務加給由 job-allow.test.js 守）
 const HAS_TM = /function payTmWrap_\(/.test(BASE_SRC);
 
 const NAMES = ['林測一', '陳測二', '王測三', '張測四'];

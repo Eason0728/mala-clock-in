@@ -21,7 +21,7 @@ function sandbox(over) {
   const sb = Object.assign({
     console, STORE: 'MZTJS', MASTER: [], EMBED: true, LOCAL_HOST: false, SCOPE: '*', scopeLimited: () => false,
     $: () => null, esc: (s) => String(s), toast: (m, bad) => calls.push(['toast', m, !!bad]),
-    renderEmp() {}, renderAtt() {}, vClear() {}, confirm: () => true, ym: () => '2026-11', WRITING: 0, WRITE_WAITERS: [], setTimeout, writeFence() {}, loadingStop: () => false, get wpost() { return this.post; },
+    renderEmp() {}, renderAtt() {}, vClear() {}, confirm: () => true, prompt: () => '2026-12-01', MASTER_ST: 'MZTJS', ym: () => '2026-11', WRITING: 0, WRITE_WAITERS: [], setTimeout, writeFence() {}, loadingStop: () => false, get wpost() { return this.post; },
     post: async () => ({ ok: false })
   }, over || {});
   vm.createContext(sb);
@@ -107,7 +107,8 @@ async function run() {
   // 重新啟用
   const iRe = items.findIndex((x) => x.kind === 'reactivate');
   await sb2.syncAdd(iRe, null);
-  ok(sent.length === 2 && sent[1].find((e) => e.emp_id === 'MZTJS20').active === 'true' && sent[1].find((e) => e.emp_id === 'MZTJS20').wage === 200, '2e: 重新啟用只改 active、金額保留');
+  { const re = sent[1] && sent[1].find((e) => e.emp_id === 'MZTJS20');
+    ok(sent.length === 2 && re.active === 'true' && re.wage === 200 && re.hire_date === '2026-12-01' && re.leave_date === '', '2e: 重新啟用＝在職、到職日換成問到的復職日、清舊離職日，金額保留（2026-12-02）', re); }
   // 有人搶先帶入了 → 不重複寫
   await sb2.syncAdd(iNew, null);
   ok(sent.length === 2 && sb2._calls.some((c) => c[0] === 'toast' && c[2] && /已經有這個編號/.test(c[1])), '2f: 主檔已有這個編號就不寫（不會建出兩列）');
@@ -115,7 +116,14 @@ async function run() {
   const its2 = [{ kind: 'stop', store: 'MZTJS', row: { emp_id: 'MZTJS05', name: '甲一' }, why: '同仁名單已停用' }];
   sb2._set('items', its2);
   await sb2.syncStop(0, null);
-  ok(sent.length === 3 && sent[2].length === 3 && sent[2].find((e) => e.emp_id === 'MZTJS05').active === 'false' && sent[2].find((e) => e.emp_id === 'MZTJS05').base === 30000, '2g: 停用只改 active、列數不變');
+  ok(sent.length === 3 && sent[2].length === 3 && sent[2].find((e) => e.emp_id === 'MZTJS05').active === 'false' && sent[2].find((e) => e.emp_id === 'MZTJS05').base === 30000
+     && sent[2].find((e) => e.emp_id === 'MZTJS05').leave_date === '2026-12-01', '2g: 停用＝取消在職＋離職日填問到的最後一天、金額不動、列數不變（2026-12-02）');
+  // 2g2：問日期按取消或亂填 → 不寫
+  { const sbN = sandbox({ prompt: () => null, post: async (a) => { sent.push(a); return { ok: true, master: [] }; } }); sbN._set('items', its2);
+    const b0 = sent.length; await sbN.syncStop(0, null);
+    const sbB = sandbox({ prompt: () => '2026/12/01', post: async (a) => { sent.push(a); return { ok: true, master: [] }; } }); sbB._set('items', its2);
+    await sbB.syncStop(0, null);
+    ok(sent.length === b0 && sbB._calls.some((c) => c[0] === 'toast' && c[2] && /YYYY-MM-DD/.test(c[1])), '2g2: 停用時日期取消／格式不對 → 不呼叫後端'); }
   // 取消確認 → 不寫
   const sb3 = sandbox({ confirm: () => false, post: async (a) => { sent.push(a); return { ok: true, master: [] }; } });
   sb3._set('items', its2);
@@ -193,11 +201,40 @@ async function run() {
   s7.STORE = 'MZTJS'; s7._set('roster', rosterJs);
   s7._set('items', s7.staffDiff(s7._db.MZTJS, rosterJs, 'MZTJS').items);
   s7._box.innerHTML = '<button>帶入</button>';
-  s7.post = (action) => new Promise((res) => { release = () => res({ ok: true, store: 'CF', staff: [], ids: {} }); });
+  s7.post = (action) => action === 'payroll_master_set' ? Promise.resolve({ ok: true, autosync: { added: [], changed: [], flags: [], recent: [] } })
+    : new Promise((res) => { release = () => res({ ok: true, store: 'CF', staff: [], ids: {} }); });
   s7.STORE = 'CF';
   const pend = s7.loadStaffSync();
   ok(s7._getItems().length === 0 && s7._box.innerHTML.indexOf('帶入') === -1, '3g: 讀取新門市名單期間，舊門市的按鈕與清單已清掉', s7._box.innerHTML);
   release(); await pend;
+  // 3j（2026-12-02 自動同步）：讀到名單就送 mode:'autosync'；後端有改 → 只把那幾格併進畫面主檔（不整份換掉）
+  {
+    const sentA = [];
+    const M0 = [{ emp_id: 'MZTJS05', name: '甲一', active: 'true', base: 31000, store: 'MZTJS', leave_date: '' }];
+    const box = { style: {}, innerHTML: '' };
+    const sA = sandbox({ $: (id) => (id === 'staffSync' ? box : null), MASTER: M0, post: async (a, b) => {
+      sentA.push([a, b]);
+      if (a === 'payroll_dzy_staff') return { ok: true, store: 'MZTJS', staff: [{ emp_no: 'DZY001', name: '甲一', state: 'left', emp_id: 'MZTJS05', last_day: '2026-12-15' }], ids: {} };
+      if (a === 'payroll_master_set') return { ok: true, autosync: { added: [{ emp_id: 'MZTJS08', name: '乙二', is_full_time: 'false', hire_date: '2026-12-11', leave_date: '' }],
+        changed: [{ emp_id: 'MZTJS05', kind: 'leave', leave_date: '2026-12-15' }, { emp_id: 'MZTJS05', kind: 'stop', leave_date: '2026-12-15' }],
+        flags: [{ code: 'rehire', name: '丙三', emp_id: 'MZTJS09', msg: '同仁名單是在職、薪資主檔是停用' }],
+        recent: [{ ts: '2026-12-20T09:00:00+08:00', ym: '2026-11', action: 'master_auto_add', reason: '新增 MZTJS08 乙二' }] } };
+      return { ok: false };
+    } });
+    M0[0].base = 32000;   // 員工設定頁上還沒存的修改
+    await sA.loadStaffSync(true);
+    const set = sentA.find((x) => x[0] === 'payroll_master_set');
+    ok(set && set[1].mode === 'autosync' && set[1].store === 'MZTJS' && set[1].roster.store === 'MZTJS' && set[1].roster.staff.length === 1 && !set[1].master, '3j: 讀到名單 → 送 mode:autosync＋名單（不送主檔，不會整批覆寫）', set && set[1]);
+    const M = vm.runInContext('MASTER', sA);
+    ok(M.length === 2 && M[0].base === 32000 && M[0].active === 'false' && M[0].leave_date === '2026-12-15' && M[1].emp_id === 'MZTJS08' && M[1].wage === '' && M[1].store === 'MZTJS',
+       '3k: 後端的變動併進畫面主檔：沒存的修改還在、停用＋離職日、新人金額空白', M);
+    ok(/要人工確認/.test(box.innerHTML) && /丙三/.test(box.innerHTML) && !/最近 62 天自動異動/.test(box.innerHTML) && /本月自動異動 <b>1<\/b>/.test(box.innerHTML) && sA._calls.some((c) => c[0] === 'toast' && /帶入新人 1 位/.test(c[1])), '3l: 清單收起來：待確認直接顯示、摘要有本月異動數、跳提示', box.innerHTML);
+    sA._set('open', true); sA.renderStaffSync();
+    ok(/最近 62 天自動異動（本月 1 筆）/.test(box.innerHTML) && /新增 MZTJS08 乙二/.test(box.innerHTML), '3l2: 展開清單 → 列出最近自動異動', box.innerHTML.slice(-600));
+    const sB = sandbox({ $: (id) => (id === 'staffSync' ? box : null), MASTER: [], post: async (a) => a === 'payroll_dzy_staff' ? { ok: true, store: 'MZTJS', staff: [], ids: {} } : { ok: false, error: 'dryrun', message: '試跑模式，未寫入' } });
+    await sB.loadStaffSync(true);
+    ok(/自動同步這次沒有完成/.test(box.innerHTML) && /試跑模式/.test(box.innerHTML), '3m: 同步失敗（試跑模式、舊後端）→ 明講沒同步', box.innerHTML.slice(0, 300));
+  }
   // 3h：職稱空白不給帶入
   const d8 = s7.staffDiff([], { store: 'CF', staff: [{ emp_no: 'DZY050', name: '未知', state: 'active', emp_id: 'CF50', title: '' }], ids: {} }, 'CF');
   const m9 = /function empPayBlank\(e\)\{[^\n]*\}/.exec(html);

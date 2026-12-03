@@ -9,7 +9,7 @@
 'use strict';
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
-const GS = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
+const GS = require('./helpers/strip-no-trip-meal')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8'));   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
 const HTML = fs.readFileSync(path.join(ROOT, 'payroll.html'), 'utf8');
 let pass = 0, fail = 0;
 const chk = (n, got, want) => {
