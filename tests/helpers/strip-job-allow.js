@@ -69,7 +69,7 @@ const PAIRS = [
   " * 其他字串（\"1,5\"、\"8H\"、\"abc\"）照舊 parseFloat，行為不變。數字直接回傳（熱路徑不多做事）。 */\nfunction payNum(v) {"
  ],
  [
-  "var PAY_MASTER_AMOUNT_FIELDS_ = [['wage', '時薪'], ['base', '底薪'], ['ot_rate', '加班費率'], ['skill_allow', '職能津貼'],\n  ['job_allow', '職務加給'], ['night_allow', '夜間津貼'], ['mgr_allow', '店長津貼'], ['editor_allow', '小編津貼'], ['attend_cap', '績效獎金上限'],\n  ['meal_allow', '餐費補助/日'], ['gap_rate', '差額費率'], ['labor_ins', '勞保費'], ['health_ins', '健保費'], ['group_ins', '團保費'],",
+  "var PAY_MASTER_AMOUNT_FIELDS_ = [['wage', '時薪'], ['base', '底薪'], ['ot_rate', '加班費率'], ['skill_allow', '職能津貼'],\n  ['job_allow', '職務加給'], ['night_allow', '夜間津貼'], ['mgr_allow', '店長津貼'], ['editor_allow', '小編津貼'], ['attend_cap', '績效獎金上限'],\n  ['meal_allow', '餐費補助/日'], ['labor_ins', '勞保費'], ['health_ins', '健保費'], ['group_ins', '團保費'],",
   "var PAY_MASTER_AMOUNT_FIELDS_ = [['wage', '時薪'], ['base', '底薪'], ['ot_rate', '加班費率'], ['skill_allow', '職能津貼'],\n  ['night_allow', '夜間津貼'], ['mgr_allow', '店長津貼'], ['editor_allow', '小編津貼'], ['attend_cap', '績效獎金上限'],\n  ['meal_allow', '餐費補助/日'], ['gap_rate', '差額費率'], ['labor_ins', '勞保費'], ['health_ins', '健保費'], ['group_ins', '團保費'],"
  ],
  [

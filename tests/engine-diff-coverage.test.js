@@ -14,8 +14,9 @@ const fs = require('fs'), os = require('os'), path = require('path'), cp = requi
 const ROOT = path.join(__dirname, '..');
 const TOOL = path.join(ROOT, 'tests', 'engine-diff.js');
 const WRAP = path.join(ROOT, 'diff_engines.js');
-const NEW = path.join(ROOT, 'apps-script', 'Payroll.gs');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-diff-cov-'));
+const NEW = path.join(TMP, 'now_nomeal.gs');   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
+fs.writeFileSync(NEW, require('./helpers/strip-no-trip-meal')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8')));
 const gitShow = (rev, name) => {
   const p = path.join(TMP, name);
   fs.writeFileSync(p, cp.execFileSync('git', ['-C', ROOT, 'show', rev + ':apps-script/Payroll.gs'], { maxBuffer: 64 * 1024 * 1024 }));

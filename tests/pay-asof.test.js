@@ -10,7 +10,7 @@
 const fs = require('fs'), vm = require('vm'), path = require('path'), cp = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const rd = (f) => fs.readFileSync(path.join(ROOT, 'apps-script', f), 'utf8');
-const C = rd('Code.gs'), SP = rd('SchedPub.gs'), P_NEW = rd('Payroll.gs');
+const C = rd('Code.gs'), SP = rd('SchedPub.gs'), P_NEW = require('./helpers/strip-no-trip-meal')(rd('Payroll.gs'));   // 2026-12-02：先換回出差餐費／伙食費預設（strip-no-trip-meal）再跟基準比（這兩項由 no-trip-meal-1202.test.js 守）
 /* 對照組：這個功能加進來之前的 Payroll.gs（PAY_ASOF_BASE 可指定；CI 抓不到歷史就略過 ③④ 的新舊比對並說明） */
 let P_OLD = null;
 try { P_OLD = cp.execSync('git show ' + (process.env.PAY_ASOF_BASE || '3318d6c') + ':apps-script/Payroll.gs', { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 26 }).toString(); } catch (e) { P_OLD = null; }

@@ -16,7 +16,7 @@ const S = H.load({ today: '2026-12-05' });
 const LT = S.call('payLeaveTypes', 'MZTGF');
 const YM = '2026-11';
 const STORE_BY = { MZTGF: { code: 'MZTGF', name: '墨光' }, MZTJS: { code: 'MZTJS', name: '金山' }, MZTLZL: { code: 'MZTLZL', name: '六張犁' }, MZTMC: { code: 'MZTMC', name: '美村' } };
-const ftE = () => H.ftEmp({ store: 'MZTGF', base: 40000, skill_allow: 0, night_allow: 0, mgr_allow: 0, attend_cap: 6000, ot_rate: 200 });   // 月工資 48,000（含伙食 2,000）→ 加班時薪 200
+const ftE = () => H.ftEmp({ store: 'MZTGF', base: 40000, skill_allow: 0, night_allow: 0, mgr_allow: 0, attend_cap: 6000, ot_rate: 200 });   // 月工資 46,000（伙食費 2026-12-02 起預設 0；原含伙食 2,000＝48,000）→ 加班時薪 191.67
 const ptE = () => H.ptEmp({ store: 'MZTGF', wage: 200 });
 const hm = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 const CELL = { W: { t: 'W' }, H: { t: 'H' }, R: { t: 'R' }, L: { t: 'L', l: '特' }, G: { t: 'L', l: '國' } };
@@ -161,7 +161,7 @@ function randomCase() {
   const ftc = claims({ ft: true, comp: 40, days: [{ date: D, elec: true, home: 6, sups: [{ code: 'MZTJS', h: 6, s: 900 }] }] });
   // 合計 12：超過 4 → A 吸收 4（f＝1）h43 2、h53 2；加發 min(12,8)×(A 6−4＝2)/(2＋6)＝2 → (0.68＋1.34＋2)×200＝804；補休 40h 抵不到選舉日
   chk('V7 正職選舉日：超過 8 照請（補休抵不到）＋加發按比例', ftc.claims, { MZTJS: r2(1200 + (2 * 0.34 + 2 * 0.67 + 2) * 200) });
-  chk('V7 正職選舉日明細照舊（選舉日出勤 8h，不因請款改變）', H.item(ftc.r, 'ot_hol'), 1600);
+  chk('V7 正職選舉日明細照舊（選舉日出勤 8h，不因請款改變；46,000÷240×8＝1,533.33→1,533）', H.item(ftc.r, 'ot_hol'), 1533);
   const pt = claims({ ft: false, days: [{ date: D2, home: 6 }, { date: D, elec: true, home: 0, sups: [{ code: 'MZTJS', h: 8, s: 600 }] }] });
   chk('V7 計時選舉日：hx＝sup_elec 8（不重複算成 16）', pt.r.ot_info.xclaim.map((x) => x.hx), [8]);
   const both = claims({ ft: false, days: [{ date: '2026-11-03', hol: true, home: 0, sups: [{ code: 'MZTJS', h: 5, s: 600 }] }, { date: D, elec: true, home: 0, sups: [{ code: 'MZTJS', h: 3, s: 600 }] }, { date: D2, home: 6 }] });

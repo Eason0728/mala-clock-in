@@ -2005,6 +2005,18 @@ function dirWarnRows(list){
   if(none.length) out.push(`<li style="color:var(--muted)">管理系統總監名單有 ${none.length} 位在總部三個計薪單位的員工設定找不到同名的人：${none.join('、')}（不在這裡發薪就不用處理）</li>`);
   return out;
 }
+/* 這個月有薪資列、主檔金額卻沒填的人（純函式；規則同後端 payMasterAmountMissing_：正職底薪 ≤ 0；計時時薪 ≤ 0、本月有時數、也沒填本月時薪）。 */
+function amtMissing(results,master,att){
+  const by={}; (master||[]).forEach(e=>{ by[String(e&&e.emp_id!=null?e.emp_id:'').trim()]=e; });
+  const out=[];
+  (results||[]).forEach(r=>{
+    const id=String(r&&r.emp_id!=null?r.emp_id:'').trim(), e=by[id]; if(!e) return;
+    const ft=String(e.is_full_time).toLowerCase()==='true'||e.is_full_time===true;
+    if(ft){ if(!(n(e.base)>0)) out.push({emp_id:id,name:e.name||'',field:'base'}); return; }
+    if(!(n(e.wage)>0)&&!(n(((att||{})[id]||{}).wage_override)>0)&&n(r.total_hours)>0) out.push({emp_id:id,name:e.name||'',field:'wage'});
+  });
+  return out;
+}
 let OT_PERIOD={};   // 今天這一期（28 天）的加班時數，後端 ot_period
 function renderOtInfo(t){
   let box=$('otInfo');
@@ -2016,6 +2028,8 @@ function renderOtInfo(t){
   // 主檔工號對不到打卡名冊：打卡時數、班表都找不到這個人（正職會照領整月底薪），最先列
   ROSTER_MISS.forEach(x=>rows.push(`<li><b class="bad">${esc(x.name)}</b>：薪資主檔工號 ${esc(x.emp_id)} 在打卡名冊找不到，打卡時數和班表都對不到這個人`
     +(x.roster_ids&&x.roster_ids.length?`——名冊上同名的人是 <b>${x.roster_ids.map(esc).join('、')}</b>，請到「員工設定」把工號改成一樣`:'——請確認工號')+`</li>`));
+  // 主檔金額沒填（同仁名單自動帶入的新人金額是空白，2026-12-02）：算出來是 0 元；2026-12 起鎖定會擋（後端 payMasterAmountMissing_）
+  (typeof amtMissing==='function'?amtMissing(RESULTS,MASTER,ATT):[]).forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：薪資主檔的${x.field==='base'?'正職底薪':'計時時薪'}沒填，這個月算出來是 0 元。請到「員工設定」填好、儲存後重新計算（沒填不能鎖定）</li>`));
   // 主檔已停用、離職日不在本月、本月卻有時數：沒有進薪資（薪酬挑錯第 2 項，2026-11-11）
   NOT_IN_PAY.forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>：本月有 ${esc(r2(Number(x.hours)||0))} 小時，但主檔已取消在職、離職日沒填或早於這個月，沒有算進薪資。這個月還有上班的話，請到員工設定填正確的離職日</li>`));
   // 在職天數 0 卻有一列薪資：照舊算，提醒確認主檔日期（薪酬挑錯第 2 項補洞，2026-11-11）
@@ -3052,9 +3066,11 @@ function renderSup(){
 }
 
 /* ═════ 員工設定 ═════ */
+/* 2026-12-02：「差額費率」gap_rate 不再顯示、不可編輯（Eason 決定）。主檔欄 gap_rate 與既有值保留：MASTER 列物件原樣帶著它，
+   儲存時整列照送（payroll_master_set 整店取代），所以不會被清空；2026-10 以前（SUP_CLAIM_FROM 之前）跨店請款快照重算仍讀它。 */
 const EF=[['name','姓名','text'],['wage','時薪'],['base','底薪'],['ot_rate','加班費率'],
  ['skill_allow','職能津貼'],['job_allow','職務加給'],['night_allow','夜間津貼'],['mgr_allow','店長津貼'],
- ['attend_cap','績效獎金上限'],['meal_allow','餐費補助/日'],['gap_rate','差額費率'],['labor_ins','勞保費'],['health_ins','健保費'],['group_ins','團保費'],
+ ['attend_cap','績效獎金上限'],['meal_allow','餐費補助/日'],['labor_ins','勞保費'],['health_ins','健保費'],['group_ins','團保費'],
  ['pension','退休金'],['dormitory','宿舍費'],['co_labor','公司負擔勞保'],['co_health','公司負擔健保'],['co_pension','公司負擔退休金'],
  ['yearend_months','年終月數'],['hire_date','到職日','date'],['leave_date','離職日','date']];
 /** 手動新增一位同仁（未連打卡的門市必用；有打卡的門市也可以補新人）。
@@ -3098,7 +3114,7 @@ function renderEmp(){
         <label style="font-size:12.5px"><input type="checkbox" ${String(e.active)==='true'?'checked':''}
           onchange="MASTER[${i}].active=this.checked?'true':'false';renderEmp();renderAtt()"> 在職</label>
       </div><div class="grid2">`+
-      EF.filter(([k])=>!( (!ft&&['base','ot_rate','attend_cap','meal_allow','gap_rate','skill_allow','job_allow','night_allow','mgr_allow'].includes(k))
+      EF.filter(([k])=>!( (!ft&&['base','ot_rate','attend_cap','meal_allow','skill_allow','job_allow','night_allow','mgr_allow'].includes(k))
                         || (ft&&k==='wage') ))
         .map(([k,lb,ty])=>`<div class="fld"><label>${lb}</label>
           <input type="${ty||'number'}" value="${esc(e[k]??'')}"
@@ -3190,8 +3206,56 @@ async function loadStaffSync(force){
     if(!r.ok){ SYNC_ROSTER=null; SYNC_KEY='';
       box.style.display=''; box.innerHTML='<span style="color:var(--muted);font-size:13px">同仁名單比對暫時讀不到（'+esc(r.message||r.error||'')+'）</span>'; return; }
     SYNC_ROSTER=r; SYNC_KEY=key;
+    await autoSyncMaster(key,r);   // 同仁名單自動同步（2026-12-02）：讀到名單就送後端，後端決定帶入／填離職日／停用
+    if(syncCurStore()!==key) return;
   }
   renderStaffSync();
+}
+/* ═════ 同仁名單 → 薪資主檔 自動同步（2026-12-02 Eason：新增／離職自動帶入、自動停用，不靠會計手按）═════
+   每次讀到某店的同仁名單，就把名單送 payroll_master_set {mode:'autosync'}；要帶入誰、誰要填離職日／停用由後端在寫鎖內判斷
+   （Payroll.gs handlePayrollMasterAutosync），畫面不自己寫主檔。後端有改才把那幾格併進畫面上的主檔（不整份換掉，員工設定沒存的修改不會被洗掉）。
+   試跑模式、後端還沒更新（回應沒有 autosync）＝當作沒同步，只在差異清單上方顯示原因。 */
+let MSYNC=null;
+async function autoSyncMaster(st,r){
+  MSYNC=null;
+  let a;
+  try{ a=await wpost('payroll_master_set',{store:st,mode:'autosync',roster:{store:String(r.store||st),staff:r.staff||[]},operator:'薪資頁開啟'},{noToast:true,quiet:true}); }
+  catch(e){ a={ok:false,message:String(e&&e.message||e)}; }
+  if(syncCurStore()!==st) return;
+  if(!a||!a.ok||!a.autosync){ MSYNC={error:String((a&&(a.message||a.error))||'後端還沒有自動同步功能')}; return; }
+  MSYNC=a.autosync;
+  const add=MSYNC.added||[], ch=MSYNC.changed||[];
+  if(!add.length&&!ch.length) return;
+  writeFence(st+'|'+ym());   // 主檔被改了：這之前發出、還沒回來的讀取一律作廢（同 syncWrite）
+  if(MASTER_ST===st&&Array.isArray(MASTER)){
+    const k=e=>String(e&&e.emp_id!=null?e.emp_id:'').trim();
+    add.forEach(x=>{ if(MASTER.some(e=>k(e)===x.emp_id)) return;
+      MASTER.push({emp_id:x.emp_id,name:x.name,is_full_time:x.is_full_time,
+        base:'',wage:'',ot_rate:'',skill_allow:'',job_allow:'',night_allow:'',mgr_allow:'',attend_cap:'',meal_allow:'',gap_rate:'',
+        labor_ins:'',health_ins:'',group_ins:'',pension:'',dormitory:'',co_labor:'',co_health:'',co_pension:'',
+        hire_date:x.hire_date||'',leave_date:x.leave_date||'',active:'true',store:st}); });
+    ch.forEach(x=>{ const e=MASTER.find(e=>k(e)===x.emp_id); if(!e) return;
+      if(x.kind==='leave') e.leave_date=x.leave_date; else if(x.kind==='stop') e.active='false'; });
+    renderEmp(); renderAtt(); vClear();
+  }
+  const nStop=ch.filter(x=>x.kind==='stop').length, nLeave=ch.filter(x=>x.kind==='leave').length;
+  toast('已依同仁名單自動更新薪資主檔：'+[add.length?'帶入新人 '+add.length+' 位（金額待補）':'',nLeave?'填／改離職日 '+nLeave+' 位':'',nStop?'停用 '+nStop+' 位':''].filter(Boolean).join('、')+'。試算數字請按「重新計算」更新');
+}
+/* 自動同步的結果（純函式，tests/master-autosync.test.js 抽出來跑）：回要畫在差異清單裡的幾行 HTML。 */
+const MSYNC_ACT={master_auto_add:'自動帶入',master_auto_leave:'自動填離職日',master_auto_stop:'自動停用'};
+function msyncHtml(m,curYm,noRecent){
+  if(!m) return '';
+  if(m.error) return `<div class="bad" style="font-size:13px;margin-top:8px">⚠ 同仁名單自動同步這次沒有完成：${esc(m.error)}。新人、離職不會自動進薪資主檔，請按「重新比對」再試；一直失敗請找 Eason。</div>`;
+  const out=[];
+  const flags=m.flags||[], recent=m.recent||[];
+  if(flags.length) out.push(`<div style="margin-top:10px"><div style="font-weight:800;color:#b4762a">自動同步沒處理、要人工確認（${flags.length}）</div>`
+    +flags.map(f=>`<div style="font-size:13px;padding:4px 0;border-top:1px solid var(--line)"><b>${esc(f.name||'（無姓名）')}</b> <span style="color:var(--muted)">${esc(f.emp_no||'')}${f.emp_id?'・編號 '+esc(f.emp_id):''}</span><div style="font-size:12px">${esc(f.msg)}</div></div>`).join('')+'</div>');
+  if(recent.length&&!noRecent){
+    const mine=recent.filter(x=>String(x.ym)===String(curYm));
+    out.push(`<div style="margin-top:10px"><div style="font-weight:800">最近 62 天自動異動（本月 ${mine.length} 筆）</div>`
+      +recent.map(x=>`<div style="font-size:12.5px;padding:3px 0;border-top:1px solid var(--line)${String(x.ym)===String(curYm)?';background:#fff8e6':''}">${esc(String(x.ts).replace('T',' ').slice(0,16))}　<b>${esc(MSYNC_ACT[x.action]||x.action)}</b>　${esc(x.reason)}</div>`).join('')+'</div>');
+  }
+  return out.join('');
 }
 /* 目前操作的門市（薪資後端 payStore('')＝SSLGF，同一個慣例；一律大寫比對） */
 function syncCurStore(){ return String(STORE||'SSLGF').toUpperCase(); }
@@ -3207,8 +3271,11 @@ function renderStaffSync(){
     ${d.items.length?`<span style="font-size:13px">新人 <b>${cnt.new}</b>・該停用 <b>${cnt.stop}</b>・待確認 <b>${cnt.check}</b>・姓名不一致 <b>${cnt.nm}</b></span>
       <button class="btn ghost" style="padding:5px 12px" onclick="SYNC_OPEN=!SYNC_OPEN;renderStaffSync()">${SYNC_OPEN?'收起':'看清單'}</button>`
       :'<span style="color:var(--ok);font-size:13px;font-weight:800">✓ 對得上</span>'}
+    ${MSYNC&&!MSYNC.error?`<span style="font-size:13px;color:var(--muted)">自動同步：要人工確認 <b>${(MSYNC.flags||[]).length}</b>・本月自動異動 <b>${(MSYNC.recent||[]).filter(x=>String(x.ym)===String(ym())).length}</b></span>`:''}
     <button class="btn ghost" style="padding:5px 12px" onclick="loadStaffSync(true)">重新比對</button></div>`;
-  if(!SYNC_OPEN||!d.items.length){ box.innerHTML=head; return; }
+  const ms=msyncHtml(MSYNC,ym());
+  // 清單收起來時：同步失敗、要人工確認的一定顯示；最近異動要按「看清單」（沒有差異、沒有按鈕可按時直接列）
+  if(!SYNC_OPEN||!d.items.length){ box.innerHTML=head+(d.items.length?msyncHtml(MSYNC,ym(),true):ms); return; }
   const sec=(title,hint,rows)=>rows.length?`<div style="margin-top:12px"><div style="font-weight:800">${title}</div>
     <div style="color:var(--muted);font-size:12px;margin:2px 0 6px">${hint}</div>${rows.join('')}</div>`:'';
   const line=(main,btn)=>`<div class="row" style="gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line)">
@@ -3232,10 +3299,11 @@ function renderStaffSync(){
     }
   });
   box.innerHTML=head
-    +sec('① 新人：同仁名單在職、薪資主檔沒有','按「帶入」只加一列（姓名、編號、到職日、正職／計時），底薪／時薪等金額留空，請到「員工設定」填好再儲存。',rowsNew)
-    +sec('② 該停用：薪資主檔還在職，但同仁名單已停用、離職或不屬於這家店','按「停用」只把「在職」取消勾選，不刪資料、不改離職日。',rowsStop)
+    +sec('① 新人：同仁名單在職、薪資主檔沒有','系統會自動帶入；還留在這裡的是自動帶入被擋下的（原因見下面「要人工確認」）。按「帶入」只加一列（姓名、編號、到職日、正職／計時），底薪／時薪等金額留空，請到「員工設定」填好再儲存；金額沒填不能鎖定。',rowsNew)
+    +sec('② 該停用：薪資主檔還在職，但同仁名單已停用、離職或不屬於這家店','有最後上班日的離職同仁系統會自動停用並填離職日；還留在這裡的是沒有日期或調店的。按「停用」要填在本店的最後一天（離職月薪資、特休折算算到這一天）。',rowsStop)
     +sec('③ 姓名不一致','同一個打卡編號，兩邊姓名不同（請假紀錄靠姓名對人，名字不一樣會漏扣）。',rowsName)
-    +sec('④ 待確認：同仁名單資料不完整，系統無法判斷','同仁名單資料不完整，系統無法判斷，請先到同仁名單補所屬單位或打卡對照；這裡不能停用。',rowsCheck);
+    +sec('④ 待確認：同仁名單資料不完整，系統無法判斷','同仁名單資料不完整，系統無法判斷，請先到同仁名單補所屬單位或打卡對照；這裡不能停用。',rowsCheck)
+    +ms;
 }
 /* 寫入前一律重新讀主檔、原樣送回只改那一列（payroll_master_set 整批覆寫該店）。
    ⚠ st＝這筆差異所屬的門市，get／set 都明確帶它，不靠 post 自動帶的「目前」STORE——
@@ -3272,7 +3340,12 @@ function syncAdd(i,btn){
   const st=it.store;   // 按下當下記住：這筆是哪一家店的差異
   if(!syncStoreGuard(st)) return;
   const p=it.p, ft=['pt'].indexOf(p.title)===-1;
-  if(!confirm((it.kind==='reactivate'?'把「'+p.name+'」在薪資主檔重新啟用？':'把「'+p.name+'」帶入 '+st+' 的薪資主檔？')
+  let backDay='';
+  if(it.kind==='reactivate'){   // 復職（2026-12-02）：一列主檔只有一段在職期間，要換成新的到職日、清掉舊離職日，不然新月份算 0 天或舊月份重算多發
+    backDay=syncAskDay('「'+p.name+'」的復職日（新的到職日，YYYY-MM-DD）：');
+    if(!backDay) return;
+  }
+  if(!confirm((it.kind==='reactivate'?'把「'+p.name+'」在薪資主檔重新啟用？\n到職日改成 '+backDay+'、清掉舊的離職日。':'把「'+p.name+'」帶入 '+st+' 的薪資主檔？')
     +'\n\n編號 '+p.emp_id+'・'+(ft?'正職':'計時')+'（依職稱「'+(p.title_name||p.title)+'」）'+(p.hire_date?'・到職 '+p.hire_date:'')
     +'\n底薪／時薪、加班費率、勞健保等金額都留空，請到「員工設定」填好後按「儲存主檔」。'
     +'\n\n⚠ 員工設定頁如果有還沒儲存的修改，會被重新載入蓋掉。')) return;
@@ -3281,7 +3354,10 @@ function syncAdd(i,btn){
     const ex=rows.find(e=>String(e.emp_id||'').trim()===p.emp_id);
     if(ex){
       if(String(ex.active)==='true'||ex.active===true){ toast('主檔已經有這個編號（可能別的分頁剛加過），沒有寫入',true); return null; }
-      ex.active='true'; return '已重新啟用 '+p.name+'，請確認金額欄位';
+      const oldLeave=String(ex.leave_date||'').slice(0,10);
+      if(backDay&&oldLeave&&backDay<=oldLeave){ toast('復職日要晚於舊的離職日 '+oldLeave+'，沒有寫入',true); return null; }
+      ex.active='true'; if(backDay){ ex.hire_date=backDay; ex.leave_date=''; }
+      return '已重新啟用 '+p.name+(backDay?'（到職日 '+backDay+'）':'')+'，請確認金額欄位';
     }
     rows.push({emp_id:p.emp_id,name:p.name,is_full_time:ft?'true':'false',
       base:'',wage:'',ot_rate:'',skill_allow:'',job_allow:'',night_allow:'',mgr_allow:'',attend_cap:'',meal_allow:'',gap_rate:'',
@@ -3290,20 +3366,32 @@ function syncAdd(i,btn){
     return '已帶入 '+p.name+'（'+p.emp_id+'），請到「員工設定」填金額';
   });
 }
+/* 問一個日期（YYYY-MM-DD、真實存在）；取消或格式不對回 ''。 */
+function syncAskDay(q,def){
+  const v=prompt(q,def||''); if(v==null) return '';
+  const t=String(v).trim(), m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if(!m||+m[2]<1||+m[2]>12||+m[3]<1||+m[3]>new Date(+m[1],+m[2],0).getDate()){ toast('日期要填 YYYY-MM-DD（例：2026-12-15），沒有寫入',true); return ''; }
+  return t;
+}
 function syncStop(i,btn){
   const it=SYNC_ITEMS[i]; if(!it||it.kind!=='stop') return;
   const st=it.store;
   if(!syncStoreGuard(st)) return;
   const e=it.row;
+  const cur=String(e.leave_date||'').slice(0,10);
+  const lastDay=syncAskDay('「'+e.name+'」在本店的最後一天（YYYY-MM-DD；離職月薪資、特休折算算到這一天）：',cur);
+  if(!lastDay) return;
   if(!confirm('把「'+e.name+'」（編號 '+e.emp_id+'）在薪資主檔停用？\n\n原因：'+it.why
-    +'\n\n只取消「在職」勾選，不刪資料、不填離職日；月中離職要折算請到「員工設定」填離職日。'
+    +'\n\n取消「在職」勾選、離職日填 '+lastDay+'，不刪資料。'
     +'\n⚠ 停用後，之後解鎖重算的月份就不會再算到這個人。'
     +'\n⚠ 員工設定頁如果有還沒儲存的修改，會被重新載入蓋掉。')) return;
   if(!syncStoreGuard(st)) return;
   return syncWrite(btn,'停用',st,rows=>{
     const ex=rows.find(x=>String(x.emp_id||'').trim()===String(e.emp_id||'').trim()&&String(x.name)===String(e.name));
     if(!ex){ toast('主檔裡找不到這一列（可能剛被改過），沒有寫入',true); return null; }
-    ex.active='false'; return '已停用 '+e.name;
+    const hire=String(ex.hire_date||'').slice(0,10);
+    if(hire&&lastDay<hire){ toast('最後一天早於到職日 '+hire+'，沒有寫入',true); return null; }
+    ex.active='false'; ex.leave_date=lastDay; return '已停用 '+e.name+'（離職日 '+lastDay+'）';
   });
 }
 
@@ -4001,8 +4089,9 @@ async function exportAttPDF(){
 
 /* ═════ 操作紀錄（唯讀，後端 payroll_audit_get） ═════ */
 const OPLOG_ACT={hol_emp_set:'選舉假名單',lock:'薪資定案',unlock:'解鎖',holiday_sync:'假日同步',leave_type_set:'假別設定',leave_span_set:'假別區間設定',
-  leave_event_set:'假別事件日設定',pnl_snapshot_fail:'損益快照失敗',pnl_snapshot_remove_fail:'損益快照移除失敗',pnl_key_locked:'損益金鑰鎖定'};
+  leave_event_set:'假別事件日設定',master_auto_add:'自動帶入新人',master_auto_leave:'自動填離職日',master_auto_stop:'自動停用',pnl_snapshot_fail:'損益快照失敗',pnl_snapshot_remove_fail:'損益快照移除失敗',pnl_key_locked:'損益金鑰鎖定'};
 const oplogActName=a=>OPLOG_ACT[a]||a;
+const oplogReason=v=>String(v==null?'':v).replace(/\s*\[leave:[^\]]*\]/g,'');   // 自動同步寫給後端認的標記不顯示（2026-12-02）
 let OPLOG={key:'',data:null};
 function oplogFiltered(){
   const d=OPLOG.data; if(!d) return [];
@@ -4035,7 +4124,7 @@ function renderOplog(){
   const list=oplogFiltered();
   $('olStat').textContent='共 '+list.length+' 筆'+(list.length!==d.items.length?'（全部 '+d.items.length+' 筆）':'')+(d.truncated?'；只顯示最新 '+d.items.length+' 筆，更早的請選月份縮小範圍':'');
   $('olTbl').innerHTML='<thead><tr><th>時間</th><th>月份</th><th>門市</th><th>動作</th><th>操作人</th><th>原因／內容</th></tr></thead><tbody>'+
-    (list.length?list.map(x=>`<tr><td>${esc(x.ts.replace('T',' ').slice(0,16))}</td><td>${esc(x.ym||'—')}</td><td>${esc(oplogStoreName(x.store))}</td><td>${esc(oplogActName(x.action))}</td><td>${esc(x.operator)}</td><td>${esc(x.reason)}</td></tr>`).join(''):'<tr><td colspan="6" class="mute">沒有符合的紀錄</td></tr>')+'</tbody>';
+    (list.length?list.map(x=>`<tr><td>${esc(x.ts.replace('T',' ').slice(0,16))}</td><td>${esc(x.ym||'—')}</td><td>${esc(oplogStoreName(x.store))}</td><td>${esc(oplogActName(x.action))}</td><td>${esc(x.operator)}</td><td>${esc(oplogReason(x.reason))}</td></tr>`).join(''):'<tr><td colspan="6" class="mute">沒有符合的紀錄</td></tr>')+'</tbody>';
 }
 /* Excel 儲存格：開頭是 = + - @ 的文字補一個單引號，避免被當公式執行（原因欄是人打的字） */
 const oplogCell=v=>{ const t=String(v==null?'':v); return /^[=+\-@]/.test(t)?"'"+t:t; };
@@ -4044,7 +4133,7 @@ async function exportOplogExcel(){
   const list=oplogFiltered();
   if(!OPLOG.data||!list.length){ toast('沒有可匯出的資料',true); return; }
   try{ await attLoadXlsxLib(); }catch(e){ toast('無法載入 Excel 元件（需要連網），請稍後再試',true); return; }
-  const aoa=[['時間','月份','門市','動作','操作人','原因／內容']].concat(list.map(x=>[x.ts.replace('T',' ').slice(0,16),x.ym,oplogStoreName(x.store),oplogActName(x.action),oplogCell(x.operator),oplogCell(x.reason)]));
+  const aoa=[['時間','月份','門市','動作','操作人','原因／內容']].concat(list.map(x=>[x.ts.replace('T',' ').slice(0,16),x.ym,oplogStoreName(x.store),oplogActName(x.action),oplogCell(x.operator),oplogCell(oplogReason(x.reason))]));
   const ws=XLSX.utils.aoa_to_sheet(aoa), wb=XLSX.utils.book_new();
   ws['!cols']=[{wch:17},{wch:9},{wch:16},{wch:14},{wch:28},{wch:36}];
   XLSX.utils.book_append_sheet(wb,ws,'操作紀錄');
