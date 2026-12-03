@@ -277,13 +277,31 @@ export function corePeriods(o) {
  *   其他欄位（遲到、早退、說明、要補加班單…）一律是改之前的值。x＝要回的結果；src＝corePeriodsRaw 回的那份（TIE 記著它的核定分鐘與可補的單）。
  *   不補（整份照改之前）：補上去會把兩段核定接起來，或打卡端照送出的時段算出來的遲到會跟著變——例 班表 09:00–14:00、14:15–17:30、休息 12–13，
  *   打卡 13:00–14:15、14:16–17:30、單 14:00–14:15：接成 13:00–17:30 送出，打卡端 computeApprovalStatus 拿 14:16 那張卡比 13:00，記遲到 256（分開送＝181），
- *   卡片寫 181、打卡端卻扣 256，所以這種不補。 */
+ *   卡片寫 181、打卡端卻扣 256，所以這種不補。打卡端會記的早退分鐘（含卡中途斷開那類）也一樣：補了會變就不補（clockMarks）。 */
 const TIE = new WeakMap();
-function punchLate(ps, o) {      // 打卡端照這組時段會記的遲到（同上面外層：套新規則＝前導段＋其餘段，不套＝全部照 computeApprovalStatus 的比法）
+function punchLate(ps, o) {      // 打卡端照這組時段會記的遲到與早退分鐘（同上面外層：套新規則＝前導段＋其餘段，不套＝全部照 computeApprovalStatus 的比法）
   const segs = Array.isArray(o.segs) ? o.segs : [], reqs = Array.isArray(o.reqs) ? o.reqs : [], date = String(o.date || (o.plan && o.plan.date) || '');
   const periods = ps.map(([a, b]) => ({ start: toHm(a), end: toHm(b) }));
   const c = lateLeadOn(o) ? lateLeadClock(periods, segs, o.brk, reqs, date, o.lateLeadFrom) : null;
-  return c && clockKeep(c, periods, segs, reqs, o.brk, date) ? 'L' + (total(c.lead) + clockRestLate(c.ps.slice(c.lead.length), segs)) : 'R' + clockRestLate(ps, segs);
+  return c && clockKeep(c, periods, segs, reqs, o.brk, date) ? 'L' + total(c.lead) + '+' + clockMarks(c.ps.slice(c.lead.length), segs, o.brk) : 'R' + clockMarks(ps, segs, o.brk);
+}
+/** 打卡端 Code.gs computeApprovalStatus 會記的「遲到／早退」分鐘（2026-12-03 第 3 輪追加，驗收員：補單後打卡端記的早退會多 5～10 分）：
+ *  不打卡休息帶隔開的兩段照 breakBlocksFor_ 併成一塊（clockBlocks）；每塊配重疊最多的完整打卡段，上班卡晚＝遲到、下班卡早＝早退；
+ *  一段都沒配到完整打卡段時照 loneCardsForPeriods_ 配單張卡（clockLone）。中途離開比照遲到關著（同打卡端預設）。ps＝[[開始, 結束]]（分鐘）；回「遲到/早退」 */
+function clockMarks(ps, segs0, brk) {
+  const segs = clockSegsMin(segs0), bs = toMin(brk && brk.start), be = toMin(brk && brk.end), bw = bs != null && be != null && be > bs ? [bs, be] : null;
+  const P = ps.map(([a, b]) => ({ s: a, e: b })), bl = bw ? clockBlocks(P, segs, bw) : P.slice().sort((x, y) => x.s - y.s);
+  const full = segs.filter((x) => x.in != null && x.out != null), cards = segs.filter((x) => (x.in == null) !== (x.out == null)), lone = clockLone(bl, full, cards);
+  let late = 0, early = 0;
+  bl.forEach((p, i) => {
+    let best = null, bo = 0;
+    for (const f of full) { const ov = Math.min(p.e, f.out) - Math.max(p.s, f.in); if (ov > bo) { bo = ov; best = f; } }
+    if (best) { if (best.in > p.s) late += best.in - p.s; if (best.out < p.e) early += p.e - best.out; return; }
+    const c = lone[i];
+    if (c && c.out == null && c.in > p.s) late += c.in - p.s;
+    if (c && c.out != null && c.out < p.e) early += p.e - c.out;
+  });
+  return late + '/' + early;
 }
 function tieApply(x, src, o) {
   const t = src && TIE.get(src);
