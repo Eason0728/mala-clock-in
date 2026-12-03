@@ -2,7 +2,7 @@
  *  ①當天有已核准的上班／下班忘刷單 → 「忘刷卡（補 14:00 下班）」；②當天有已核准的加班單 → 「加班 0.5H」。
  *  後端 Payroll.gs payAttendanceBuild 多帶 miss_note／ot_h 兩個顯示欄位；前端 payroll.html attDayCells 組字。
  *  只改顯示：證明「除了這兩個新欄位，payAttendanceBuild 其他回應與基準逐位元相同」。
- *  基準＝改動前的 4d3d9bb（git show；取不到歷史時跳過對拆並註明）。 */
+ *  基準＝改動前的 1651e50（git show；取不到歷史時跳過對拆並註明）。 */
 'use strict';
 const fs = require('fs'), vm = require('vm'), path = require('path'), cp = require('child_process');
 const ROOT = path.join(__dirname, '..');
@@ -32,9 +32,9 @@ function load(codeGs, payrollGs) {
 const NEW = load(read('apps-script/Code.gs'), read('apps-script/Payroll.gs'));
 let OLD = null;
 try {
-  const g = f => cp.execFileSync('git', ['show', '4d3d9bb:apps-script/' + f], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const g = f => cp.execFileSync('git', ['show', '1651e50:apps-script/' + f], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   OLD = load(g('Code.gs'), g('Payroll.gs'));
-} catch (e) { console.log('（取不到基準 4d3d9bb 的歷史，跳過逐位元對拆）'); }
+} catch (e) { console.log('（取不到基準 1651e50 的歷史，跳過逐位元對拆）'); }
 
 const YM = '2026-11';
 const roster = [{ emp_id: 'E1', name: '甲', active: 'true' }, { emp_id: 'E2', name: '乙', active: 'true' }];
@@ -101,11 +101,11 @@ if (OLD) {
 }
 
 if (OLD) {
-  const gs = f => cp.execFileSync('git', ['show', '4d3d9bb:apps-script/' + f], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const gs = f => cp.execFileSync('git', ['show', '1651e50:apps-script/' + f], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const strip = require('./helpers/strip-att-note');
-  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 4d3d9bb 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(read('apps-script/Payroll.gs')) === gs('Payroll.gs'), true);
+  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(read('apps-script/Payroll.gs')) === gs('Payroll.gs'), true);
   chk('strip-att-note 對已經是舊寫法的原始碼原樣回傳', strip(gs('Payroll.gs')) === gs('Payroll.gs'), true);
-  chk('Code.gs 沒動（跟 4d3d9bb 逐位元組相同）', read('apps-script/Code.gs') === gs('Code.gs'), true);
+  chk('Code.gs 沒動（跟 1651e50 逐位元組相同）', read('apps-script/Code.gs') === gs('Code.gs'), true);
 }
 
 console.log('\n══ 前端：attDayCells 狀態欄 ══');

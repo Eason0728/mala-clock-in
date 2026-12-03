@@ -1,7 +1,7 @@
 /* 「出勤紀錄表備注補顯示忘刷單／加班單」（payAttendanceBuild 多帶 miss_note、ot_h，2026-12-03）從 Payroll.gs 拿掉之後的原始碼
- * （＝改動前 4d3d9bb 的寫法：四處都換回原句）。
+ * （＝改動前 1651e50 的寫法：四處都換回原句）。
  * 給「跟某個舊基準逐字相同」那幾支測試用（strip-hq-mirror-req、strip-master-autosync 開頭都先套這個，所以任何套用順序都行）；
- * 本功能的行為由 tests/att-note-forget.test.js 守（含「拿掉後跟 4d3d9bb 逐位元組相同」）。
+ * 本功能的行為由 tests/att-note-forget.test.js 守（含「拿掉後跟 1651e50 逐位元組相同」）。
  * 已經拿掉了（四處都是舊寫法）就原樣回傳；只拿掉一半（不一致）就丟錯，不會靜靜放過。 */
 'use strict';
 const SIG_NEW = 'function payAttendanceBuild(ym, rosterRows, eventRows, approvedRows, leaveRows, onlyEmp, requestRows, store, noteRows) {';
