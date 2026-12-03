@@ -6892,7 +6892,7 @@ function handlePayrollCalc(body) {
   /* 請假單和請假登記對不上（1113 紅燈 a1）：畫面先標紅，鎖定時會擋。讀不到不影響試算；沒有就不帶。 */
   try { const LM = payLeaveMismatch_(ym, st); if (LM.length) res.leave_mismatch = LM; } catch (e) { Logger.log('leave_mismatch in calc: ' + e); }
   payTmMark_('calc.leave_mismatch');   // 請假單對不上
-  { let xc = null; try { xc = payXsupCostView_(ym, st, false); } catch (e) { xc = null; } if (xc) res.xsup_cost = xc; }   // XSUPCOST：重算後畫面的跨店支援三列跟著更新（2026-11 起才帶）
+  { let xc = null; try { xc = body.xsup_cost ? payXsupCostView_(ym, st, false) : null; } catch (e) { xc = null; } if (xc) res.xsup_cost = xc; }   // XSUPCOST：重算後畫面的跨店支援三列跟著更新（新版薪資頁帶 xsup_cost:1、2026-11 起才回；沒帶＝回應與改版前相同）
   return res;
 }
 
@@ -7111,7 +7111,7 @@ function handlePayrollMonth(body) {
   if (elecRecalc && !elecStale) resM.elec_recalc = true;   // 這次開頁因名單改過重算了草稿：前端丟掉先前預抓的趨勢（Codex 第四次 B3）
   if (heM && payElecOn_(ym)) { const od = payElecOtherDates_(payHolEmpRows_(), ym, stM); if (od.length) resM.hol_emp_other_dates = od; }   // 直接編表多出的日期（畫面提醒，Codex 複審 S3）
   if (FW && payAttFwOn_(ym) && payXsupOn_(ym)) { resM.att_fmt = 2; resM.att_ver = attVer; }   // 新版薪資頁才帶（2026-12-01）：後端看得懂逐欄手填；att_ver 存檔時帶回來比
-  { let xc = null; try { xc = payXsupCostView_(ym, stM, true); } catch (e) { xc = null; } if (xc) resM.xsup_cost = xc; }   // XSUPCOST：跨店支援成本兩邊顯示（2026-11 起才帶；之前月份回應形狀不變）
+  { let xc = null; try { xc = body.xsup_cost ? payXsupCostView_(ym, stM, true) : null; } catch (e) { xc = null; } if (xc) resM.xsup_cost = xc; }   // XSUPCOST：跨店支援成本兩邊顯示（新版薪資頁帶 xsup_cost:1、2026-11 起才回；沒帶＝回應與改版前相同、不多讀任何表）
   payTmMark_('month.elec_tail');   // 選舉假名單、其他提示
   payTmCnt_('month.emp', masterM.length);
   return resM;

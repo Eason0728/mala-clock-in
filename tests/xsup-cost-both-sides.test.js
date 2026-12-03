@@ -55,6 +55,12 @@ function mk(runs, snaps, opt) {
 const C = (v) => Math.round(v * 100);
 const fromOf = (v, s) => (v.in.from.find((f) => f.store === s) || null);
 
+console.log('══ §0 改動範圍：Payroll.gs 拿掉本功能（helpers/strip-xsup-cost）後跟 afb860c 逐位元組相同 ══');
+{
+  let base = null;
+  try { base = require('child_process').execFileSync('git', ['show', 'afb860c:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
+  chk('拿掉後跟 afb860c 逐位元組相同（新增的只有 XSUPCOST 區塊、三行插入、費率表）', base !== null && require('./helpers/strip-xsup-cost')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8')) === base, true);
+}
 console.log('══ §1 design.md 七組手算對照 ══');
 { // 1：總部→墨竹亭光復 84.5H×300，總部已鎖
   const w = mk({ MZTHQ: { status: 'final', emps: { Q01: [XS('Q01', 'MZTHQ', 'MZTGF', 84.5)] } } });
@@ -250,6 +256,7 @@ function front(X, opt) {
   chk('例 6 一人單位：人事總成本 46,000、轉出 52,800 → −6,800，照實顯示負數＋說明', front(one.view('MZTHQ'), { status: 'final' }).xsupNetRows(46000).slice(-2), [['n', '本店人事成本（含跨店支援，對應損益表）', -6800], ['h', '本店人事成本是負數：派出支援的請款（時數 × 固定費率）比本店實際發的薪資多，照實顯示、不截成 0']]);
   chk('沒有跨店支援的店、舊月份、舊後端（null）：一列都不加', [front(mk({ MZTLZL: { status: 'draft', emps: { L01: [] } } }).view('MZTLZL')).xsupNetRows(1).length, front(null).xsupNetRows(1).length, front(null).xsupInRows().length], [0, 0, 0]);
   const dh = front(w.view('MZTHQ'), { status: 'draft' });
+  chk('被支援店鎖定成功的提示（金山還沒鎖）', F.xsupLockNote(), '（墨竹亭金山 還沒鎖定，跨店支援成本先用暫估）');
   chk('派出店草稿：畫面上的請款跟已存草稿不同 → 提示；相同 → 不提示', [dh.xsupOutHint({ sup: [{ code: 'MZTGF', amount: 25000 }] }).length, dh.xsupOutHint({ sup: [{ code: 'MZTGF', amount: 25350 }] }).length], [1, 0]);
 }
 

@@ -361,7 +361,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card" id="costCard" style="display:none">
     <h2>人事成本分類（對應損益表）</h2>
-    <p class="hint">依損益表科目彙總本月人事成本，每一列都是可直接認列的實際金額。<b>薪資費用／正職</b>＝底薪 −（請假扣款＋不足倒扣）；正職的勞健保自付與宿舍代扣<b>另列為小計前的兩列減項</b>。<b>薪資費用／PT</b>＝計時同仁領到的全部（時薪＋跨店支援＋津貼），且已扣掉計時的請假／不足、勞健保自付與宿舍。<b>各列相加＝薪資費用小計＝全體實付總額</b>（對不上就是漏算或重複算）。勞健保自付額計入下方<b>保險成本</b>（公司代扣後要繳出去），宿舍代扣列為<b>租金收入</b>。正職才依項目分科目。獎金三類不分正職計時，一律獨立科目。公司負擔（勞健保、負責人、團險）另計於下方，兩者相加＝人事總成本。<br><b>跨店支援請款</b>是另一件事：向支援門市收款＝支援時數×每小時費率（2026-11 起看同仁原單位：總部 300、其他 250，不分加班；之前月份＝支援門市費率），<b>不影響</b>上方薪資費用。</p>
+    <p class="hint">依損益表科目彙總本月人事成本，每一列都是可直接認列的實際金額。<b>薪資費用／正職</b>＝底薪 −（請假扣款＋不足倒扣）；正職的勞健保自付與宿舍代扣<b>另列為小計前的兩列減項</b>。<b>薪資費用／PT</b>＝計時同仁領到的全部（時薪＋跨店支援＋津貼），且已扣掉計時的請假／不足、勞健保自付與宿舍。<b>各列相加＝薪資費用小計＝全體實付總額</b>（對不上就是漏算或重複算）。勞健保自付額計入下方<b>保險成本</b>（公司代扣後要繳出去），宿舍代扣列為<b>租金收入</b>。正職才依項目分科目。獎金三類不分正職計時，一律獨立科目。公司負擔（勞健保、負責人、團險）另計於下方，兩者相加＝人事總成本。<br><b>跨店支援請款</b>是另一件事：向支援門市收款＝支援時數×每小時費率（2026-11 起看同仁原單位：總部 300、其他 250，不分加班；之前月份＝支援門市費率），<b>不影響</b>上方薪資費用。2026-11 起另外依「成本跟著人走」列進人事成本：派出門市扣「支援他店（轉出）」、被支援門市加「他店支援人力成本（轉入）」，合計是最下面的「本店人事成本（含跨店支援）」；同仁領到的薪水不變。</p>
     <div class="scroll"><table id="costTbl"></table></div>
     <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <button class="btn ghost" onclick="costAudit()">🧮 對帳檢查</button>
@@ -833,7 +833,7 @@ async function bootRun(){
   const usedStore=STORE;
   const mP=post('payroll_master_get',{},Q);
   let mStore=usedStore;   // 主檔／參數是用哪家店讀的（MASTER_ST／CFG_ST）
-  let monP=post('payroll_month',{ym:ym(),inputs:{},att_fmt:2},Q), monSeq=++LOAD_SEQ, monGen=RES_GEN[STORE+'|'+ym()]||0;   // 發出預抓時就記序號（之後使用者先切了店／月，這份就作廢，Codex 第三次 S5）
+  let monP=post('payroll_month',{ym:ym(),inputs:{},att_fmt:2,xsup_cost:1},Q), monSeq=++LOAD_SEQ, monGen=RES_GEN[STORE+'|'+ym()]||0;   // 發出預抓時就記序號（之後使用者先切了店／月，這份就作廢，Codex 第三次 S5）
   let m=await mP;
   if(EMBED&&!m.ok&&m.error==='scope_forbidden'){
     // 記住的門市不在負責範圍 → 後端連主檔都不給（也就拿不到 scope）。先用門市清單（後端已裁切）挑一家再重打
@@ -851,7 +851,7 @@ async function bootRun(){
     }
   }
   if(STORE!==usedStore){   // 平行發出的 month 是用舊門市打的 → 改用選定的門市重載
-    monP=post('payroll_month',{ym:ym(),inputs:{},att_fmt:2}); monSeq=++LOAD_SEQ; monGen=RES_GEN[STORE+'|'+ym()]||0;
+    monP=post('payroll_month',{ym:ym(),inputs:{},att_fmt:2,xsup_cost:1}); monSeq=++LOAD_SEQ; monGen=RES_GEN[STORE+'|'+ym()]||0;
   }
   MASTER=m.master; CFG=m.config; CFG_DIRTY={}; MASTER_ST=CFG_ST=mStore;
   if(monSeq===LOAD_SEQ){ HOLEMP=[]; ELEC_DAYS=null; ELEC_KEY=''; }   // 名單跟著 payroll_month 讀（loadMonth）；預抓發出後使用者已切過店月＝那次載入已經設好，不清掉
@@ -870,8 +870,8 @@ async function autoCalc(){
   if(STATUS==='final' || RESULTS.length) return;
   const reqStore=STORE;   // 結果是這個單位的：等回應時畫面可能已切走，標題跟著結果走
   const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(cb[1].length) return;   // 未存的時數不合規則：不自動試算（外部審查第二輪擋項 2）
-  const r=await post('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]));
-  if(r&&r.ok){setResults(r.results,reqStore);STATUS='draft';ELEC_STALE=false;asofFromCalc(r);CFG=r.config||CFG;NOT_IN_PAY=r.not_in_payroll||[];ZERO_RATIO=r.zero_ratio_with_data||[];LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];renderRun();renderSlipSel()}
+  const r=await post('payroll_calc',Object.assign({ym:ym(),inputs:ci,xsup_cost:1},cb[0]));   // xsup_cost:1（XSUPCOST）
+  if(r&&r.ok){setResults(r.results,reqStore);STATUS='draft';XSUP_COST=r.xsup_cost||null;ELEC_STALE=false;asofFromCalc(r);CFG=r.config||CFG;NOT_IN_PAY=r.not_in_payroll||[];ZERO_RATIO=r.zero_ratio_with_data||[];LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];renderRun();renderSlipSel()}
 }
 /* ═════ 未儲存提醒（2026-08-23）═════
  * 出勤資料的所有輸入（含跨店支援明細）都只寫在瀏覽器記憶體，按「儲存工時」才進試算表。
@@ -1293,7 +1293,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     if(WRITING>0){ await writeIdle(); if(seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey) return true; if(!(pre&&preGen!=null)) g0=RES_GEN[reqKey]||0; }   // 規則二：有寫入在途就先排隊，寫入結束才發讀取（等的期間切了店月＝新的載入接手）
     if(opts&&opts.invalidate==='att') ATT_KEY='';   // 規則三：這次讀取是為了讀回後端剛被改過的內容；讀到之前出勤表單視同沒讀到
     vClear();
-    const r=await (pre||post('payroll_month',{ym:ym(),inputs:{},att_fmt:2}));
+    const r=await (pre||post('payroll_month',{ym:ym(),inputs:{},att_fmt:2,xsup_cost:1}));   // xsup_cost:1（XSUPCOST）：後端才回跨店支援成本
     if(seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey) return true;
     /* 等回應時這個店月已經套用了一次重算結果（例：存名單後的重算先回來）：這份月資料可能是重算前讀的，不套用、重讀一次（Codex 第六次 13a） */
     if((RES_GEN[reqKey]||0)!==g0) return await loadMonth();
@@ -1387,7 +1387,7 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
   try{
     const reqKey=STORE+'|'+ym();
     const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(attQtrStop(cb[1])) return false;   // 未存的時數不合規則：不重算、不寫草稿（外部審查第二輪擋項 2）
-    const r=await wpost('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]),{noToast:true});
+    const r=await wpost('payroll_calc',Object.assign({ym:ym(),inputs:ci,xsup_cost:1},cb[0]),{noToast:true});   // xsup_cost:1（XSUPCOST）
     if(STORE+'|'+ym()!==reqKey) return false;   // 等回應時切到別家店／別個月：不套用（Codex 複審 S5）
     if(ELEC_PEND[reqKey]&&ELEC_PEND[reqKey]!==pendSeq) return false;   // 這個店月的名單存檔／存後重算還沒確認：這份可能是舊名單算的，不套用（Codex 第四、五次）
     if(!r.ok){
@@ -1520,7 +1520,9 @@ function supNoCodeN(g){
 /* ═══ XSUPCOST：跨店支援成本兩邊顯示（2026-12-03 主管定案「乙」、Q1–Q4 甲；原文見 _brain_out/xsup-cost-design-1203/design.md）═══
  * 被支援門市加（他店支援人力成本／轉入）、派出門市扣（支援他店／轉出）。兩邊的數字都來自後端同一份請款帳（XSUP_COST）：
  * 派出門市已鎖定＝鎖定時存的請款明細；還沒鎖＝派出門市目前草稿存的請款（畫面標「暫估」）。這裡只顯示、不算薪資、不進鎖定快照（costStable／costDetail 不動）。 */
-function xsupShown(){ const X=XSUP_COST; return !!(X&&X.ym===ym()&&X.store===STORE&&((X.out.rows||[]).length||(X.out.nocode||[]).length||(X.in.from||[]).length||(X.in.pending||[]).length||(X.drift||[]).length)); }
+function xsupShown(){ const X=(typeof XSUP_COST!=='undefined')?XSUP_COST:null; return !!(X&&typeof ym==='function'&&typeof STORE!=='undefined'&&X.ym===ym()&&X.store===STORE&&((X.out.rows||[]).length||(X.out.nocode||[]).length||(X.in.from||[]).length||(X.in.pending||[]).length||(X.drift||[]).length)); }
+/** 鎖定成功的提示（Q4 甲①：派出門市還沒鎖只提示、不擋）：有暫估的來源單位就補一句 */
+function xsupLockNote(){ if(!xsupShown()) return ''; const d=(XSUP_COST.in.from||[]).filter(f=>f.status!=='final'); return d.length?'（'+d.map(f=>f.store_name||f.store).join('、')+' 還沒鎖定，跨店支援成本先用暫估）':''; }
 function xsupNetRows(total){
   if(!xsupShown()) return [];
   const X=XSUP_COST, inT=n(X.in.total), outT=n(X.out.total), net=total+inT-outT;
@@ -1863,7 +1865,7 @@ function costAudit(){
   if(gRow){ head('小計相加 ＝ 人事總成本');
     ok('薪資費用＋保險成本＋年終提列', pick('薪資費用小計')+pick('保險成本小計')+pick('提列小計'), gRow[2]); }
   const nRow=rows.find(r=>r[0]==='n');   // XSUPCOST
-  if(gRow&&nRow&&XSUP_COST){ head('跨店支援 · 本店人事成本');
+  if(gRow&&nRow&&xsupShown()){ head('跨店支援 · 本店人事成本');
     ok('人事總成本 ＋ 轉入 − 轉出 ＝ 本店人事成本（含跨店支援）', n(gRow[2])+n(XSUP_COST.in.total)-n(XSUP_COST.out.total), nRow[2]); }
 
   head('錢的總量守恆 · 每一筆只出現一次');
@@ -2207,7 +2209,7 @@ async function toggleLock(){
     else if(r.ok&&lock&&r.already){ const ok=await loadMonth(); toast(ok?'這個月已經鎖定了':'已鎖定，但重新讀取這個月失敗：請重新整理頁面、確認金額後再匯出',!ok); }
     // 鎖定：後端寫好快照會帶回 cost_snap，成本分類頁立刻改讀；解鎖：快照已清掉，回到即時算
     // 鎖定成功：一律重讀這個月，畫面與匯出用的就是鎖進去的那份（不沿用鎖定前的 RESULTS，Codex 第五次 B2）
-    else if(r.ok&&lock){ if(STORE+'|'+ym()===lockKey) STATUS=r.status; const ok=await loadMonth(); toast(ok?'已鎖定':'已鎖定，但重新讀取這個月失敗：請重新整理頁面、確認金額後再匯出',!ok); }   // 重讀失敗：留著讀取錯誤、匯出與鎖定鈕先擋（Codex 第六次 13b）
+    else if(r.ok&&lock){ if(STORE+'|'+ym()===lockKey) STATUS=r.status; const ok=await loadMonth(); toast(ok?'已鎖定'+xsupLockNote():'已鎖定，但重新讀取這個月失敗：請重新整理頁面、確認金額後再匯出',!ok); }   // 重讀失敗：留著讀取錯誤、匯出與鎖定鈕先擋（Codex 第六次 13b）
     else if(r.ok){STATUS=r.status;COST_SNAP=(lock&&r.cost_snap)||null;vClear();renderRun();renderElec();toast(lock?'已鎖定':'已解鎖'); if(!lock&&STORE+'|'+ym()===lockKey) await loadMonth();}   // 解鎖成功也重讀（跟鎖定一樣以後端為準，2026-11-23）
     // 補休帳是負的不能鎖定（2026-11-01）：名單可能好幾行，用對話框列清楚
     else if(lock&&(r.error==='comp_negative'||r.error==='comp_over'||r.error==='ot_form_missing'||r.error==='sched_missing'||r.error==='unapproved'||r.error==='leave_mismatch'||r.error==='dup_xacct'||r.error==='dup_xacct_check_failed')) alert(r.message);

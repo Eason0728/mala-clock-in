@@ -6,6 +6,8 @@ node tests/run-all.js
 
 | 檔案 | 測什麼 | 為什麼需要 |
 |---|---|---|
+| `xsup-cost-both-sides.test.js` | 跨店支援成本兩邊顯示（2026-12-03 主管定案「乙」、Q1–Q4 甲）：design.md 七組手算、隨機鎖月順序／互相支援／截斷快照的不變式（各店轉出合計＝轉入合計、每對兩邊同數）、鎖定後時數變動兩邊同一則提示、派出店鎖月擋項②③④與開關、費率表、前端三列 | 被支援店加、派出店扣，兩邊一定要同一份資料；拿掉本功能（helpers/strip-xsup-cost）後 Payroll.gs 跟 afb860c 逐位元組相同 |
+| `xsup-cost-flow.test.js` | 跟 afb860c 隨機對照（預設 600 組）：開關關／開、四種漏、沒帶 xsup_cost:1 的舊請求 | 同仁實付、薪資項目、鎖定快照、稽核、回應一個位元組都不能變；只多新擋項與新回應鍵 |
 | `leave-e2e.test.js` | 值班核定 → leave 分頁 → `payCollect` → `payCalcOne` 整條鏈 | **`payCollect` 落在 `payroll_mock.js` 的切片之外，改版前這條鏈零測試覆蓋**（2026-08-23 補） |
 | `leave-sweep.test.js` | 22 種假別逐一走完整條鏈、驗扣款金額 | 假別名是中文（含全形括號），比對錯了會靜靜當成全薪 |
 | `leave-cap.test.js` | 跨月額度累計（病假 30 日、家庭照顧假併入事假） | 額度要掃整個曆年，只測單月測不到 |

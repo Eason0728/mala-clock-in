@@ -79,11 +79,13 @@ for (let it = 0; it < N; it++) {
   const leak = rnd();
   if (leak < 0.3 && sc.xmap.length) sc.ev.push({ ts: '2026-11-15T10:00:00+08:00', emp_id: sc.xmap[1].emp_id });
   else if (leak < 0.55 && sc.input.length) { const r = sc.input[0], rows = JSON.parse(r.support); rows[0].code = ''; rows[0].store = '不知道哪家'; r.support = JSON.stringify(rows); }
+  const xflag = rnd() < 0.5 ? 1 : undefined;   // 新版薪資頁帶 xsup_cost:1；沒帶＝舊頁面（回應要跟基準逐位元組相同、連 xsup_cost 都沒有）
   const gateProp = rnd() < 0.5 ? 'off' : (rnd() < 0.5 ? null : pick(['on', 'xx', '', '0']));
   const A = mkW(sc, baseSrc, gateProp), B = mkW(sc, nowSrc, gateProp);
-  const calc = (w) => w.F('handlePayrollCalc')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', inputs: {} });
+  const calc = (w) => w.F('handlePayrollCalc')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', inputs: {}, xsup_cost: xflag });
   const ca = calc(A), cb = calc(B);
   if (cb && cb.xsup_cost) S.xc++;
+  if (!xflag && cb && 'xsup_cost' in cb) S.xcLeak = (S.xcLeak || 0) + 1;
   const same1 = norm(noX(ca)) === norm(noX(cb)) && tables(A) === tables(B);
   const op = pick(['none', 'auto', 'clear', 'amount']);
   [A, B].forEach((w) => {
@@ -117,7 +119,9 @@ for (let it = 0; it < N; it++) {
   if (sameAll) bucket.same++; else { bucket.diff++; if (!ex.diff) ex.diff = { gateProp, la: norm(noX(la)).slice(0, 300), lb: norm(noX(lb)).slice(0, 300) }; }
   // 開頁：拿掉 xsup_cost 後兩版逐位元組相同
   let ma = null, mb = null;
-  try { ma = A.F('handlePayrollMonth')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF' }); mb = B.F('handlePayrollMonth')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF' }); } catch (e) { S.monthErr++; if (!ex.month) ex.month = String(e && e.stack || e).slice(0, 400); }
+  try { ma = A.F('handlePayrollMonth')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', xsup_cost: xflag }); mb = B.F('handlePayrollMonth')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', xsup_cost: xflag }); } catch (e) { S.monthErr++; if (!ex.month) ex.month = String(e && e.stack || e).slice(0, 400); }
+  if (mb && !xflag && 'xsup_cost' in mb) S.xcLeak = (S.xcLeak || 0) + 1;
+  if (mb && xflag && mb.xsup_cost) S.xm = (S.xm || 0) + 1;
   if (ma && mb) { if (norm(noX(ma)) === norm(noX(mb)) && tables(A) === tables(B)) S.monthSame++; else { S.monthDiff++; if (!ex.md) ex.md = { a: norm(noX(ma)).slice(0, 200), b: norm(noX(mb)).slice(0, 200) }; } }
 }
 console.log('基準 ' + BASE + '；' + N + ' 組（' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒）；' + JSON.stringify(S));
@@ -127,7 +131,8 @@ chk('(c) 開關開、有漏：被擋的組表上什麼都沒寫（跟鎖定前�
 chk('(c) 被擋的每一組都對得上真的漏（②有打卡沒核定、④沒有門市代碼），不符組數', S.onGate.wrong, 0);
 chk('(d) 每位同仁實付／應發／扣款／各項目兩版不同的組數（沒被新擋項擋下的組）', S.payDiff, 0);
 chk('開頁 payroll_month（拿掉 xsup_cost）兩版相同，不符組數；開頁沒丟例外', [S.monthDiff, S.monthErr], [0, 0]);
-chk('涵蓋：開關關／開都有足夠組數、②④兩種擋都出現、基準鎖得下去但本版擋下的組、calc 回應帶 xsup_cost', [S.off.same > N / 5, S.onClean.same > N / 8, (S.kinds.unapproved || 0) > 3, (S.kinds.nocode || 0) > 3, S.onGate.baseOk > 5, S.xc > N / 2], [true, true, true, true, true, true]);
+chk('沒帶 xsup_cost:1 的請求（舊頁面）：calc／month 回應連 xsup_cost 鍵都沒有', S.xcLeak || 0, 0);
+chk('涵蓋：開關關／開都有足夠組數、②④兩種擋都出現、基準鎖得下去但本版擋下的組、calc 回應帶 xsup_cost', [S.off.same > N / 5, S.onClean.same > N / 8, (S.kinds.unapproved || 0) > 3, (S.kinds.nocode || 0) > 3, S.onGate.baseOk > 5, S.xc > N / 4 && (S.xm || 0) > N / 5], [true, true, true, true, true, true]);
 Object.keys(ex).forEach((k) => console.log('  例 ' + k + '：' + JSON.stringify(ex[k]).slice(0, 1500)));
 console.log('\n' + (f ? '❌' : '✅') + ' 跨店支援成本 薪資不變對照：' + p + ' 過、' + f + ' 失敗');
 process.exit(f ? 1 : 0);
