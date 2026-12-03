@@ -1,11 +1,11 @@
 /* 考勤管理體驗優化 第 4 批（2026-12-02 主管：「使用者操作體驗最優先…防護或審查機制可以先拿掉」；確認清單 A01／A02「全部照建議」）
  *
- * A01（REQ_RELAX_DOC，沒設＝放行）：單據跟核定細項不一致改成先放行、記進 approved 的 doc_flags（att_digest_data 帶出去給 08:50 提醒）
+ * A01（REQ_RELAX_DOC=on 才放行）：單據跟核定細項不一致改成先放行、記進 approved 的 doc_flags（att_digest_data 帶出去給 08:50 提醒）
  *   放行（只有這三條，2026-12-02 主管「會影響薪資金額的都要擋」）：ot_slot 加班單不在核定時段內、ot_in_sched 加班單落在班表內、ot_excess 加班單比應有多超過 15 分
  *   照擋：ot_gap（放行會讓狀態寫「無打卡」→ 薪資算忘刷）、leave 假別／時數不符（含出差；扣法、扣款跟著變）
- * A02（REQ_PEND_UPPER，沒設＝放行）：營運系統伺服器擔保「這位主管審不了」的待審單（pend_upper）不擋核定；只採信個人帳號代轉；
- *   只放鎖月前擋得住的：請假單／出差單、這天沒有別張同假別的單、這次也沒登記這個假別（加班單、忘刷單照擋）
- * 開關 off＝跟改之前（基準 B4_BASE，預設 a97f70f）逐位元組相同；認不得的值、讀屬性丟錯＝現行（擋）。
+ * A02（審不了的單先核）2026-12-03 整個撤掉（Codex 第一輪擋項 1–3）：待審單照舊擋，跟基準逐位元組相同。
+ * 開關 REQ_RELAX_DOC 只有明確 on 才放寬；沒設、off、認不得的值、讀屬性丟錯＝跟改之前（基準 B4_BASE，預設 a97f70f）逐位元組相同——
+ *   核定回應與寫入、att_digest_data（含「已核准單未登記」與歷史 doc_flags）、relay_pull 的 props 都一樣（Codex 擋項 4、5）。
  *
  * 手算對照（核定加嚴 REQ_STRICT_FROM=2026-11-01，那天 2026-11-20，正職滿 8 小時沒開；基本 8 小時）：
  *   S1 打卡 08:00–20:00、班表 08–16、加班單 18:00–20:00 2h、核定 08:00–18:00＝10h（應有加班 2h＝有 2h）→ 只有 ot_slot：關＝擋、開＝核定 10h、doc_flags ["ot_slot"]
@@ -46,7 +46,9 @@ const ACT = (o) => Object.assign({ mgr_key: 'AK', acting_name: '店長乙（DZY0
 function env(evs, reqs, props, opt) {
   opt = opt || {};
   const mk = opt.base ? makeBase : make;
-  const m = mk({ now: T('2026-11-21T21:00:00'), props: Object.assign({ REQ_STRICT_FROM: '2026-11-01' }, props || {}), digest: true,
+  const pr = Object.assign({ REQ_STRICT_FROM: '2026-11-01', REQ_RELAX_DOC: 'on' }, props || {});      // 這支預設把開關打開；props 給 null＝不設（沒設＝照擋）
+  Object.keys(pr).forEach((k) => { if (pr[k] === null) delete pr[k]; });
+  const m = mk({ now: T('2026-11-21T21:00:00'), props: pr, digest: true,
     self: { roster: opt.roster || [ME], events: evs.map((e) => [e[0], e[2] || 'E01', e[1]]) } });
   const sh = m.sb.reqSheet_(m.self, true);
   (reqs || []).forEach((r, i) => {
@@ -73,7 +75,7 @@ const CASES = {
 };
 const runCase = (k, props, opt, extra) => { const c = CASES[k]; const m = env(c[0], c[1], props, opt); return { m, r: approve(m, c[2], Object.assign({}, c[3], extra || {})) }; };
 
-console.log('════ 一、A01 五條（四條放行）：開關開（沒設）＝放行並記錄 ════');
+console.log('════ 一、A01 三條放行：開關 on＝放行並記錄 ════');
 {
   const EXP = { S1: ['ot_slot', 10], S2: ['ot_in_sched', 10], S3: ['ot_excess', 10], SN: ['ot_slot', 10] };
   for (const k of Object.keys(EXP)) {
@@ -112,8 +114,8 @@ console.log('\n════ 二、照擋的：ot_gap、出差、混合時只講�
 
 console.log('\n════ 三、開關關／認不得／讀不到＝跟基準逐位元組相同 ════');
 for (const k of Object.keys(CASES)) {
-  for (const sw of ['off', 'OFF ', '0', '關', 'xyz']) {
-    const a = runCase(k, { REQ_RELAX_DOC: sw, REQ_PEND_UPPER: sw });
+  for (const sw of [null, '', 'off', 'OFF ', '0', '關', 'xyz']) {
+    const a = runCase(k, { REQ_RELAX_DOC: sw });
     const b = runCase(k, {}, { base: true });
     check('OFF-' + k + '-' + JSON.stringify(sw), k + ' 開關＝' + JSON.stringify(sw) + '：回應、approved、leave 跟基準相同',
       JSON.stringify([strip(a.r), strip(sheetVals(a.m, 'approved')), sheetVals(a.m, 'leave')]), JSON.stringify([strip(b.r), strip(sheetVals(b.m, 'approved')), sheetVals(b.m, 'leave')]));
@@ -127,14 +129,14 @@ for (const k of Object.keys(CASES)) {
   const real = m.sb.PropertiesService.getScriptProperties;
   m.sb.PropertiesService.getScriptProperties = () => { const p = real(); return Object.assign({}, p, { getProperty: (k) => { if (k === 'REQ_RELAX_DOC') throw new Error('讀不到'); return p.getProperty(k); } }); };
   const r = approve(m, c[2], Object.assign({ dry_run: true }, c[3]));
-  check('OFF-throw', 'REQ_RELAX_DOC 讀屬性丟錯 → 照現行擋 ot_slot', [r.ok, rulesOf(r)], [false, 'ot_slot']);
+  check('OFF-throw', 'REQ_RELAX_DOC 讀屬性丟錯 → 照現行擋 ot_slot、回應跟基準相同', [r.ok, rulesOf(r), JSON.stringify(r) === JSON.stringify(runCase('S1', {}, { base: true }, { dry_run: true }).r)], [false, 'ot_slot', true]);
   for (const sw of ['on', 'TRUE', '1', '開', ' yes ']) {
     const x = runCase('S1', { REQ_RELAX_DOC: sw }, null, { dry_run: true }).r;
     check('ON-' + JSON.stringify(sw), '開關＝' + JSON.stringify(sw) + ' → 放行', [x.ok, JSON.stringify(x.doc_flags)], [true, '["ot_slot"]']);
   }
 }
 
-console.log('\n════ 四、必須維持的規則（開關開＝沒設）每條各一個：仍擋、且跟基準相同 ════');
+console.log('\n════ 四、必須維持的規則（開關 on）每條各一個：仍擋、且跟基準相同 ════');
 {
   const REG = [
     ['A04-ot_hours', '超過 8 小時沒加班單', [[D + 'T09:00:00', 'in'], [D + 'T19:00:00', 'out']], [], '09:00-19:00', ACT({ sched_spans: [] }), 'need_request', 'ot_hours'],
@@ -180,64 +182,18 @@ console.log('\n════ 四、必須維持的規則（開關開＝沒設）�
   }
 }
 
-console.log('\n════ 五、A02：這位主管審不了的待審單不擋（只限個人帳號代轉＋伺服器給的單號）════');
+console.log('\n════ 五、A02 已撤掉：待審單照舊擋（帶 pend_upper 也一樣），跟基準逐位元組相同 ════');
 {
   const evs = [[D + 'T09:00:00', 'in'], [D + 'T17:00:00', 'out']];
   const PEND = [{ id: 'U1', kind: 'leave', leave_type: '事假', start: '18:00', end: '19:00', hours: 1, status: 'pending' }];
-  const PEND2 = PEND.concat([{ id: 'M1', kind: 'ot', start: '17:00', end: '18:00', hours: 1, status: 'pending' }]);
   const base = ACT({ sched_spans: [{ start: '09:00', end: '17:00' }] });
-  const go = (reqs, props, extra, opt) => { const m = env(evs, reqs, props, opt); return { m, r: approve(m, '09:00-17:00', Object.assign({}, base, extra || {})) }; };
-  let x = go(PEND, {}, { pend_upper: ['U1'] });
-  check('A02-1', '待審單 U1 由伺服器標「審不了」→ 可以先核定（8 小時）', [x.r.ok, x.r.approved_hours, sheetVals(x.m, 'approved').length], [true, 8, 2]);
-  x = go(PEND, {}, { pend_upper: ['U1'], dry_run: true });
-  check('A02-1d', '只檢查也放行', [x.r.ok, x.r.dry_run], [true, true]);
-  x = go(PEND, {}, { pend_upper: [] });
-  check('A02-2', '沒帶單號（主管自己審得了，清單 A41）→ 照擋「請先審單」', [x.r.ok, x.r.error, x.r.message, x.r.pending], [false, 'pending_request', '這天還有待審的申請，請先審單（審完才能核定）', 1]);
-  x = go(PEND2, {}, { pend_upper: ['U1'] });
-  check('A02-3', '兩張待審、只有一張審不了 → 照擋，pending＝1', [x.r.ok, x.r.error, x.r.pending], [false, 'pending_request', 1]);
-  x = go(PEND, {}, { pend_upper: ['U1'], mgr_key: 'MK', acting_name: undefined });
-  check('A02-4', '門市共用登入（不是個人帳號代轉）帶單號 → 不採信、照擋', [x.r.ok, x.r.error], [false, 'pending_request']);
-  for (const sw of ['off', 'nope']) {
-    x = go(PEND, { REQ_PEND_UPPER: sw }, { pend_upper: ['U1'] });
-    check('A02-5-' + sw, 'REQ_PEND_UPPER＝' + sw + ' → 照擋', [x.r.ok, x.r.error], [false, 'pending_request']);
+  for (const [id, props, extra] of [['A02-gone', {}, { pend_upper: ['U1'] }], ['A02-gone-prop', { REQ_PEND_UPPER: 'on' }, { pend_upper: ['U1'] }], ['A02-gone-dry', {}, { pend_upper: ['U1'], dry_run: true }], ['A02-gone-store', {}, { pend_upper: ['U1'], mgr_key: 'MK', acting_name: undefined }]]) {
+    const a = env(evs, PEND, props), b = env(evs, PEND, props, { base: true });
+    const ra = approve(a, '09:00-17:00', Object.assign({}, base, extra)), rb = approve(b, '09:00-17:00', Object.assign({}, base, extra));
+    check(id, id + '：待審單照擋 pending_request、回應與寫入跟基準相同', [ra.error, JSON.stringify([strip(ra), strip(sheetVals(a, 'approved'))]) === JSON.stringify([strip(rb), strip(sheetVals(b, 'approved'))])], ['pending_request', true]);
   }
-  for (const [id, bad] of [['obj', [{ id: 'U1' }]], ['str', 'U1'], ['many', Array.from({ length: 51 }, (_, i) => i ? 'Z' + i : 'U1')]]) {
-    x = go(PEND, {}, { pend_upper: bad });
-    check('A02-6-' + id, '單號格式不對（' + id + '）→ 照擋', [x.r.ok, x.r.error], [false, 'pending_request']);
-  }
-  x = go(PEND, {}, { pend_upper: ['R-other'] });
-  check('A02-7', '單號對不上這天這人的待審單 → 照擋', [x.r.ok, x.r.error], [false, 'pending_request']);
-  // 開關關：跟基準逐位元組相同（含帶了 pend_upper）
-  const a = go(PEND, { REQ_PEND_UPPER: 'off' }, { pend_upper: ['U1'] }), b = go(PEND, {}, { pend_upper: ['U1'] }, { base: true });
-  check('A02-off', '開關關＝跟基準相同', JSON.stringify(strip(a.r)), JSON.stringify(strip(b.r)));
-  // 單審完時打卡端本來就回「已經核定過，請重新核定一次」（假單、加班單）
-  x = go(PEND, {}, { pend_upper: ['U1'] });
-  // 只放鎖月前擋得住的：加班單、忘刷單照擋；同假別還有別張單、或這次核定登記了同假別也照擋；出差單可以
-  for (const [id, reqs, extra, want] of [
-    ['A02-9-ot', [{ id: 'O1', kind: 'ot', start: '17:00', end: '18:00', hours: 1, status: 'pending' }], { pend_upper: ['O1'] }, false],
-    ['A02-9-miss', [{ id: 'S1', kind: 'miss', miss_type: 'out', end: '17:00', status: 'pending' }], { pend_upper: ['S1'] }, false],
-    ['A02-10-same', PEND.concat([{ id: 'L2', kind: 'leave', leave_type: '事假', start: '19:00', end: '20:00', hours: 1, status: 'approved' }]), { pend_upper: ['U1'] }, false],
-    ['A02-10-pend2', PEND.concat([{ id: 'L3', kind: 'leave', leave_type: '事假', start: '20:00', end: '21:00', hours: 1, status: 'pending' }]), { pend_upper: ['U1', 'L3'] }, false],
-    ['A02-11-reg', PEND, { pend_upper: ['U1'], leaves: [{ type: '事假', hours: 1 }] }, false],
-    ['A02-12-trip', [{ id: 'T1', kind: 'trip', start: '18:00', end: '20:00', hours: 2, status: 'pending' }], { pend_upper: ['T1'] }, true],
-    // 變異守門（2026-12-02 驗收）：只靠「單別只收請假／出差」擋的——加班單、忘刷單就算資料裡帶了假別欄也照擋（拿掉 REQ_PEND_UPPER_KINDS_ 會紅）
-    ['A02-13-ot-typed', [{ id: 'O2', kind: 'ot', leave_type: '事假', start: '17:00', end: '18:00', hours: 1, status: 'pending' }], { pend_upper: ['O2'] }, false],
-    ['A02-13-miss-typed', [{ id: 'S2', kind: 'miss', miss_type: 'out', leave_type: '事假', end: '17:00', status: 'pending' }], { pend_upper: ['S2'] }, false],
-    // 變異守門：只靠「同日他張同假別單」擋的——出差兩張（一張已核准、一張待審）照擋（拿掉同假別檢查會紅）
-    ['A02-14-trip2', [{ id: 'T2', kind: 'trip', start: '18:00', end: '19:00', hours: 1, status: 'pending' }, { id: 'T3', kind: 'trip', start: '19:00', end: '20:00', hours: 1, status: 'approved' }], { pend_upper: ['T2'] }, false],
-    ['A02-14-trip2p', [{ id: 'T4', kind: 'trip', start: '18:00', end: '19:00', hours: 1, status: 'pending' }, { id: 'T5', kind: 'trip', start: '19:00', end: '20:00', hours: 1, status: 'pending' }], { pend_upper: ['T4', 'T5'] }, false],
-    ['A02-12-rejected', PEND.concat([{ id: 'L4', kind: 'leave', leave_type: '事假', hours: 1, status: 'rejected' }]), { pend_upper: ['U1'] }, true],
-  ]) {
-    x = go(reqs, {}, Object.assign({ dry_run: true }, extra));
-    check(id, id + '：' + (want ? '放行' : '照擋'), x.r.ok === true || x.r.error !== 'pending_request', want);
-  }
-  x = go(PEND, {}, { pend_upper: ['U1'] });
-  const dec = x.m.sb.handleMgrReqDecide_({ mgr_key: 'AK', acting_name: '區督導丙（DZY009）', id: 'U1', decision: 'approve' });
-  // 原核定主管看得到：那天已核定、事假單之後才核准、沒登記 → att_digest_data 的 days 帶 leave_unreg（08:50 提醒列「假單已核准、核定還沒登記」）；鎖月 payLeaveMismatch_ 同一個比法會擋
-  const dgU = x.m.sb.handleAttDigestData({ mgr_key: 'MK', from: '2026-11-15', to: '2026-11-21', since: '2026-11-21T00:00:00+08:00', until: '2026-11-21T23:00:00+08:00' });
-  const rowU = (dgU.days || []).find((y) => y.date === D && y.emp_id === 'E01');
-  check('A02-8u', '上層核准後：提醒資料那天帶 leave_unreg ["事假"]', rowU && JSON.stringify(rowU.leave_unreg), '["事假"]');
-  check('A02-8', '先核定後，上層核准那張事假 → 回 already_approved_day＋「11/20 已經核定過，請重新核定一次，假別才會寫進薪資」', [dec.ok, dec.warn, dec.message], [true, 'already_approved_day', '11/20 已經核定過，請重新核定一次，假別才會寫進薪資']);
+  const src = ['Code.gs', 'Requests.gs', 'RelayG.gs', 'AttDigest.gs'].map((f) => fs.readFileSync(path.join(ROOT, 'apps-script', f), 'utf8')).join('\n');
+  check('A02-gone-src', '程式裡沒有 A02 的東西（pend_upper、REQ_PEND_UPPER、leave_unreg）', [/pend_upper/.test(src), /REQ_PEND_UPPER/.test(src), /leave_unreg/.test(src)], [false, false, false]);
 }
 
 console.log('\n════ 六、紀錄：doc_flags 跟著重算、att_digest_data 帶出去 ════');
@@ -253,10 +209,30 @@ console.log('\n════ 六、紀錄：doc_flags 跟著重算、att_digest_d
   const dg2 = m.sb.handleAttDigestData({ mgr_key: 'MK', from: '2026-11-15', to: '2026-11-21', since: '2026-11-21T00:00:00+08:00', until: '2026-11-21T23:00:00+08:00' });
   const row2 = (dg2.days || []).find((x) => x.date === D && x.emp_id === 'E01');
   check('LOG-2', '單補正後重新核定：通過、回應沒有 doc_flags、提醒資料那天不再帶 doc_flags', [r2.ok, 'doc_flags' in r2, !!row2 && 'doc_flags' in row2], [true, false, false]);
-  // 開關關：提醒資料跟基準相同（沒有 doc_flags 欄）
-  const a = runCase('S2', { REQ_RELAX_DOC: 'off' }), b = runCase('S2', {}, { base: true });
+  // 開關關（含沒設、錯值、讀不到）：提醒資料跟基準逐位元組相同——資料含「歷史 doc_flags」（先開著核定、再關掉）與「已核准單未登記」（Codex 擋項 4）
   const q = { mgr_key: 'MK', from: '2026-11-15', to: '2026-11-21', since: '2026-11-21T00:00:00+08:00', until: '2026-11-21T23:00:00+08:00' };
-  check('LOG-off', '開關關：att_digest_data 跟基準相同', JSON.stringify(strip(a.m.sb.handleAttDigestData(q))), JSON.stringify(strip(b.m.sb.handleAttDigestData(q))));
+  // 兩版同一份資料：approved 有一筆帶歷史 doc_flags 的核定（先前開關開著時寫的）、隔天已核定但已核准的事假單沒登記（登記成特休假）
+  const histWorld = (base, props) => {
+    const w = env([[D + 'T08:00:00', 'in'], [D + 'T20:00:00', 'out']], [{ kind: 'ot', start: '18:00', end: '20:00', hours: 2 }, { id: 'L9', kind: 'leave', leave_type: '事假', start: '09:00', end: '13:00', hours: 4, date: D1 }], props, base ? { base: true } : {});
+    const ap = w.self.getSheetByName('approved').values, lv = w.self.getSheetByName('leave').values;
+    ap.length = 0; lv.length = 0;
+    ap.push(['date', 'emp_id', 'name', 'periods', 'approved_hours', 'status_text', 'manager_name', 'entered_at', 'dup_ignore', 'diff_reason', 'doc_flags']);
+    ap.push([D, 'E01', '測試一', '08:00-18:00', 10, '', '店長乙（DZY002）', '2026-11-21T20:00:00+08:00', '', '下班卡 20:00：臨時調班', '["ot_slot"]']);
+    ap.push([D1, 'E01', '測試一', '', 0, '全天請假', '店長乙（DZY002）', '2026-11-21T20:05:00+08:00', '', '', '']);
+    lv.push(['日期', '姓名', '假別', '時數'], [D1, '測試一', '特休假', 8]);
+    return w;
+  };
+  const hbDg = JSON.stringify(strip(histWorld(true, {}).sb.handleAttDigestData(q)));
+  for (const sw of [null, '', 'off', 'xyz']) {
+    const dg = histWorld(false, { REQ_RELAX_DOC: sw }).sb.handleAttDigestData(q);
+    check('LOG-off-' + JSON.stringify(sw), '開關＝' + JSON.stringify(sw) + '：有歷史 doc_flags、有已核准單未登記 → att_digest_data 整份跟基準逐位元組相同', JSON.stringify(strip(dg)), hbDg);
+  }
+  { const hw = histWorld(false, {}); const real = hw.sb.PropertiesService.getScriptProperties;
+    hw.sb.PropertiesService.getScriptProperties = () => { const pp = real(); return Object.assign({}, pp, { getProperty: (k) => { if (k === 'REQ_RELAX_DOC') throw new Error('讀不到'); return pp.getProperty(k); } }); };
+    const dg = strip(hw.sb.handleAttDigestData(q));
+    check('LOG-off-throw', '讀屬性丟錯：整份跟基準逐位元組相同', JSON.stringify(dg), hbDg); }
+  { const hw = histWorld(false, { REQ_RELAX_DOC: 'on' }), dg = hw.sb.handleAttDigestData(q);
+    check('LOG-on-hist', '開關 on：歷史 doc_flags 照輸出（對照組，證明上面那幾項真的有資料）', (dg.days || []).filter((d) => d.doc_flags).length, 1); }
   // 壞掉的 doc_flags（手改試算表）→ 不帶
   check('LOG-bad', 'doc_flags 壞掉／不認得 → []', [m.sb.attDigestDocFlags_('{'), m.sb.attDigestDocFlags_('"x"'), m.sb.attDigestDocFlags_('["ot_slot","ot_slot","BAD-1",3]'), m.sb.attDigestDocFlags_('')], [[], [], ['ot_slot'], []].map((x) => x));
   // 每天重算（recheckPendingApprovalStatuses 等）改寫狀態時，doc_flags 要帶到新列
@@ -269,7 +245,12 @@ console.log('\n════ 六、紀錄：doc_flags 跟著重算、att_digest_d
   am(fake2, [D, 'E01', '測試一', '08:00-18:00', 10, '', '主管', 'T'], [], '', '');
   check('LOG-none', '沒有 doc_flags／原因／認定 → 跟以前一樣只 appendRow、不碰表頭', fake2.rows[1].length, 8);
   const src = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
-  check('LOG-recheck', '兩條重算寫回（每天重算、手動重算）都帶 rec.doc_flags', (src.match(/String\(rec\.diff_reason \|\| ''\), String\(rec\.doc_flags \|\| ''\)\)/g) || []).length, 2);
+  check('LOG-recheck', '兩條重算寫回（每天重算、手動重算）都經 docFlagsCarry_（開關開才帶 doc_flags）', (src.match(/String\(rec\.diff_reason \|\| ''\), docFlagsCarry_\(rec\)\)/g) || []).length, 2);
+  for (const [sw, want] of [['on', '["ot_slot"]'], ['off', ''], [null, ''], ['xyz', '']]) {
+    if (sw === null) delete m.props.REQ_RELAX_DOC; else m.props.REQ_RELAX_DOC = sw;
+    check('LOG-carry-' + JSON.stringify(sw), '重算帶 doc_flags：開關＝' + JSON.stringify(sw) + ' → ' + JSON.stringify(want), m.sb.docFlagsCarry_({ doc_flags: '["ot_slot"]' }), want);
+  }
+  m.props.REQ_RELAX_DOC = 'on';
 }
 
 console.log('\n════ 六之二、變異守門：正職滿 8 小時那幾句（reqFt8_ 的 ft8、兩家合計缺加班單、別家要開加班單）一句都不能被標成可放行 ════');
@@ -300,7 +281,19 @@ console.log('\n════ 七、邊界：同名、跨店太多、mini 引擎�
   check('EDGE-cross', '兩家合計「加班單太多」那句標 ot_excess（reqRelTag_）', /小時太多，請作廢或改單[\s\S]{0,200}'ot_excess'\)\);/.test(relSrc), true);
   const p = m.sb.reqRelTag_({ rule: 'ot_hours', text: 't' }, 'ot_excess');
   check('EDGE-tag', '標記不可列舉：JSON 跟改之前一樣、讀得到 rel', [JSON.stringify(p), p.rel, m.sb.reqRelTag_({ rule: 'x', text: 't' }, 'ot_gap').rel], ['{"rule":"ot_hours","text":"t"}', 'ot_excess', undefined]);
-  const rg = fs.readFileSync(path.join(ROOT, 'apps-script', 'RelayG.gs'), 'utf8');
-  check('EDGE-relay', 'RelayG.gs RELAYG_PROPS_ 帶兩個開關（mini 核定引擎看同一個值）', /RELAYG_PROPS_ = \[[^\]]*'REQ_RELAX_DOC', 'REQ_PEND_UPPER'\]/.test(rg), true);
+  // relay_pull 的 props（Codex 擋項 5）：開關 on 才帶 REQ_RELAX_DOC；關／沒設／錯值／讀不到＝跟基準完全相同（mini 拿不到鍵＝照擋）
+  const relay = (base, props, thr) => {
+    const w = env([], [], Object.assign({ RELAY_KEY: 'RK-0123456789abcdef', REST_RULE_ON: '1' }, props), base ? { base: true } : {});
+    w.run(base ? cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/RelayG.gs'], { encoding: 'utf8' }) : fs.readFileSync(path.join(ROOT, 'apps-script', 'RelayG.gs'), 'utf8'));
+    if (thr) { const real = w.sb.PropertiesService.getScriptProperties; w.sb.PropertiesService.getScriptProperties = () => { const pp = real(); return Object.assign({}, pp, { getProperty: (k) => { if (k === 'REQ_RELAX_DOC' && thr.n++ >= thr.from) throw new Error('讀不到'); return pp.getProperty(k); } }); }; }
+    const r = w.sb.handleRelayPull_({ relay_key: 'RK-0123456789abcdef', with: { props: true } });
+    return JSON.stringify(Object.assign({}, r, { now: '' }));
+  };
+  const rb = relay(true, { REQ_RELAX_DOC: null });
+  for (const sw of [null, '', 'off', 'OFF', 'xyz']) check('RELAY-' + JSON.stringify(sw), 'relay_pull 開關＝' + JSON.stringify(sw) + '：整份回應（含 props）跟基準相同', relay(false, { REQ_RELAX_DOC: sw }), rb);
+  check('RELAY-throw', 'relay_pull 讀屬性一開始就丟錯：跟基準相同', relay(false, { REQ_RELAX_DOC: 'on' }, { n: 0, from: 0 }), relay(true, { REQ_RELAX_DOC: 'on' }));
+  check('RELAY-throw2', 'relay_pull 判開之後再讀才丟錯：不帶鍵、不中斷（跟基準相同）', relay(false, { REQ_RELAX_DOC: 'on' }, { n: 0, from: 1 }), relay(true, { REQ_RELAX_DOC: 'on' }));
+  const on = JSON.parse(relay(false, { REQ_RELAX_DOC: ' On ' }));
+  check('RELAY-on', 'relay_pull 開關 on：props 多帶 REQ_RELAX_DOC（mini 引擎跟 Google 同一個值）、其他鍵跟基準相同', [on.props.REQ_RELAX_DOC, JSON.stringify(Object.assign({}, on.props, { REQ_RELAX_DOC: undefined }))], ['On', JSON.stringify(JSON.parse(rb).props)]);
 }
 done();

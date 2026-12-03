@@ -17,7 +17,7 @@ var RELAYG_EVENT_COLS_ = ['ts', 'emp_id', 'type', 'lat', 'lng', 'distance_m', 'w
 var RELAYG_ROSTER_COLS_ = ['emp_id', 'name', 'key', 'device_id', 'device_bound_at', 'active', 'shift_in', 'shift_out', 'removed_at', 'line_user_id', 'line_bound_at', 'line_ok_at'];
 var RELAYG_PULL_MAX_ = 4000;           // relay_pull 一次最多回幾列
 var RELAYG_SHEETS_ = ['ot_month', 'sched_pub'];   // mini 擋卡規則會讀的其他分頁（Rest.gs 加班上限、Cap10.gs 班表）
-var RELAYG_PROPS_ = ['REST_RULE_ON', 'REST_CAP_ON', 'REST_OT_ON', 'KUANGZHI_FROM', 'REQ_RELAX_DOC', 'REQ_PEND_UPPER'];   // KUANGZHI_FROM（2026-11-26 曠職生效日）：mini 核定引擎跟 Google 同一個開關（有設才帶）；REQ_RELAX_DOC／REQ_PEND_UPPER（2026-12-02 第 4 批放寬開關，Requests.gs reqRelaxOn_）同理
+var RELAYG_PROPS_ = ['REST_RULE_ON', 'REST_CAP_ON', 'REST_OT_ON', 'KUANGZHI_FROM'];   // KUANGZHI_FROM（2026-11-26 曠職生效日）：mini 核定引擎跟 Google 同一個開關（有設才帶）
 // P2-B 開頁只問 mini（2026-11-21）：公告副本跟 sheets 同一趟帶。只給打卡頁要的欄（不給 created_by）；分頁不存在也回表頭（mini 才知道「這家店沒有公告」）
 var RELAYG_NOTICE_COLS_ = ['id', 'text', 'active', 'ends_on', 'created_at'];
 // P3-1 原始列副本（2026-11-21，契約 dzy-mini-playbook docs/clock-to-mini/contracts/r-line.md）：with.rows／with.fp 才回，沒帶＝回應不變。
@@ -287,6 +287,8 @@ function handleRelayPull_(body) {
     var p = PropertiesService.getScriptProperties();
     RELAYG_PROPS_.forEach(function (k) { var v = p.getProperty(k); if (v !== null) out.props[k] = v; });
     relayGVerStrictOut_(p, out.props);   // 審查第 10 項：Google 實際採用的「版本讀不到就擋」（關＝不帶，回應不變）
+    // 考勤第 4 批 A01 開關（2026-12-03 Codex 擋項 5）：只有 Google 判定為「開」（Requests.gs reqRelaxOn_）才帶 REQ_RELAX_DOC；關／沒設／認不得＝不帶這個鍵，props 跟改之前完全相同，mini 拿不到鍵＝照擋
+    if (typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC')) { var rr = null; try { rr = p.getProperty('REQ_RELAX_DOC'); } catch (e) { rr = null; } if (rr !== null) out.props.REQ_RELAX_DOC = String(rr).trim(); }
   }
   if (w.rows || w.fp) relayGRowsOut_(ss, out, !!w.rows);   // P3-1：沒帶就完全不讀這幾張
   if (w.mark === 'on' || w.mark === 'off') out.mark = relayGMarkOut_(ss, w.mark);   // P5-1：表頭註記（沒帶＝不碰）

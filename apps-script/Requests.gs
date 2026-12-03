@@ -2566,36 +2566,26 @@ function reqPendBlockOn_() {
   if (v !== '' && v !== 'on') { try { console.warn('指令碼屬性 REQ_PEND_BLOCK 的值認不得，照預設「擋」處理（要關請填 off）'); } catch (e) {} }      // 不印值
   return true;
 }
-/** rows：申請表（reqRows_）；回 null＝可以核定，否則回要擋的回應（pending＝幾張審核中）。
- *  skip（2026-12-02 第 4 批 A02，reqPendUpperSkip_ 給的 {單號:true}）：這位主管審不了、由營運系統伺服器擔保的待審單不算；沒帶＝跟以前一樣 */
-function reqPendBlock_(rows, empId, date, skip) {
+/** rows：申請表（reqRows_）；回 null＝可以核定，否則回要擋的回應（pending＝幾張審核中） */
+function reqPendBlock_(rows, empId, date) {
   if (!reqPendBlockOn_()) return null;
   var n = (rows || []).filter(function (r) {
-    return String(r.emp_id) === String(empId) && String(r.date).slice(0, 10) === String(date) && String(r.status) === 'pending' && !(skip && skip[String(r.id)] === true);
+    return String(r.emp_id) === String(empId) && String(r.date).slice(0, 10) === String(date) && String(r.status) === 'pending';
   }).length;
   return n ? { ok: false, error: 'pending_request', message: REQ_PEND_BLOCK_MSG_, pending: n } : null;
 }
-/* ── 考勤管理體驗優化 第 4 批（2026-12-02 主管：「使用者操作體驗為最優先等級，在不影響正確性的前提下，防護或審查機制可以先拿掉」；確認清單回「全部照建議」）──
-   放寬性開關（指令碼屬性）：沒設＝新行為（放寬）；on／true／1／yes／開＝新行為；off／false／0／no／關＝現行（擋）；
-   填了認不得的值、或讀屬性丟錯＝現行（擋）並記一筆 log（不印值）。讀法跟 reqSwitchRead_ 一樣，只差讀不到時不能當「沒設」。
-   兩個開關都放在 RelayG.gs RELAYG_PROPS_，mini 核定引擎跟 Google 看同一個值。
-     REQ_RELAX_DOC  （A01）：單據跟核定的細項不一致改成先放行、記在 approved 的 doc_flags（見 reqBindCheck_、REQ_RELAX_RULES_）
-     REQ_PEND_UPPER （A02）：這位主管審不了的待審單不擋核定（見 reqPendUpperSkip_） */
+/* ── 考勤管理體驗優化 第 4 批（2026-12-02 主管：「使用者操作體驗為最優先等級，在不影響正確性的前提下，防護或審查機制可以先拿掉」；常設規則「會影響薪資金額的都要擋」）──
+   放寬性開關 REQ_RELAX_DOC（A01，指令碼屬性）：只有明確填 on／true／1／yes／開 才放寬；沒設、off 類、認不得的值、讀屬性丟錯＝現行（擋），跟改之前逐位元組相同。
+   （2026-12-03 Codex 第一輪擋項 4、5：沒設也要等於基準——mini 核定引擎的屬性只看 relay_pull 帶過去的，RelayG.gs 只在這裡判定為開時才帶這個鍵，拿不到鍵＝照擋）
+   A02（審不了的單先核）已整個撤掉（2026-12-03 Codex 第一輪擋項 1–3：鎖月前擋不住，會少算請假／出差工時）。 */
 function reqRelaxOn_(key) {
   var raw;
   try { raw = reqProp_(key); } catch (e) { return false; }
   var v = String(raw == null ? '' : raw).trim().toLowerCase();
-  if (v === '' || REQ_SWITCH_ON_.indexOf(v) >= 0) return true;
-  if (REQ_SWITCH_OFF_.indexOf(v) < 0) { try { console.warn('指令碼屬性 ' + key + ' 的值認不得，照現行（擋）處理（要放寬請刪掉這個屬性或填 on，要關請填 off）'); } catch (e) {} }      // 不印值
+  if (REQ_SWITCH_ON_.indexOf(v) >= 0) return true;
+  if (v !== '' && REQ_SWITCH_OFF_.indexOf(v) < 0) { try { console.warn('指令碼屬性 ' + key + ' 的值認不得，照現行（擋）處理（要放寬請填 on）'); } catch (e) {} }      // 不印值
   return false;
 }
-/* A02（確認清單 Q2 乙「允許先核（限這位主管審不了的單）」）：這天還有本人送的、要上層審的待審單，這位主管審不了，也能先核定；
-   那張單之後審完，打卡端照舊回「那天已經核定過，請重新核定一次」（handleMgrReqDecide_ 的 already_approved_day）。主管自己審得了的單仍要先審完（清單 A41）。
-   「這位主管審不了」只有營運系統伺服器知道（管理系統名單、本人、代開層級，server/proxy/duty.js 的 can_decide）：伺服器算好單號放 pend_upper（前端送的一律蓋掉），
-   這裡只在個人帳號代轉（reqMgrActing_，同 sched_ft 的信任方式）、開關開時採信；門市共用登入、舊值班頁一律照舊擋。最多 50 張、單號是文字或數字。
-   只放「事後鎖月前擋得住」的單（2026-12-02 主管「會影響薪資金額的都要擋」）：上層之後核准了、主管沒回來重核，薪資鎖月 payLeaveMismatch_（姓名＋日期＋假別有沒有）一定抓得到的——
-     請假單、出差單，而且這天這人沒有別張同假別的單（不管狀態）、這次核定也沒登記這個假別（不然只差時數，鎖月前抓不到）。
-   加班單（之後核准不會改核定時數、鎖月只抓單不夠）、忘刷單（狀態字的無打卡照算忘刷）擋不住 → 照舊要先審完。 */
 /* A01 可先放行的（代碼＝approved doc_flags 與營運系統提醒用的字）：只有這三條（2026-12-02 主管常設規則「會影響薪資金額的都要擋」）
      ot_slot 加班單不在核定時段內、ot_in_sched 加班單落在班表上班時段內、ot_excess 加班單比應有的多超過 15 分（單店與兩家合計）。
    三條都只看加班單的時段／時數，核定時段與時數是主管送的，不因放行而變：
@@ -2607,33 +2597,6 @@ var REQ_RELAX_RULES_ = ['ot_slot', 'ot_in_sched', 'ot_excess'];
 function reqRelTag_(p, code) {
   if (code && REQ_RELAX_RULES_.indexOf(code) >= 0) Object.defineProperty(p, 'rel', { value: code, enumerable: false });
   return p;
-}
-var REQ_PEND_UPPER_MAX_ = 50;
-var REQ_PEND_UPPER_KINDS_ = ['leave', 'trip'];
-/** 這張待審單之後被核准時，鎖月前的「請假單和請假登記對不上」一定抓得到：rows＝這天這人的所有申請、regTypes＝這次核定登記的假別 */
-function reqPendUpperCatchable_(r, rows, regTypes) {
-  if (!r || REQ_PEND_UPPER_KINDS_.indexOf(String(r.kind)) < 0) return false;
-  var typeOf = function (x) { return String(x.kind) === 'trip' ? '出差' : String(x.leave_type || '').trim(); };
-  var t = typeOf(r);
-  if (!t || regTypes.indexOf(t) >= 0) return false;
-  return !rows.some(function (x) { return x !== r && (String(x.kind) === 'leave' || String(x.kind) === 'trip') && typeOf(x) === t; });
-}
-function reqPendUpperSkip_(mgr, body, rows) {
-  var list = body ? body.pend_upper : null;
-  if (!Array.isArray(list) || !list.length || list.length > REQ_PEND_UPPER_MAX_) return null;
-  if (!reqMgrActing_(mgr, body) || !reqRelaxOn_('REQ_PEND_UPPER')) return null;
-  var want = {};
-  list.forEach(function (x) { if ((typeof x === 'string' || typeof x === 'number') && String(x) !== '' && String(x).length <= 64) want[String(x)] = true; });
-  var emp = String(body.emp_id), date = String(body.date || '');
-  var day = (rows || []).filter(function (r) { return String(r.emp_id) === emp && String(r.date).slice(0, 10) === date && String(r.status) !== 'rejected' && String(r.status) !== 'cancelled'; });
-  var raw = Array.isArray(body.leaves) ? body.leaves : [{ type: body.leave_type }];
-  var regTypes = raw.map(function (x) { return String((x && x.type) || '').trim(); }).filter(Boolean);
-  var out = {}, n = 0;
-  day.forEach(function (r) {
-    if (String(r.status) !== 'pending' || !want[String(r.id)] || !reqPendUpperCatchable_(r, day, regTypes)) return;
-    out[String(r.id)] = true; n++;
-  });
-  return n ? out : null;
 }
 
 /* ── 二段班中途離開又回來，比照遲到記（2026-11-20 Eason 第 11 題 B；例 班表 16:00–20:00，16:03 走、17:24 回 → 遲到 81 分）──

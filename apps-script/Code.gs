@@ -2286,10 +2286,8 @@ function handleMgrApprove(body) {
     if (kzPre.res) return kzPre.res;
     kzPlan = kzPre.plan;
   }
-  // 第 4 批 A02（2026-12-02）：營運系統伺服器擔保「這位主管審不了」的待審單（pend_upper）不算；只有個人帳號代轉、開關 REQ_PEND_UPPER 開才採信，其餘＝null＝跟以前一樣
-  const pendSkip = reqRowsAll && typeof reqPendUpperSkip_ === 'function' ? reqPendUpperSkip_(mgr, body, reqRowsAll) : null;      // 只放鎖月前擋得住的請假／出差單（Requests.gs reqPendUpperCatchable_）
   if (reqRowsAll) {
-    const pendBlock = reqPendBlock_(reqRowsAll, String(body.emp_id), date, pendSkip);
+    const pendBlock = reqPendBlock_(reqRowsAll, String(body.emp_id), date);
     if (pendBlock) return pendBlock;
   }
 
@@ -2527,7 +2525,7 @@ function handleMgrApprove(body) {
   let enteredAt, kzRevoked = null;
   try {
     if (pendLock && pendOn) {
-      const pendAgain = reqPendBlock_(reqRows_(ss), String(body.emp_id), date, pendSkip);
+      const pendAgain = reqPendBlock_(reqRows_(ss), String(body.emp_id), date);
       if (pendAgain) return pendAgain;
     }
     if (verLock) {
@@ -2943,6 +2941,10 @@ function applyDupNote_(statusText, list) {
 }
 
 /** 寫一列核定紀錄：照實際表頭放，沒有 dup_ignore 表頭就先補在最右邊（舊試算表只有 8 欄）。 */
+/** 重算寫回時要不要把舊列的 doc_flags 帶到新列（第 4 批 A01）：開關 REQ_RELAX_DOC 開才帶；關／沒設＝跟改之前一樣不帶（2026-12-03 Codex 擋項 4） */
+function docFlagsCarry_(rec) {
+  return typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC') ? String((rec && rec.doc_flags) || '') : '';
+}
 function appendApprovedRow_(sheet, row8, dupList, diffReason, docFlags) {
   const hasDup = !!(dupList && dupList.length), reason = String(diffReason || ''), flags = String(docFlags || '');
   if (!hasDup && !reason && !flags) { sheet.appendRow(row8); return; }   // 沒有認定、沒有原因、沒有先放行的單據不符＝跟以前一模一樣，不碰表頭
@@ -4121,7 +4123,7 @@ function recheckPendingApprovalStatuses() {
       appendApprovedRow_(approvedSheet, [
         date, empId, r.name, rec.periods, rec.approved_hours,
         r.newStatusText, String(rec.manager_name || '') + RECHECK_MARK, nowTaipeiIso(),
-      ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), String(rec.doc_flags || ''));   // 主管填的差異原因要帶到新列；第 4 批先放行的單據不符（doc_flags）也帶
+      ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec));   // 主管填的差異原因要帶到新列；第 4 批先放行的單據不符（doc_flags）開關開才帶
       fixed++;
     });
   });
@@ -4241,7 +4243,7 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
         appendApprovedRow_(approvedSheet, [
           date, empId, r.name, rec.periods, rec.approved_hours,
           r.newStatusText, String(rec.manager_name || '') + RECHECK_MARK, nowTaipeiIso(),
-        ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), String(rec.doc_flags || ''));
+        ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec));
       }
     });
   }

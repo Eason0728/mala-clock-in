@@ -265,12 +265,12 @@ ok('審查 4：跨店加班單開太多也擋（支援那家應有 2、開了 3�
   r = chk(sb, 6, [P2('09:00', '15:00')], [S2('09:00', '15:00')], FT({ sched_support: false, peer: { worked: true, pending: false, work: 4, leave: 0, ot: 0, names: ['mztlzl'] } }));
   assert.ok(/應有的加班是 0 小時/.test(r.message) && /要在被支援的 墨竹亭台北六張犁 開加班單/.test(r.message), r.message);
 });
-ok('第 4 批 A01（2026-12-02）：開關沒設時，兩家合計「加班單太多」先放行、relaxed_out 帶 ot_excess；別家要開的加班單（ot_peer）照擋', () => {
-  let sb = makeEnv(); delete sb.__props.REQ_RELAX_DOC; addReq(sb, R2({ kind: 'ot', start: '18:00', end: '21:00', hours: 3 }));
+ok('第 4 批 A01（2026-12-02）：開關 on 時，兩家合計「加班單太多」先放行、relaxed_out 帶 ot_excess；別家要開的加班單（ot_peer）照擋', () => {
+  let sb = makeEnv(); sb.__props.REQ_RELAX_DOC = 'on'; addReq(sb, R2({ kind: 'ot', start: '18:00', end: '21:00', hours: 3 }));
   const out = [];
   let r = chk(sb, 4, [P2('17:00', '21:00')], [S2('17:00', '21:00')], FT({ sched_support: true, relaxed_out: out, peer: { worked: true, pending: false, work: 6, leave: 0, ot: 0, names: ['gf'] } }));
   assert.strictEqual(r, null, JSON.stringify(r)); assert.strictEqual(JSON.stringify(out.map((x) => [x.rule, x.code])), JSON.stringify([['ot_hours', 'ot_excess']]));
-  sb = makeEnv(); delete sb.__props.REQ_RELAX_DOC; addReq(sb, R2({ kind: 'ot', start: '13:00', end: '15:00', hours: 2 }));
+  sb = makeEnv(); sb.__props.REQ_RELAX_DOC = 'on'; addReq(sb, R2({ kind: 'ot', start: '13:00', end: '15:00', hours: 2 }));
   r = chk(sb, 6, [P2('09:00', '15:00')], [S2('09:00', '15:00')], FT({ sched_support: false, peer: { worked: true, pending: false, work: 4, leave: 0, ot: 0, names: ['mztlzl'] } }));
   assert.ok(r && /要在被支援的 墨竹亭台北六張犁 開加班單/.test(r.message) && !/應有的加班是 0 小時/.test(r.message), JSON.stringify(r));
   assert.strictEqual(JSON.stringify((r.relaxed || []).map((x) => x.code)), '["ot_excess"]');

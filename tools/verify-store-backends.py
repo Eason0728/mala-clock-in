@@ -42,8 +42,7 @@ EXACT = {
     # 2026-11-20 多一個 gapLate 參數（二段班中途離開比照遲到）；沒套到＝那家店核定狀態照舊、待審單不擋
     # 2026-11-26 再多 lateLead（上午整段沒到改算遲到）；沒套到＝那家店 11/1 起的這種日子照舊要 2 張忘打卡單，跟 Mac mini 判得不一樣
     'computeApprovalStatus 有 isTrip＋休息帶＋gapLate＋lateLead 參數': 'hadUnrecordedAttempts, isTrip, breakWindow, gapLate, lateLead, segOff_)',
-    # 2026-12-02 考勤第 4 批 A02：多一個 pendSkip（營運系統擔保「這位主管審不了」的待審單不算）
-    '待審單不能核定（打卡後端）':            'const pendBlock = reqPendBlock_(reqRowsAll, String(body.emp_id), date, pendSkip);',
+    '待審單不能核定（打卡後端）':            'const pendBlock = reqPendBlock_(reqRowsAll, String(body.emp_id), date);',
     '考勤第 4 批 A01：放行的單據不符記進核定列': "rawPeriods.length && typeof reqCleanDiffReason_ === 'function' ? reqCleanDiffReason_(body.diff_reason) : '', docFlags);",
     '中途離開比照遲到：只有個人帳號＋二段班才套': 'reqMgrActing_(mgr, body) && reqGapLateDay_(date, body.sched_spans),',
     '中途離開比照遲到：每天重算看原狀態':      "st0.split('、').some(function (x) { return x.indexOf(GAP_LATE_NOTE) === 0; })];",
@@ -102,9 +101,7 @@ REQ_EXACT = {
     '上午整段沒到改算遲到：reqOverCreditMin_ 收前導段分鐘': 'function reqOverCreditMin_(periods, segs, breakWindow, lateGiven, backs, starts, gapMs, leadMs) {',
     # 2026-12-02 考勤第 4 批：只換 程式碼.js 漏換 Requests.js＝程式碼.js 叫不到這幾支（typeof 防住、不放寬），Mac mini 與 Google 判得不一樣
     '考勤第 4 批：放寬開關的讀法':           'function reqRelaxOn_(key) {',
-    '考勤第 4 批 A02：審不了的待審單號':      'function reqPendUpperSkip_(mgr, body, rows) {',
     '考勤第 4 批 A01：可先放行的規則':       "var REQ_RELAX_RULES_ = ['ot_slot', 'ot_in_sched', 'ot_excess'];",
-    '考勤第 4 批 A02：只放鎖月前擋得住的單':  "var REQ_PEND_UPPER_KINDS_ = ['leave', 'trip'];",
 }
 
 # 各店專屬設定：CONFIG 的不打卡休息帶必須與 tools/build-store-pages.py 的 mgr_break 一致。

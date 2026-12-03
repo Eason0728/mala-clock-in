@@ -42,19 +42,6 @@ function attDigestCmp_(a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
  *  不排除的話，吳佳宜（央廚 HQ-01）會被總部再回一份 hq:HQ-01，mini 當成另一個人。同 Cap10.gs／Requests.gs reqPeerMine_。 */
 function attDigestOwnRow_(r) { return !String((r && r.mirror_src) || '').trim(); }
 
-/** 這天這人已核准的請假／出差單裡，請假登記（leave 分頁）沒有的假別（出差單＝'出差'）；同 Payroll.gs payLeaveMismatch_「請假單有、請假登記沒有」的比法（只比有沒有、不比時數） */
-function attDigestLeaveUnreg_(reqRows, emp, date, regList) {
-  const reg = {};
-  (regList || []).forEach(function (x) { reg[String(x.type)] = true; });
-  const out = [];
-  (reqRows || []).forEach(function (r) {
-    if (String(r.status) !== 'approved' || String(r.voided_at || '').trim() || String(r.emp_id) !== String(emp) || String(r.date).slice(0, 10) !== date) return;
-    if (r.kind !== 'leave' && r.kind !== 'trip') return;
-    const t = r.kind === 'trip' ? '出差' : String(r.leave_type || '').trim();
-    if (t && !reg[t] && out.indexOf(t) < 0) out.push(t);
-  });
-  return out;
-}
 /** approved 的 doc_flags（Code.gs handleMgrApprove 寫的 JSON 陣列，第 4 批 A01）→ 只留認得的代碼（Requests.gs REQ_RELAX_RULES_ 的格式：小寫英文＋底線）；空白、壞掉＝[] */
 function attDigestDocFlags_(raw) {
   const s = String(raw == null ? '' : raw).trim();
@@ -176,6 +163,7 @@ function handleAttDigestData(body) {
     Object.keys(approvedMap[d]).forEach(function (emp) { dayKeys[d + '|' + emp] = true; });
   });
   // 跨夜班：只有下班事件落在隔天、沒有歸屬 segments（in 日才算）也沒有核定的那天不出列，時數都在 in 日。
+  const docOn = typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC');   // 第 4 批 A01：開關開才輸出 doc_flags（2026-12-03 Codex 擋項 4：關掉時歷史資料也不能多欄）
   const days = Object.keys(dayKeys).sort().map(function (k) {
     const d = k.slice(0, 10), emp = k.slice(11);
     const hasPunch = (rawBy[emp] || []).some(function (e) { return tsDateStr(e.ts) === d; });
@@ -196,12 +184,8 @@ function handleAttDigestData(body) {
       home_hidden: hidden(emp),
       leave_hours: leaveHoursOf(d, emp),
     };
-    const flags = rec ? attDigestDocFlags_(rec.doc_flags) : [];
-    if (flags.length) row.doc_flags = flags;   // 第 4 批 A01（2026-12-02）：這天最新一筆核定是先放行的單據不符（重新核定沒問題就自然消失）；沒有就不帶，回應形狀不變
-    // 第 4 批 A02（2026-12-02）：這天已核定，卻有已核准的請假／出差單假別沒登記（例：先核定、上層之後才核准假單，主管沒回來重核）＝鎖月 payLeaveMismatch_ 會擋的那種；
-    //   列給 08:50 提醒，讓原核定主管看到。沒有就不帶
-    const unreg = rec ? attDigestLeaveUnreg_(reqRowsAll, emp, d, (leaveMap[d] || {})[String(nm(emp)).trim()] || []) : [];
-    if (unreg.length) row.leave_unreg = unreg;
+    const flags = rec && docOn ? attDigestDocFlags_(rec.doc_flags) : [];
+    if (flags.length) row.doc_flags = flags;   // 第 4 批 A01（2026-12-02）：這天最新一筆核定是先放行的單據不符（重新核定沒問題就自然消失）；開關關或沒有就不帶，回應跟改之前逐位元組相同
     return row;
   }).filter(function (x) { return x !== null; });
 
