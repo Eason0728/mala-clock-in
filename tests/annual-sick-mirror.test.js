@@ -7,6 +7,8 @@
  *   這支換基準（2026-12-02）後的基準版＝主線 4c21c88（已有 payHistDedup_、沒有排除鏡像列），所以基準的重複份數從 3 份變 2 份（央廚正本＋總部表一次）。
  * 防線（2026-12-02，payMirrorSkipFn_）：只有來源那家「這次會讀、而且讀成功」才跳過鏡像列；來源不在歷任清單、讀取丟錯、沒設打卡表、沒有 leave 分頁＝照改版前算一次
  *   （11/30 版這些情形會變 0＝多發；第 4 段測）。
+ * 逐筆關卡（2026-12-03 外部審查第 1 輪 B1，payMirrorGate_ 取代 payMirrorSkipFn_）：只看「來源讀成功」不夠——正本可能認不到（同人不同名、分頁空、缺欄、假別／日期／時數不同）。
+ *   改成只有確認同一筆（假別＋日期＋時數）已由來源那家的正本算給這位同仁才跳過，認領正本用計算迴圈同一個 claim；其餘照算（第 5、6 段測；2b 期望 0→8）。
  *
  * 事情經過（已去識別化：真人換成「甲員」、工號換成 Z01）：總部同仁在央廚打卡，央廚 leave 有特休 9/10、9/11 各 8H、病假 3/2、3/3 各 8H，
  * 總部打卡表有 Mirror.gs 抄過去的鏡像列（mirror_src=CF）；歷任薪酬單位 HQ、CF、MZTHQ（MZTHQ 與 HQ 共用總部打卡表）。
@@ -151,11 +153,16 @@ const W2a = { DB: { master: [FT({ emp_id: 'Z03', name: '丙員', hire_date: '202
 chk('來源店認不得（ZZ）：特休 這一版 16／基準 16；病假 這一版 1／基準 1 天（防線：照舊算一次）',
   [annual(P_NEW, W2a, '2026-11', 'HQ', 'Z03')[0], annual(P_OLD, W2a, '2026-11', 'HQ', 'Z03')[0],
    before(P_NEW, W2a, '2026-11', 'HQ', 'Z03', 'sick').used_before_days, before(P_OLD, W2a, '2026-11', 'HQ', 'Z03', 'sick').used_before_days], [16, 16, 1, 1]);
-// 2b 來源單作廢：央廚特休單作廢、Code.gs 已把央廚 leave 那列刪掉，總部鏡像列還沒等到 04:00 重抄（殘留）→ 這一版 0（正確：假已作廢），基準 1 份（同一份總部表只讀一次）＝8
+// 2b 來源單作廢：央廚特休單作廢、Code.gs 已把央廚 leave 那列刪掉，總部鏡像列還沒等到 04:00 重抄（殘留）。
+//    2026-12-03 外部審查 B1 後改：正本不存在＝無法確認「已由正本計入」→ 依不變式照算鏡像＝8（＝基準）。
+//    第 1 版（8ec2e7a，只看來源讀成功就跳過）是 0：假真的作廢時 0 才對，但同樣的輸入也可能是「假還有效、來源列改名或漏抄」，那時 0 就是少算。
+//    函式讀不到「作廢」這件事（leave 列刪掉就沒了；requests 的 voided 這裡不讀），所以兩種情形分不開 → 採不變式（不確定照算）。哪一種對要主管裁定。
 const W2b = { DB: { master: [FT({ emp_id: 'Z04', name: '丁員', hire_date: '2020-03-01' })], run: [{ ym: '2026-10', emp_id: 'Z04', store: 'CF' }, { ym: '2026-09', emp_id: 'Z04', store: 'MZTHQ' }], input: [], item: [], store: STORES },
   SHEETS: { 'S-CF': { leave: [], requests: [{ id: 'r1', name: '丁員', kind: 'leave', leave_type: '特休假', date: '2026-09-10', hours: 8, status: 'voided', voided_at: '2026-09-12T10:00:00+08:00' }] },
             'S-HQ': { leave: [LV('2026-09-10', '丁員', '特休假', 8, 'CF')] } } };
-chk('來源單作廢（央廚正本已刪、鏡像殘留）：特休 這一版 0／基準 8', [annual(P_NEW, W2b, '2026-11', 'HQ', 'Z04')[0], annual(P_OLD, W2b, '2026-11', 'HQ', 'Z04')[0]], [0, 8]);
+const P_PR1 = execFileSync('git', ['show', '8ec2e7a:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });   // PR 253 第 1 版（外部審查第 1 輪的對象），只給 2b 對照兩種做法
+chk('來源單作廢（央廚正本已刪、鏡像殘留）：特休 這一版 8／基準 8／第 1 版 8ec2e7a 0（兩種做法對照，見上）',
+  [annual(P_NEW, W2b, '2026-11', 'HQ', 'Z04')[0], annual(P_OLD, W2b, '2026-11', 'HQ', 'Z04')[0], annual(P_PR1, W2b, '2026-11', 'HQ', 'Z04')[0]], [8, 8, 0]);
 // 2c 同一筆多家來源：總部表同一天同假別有兩列鏡像（CF、MZTGF 各抄一份），兩家各有正本（不同打卡表各一段＝照算相加）
 const W2c = { DB: { master: [FT({ emp_id: 'Z05', name: '戊員', hire_date: '2020-03-01' })], run: [{ ym: '2026-10', emp_id: 'Z05', store: 'CF' }, { ym: '2026-08', emp_id: 'Z05', store: 'MZTGF' }], input: [], item: [], store: STORES },
   SHEETS: { 'S-CF': { leave: [LV('2026-09-10', '戊員', '特休假', 4), LV('2026-05-06', '戊員', '病假', 4)] },
@@ -191,11 +198,16 @@ chk('同一天央廚正本＋總部自己一筆＋鏡像列：特休 這一版 8
 const W2h = { DB: { master: [FT({ emp_id: 'Z09', name: '壬員', hire_date: '2020-03-01', store: 'MZTHQ' })], run: [{ ym: '2026-10', emp_id: 'Z09', store: 'HQ' }], input: [], item: [], store: STORES },
   SHEETS: { 'S-HQ': { leave: [LV('2026-09-14', '壬員', '特休假', 8)] } } };
 chk('兩個代號同一份表（非鏡像）：兩版都 8（主線已只讀一次）', [annual(P_NEW, W2h, '2026-11', 'MZTHQ', 'Z09')[0], annual(P_OLD, W2h, '2026-11', 'MZTHQ', 'Z09')[0]], [8, 8]);
-// 2i 判斷只有一個：三處都經 payMirrorSkipFn_（裡面用 payIsMirrorRow_）、沒有直接比 mirror_src
+// 2i 關卡只有一個：三處都經 payMirrorGate_（裡面用 payIsMirrorRow_）、沒有直接比 mirror_src；
+//    每處交給關卡的 claim 就是同一個迴圈用來累加的那個函式（認領正本與計算共用一套判斷）。2026-12-03 B1 改：payMirrorSkipFn_ 拿掉
 const seg = (a, b) => P_NEW.slice(P_NEW.indexOf(a), P_NEW.indexOf(b, P_NEW.indexOf(a)));
 const sAnn = seg('function payAnnualInfo(', '/* ═══════════════════ 補休：讀資料'), sUB = seg('function payLeaveUsedBefore(', '/* ═══════════════════ 假別參數表');
-chk('特休 1 處、年度上限 2 處（含婚假）都用 payMirrorSkipFn_ 的 skipM，沒有直接比 mirror_src；payMirrorSkipFn_ 只有這兩支在用（補休帳刻意不用，見 comp-mirror-once 第 5 段）',
-  [(sAnn.match(/skipM\(l\)/g) || []).length, (sUB.match(/skipM\(l\)/g) || []).length, /mirror_src/.test(sAnn), /mirror_src/.test(sUB), (P_NEW.match(/payMirrorSkipFn_\(hist, leavesOf, leaveOk, HKB\)/g) || []).length, (P_NEW.match(/payMirrorSkipFn_\(/g) || []).length], [1, 2, false, false, 2, 3]);
+chk('2i 特休 1 處、年度上限 2 處（含婚假）都經 payMirrorGate_、claim 與累加共用；沒有直接比 mirror_src；payMirrorSkipFn_ 已拿掉；關卡只有一個定義、3 個呼叫',
+  [(sAnn.match(/payMirrorGate_\(hist, leavesOf, leaveOk, HKB, claimA\)/g) || []).length, (sAnn.match(/const c = claimA\(l, st2\);\n\s*if \(!c\) return;\n\s*if \(skipM\(l, st2\)\) return;/g) || []).length,
+   (sUB.match(/payMirrorGate_\(hist, leavesOf, leaveOk, HKB, claimU\)/g) || []).length, (sUB.match(/const c = claimU\(l, st2\);\n\s*if \(!c\) return;\n\s*if \(skipM\(l, st2\)\) return;/g) || []).length,
+   (sUB.match(/payMirrorGate_\(hist, leavesOf, leaveOk, HKB, claimM\)/g) || []).length, (sUB.match(/const c = claimM\(l, st2\);\n\s*if \(!c\) return;\n\s*if \(skipMar\(l, st2\)\) return;/g) || []).length,
+   /mirror_src/.test(sAnn), /mirror_src/.test(sUB), /payMirrorSkipFn_/.test(P_NEW), (P_NEW.match(/function payMirrorGate_\(/g) || []).length, (P_NEW.match(/payMirrorGate_\(/g) || []).length],
+  [1, 1, 1, 1, 1, 1, false, false, false, 1, 4]);
 
 // 2j 拿掉後＝基準：tests/helpers/strip-annual-mirror.js（給別支清點測試用）換回原句後，payLeaveUsedBefore、payAnnualInfo～payIsMirrorRow_ 兩段跟基準逐字相同
 {
@@ -281,6 +293,92 @@ chk('4o 小寫別名 cfx（同一份央廚表）：跳過 → 特休 16', annual
 const W4p = { DB: { master: [FT({ emp_id: 'Z12', name: '子員', hire_date: '2020-03-01' })], run: [{ ym: '2026-08', emp_id: 'Z12', store: 'SSLGF' }], input: [], item: [], store: STORES },
   SHEETS: { 'S-HQ': { leave: [LV('2026-09-15', '子員', '特休假', 8, '   ')] } } };
 chk('4p mirror_src 只有空白＝總部自己的列：payIsMirrorRow_ false、特休 8', [run(P_NEW, W4p, `payIsMirrorRow_({ mirror_src: '   ' })`).out, annual(P_NEW, W4p, '2026-11', 'HQ', 'Z12')[0]], [false, 8]);
+
+/* ═══ 5) 外部審查第 1 輪 B1（2026-12-03）：來源表讀成功、但正本沒有被本次計算認領給這位同仁 → 鏡像不能丟 ═══
+ * 不變式：只有確認「同一筆用量（假別＋日期＋時數）已由正本計入這位同仁」才跳過鏡像；任何不確定照算鏡像（＝改版前）。 */
+console.log('\n══ 5) B1：正本認領不到（同人不同名等）→ 鏡像照算，數字回到基準 ══');
+// 5a 特休（報告重現 1）：W1d 複製；央廚正本用來源帳號的另一個姓名（同一個人），總部鏡像與主檔仍是「甲員」
+const W5a = JSON.parse(JSON.stringify(W1d));
+W5a.SHEETS['S-CF'].leave = W5a.SHEETS['S-CF'].leave.map((l) => Object.assign({}, l, { '姓名': '甲員（央廚帳號）' }));
+// 手算：主檔「甲員」只認得到總部鏡像兩筆 16H（央廚正本姓名不同，引擎本來就不認）→ 已用 16、剩 120−16＝104；11 月結算 104H × 125 ＝ 13000（同基準）
+chk('5a 特休 同人不同名：10 月剩餘 基準 104／這一版 104', [annual(P_OLD, W5a, '2026-10', 'HQ', 'Z01')[1], annual(P_NEW, W5a, '2026-10', 'HQ', 'Z01')[1]], [104, 104]);
+chk('5a 特休 同人不同名：11 月折算 基準 104H／13000、這一版 104H／13000',
+  [calc(P_OLD, W5a, '2026-11', 'HQ', 'Z01').filter((i) => i[0] === 'annual_payout'), calc(P_NEW, W5a, '2026-11', 'HQ', 'Z01').filter((i) => i[0] === 'annual_payout')],
+  [[['annual_payout', 104, 13000]], [['annual_payout', 104, 13000]]]);
+// 5b 病假（報告重現 2）：W1e 複製；央廚正本與總部鏡像各補 10 月兩筆 8H（月前有效 30 天），央廚正本改用另一個姓名
+const W5b = JSON.parse(JSON.stringify(W1e));
+const add5b = [LV('2026-10-06', '乙員', '病假', 8), LV('2026-10-07', '乙員', '病假', 8)];
+W5b.SHEETS['S-CF'].leave = W5b.SHEETS['S-CF'].leave.concat(add5b).map((l) => Object.assign({}, l, { '姓名': '乙員（央廚帳號）' }));
+W5b.SHEETS['S-HQ'].leave = MIR(sickRows.concat(add5b), 'CF').concat([LV('2026-11-03', '乙員', '病假', 8), LV('2026-11-04', '乙員', '病假', 8)]);
+// 手算：主檔「乙員」只認得到總部鏡像 30 筆 × 8H ＝ 30 天 → 11 月 16H 全落上限外：16H × 125 ＝ 2000 扣款（同基準）
+chk('5b 病假 同人不同名：月前已用 基準 30／這一版 30', [before(P_OLD, W5b, '2026-11', 'HQ', 'Z02', 'sick').used_before_days, before(P_NEW, W5b, '2026-11', 'HQ', 'Z02', 'sick').used_before_days], [30, 30]);
+chk('5b 病假 同人不同名：扣款 基準 2000／這一版 2000', [sumAmt(sk(calc(P_OLD, W5b, '2026-11', 'HQ', 'Z02'))), sumAmt(sk(calc(P_NEW, W5b, '2026-11', 'HQ', 'Z02')))], [2000, 2000]);
+
+/* ═══ 6) B1 修正的邊界（2026-12-03）：每項列 這一版／基準 afb860c／第 1 版 8ec2e7a ═══ */
+console.log('\n══ 6) 邊界：缺欄、空分頁、不同假別、不同時數、同日多筆、同名不同人、讀取失敗、月中週年、讀取次數 ══');
+const tri = (f) => [f(P_NEW), f(P_OLD), f(P_PR1)];
+const hqCf = (rowsCF, rowsHQ, extra) => Object.assign({ DB: { master: [FT({ emp_id: 'Z01', name: '甲員', hire_date: '2020-03-01' })], run: [{ ym: '2026-10', emp_id: 'Z01', store: 'CF' }], input: [], item: [], store: STORES },
+  SHEETS: { 'S-CF': { leave: rowsCF }, 'S-HQ': { leave: rowsHQ } } }, extra || {});
+const A16 = [LV('2026-09-10', '甲員', '特休假', 8), LV('2026-09-11', '甲員', '特休假', 8)];
+// 6a 來源 leave 分頁存在但是空的（讀取成功）→ 正本認不到 → 鏡像照算 16（基準 16；第 1 版 0）
+const W6a = hqCf([], MIR(A16, 'CF'));
+chk('6a 來源分頁空：特休 16／16／0', tri((P) => annual(P, W6a, '2026-11', 'HQ', 'Z01')[0]), [16, 16, 0]);
+// 6b 正本缺姓名／缺假別／缺日期（各一筆）→ 那一筆正本引擎不認 → 對應的鏡像照算；另一筆完整的正本照常抵掉鏡像
+const W6b1 = hqCf([LV('2026-09-10', '', '特休假', 8), LV('2026-09-11', '甲員', '特休假', 8)], MIR(A16, 'CF'));
+const W6b2 = hqCf([LV('2026-09-10', '甲員', '', 8), LV('2026-09-11', '甲員', '特休假', 8)], MIR(A16, 'CF'));
+const W6b3 = hqCf([LV('', '甲員', '特休假', 8), LV('2026-09-11', '甲員', '特休假', 8)], MIR(A16, 'CF'));
+// 手算：完整那筆正本 8＋（抵掉一列鏡像）＋認不到那筆的鏡像 8 ＝ 16；基準＝可認的正本 8＋鏡像 16＝24；第 1 版＝只剩完整正本 8
+chk('6b 正本缺姓名／缺假別／缺日期：特休各 16（基準 24、第 1 版 8）',
+  [W6b1, W6b2, W6b3].map((W) => tri((P) => annual(P, W, '2026-11', 'HQ', 'Z01')[0])), [[16, 24, 8], [16, 24, 8], [16, 24, 8]]);
+// 6b' 鏡像自己缺日期：兩版都不算那一列（0 → 0）；正本那筆照算
+const W6b4 = hqCf([LV('2026-09-10', '甲員', '特休假', 8)], [LV('', '甲員', '特休假', 8, 'CF')]);
+chk("6b' 鏡像缺日期：特休 8／8／8（鏡像本來就不算）", tri((P) => annual(P, W6b4, '2026-11', 'HQ', 'Z01')[0]), [8, 8, 8]);
+// 6c 正本同日不同假別：央廚 9/10 病假 8H、總部鏡像 9/10 特休 8H（不同筆）→ 特休鏡像照算 8、病假正本 1 天
+const W6c = hqCf([LV('2026-09-10', '甲員', '病假', 8)], [LV('2026-09-10', '甲員', '特休假', 8, 'CF')]);
+chk('6c 同日不同假別：特休 8／8／0；病假 1／1／1',
+  [tri((P) => annual(P, W6c, '2026-11', 'HQ', 'Z01')[0]), tri((P) => before(P, W6c, '2026-11', 'HQ', 'Z01', 'sick').used_before_days)], [[8, 8, 0], [1, 1, 1]]);
+// 6d 正本時數與鏡像不同：央廚 9/10 特休 4H、鏡像 9/10 特休 8H → 認不到同一筆 → 兩筆都算 12（基準 12；第 1 版 4）
+const W6d = hqCf([LV('2026-09-10', '甲員', '特休假', 4)], [LV('2026-09-10', '甲員', '特休假', 8, 'CF')]);
+chk('6d 正本時數不同：特休 12／12／4', tri((P) => annual(P, W6d, '2026-11', 'HQ', 'Z01')[0]), [12, 12, 4]);
+// 6e 同日多筆：正本兩段 4H＋4H、鏡像兩段 → 逐筆抵掉 8（基準 16）；正本只有一段 4H、鏡像兩段 → 抵一段、另一段照算 8（基準 12；第 1 版 4）
+const W6e1 = hqCf([LV('2026-09-10', '甲員', '特休假', 4), LV('2026-09-10', '甲員', '特休假', 4)], MIR([LV('2026-09-10', '甲員', '特休假', 4), LV('2026-09-10', '甲員', '特休假', 4)], 'CF'));
+const W6e2 = hqCf([LV('2026-09-10', '甲員', '特休假', 4)], MIR([LV('2026-09-10', '甲員', '特休假', 4), LV('2026-09-10', '甲員', '特休假', 4)], 'CF'));
+chk('6e 同日多筆：兩段對兩段 8／16／8；一段對兩段 8／12／4', [tri((P) => annual(P, W6e1, '2026-11', 'HQ', 'Z01')[0]), tri((P) => annual(P, W6e2, '2026-11', 'HQ', 'Z01')[0])], [[8, 16, 8], [8, 12, 4]]);
+// 6f 同名不同人：總部主檔兩位同名「寅員」（Y1 到職 2019-01-01、2026-05-31 離職；Y2 2026-06-01 到職），央廚正本 3/2（Y1 的）、9/10（Y2 的）病假各 8H，總部各有鏡像
+//    payLeaveDateMine_ 用到職／離職日分人（引擎原本的認法）→ 各 1 天（基準各 2 天）；正本認領跟計算用同一套，所以不會把 Y1 的正本拿去抵 Y2 的鏡像
+const W6f = { DB: { master: [FT({ emp_id: 'Y1', name: '寅員', hire_date: '2019-01-01', leave_date: '2026-05-31', active: 'false' }), FT({ emp_id: 'Y2', name: '寅員', hire_date: '2026-06-01' })],
+                    run: [{ ym: '2026-04', emp_id: 'Y1', store: 'CF' }, { ym: '2026-10', emp_id: 'Y2', store: 'CF' }], input: [], item: [], store: STORES },
+  SHEETS: { 'S-CF': { leave: [LV('2026-03-02', '寅員', '病假', 8), LV('2026-09-10', '寅員', '病假', 8)] }, 'S-HQ': { leave: MIR([LV('2026-03-02', '寅員', '病假', 8), LV('2026-09-10', '寅員', '病假', 8)], 'CF') } } };
+chk('6f 同名不同人：Y1 病假 1／2／1、Y2 病假 1／2／1',
+  [tri((P) => before(P, W6f, '2026-11', 'HQ', 'Y1', 'sick').used_before_days), tri((P) => before(P, W6f, '2026-11', 'HQ', 'Y2', 'sick').used_before_days)], [[1, 2, 1], [1, 2, 1]]);
+// 6g 來源讀取失敗＋同人不同名（B1 情境再疊讀取丟錯）→ 鏡像照算 16
+const W6g = JSON.parse(JSON.stringify(W5a)); W6g.THROW = ['CF'];
+chk('6g 來源丟錯：特休 used 16／16／16', tri((P) => annual(P, W6g, '2026-10', 'HQ', 'Z01')[0]), [16, 16, 16]);
+// 6h 月中週年（報告 Q1）：到職 2020-11-15 → 舊年度 2025-11-15～2026-11-15（120H）、新年度從 11/15（120H）；11 月手動工時特休 8H；
+//    逐日紀錄只有總部鏡像 11/05（舊年度），央廚正本用另一個姓名（認不到）。基準：鏡像日期把手動 8H 分到舊年度 → 結算 120−8＝112、新年度剩 120
+const W6h = { DB: { master: [FT({ emp_id: 'Z13', name: '丑員', hire_date: '2020-11-15' })], run: [{ ym: '2026-10', emp_id: 'Z13', store: 'CF' }],
+                    input: [{ ym: '2026-11', emp_id: 'Z13', store: 'HQ', annual_h: 8 }], item: [], store: STORES },
+  SHEETS: { 'S-CF': { leave: [LV('2026-11-05', '丑員（央廚帳號）', '特休假', 8)] }, 'S-HQ': { leave: [LV('2026-11-05', '丑員', '特休假', 8, 'CF')] } } };
+chk('6h 月中週年、唯一逐日日期是鏡像：[已用, 剩, 結算] 這一版＝基準 [0,120,112]；第 1 版 [8,112,120]',
+  tri((P) => annual(P, W6h, '2026-11', 'HQ', 'Z13')), [[0, 120, 112], [0, 120, 112], [8, 112, 120]]);
+// 6h' 同一情境但央廚正本同名（認得到）：鏡像抵掉，正本日期照樣把手動 8H 分到舊年度 → 三版都 [0,120,112]
+const W6h2 = JSON.parse(JSON.stringify(W6h)); W6h2.SHEETS['S-CF'].leave[0]['姓名'] = '丑員';
+chk("6h' 月中週年、正本認得到：三版都 [0,120,112]", tri((P) => annual(P, W6h2, '2026-11', 'HQ', 'Z13')), [[0, 120, 112], [0, 120, 112], [0, 120, 112]]);
+// 6i 婚假迴圈也走同一關卡：央廚正本另一個姓名 → 婚假鏡像照算 2 天（基準 2；第 1 版 0）
+const W6i = JSON.parse(JSON.stringify(W2e)); W6i.SHEETS['S-CF'].leave = W6i.SHEETS['S-CF'].leave.map((l) => Object.assign({}, l, { '姓名': '己員（央廚帳號）' }));
+chk('6i 婚假 同人不同名：2／2／0 天', tri((P) => (before(P, W6i, '2026-11', 'HQ', 'Z06', 'marriage') || {}).used_before_days), [2, 2, 0]);
+// 6j 同月手動作主（payLeaveUsedBefore 的 dedup）：計薪店 CF 本人、央廚 9 月有手動工時病假 8H → 央廚正本那列不算（手動作主），總部鏡像不是本店列照算
+//    → 正本沒被計入＝不能拿來抵鏡像 → 結果＝手動 1 天＋鏡像 1 天＝2（基準 2；第 1 版 1）。claim 含 dedup 條件，跟累加用同一套
+const W6j = { DB: { master: [FT({ emp_id: 'Z14', name: '卯員', hire_date: '2020-03-01', store: 'CF' })], run: [{ ym: '2026-10', emp_id: 'Z14', store: 'HQ' }],
+                    input: [{ ym: '2026-09', emp_id: 'Z14', store: 'CF', sick_h: 8 }], item: [], store: STORES },
+  SHEETS: { 'S-CF': { leave: [LV('2026-09-10', '卯員', '病假', 8)] }, 'S-HQ': { leave: [LV('2026-09-10', '卯員', '病假', 8, 'CF')] } } };
+chk('6j 同月手動作主：病假 2／2／1', tri((P) => before(P, W6j, '2026-11', 'CF', 'Z14', 'sick').used_before_days), [2, 2, 1]);
+// 6k 讀取次數：有鏡像的人，這一版的讀取次數與各家次數跟基準相同（關卡只用快取裡的列，不多讀）；沒有鏡像的人由第 3 段（隨機、逐筆順序相同）守
+const rc = (P, W, f) => run(P, W, f).log;
+const RC = [['W1 特休', W1, `payAnnualInfo('2026-11','HQ')`], ['W5a 特休', W5a, `payAnnualInfo('2026-10','HQ')`], ['W5b 上限', W5b, UB('2026-11', 'HQ')], ['W6e2 特休', W6e2, `payAnnualInfo('2026-11','HQ')`], ['W2e 上限＋婚假', W2e, UB('2026-11', 'HQ')]];
+const rcRes = RC.map(([n, W, f]) => { const a = rc(P_NEW, W, f), o = rc(P_OLD, W, f), p1 = rc(P_PR1, W, f); return [n, a.length, o.length, p1.length, JSON.stringify(srt(a)) === JSON.stringify(srt(o))]; });
+console.log('   讀取次數（這一版／基準／第 1 版）：' + rcRes.map((x) => x[0] + ' ' + x[1] + '／' + x[2] + '／' + x[3]).join('；'));
+chk('6k 有鏡像的人：讀取次數與各家次數跟基準相同（5 個情境）', rcRes.map((x) => x[1] === x[2] && x[4]), [true, true, true, true, true]);
 
 /* ═══ 3) 沒有鏡像列：隨機對照兩版逐位元組相同 ═══ */
 console.log('\n══ 3) 沒有鏡像列（含三個總部代號共用總部表）：隨機對照基準逐位元組相同 ══');

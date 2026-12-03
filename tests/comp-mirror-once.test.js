@@ -222,7 +222,7 @@ chk('對照組（加上鏡像列）：抓得到差異、而且只有補休已用
   diff.every((x) => { const y = n10.find((z) => z[0] === x[0]); return y[1].ot_h === x[1].ot_h && y[1].used_h <= x[1].used_h && y[3].ot_h === x[3].ot_h && y[3].used_h <= x[3].used_h; })], [true, true]);
 
 /* ═══ 5) 補休帳刻意「不」加 PR 253 的鏡像列防線（2026-12-02 大腦定案）：下面全是「跟現行（#252，main 4c21c88）逐字相同」的回歸斷言 ═══
- * PR 253 給特休已用、年度上限已用加了防線（payMirrorSkipFn_：來源那家這次沒讀到＝鏡像列照算一次）。補休帳刻意不加，理由：
+ * PR 253 給特休已用、年度上限已用加了防線（payMirrorSkipFn_：來源那家這次沒讀到＝鏡像列照算一次；2026-12-03 外部審查 B1 後改成逐筆關卡 payMirrorGate_）。補休帳刻意不加，理由：
  *  ・補休帳是「賺到的補休（加班單）− 已用」。加班單也在來源那家（央廚），來源不在歷任清單時，加班與正本補休兩邊都讀不到；
  *    這時若只把鏡像列的「已用」算進來、賺到的卻算不到，會產生假的負餘額（例：已用 8.5、餘額 −8.5）並擋住鎖月——比現行更糟。
  *  ・來源那家讀取失敗時，補休帳現行就會把這位標成讀不全（empErr；鎖月對選舉假名單上的人回 recheck_failed），鏡像列也不會被當成已用補進來。
@@ -278,9 +278,9 @@ const ib = (P, h, c) => run(P, Gi(h, c), `(function(){ var e = payRead('master')
 chk('5i HQ／MZTHQ／SSLHQ：有 CF 都 [8.5,8.5,0]、沒 CF 都 [0,0,0]，跟現行相同',
   ['HQ', 'MZTHQ', 'SSLHQ'].map((h) => [ib(P_NEW, h, true), ib(P_NEW, h, false), JSON.stringify([ib(P_NEW, h, true), ib(P_NEW, h, false)]) === JSON.stringify([ib(P_PRE, h, true), ib(P_PRE, h, false)])]),
   [0, 1, 2].map(() => [[8.5, 8.5, 0], [0, 0, 0], true]));
-// 5j 原始碼：補休帳三支（payCompUsedRows_、payCompMonthBook、payCompPeriodBook）跟現行逐字相同，也沒有呼叫 payMirrorSkipFn_
+// 5j 原始碼：補休帳三支（payCompUsedRows_、payCompMonthBook、payCompPeriodBook）跟現行逐字相同，也沒有呼叫 payMirrorSkipFn_／payMirrorGate_（2026-12-03 B1 後關卡改名 payMirrorGate_，兩個名字都查）
 const fnOf = (src, n) => { const i = src.indexOf('function ' + n + '('); const j = src.indexOf('\n}\n', i); return src.slice(i, j); };
-chk('5j 補休帳三支跟現行逐字相同、沒用 payMirrorSkipFn_', ['payCompUsedRows_', 'payCompMonthBook', 'payCompPeriodBook'].map((n) => [fnOf(P_NEW, n) === fnOf(P_PRE, n), /payMirrorSkipFn_/.test(fnOf(P_NEW, n))]),
+chk('5j 補休帳三支跟現行逐字相同、沒用 payMirrorSkipFn_／payMirrorGate_', ['payCompUsedRows_', 'payCompMonthBook', 'payCompPeriodBook'].map((n) => [fnOf(P_NEW, n) === fnOf(P_PRE, n), /payMirror(SkipFn|Gate)_/.test(fnOf(P_NEW, n))]),
   [[true, false], [true, false], [true, false]]);
 
 console.log(`\n${pass} 過、${fail} 失敗`);

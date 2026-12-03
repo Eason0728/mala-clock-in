@@ -3207,7 +3207,7 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
   const dupNames = payLeaveDupNames_(stA);
   let HK_ = null; const HKB = function () { return HK_ || (HK_ = payHistKeyCtx_()); };   // 歷任單位去重的識別快取（有人兩個以上才建）
 
-  const leaveCache = {}, leaveOk = {};   // leaveOk：這家 leave 這次讀取沒丟錯（鏡像列防線用，payMirrorSkipFn_）
+  const leaveCache = {}, leaveOk = {};   // leaveOk：這家 leave 這次讀取沒丟錯（鏡像列關卡用，payMirrorGate_）
   function leavesOf(st) {
     if (leaveCache[st]) return leaveCache[st];
     let rows = [];
@@ -3245,27 +3245,33 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
         if (col) acc[t.code] = (acc[t.code] || 0) + payLeaveQuotaDays_(t.code, r[col], dayH);
       });
     });
-    // ② leave 分頁（歷任門市）；總部鏡像列只有在來源那家這次確實讀到時才不算——正本在那裡（2026-11-30／12-02，同補休帳 PR #252、特休 payAnnualInfo；payMirrorSkipFn_）
+    // ② leave 分頁（歷任門市）；總部鏡像列：只有確認同一筆（假別＋日期＋時數）已由來源那家的正本算給這位同仁才不算，其餘照算（PR 253；2026-12-03 外部審查 B1 改逐筆，payMirrorGate_）
     const mensSeen = {};   // 生理假一天算一次（PAY_MENSTRUAL_DAY_FROM 起）：同一天幾列（含兩家店都記）只算 1，時數空白也算 1
     const hist = payHistDedup_(empStores[emp] || [stA], payStore(e.store), HKB);   // 同一張打卡表只讀一次（2026-12-01 主管：只算薪資主檔那一家）
-    const skipM = payMirrorSkipFn_(hist, leavesOf, leaveOk, HKB);
+    /* 這一列算不算給這位同仁、算的話是哪一筆（回 null＝不算）：下面的累加與鏡像關卡（認領正本）共用這一個判斷 */
+    const claimU = function (l, st2) {
+      if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return null;
+      const d = normCellDate(l['日期']);
+      if (!d || d.slice(0, 4) !== year || d >= firstOfMonth) return null;
+      if (!payLeaveDateMine_(e, d, dupNames)) return null;
+      const code = payLeaveCode(String(l['假別'] || ''), ltypes);
+      if (!code) return null;
+      // 同月以手動為準、不重複計——只限手動工時有欄位的假別（事／病／生理／特休／天災）；家庭照顧、住院傷病等沒有欄位的照 leave 列算（Eason 2026-11-18 選 A）
+      if (dedup && st2 === stA && legacyCol[code] && (manualM[d.slice(0, 7)] === true || (manualM[d.slice(0, 7)] && manualM[d.slice(0, 7)][code]))) return null;
+      return { code: code, d: d, h: Number(l['時數']) || 0 };
+    };
+    const skipM = payMirrorGate_(hist, leavesOf, leaveOk, HKB, claimU);
     hist.forEach(function (st2) {
       leavesOf(st2).forEach(function (l) {
-        if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return;
-        if (skipM(l)) return;
-        const d = normCellDate(l['日期']);
-        if (!d || d.slice(0, 4) !== year || d >= firstOfMonth) return;
-        if (!payLeaveDateMine_(e, d, dupNames)) return;
-        const code = payLeaveCode(String(l['假別'] || ''), ltypes);
-        if (!code) return;
-        // 同月以手動為準、不重複計——只限手動工時有欄位的假別（事／病／生理／特休／天災）；家庭照顧、住院傷病等沒有欄位的照 leave 列算（Eason 2026-11-18 選 A）
-        if (dedup && st2 === stA && legacyCol[code] && (manualM[d.slice(0, 7)] === true || (manualM[d.slice(0, 7)] && manualM[d.slice(0, 7)][code]))) return;
-        if (code === 'menstrual' && payMensDayOn_(ym)) {
-          if (!mensSeen[d]) acc[code] = (acc[code] || 0) + 1;
-          mensSeen[d] = true;
+        const c = claimU(l, st2);
+        if (!c) return;
+        if (skipM(l, st2)) return;
+        if (c.code === 'menstrual' && payMensDayOn_(ym)) {
+          if (!mensSeen[c.d]) acc[c.code] = (acc[c.code] || 0) + 1;
+          mensSeen[c.d] = true;
           return;
         }
-        acc[code] = (acc[code] || 0) + payLeaveQuotaDays_(code, Number(l['時數']) || 0, dayH);
+        acc[c.code] = (acc[c.code] || 0) + payLeaveQuotaDays_(c.code, c.h, dayH);
       });
     });
     // ③ 併入：家庭照顧假（出勤規範 3-11）、生理假都是逾上限的部分才併入
@@ -3284,14 +3290,20 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
       const lo = ev ? payDateAddDays_(ev, -(payNum(marT.window_before) || 10)) : payDateAddDays_(firstOfMonth, -(payNum(marT.window_max) || 365));
       const hi = ev ? payDateAddDays_(ev, payNum(marT.window_max) || 365) : firstOfMonth;
       let prior = 0;
+      const claimM = function (l) {   // 同上 ②：累加與鏡像關卡共用
+        if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return null;
+        const d = normCellDate(l['日期']);
+        if (!d || d >= firstOfMonth || d < lo || d > hi || !payLeaveDateMine_(e, d, dupNames)) return null;
+        if (payLeaveCode(String(l['假別'] || ''), ltypes) !== 'marriage') return null;
+        return { code: 'marriage', d: d, h: Number(l['時數']) || 0 };
+      };
+      const skipMar = payMirrorGate_(hist, leavesOf, leaveOk, HKB, claimM);
       hist.forEach(function (st2) {   // 同上（同一份清單）
         leavesOf(st2).forEach(function (l) {
-          if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return;
-          if (skipM(l)) return;   // 同上 ②
-          const d = normCellDate(l['日期']);
-          if (!d || d >= firstOfMonth || d < lo || d > hi || !payLeaveDateMine_(e, d, dupNames)) return;
-          if (payLeaveCode(String(l['假別'] || ''), ltypes) !== 'marriage') return;
-          prior += (Number(l['時數']) || 0) / dayH;
+          const c = claimM(l, st2);
+          if (!c) return;
+          if (skipMar(l, st2)) return;   // 同上 ②
+          prior += c.h / dayH;
         });
       });
       slot.marriage = ev ? { used_before_days: payR2(prior) } : { used_before_days: 0, no_event_prior_days: payR2(prior) };
@@ -7490,7 +7502,7 @@ function payAnnualInfo(ym, store) {
   /** 依門市讀 leave（跨店調動要把歷任門市的特休都算進已用）；同一次請求快取 */
   const empStores = payEmpStoresMap();   // 一次算完，避免逐人重掃
   let HK_ = null; const HKB = function () { return HK_ || (HK_ = payHistKeyCtx_()); };   // 歷任單位去重的識別快取（有人兩個以上才建）
-  const leaveCache = {}, leaveOk = {};   // leaveOk：這家 leave 這次讀取沒丟錯（鏡像列防線用，payMirrorSkipFn_）
+  const leaveCache = {}, leaveOk = {};   // leaveOk：這家 leave 這次讀取沒丟錯（鏡像列關卡用，payMirrorGate_）
   function leavesOf(st) {
     if (leaveCache[st]) return leaveCache[st];
     var rows = [];
@@ -7535,17 +7547,25 @@ function payAnnualInfo(ym, store) {
     const ratio = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym);
     // 這個人在 leave 分頁的特休逐日紀錄（歷任門市）：每人掃一次，usedIn 兩個年度共用
     const myAnnualLeaves = [];
-    // 總部鏡像列：來源那家這次確實讀到時不算（正本在那裡；原本會再加「指到總部打卡表的歷任代號數」份）；讀不到或不在歷任清單＝照舊算（2026-11-30／12-02，同補休帳 PR #252；payMirrorSkipFn_）
+    // 總部鏡像列：只有確認同一筆（日期＋時數）已由來源那家的正本算給這位同仁才不算（原本會再加「指到總部打卡表的歷任代號數」份）；
+    //   正本認不到（姓名不同、日期或時數不同、已刪）、來源讀不到或不在歷任清單＝照舊算（PR 253；2026-12-03 外部審查 B1 改逐筆，payMirrorGate_）
     const hist = payHistDedup_(empStores[String(e.emp_id)] || [stA], payStore(e.store), HKB);   // 同一張打卡表只讀一次（2026-12-01 主管：只算薪資主檔那一家）
-    const skipM = payMirrorSkipFn_(hist, leavesOf, leaveOk, HKB);
+    /* 這一列算不算進這位同仁的特休逐日紀錄（回 null＝不算）：下面的收集與鏡像關卡（認領正本）共用這一個判斷。
+       之後 usedIn 只再看日期（落在哪一期、那個月有沒有手動工時），同一天的正本與鏡像待遇相同。 */
+    const claimA = function (l) {
+      if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return null;
+      if (String(l['假別'] || '').indexOf('特') === -1) return null;
+      const d = normCellDate(l['日期']);
+      if (!payLeaveDateMine_(e, d, dupNames)) return null;
+      return { code: 'annual', d: d, h: Number(l['時數']) || 0 };
+    };
+    const skipM = payMirrorGate_(hist, leavesOf, leaveOk, HKB, claimA);
     hist.forEach(function (st2) {
       leavesOf(st2).forEach(function (l) {
-        if (String(l['姓名'] || '').trim() !== String(e.name || '').trim()) return;
-        if (skipM(l)) return;
-        if (String(l['假別'] || '').indexOf('特') === -1) return;
-        const d = normCellDate(l['日期']);
-        if (!payLeaveDateMine_(e, d, dupNames)) return;
-        myAnnualLeaves.push({ d: d, h: Number(l['時數']) || 0 });
+        const c = claimA(l, st2);
+        if (!c) return;
+        if (skipM(l, st2)) return;
+        myAnnualLeaves.push({ d: c.d, h: c.h });
       });
     });
     const firstPs = payAnnualFirstPs_(e.hire_date);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度
@@ -7596,38 +7616,58 @@ function payAnnualInfo(ym, store) {
 /* ═══════════════════ 補休：讀資料（規則本身在引擎區段的 payCompMonthCalc）═══════════════════ */
 
 /** 總部鏡像列：Mirror.gs 從別家打卡表（央廚）抄進本表的列（mirror_src 有值）。正本在來源那家，跨店加總時不算。
- *  補休帳（payCompUsedRows_）、當日出勤滿 10 小時（payDayLoadOver_）、特休已用與年度上限已用（經 payMirrorSkipFn_）共用這一個判斷。
- *  ⚠ 補休帳直接排除：歷任單位沒有來源那家時，正本不在讀的範圍＝那幾筆讀不到（見 PR #252 說明的殘餘風險）；特休與年度上限有防線（payMirrorSkipFn_）。
+ *  補休帳（payCompUsedRows_）、當日出勤滿 10 小時（payDayLoadOver_）、特休已用與年度上限已用（經 payMirrorGate_）共用這一個判斷。
+ *  ⚠ 補休帳直接排除：歷任單位沒有來源那家時，正本不在讀的範圍＝那幾筆讀不到（見 PR #252 說明的殘餘風險）；特休與年度上限有關卡（payMirrorGate_）。
  *    補休帳刻意不加這道防線（2026-12-02 大腦定案）：賺到的補休（加班單）也在來源那家，來源不在歷任清單時兩邊都讀不到；只把鏡像列的「已用」算進去
  *    會變成假的負餘額、擋鎖月（比現行更糟）。來源讀取失敗時補休帳本來就標讀不全（empErr；鎖月對選舉假名單上的人回 recheck_failed）。回歸測試見 tests/comp-mirror-once.test.js 第 5 段。 */
 function payIsMirrorRow_(r) { return !!String((r && r.mirror_src) || '').trim(); }
-/** 特休已用（payAnnualInfo）、年度上限已用與婚假期限（payLeaveUsedBefore）：鏡像列跳不跳（PR 253；2026-12-02 防線）。
- *  只有 mirror_src 指的來源那家「這次會讀、而且讀成功」才跳過（正本在那裡、會從那裡算到）；
- *  其他情形——來源不在 hist、那家讀取丟錯（leavesOf 吞成空）、沒設打卡表（回空）、沒有 leave 分頁——照改版前算進去（鏡像列是唯一一份）。
- *  hist＝呼叫端實際要逐一讀的單位清單（payHistDedup_ 之後）。這裡先照 hist 的順序把每家讀過一次（leavesOf 有快取：
- *  呼叫端接著照同一順序逐家讀＝讀取次數與順序跟改版前相同），才知道來源那家讀得怎樣。
- *  「會讀」：hist 裡有代碼（去空白、不分大小寫）跟 mirror_src 相同，或兩者開的是同一份表（payHistRawKey_，同 payHistDedup_ 的合併依據：來源被併到別的代號下也算）。
- *  「讀成功」：那個代碼 leaveOk（讀取沒丟錯）、payHasClock（有打卡表）、分頁存在（payClockMissing_）。L＝payHistKeyCtx_ 或回傳它的函式（要用到才建）。
- *  回 function(l)：true＝這列不算。 */
-function payMirrorSkipFn_(hist, leavesOf, leaveOk, L) {
-  const memo = {};
+/** 鏡像列跳不跳的唯一關卡：特休已用（payAnnualInfo）、年度上限已用與婚假期限（payLeaveUsedBefore）都經過這裡（PR 253；2026-12-03 外部審查 B1 改逐筆）。
+ *  不變式：只有確認「同一筆用量已由正本算給這位同仁」才跳過鏡像列；任何不確定都照算（＝改版前，鏡像列可能是唯一一份）。
+ *  claim(l, st)＝呼叫端計算迴圈判斷「這一列算不算給這位同仁、算的話是哪一筆」的同一個函式（姓名認領、payLeaveDateMine_、假別／日期有效、
+ *    同月手動作主…全在裡面），回 null 或 { code, d, h }。正本用同一個 claim 認領，不另寫一套比對。
+ *  正本＝來源那家的非鏡像列：hist 裡有代碼（去空白、不分大小寫）跟 mirror_src 相同，或兩者開的是同一份表（payHistRawKey_，同 payHistDedup_ 的合併依據），
+ *    而且那家這次讀成功（leaveOk）、有打卡表（payHasClock）、分頁存在（payClockMissing_）。
+ *  逐筆：鍵＝假別｜日期｜時數；每一筆被認領的正本只抵一列同鍵的鏡像（同日多筆照數量配對）。配不到——正本不存在或已刪、姓名不同認不到、
+ *    假別／日期／時數不同、日期無效、來源不在 hist、讀取丟錯、沒設表、沒有分頁——照算鏡像。
+ *  讀取：第一次遇到要判斷的鏡像列時先照 hist 的順序把每家讀過一次（leavesOf 有快取，呼叫端接著照同一順序讀＝次數與順序不變）；
+ *    沒有鏡像列的人不會走到這裡、不多讀。每位同仁每個來源只建一次正本清單（L＝payHistKeyCtx_ 或回傳它的函式，要用到才建）。
+ *  回 function(l, st)：true＝這列是鏡像、而且已有一筆同鍵的正本算給這位同仁 → 不算。呼叫端要先用 claim 過濾、再問這裡。 */
+function payMirrorGate_(hist, leavesOf, leaveOk, L, claim) {
+  const pools = {};   // 來源代號（大寫）→ { 鍵: 還沒抵掉的正本筆數 }
   let read = false;
-  return function (l) {
-    if (!payIsMirrorRow_(l)) return false;
-    const src = String(l.mirror_src).trim(), up = src.toUpperCase();
-    if (up in memo) return memo[up];
+  const keyOf = function (x) { return x.code + '|' + x.d + '|' + x.h; };
+  function poolOf(rawSrc) {
+    const src = String(rawSrc).trim(), up = src.toUpperCase();
+    if (up in pools) return pools[up];
     if (!read) { (hist || []).forEach(function (c) { leavesOf(c); }); read = true; }
     let ctx = null, srcKey = '';
-    memo[up] = (hist || []).some(function (c) {
+    const pool = {};
+    (hist || []).forEach(function (c) {
       const cc = String(c);
       let same = cc.trim().toUpperCase() === up;
       if (!same) {
         if (!ctx) { ctx = typeof L === 'function' ? L() : L; srcKey = payHistRawKey_(src, ctx) || payHistRawKey_(up, ctx); }
         same = !!srcKey && payHistRawKey_(cc, ctx) === srcKey;
       }
-      return same && leaveOk[cc] === true && payHasClock(cc) && !payClockMissing_(cc, 'leave');
+      if (!(same && leaveOk[cc] === true && payHasClock(cc) && !payClockMissing_(cc, 'leave'))) return;
+      leavesOf(cc).forEach(function (o) {
+        if (payIsMirrorRow_(o)) return;
+        const x = claim(o, cc);
+        if (!x || !x.d) return;
+        const k = keyOf(x);
+        pool[k] = (pool[k] || 0) + 1;
+      });
     });
-    return memo[up];
+    return (pools[up] = pool);
+  }
+  return function (l, st) {
+    if (!payIsMirrorRow_(l)) return false;
+    const x = claim(l, st);
+    if (!x || !x.d) return false;
+    const pool = poolOf(l.mirror_src), k = keyOf(x);
+    if (!(pool[k] > 0)) return false;
+    pool[k]--;
+    return true;
   };
 }
 /** 補休已用的來源列（月補休帳、期間補休帳共用；2026-11-29 修鏡像列重複計）。
