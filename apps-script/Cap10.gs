@@ -1107,6 +1107,7 @@ function capCheck_(ss, me, nowMs, ownRows, mode) {
       // '4'（寬限＋補時）：有別家店的卡＝多店，不給寬限（兩份名冊快取版本不同時偏安全；#234 審查殘餘）
       if ((mode === 'auto' || mode === 'in') && !r.due.store && capGraceOn_() && !(fillOn && capPeerPunchToday_(ev, now)) && !capGraceMultiCached_(me) && capGraceLate_(me.emp_id, r.due.in, r.due.at) && capGraceSingle_(me)) {
         st.grace = r.due.at;
+        if (r.need === CAP_REST_H) st.need_h = CAP_REST_H;   // 8 小時日（國定假日上班日才可能走到寬限）：打卡頁提示講「已滿 8 小時」
         return st;
       }
       sys = r.due.at; needH = r.need === CAP_REST_H ? CAP_REST_H : CAP_H;
@@ -1148,7 +1149,11 @@ function capBlock_(ss, me, type, ownRows) {
  *  班表寬限沒代記時多 grace_hm＝滿 10 那一刻（'HH:MM'，按下班會記在這個時間；畫面要不要顯示、字怎麼寫待主管確認，clock-line.html 現在不讀）。 */
 function capStatusFor_(ss, me, ownRows) {
   var st = capCheck_(ss, me, Date.now(), ownRows, 'auto');
-  if (st && st.grace && !st.locked && !st.in_block) return { locked: false, in_block: false, grace_hm: capHm_(st.grace) };
+  if (st && st.grace && !st.locked && !st.in_block) {
+    var gr = { locked: false, in_block: false, grace_hm: capHm_(st.grace) };
+    if (st.need_h === CAP_REST_H) gr.cap_h = CAP_REST_H;   // 8 小時日才帶（10 小時日回應跟改版前逐字相同）
+    return gr;
+  }
   if (!st || (!st.locked && !st.in_block)) return { locked: false, in_block: false };
   var o = { locked: st.locked, in_block: st.in_block, reason: st.reason, hint: st.hint, until: st.until || null,
             sys_hm: st.sys ? capHm_(st.sys) : null };

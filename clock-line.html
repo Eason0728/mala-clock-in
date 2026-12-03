@@ -520,7 +520,8 @@
     var c = s && s.cap;
     return c && c.locked !== true && typeof c.grace_hm === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(c.grace_hm) ? c.grace_hm : '';   // 時 00–23、分 00–59，不合就不顯示
   }
-  function capGraceText(hm) { return '已滿 10 小時：按下班會記在 ' + hm + '，之後今天不能再打上班卡。早就下班了？請送忘打卡單補實際時間。'; }
+  // h：後端 cap.cap_h（2026-12-03 休息日／國定假日 8 小時才帶 8）；其他照舊 10，字句其餘逐字不改
+  function capGraceText(hm, h) { return '已滿 ' + (h === 8 ? 8 : 10) + ' 小時：按下班會記在 ' + hm + '，之後今天不能再打上班卡。早就下班了？請送忘打卡單補實際時間。'; }
   function restBlocked() {
     var r = status && status.rest;
     if (!r || !r.blocked) return false;
@@ -563,7 +564,7 @@
       say(bindNote, bindNote ? 'ok' : '', ''); bindNote = '';   // 剛跨單位加入名冊：顯示一次
       if (capBlocked('in') || capBlocked('out')) say(s.cap.reason, 'warn', s.cap.hint);
       else if (restBlocked()) say(s.rest.reason, 'warn', s.rest.hint);
-      else if (capGraceHm(s)) say(capGraceText(capGraceHm(s)), 'warn', '');   // 班表寬限沒代記（2026-11-23 主管選短版）；後端沒給 grace_hm＝這行不成立、畫面跟以前一樣
+      else if (capGraceHm(s)) say(capGraceText(capGraceHm(s), s.cap.cap_h), 'warn', '');   // 班表寬限沒代記（2026-11-23 主管選短版）；後端沒給 grace_hm＝這行不成立、畫面跟以前一樣
       else if (s.rest && s.rest.warn && s.guard && s.guard.blocked !== 'in') say(s.rest.warn.reason, 'warn', s.rest.warn.hint);   // 滿 10 小時：只提醒，上班鍵照常可按
     } else {
       var r = s.result || {};

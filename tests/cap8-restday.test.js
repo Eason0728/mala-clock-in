@@ -210,6 +210,25 @@ console.log('\n════ 七、鎖住之後、跨午夜、同時寫卡 ══
   check('K66', '掃描、按卡、再掃描：同段只有一張系統卡（18:00）', [sysHm(m), p.status], [['12-05 18:00'], 'cap_locked']);
 }
 
+console.log('\n════ 七之二、班表寬限（國定假日上班日才可能）提示、打卡頁字句 ════');
+{
+  const m = world(D + 'T18:30:00', [], { sched: sched(H) });
+  m.sb.capCheck_ = () => ({ locked: false, in_block: false, grace: T(D + 'T18:00:00'), need_h: 8 });
+  check('K67', '寬限沒代記、8 小時日：開頁回 grace_hm＋cap_h 8', m.sb.capStatusFor_(m.self, ME, null), { locked: false, in_block: false, grace_hm: '18:00', cap_h: 8 });
+  m.sb.capCheck_ = () => ({ locked: false, in_block: false, grace: T(D + 'T20:00:00') });
+  check('K68', '寬限沒代記、10 小時日：回應跟改版前逐字相同（沒有 cap_h）', m.sb.capStatusFor_(m.self, ME, null), { locked: false, in_block: false, grace_hm: '20:00' });
+  // 打卡頁：抽出兩個字句函式實跑（不開瀏覽器）
+  const html = fs.readFileSync(path.join(ROOT, 'clock-line.html'), 'utf8');
+  const g = /function capGraceText\(hm, h\) \{[^\n]*\}/.exec(html);
+  const vm = require('vm'), ctx = {}; vm.createContext(ctx); vm.runInContext(g[0], ctx);
+  check('K69', '打卡頁寬限字句：cap_h 8 講 8、沒有講 10（其餘逐字不變）', [ctx.capGraceText('18:00', 8), ctx.capGraceText('20:00')],
+    ['已滿 8 小時：按下班會記在 18:00，之後今天不能再打上班卡。早就下班了？請送忘打卡單補實際時間。', '已滿 10 小時：按下班會記在 20:00，之後今天不能再打上班卡。早就下班了？請送忘打卡單補實際時間。']);
+  check('K69b', '打卡頁上班鍵：cap_h 8 →「今天已滿 8 小時」、沒有 → 10', /'（今天已滿 ' \+ \(status\.cap\.cap_h === 8 \? 8 : 10\) \+ ' 小時）'/.test(html), true);
+  const scripts = html.split('<script').slice(1).map((x) => x.slice(x.indexOf('>') + 1, x.indexOf('</script>'))).filter((x) => x.trim() && !/^\s*\{/.test(x));
+  let bad = 0; scripts.forEach((x) => { try { new vm.Script(x); } catch (e) { bad++; } });
+  check('K69c', '打卡頁內嵌程式語法都能解析', bad, 0);
+}
+
 console.log('\n════ 八、讀取次數（開關關＝不多讀）════');
 {
   const ev = [[D + 'T10:00:00', 'E01', 'in']];
