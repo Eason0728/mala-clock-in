@@ -15,6 +15,13 @@ def block():
         if s.get("relay", False) not in (False, True, "shadow"):
             sys.exit("stores.json 的 relay 只能是 false、\"shadow\"、true：%r → %r" % (s.get("code"), s.get("relay")))
     rows = [{k: s.get(k, False) if k == "relay" else s[k] for k in FIELDS} for s in stores]
+    # 額外打卡點（2026-12-03）：有 extra_points 的店才多這一欄（沒有的店產生的字跟以前一模一樣）；只放名稱、座標、半徑
+    for r, s in zip(rows, stores):
+        if "extra_points" in s:
+            pts = s["extra_points"]
+            if not isinstance(pts, list) or not all(isinstance(p, dict) and isinstance(p.get("lat"), (int, float)) and isinstance(p.get("lng"), (int, float)) for p in pts):
+                sys.exit("stores.json 的 extra_points 要是 [{name, lat, lng, radius_m}] 陣列：%r" % s.get("code"))
+            r["extra_points"] = [{k: p[k] for k in ("name", "lat", "lng", "radius_m") if k in p} for p in pts]
     body = ",\n".join("    " + json.dumps(r, ensure_ascii=False) for r in rows)
     return "/* STORES:BEGIN（tools/build-line-page.py 產生，勿手改）*/\n  var STORES = [\n" + body + "\n  ];\n  /* STORES:END */"
 
