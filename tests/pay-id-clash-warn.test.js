@@ -4,7 +4,7 @@
  *  口徑＝引擎取資料的同一個鍵（String(emp_id) 原樣）、同一份名冊（payClockRead(本計薪單位,'roster')）、同一份名單（payInRoster_）。
  *  ①payIdClash_ 判斷：同號不同名（啟用／停用）提醒；同號同名、主檔工號名冊沒有、別的計薪單位同工號、主檔停用不在計算名單、
  *    姓名只差空白／全形半形、帳號或主檔姓名空白 → 不提醒；主檔停用但離職日在本月以後 → 提醒；名冊讀不到、沒有打卡 → []
- *  ②payroll_month：有才帶 id_clash；拿掉 id_clash 後整份與改版前（336f00a）逐位元組相同；沒有同號時整份逐位元組相同；
+ *  ②payroll_month：有才帶 id_clash；拿掉 id_clash 後整份與改版前（afb860c；原為 336f00a）逐位元組相同；沒有同號時整份逐位元組相同；
  *    payroll_calc、鎖定回應逐位元組相同（金額、鎖月不動）；已鎖定月份不帶；payIdClash_ 丟例外時整份照常；
  *    跟 PR 274 的 dir_warn dup_id 同時成立兩個都帶；總監也提醒
  *  ③讀取次數：payroll_month 讀到的（門市, 分頁）種類與改版前完全相同（正式環境 payClockRead 有請求內快取 ⇒ 多 0 次 Google 讀取）；payRead 次數相同
@@ -26,8 +26,9 @@ const AS = path.join(__dirname, '..', 'apps-script');
 const NEWP = fs.readFileSync(path.join(AS, 'Payroll.gs'), 'utf8');
 const SP = fs.readFileSync(path.join(AS, 'SchedPub.gs'), 'utf8');
 
-// 改版前的基準：固定 commit 336f00a（origin/main 4c21c88 ＋ PR 274 頭 031e860 的合併）。不用 origin/main（會跟著變）。
-const BASE_COMMIT = '336f00a', BASE_SHA1 = '5bca727bdac2';
+// 改版前的基準：固定 commit。不用 origin/main（會跟著變）。
+// 原為 336f00a（origin/main 4c21c88 ＋ PR 274 頭 031e860 的合併，sha1 5bca727bdac2）；2026-12-03 換基準到主線 afb860c（sha1 6acdc88aeb63）。
+const BASE_COMMIT = 'afb860c', BASE_SHA1 = '6acdc88aeb63';
 function loadBase() {
   let src;
   try { src = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_COMMIT + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }); }
@@ -210,7 +211,7 @@ console.log('\n══ ③b 改動範圍 ══');
 {
   let same = false, why = '';
   try { same = require('./helpers/strip-id-clash')(NEWP) === OLDP; } catch (e) { why = String(e.message || e); }
-  eq(same, true, 'Payroll.gs 拿掉本件兩處（payIdClash_ 函式、payroll_month 一行）後跟 336f00a 逐字相同' + (why ? '：' + why : ''));
+  eq(same, true, 'Payroll.gs 拿掉本件兩處（payIdClash_ 函式、payroll_month 一行）後跟 ' + BASE_COMMIT + ' 逐字相同' + (why ? '：' + why : ''));
 }
 
 console.log('\n══ ④ 畫面（payroll.html）══');

@@ -103,7 +103,9 @@ if (OLD) {
 if (OLD) {
   const gs = f => cp.execFileSync('git', ['show', '1651e50:apps-script/' + f], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const strip = require('./helpers/strip-att-note');
-  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(require('./helpers/strip-dir-dup-warn')(read('apps-script/Payroll.gs'))) === gs('Payroll.gs'), true);   // PR 274 的 dup_id 三行也在 Payroll.gs 裡：先換回舊寫法
+  /* 疊在上面的「主檔工號＝名冊上別人的帳號」提醒（PR 277，payIdClash_）先用 helpers/strip-id-clash 換回原句再清點（本件範圍由 tests/pay-id-clash-warn.test.js 守；
+     2026-12-03 PR 277 換基準到 afb860c 時補上，同該 PR 對 director-exempt／comp-xstore／hol-sched-gap／att-save-no-freeze 的做法；原句對不上會丟錯） */
+  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(require('./helpers/strip-dir-dup-warn')(require('./helpers/strip-id-clash')(read('apps-script/Payroll.gs')))) === gs('Payroll.gs'), true);   // PR 274 的 dup_id 三行也在 Payroll.gs 裡：先換回舊寫法
   chk('strip-att-note 對已經是舊寫法的原始碼原樣回傳', strip(gs('Payroll.gs')) === gs('Payroll.gs'), true);
   chk('Code.gs 沒動（跟 1651e50 逐位元組相同）', read('apps-script/Code.gs') === gs('Code.gs'), true);
 }
