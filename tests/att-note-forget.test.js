@@ -103,7 +103,11 @@ if (OLD) {
 if (OLD) {
   const gs = f => cp.execFileSync('git', ['show', '1651e50:apps-script/' + f], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const strip = require('./helpers/strip-att-note');
-  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(require('./helpers/strip-dir-dup-warn')(read('apps-script/Payroll.gs'))) === gs('Payroll.gs'), true);   // PR 274 的 dup_id 三行也在 Payroll.gs 裡：先換回舊寫法
+  /* 疊在上面的「薪資頁加速第一包」（perf/pay-read-batch-shadow；看得到 paySelfSS_）有自己的改動清點（tests/pay-read-batch-shadow.test.js 六）；
+     工作樹有那包時，這一項改拿那包合併前主線的固定 commit（tests/helpers/bshadow-base.js，ATT_NOTE_INV_REF 可覆蓋）清點；沒有那包＝照舊比工作樹。 */
+  const curP = read('apps-script/Payroll.gs');
+  const invP = /function paySelfSS_\(/.test(curP) ? require('./helpers/bshadow-base').src(process.env.ATT_NOTE_INV_REF) : curP;
+  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(require('./helpers/strip-dir-dup-warn')(invP)) === gs('Payroll.gs'), true);   // PR 274 的 dup_id 三行也在 Payroll.gs 裡：先換回舊寫法
   chk('strip-att-note 對已經是舊寫法的原始碼原樣回傳', strip(gs('Payroll.gs')) === gs('Payroll.gs'), true);
   chk('Code.gs 沒動（跟 1651e50 逐位元組相同）', read('apps-script/Code.gs') === gs('Code.gs'), true);
 }

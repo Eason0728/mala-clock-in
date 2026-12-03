@@ -144,7 +144,11 @@ chk('⑥ 央廚的人（CF05）不會出現在總部', K['CF05'], undefined);
 // ⑦ 改動範圍：拿掉本功能（helpers/strip-hq-mirror-req）後跟改動前逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）
 //    （PR 274 總監工號重複提醒的 dup_id 3 行也在 Payroll.gs 裡：先用 helpers/strip-dir-dup-warn 換回舊寫法）
 const OLD_SRC = execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8' });
-chk('⑦ 拿掉 payRequestsFor_ 與兩處呼叫後，Payroll.gs 跟 ' + BASE + ' 逐位元組相同', require('./helpers/strip-hq-mirror-req')(require('./helpers/strip-dir-dup-warn')(read('Payroll.gs'))) === OLD_SRC, true);
+/* 疊在上面的「薪資頁加速第一包」（perf/pay-read-batch-shadow；看得到 paySelfSS_）有自己的改動清點（tests/pay-read-batch-shadow.test.js 六）；
+   工作樹有那包時，⑦ 改拿那包合併前主線的固定 commit（tests/helpers/bshadow-base.js，HQ_MIRROR_INV_REF 可覆蓋）清點；沒有那包＝照舊比工作樹。 */
+const CUR_SRC = read('Payroll.gs');
+const INV_SRC = /function paySelfSS_\(/.test(CUR_SRC) ? require('./helpers/bshadow-base').src(process.env.HQ_MIRROR_INV_REF) : CUR_SRC;
+chk('⑦ 拿掉 payRequestsFor_ 與兩處呼叫後，Payroll.gs 跟 ' + BASE + ' 逐位元組相同', require('./helpers/strip-hq-mirror-req')(require('./helpers/strip-dir-dup-warn')(INV_SRC)) === OLD_SRC, true);
 
 console.log('\n' + (f ? '❌' : '✅') + ' hq-mirror-requests：' + p + ' 過、' + f + ' 失敗');
 process.exit(f ? 1 : 0);
