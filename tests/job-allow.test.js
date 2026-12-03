@@ -83,13 +83,13 @@ const FT0 = { base: 30000, skill_allow: 2000, job_allow: 1000, night_allow: 0, m
   chk('H4b 2026-09 遲到基數不含績效上限、職務照算：payLateBaseFT×12', Math.round(S.call('payLateBaseFT', e, '2026-09', cfgL) * 12), 28);
 }
 {
-  // H5 月工資：30000＋2000＋1000＋夜間 500＋小編 250＋績效 3000＋伙食 2000＝38750 → 加班時薪 161.458、例假加發一日 1291.67
+  // H5 月工資：30000＋2000＋1000＋夜間 500＋小編 250＋績效 3000＝36750（伙食費 2026-12-02 起預設 0）→ 加班時薪 153.125、例假加發一日 1225
   const e = H.ftEmp(Object.assign({}, FT0, { night_allow: 500, editor_allow: 250, attend_cap: 3000 }));
   const mw = S.call('payOtMonthWage', e, cfgL);
-  chk('H5 月工資 38750（加班時薪 ÷240、一日 ÷30 都用它）', [mw, Math.round(mw / 240 * 1000) / 1000], [38750, 161.458]);
-  // H6 特休未休折算（2026-11 起＝月工資÷30÷8）：30000＋2000＋1000＋伙食 2000＝35000 → 145.833×8＝1166.67 → 1167
+  chk('H5 月工資 36750（加班時薪 ÷240、一日 ÷30 都用它）', [mw, Math.round(mw / 240 * 1000) / 1000], [36750, 153.125]);
+  // H6 特休未休折算（2026-11 起＝月工資÷30÷8）：30000＋2000＋1000＝33000（伙食 0）→ 137.5×8＝1100
   const r6 = J(S.call('payCalcOne', H.ftEmp(FT0), '2026-11', H.baseAtt({ hours: 176, annual: { payout_ym: '2026-11', payout_h: 8, left_h: 8 } }), cfgL, 9));
-  chk('H6 特休未休 8H 折算 1167（時薪 145.83）', [amt(r6, 'annual_payout'), r6.earn.find((x) => x.item_key === 'annual_payout').rate], [1167, 145.83]);
+  chk('H6 特休未休 8H 折算 1100（時薪 137.5）', [amt(r6, 'annual_payout'), r6.earn.find((x) => x.item_key === 'annual_payout').rate], [1100, 137.5]);
 }
 {
   // 主檔金額欄：千分位、全形轉數字；看不懂的回「編號 職務加給」

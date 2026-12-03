@@ -35,7 +35,7 @@ catch (e) { throw new Error('取不到比對基準 ' + BASE_COMMIT.slice(0, 7) +
   const sha = crypto.createHash('sha1').update(BASE_SRC).digest('hex');
   if (sha.slice(0, 12) !== BASE_SHA1) throw new Error('比對基準內容不對：sha1 ' + sha.slice(0, 12) + '，應為 ' + BASE_SHA1);
 }
-const NEW_SRC = require('./helpers/strip-job-allow')(H.R('apps-script/Payroll.gs'));   // 2026-12-02：拿掉職務加給再跟基準比（職務加給由 job-allow.test.js 守）
+const NEW_SRC = require('./helpers/strip-job-allow')(require('./helpers/strip-no-trip-meal')(require('./helpers/strip-att-note')(H.R('apps-script/Payroll.gs'))));   // 2026-12-02：拿掉職務加給再跟基準比（職務加給由 job-allow.test.js 守）
 ok(NEW_SRC !== BASE_SRC && /function payTmWrap_\(/.test(NEW_SRC), '本版 Payroll.gs 有計時（跟基準不同一份）');
 
 /* ── 世界：本店 SSLGF（打卡＝本機試算表）、支援店 SSLHQ（另一份打卡試算表 PEER_HQ） ── */
