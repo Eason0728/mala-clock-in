@@ -23,6 +23,9 @@ const SB = require('./helpers/gs-sandbox');
 const { make, T, check, done } = SB;
 const ROOT = path.join(__dirname, '..');
 const BASE = process.env.B4_BASE || 'a97f70f';
+// 2026-12-04 併回主線：九店服務中的 AttDigest 是 cda4389（PR 264 first_approved_at／revoked＋PR 281 cap_sys），不是 a97f70f 那份；
+// 基準的 AttDigest.gs 改取這裡（同上線包 test_attb4.sh 的「a97f70f 的樹＋cda4389 的 AttDigest.gs」），其他檔照舊取 B4_BASE。
+const BASE_DIGEST = process.env.B4_BASE_DIGEST || 'cda4389';
 
 // ── 基準版沙盒：make() 讀 apps-script/*.gs 時換成基準 commit 的內容（只在記憶體，不寫檔）──
 const baseSrc = {};
@@ -31,7 +34,7 @@ function makeBase(opts) {
   fs.readFileSync = function (p, enc) {
     const rel = path.relative(SB.ROOT, String(p));
     if (/^apps-script\/[A-Za-z]+\.gs$/.test(rel)) {
-      if (!(rel in baseSrc)) baseSrc[rel] = cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':' + rel], { encoding: 'utf8' });
+      if (!(rel in baseSrc)) baseSrc[rel] = cp.execFileSync('git', ['-C', ROOT, 'show', (rel === 'apps-script/AttDigest.gs' ? BASE_DIGEST : BASE) + ':' + rel], { encoding: 'utf8' });
       return baseSrc[rel];
     }
     return real.apply(fs, arguments);
