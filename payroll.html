@@ -3137,18 +3137,31 @@ async function saveFX(btn,label,fn){
    同步結果不明（前端逾時、連線斷、回應壞掉：後端可能已經寫入新人或離職日，畫面上的 MASTER 是舊的）→ 不送、MASTER_ST 作廢（要重新整理讀回才能再存）、同樣顯示 SAVE_UNSURE_MSG；
    後端明確拒絕（忙碌、沒寫入）或回 ok → 照常送。同步要改的那一列在畫面上找不到（使用者剛好改了它的編號）→ 同樣視為結果不明。 */
 let MSYNC_RUN=null, MASTER_WAIT=false;
+/* 按了儲存、等同步到存完（或確定不送）為止，鎖住員工設定區塊（#p-emp：欄位、勾選、「＋ 新增同仁」、「從打卡名冊建立」）與同仁名單比對區（#staffSync：一鍵帶入／停用）：
+   欄位只在 change（離焦）時才寫進 MASTER，同步併入後的 renderEmp 用 innerHTML 重建會丟掉還沒離焦的字，所以等待期間不准再改。
+   用容器的 inert 屬性（renderEmp 重建裡面的內容後仍有效），不逐欄 disabled；opacity 沿用停用的灰階樣式（同 .btn:disabled）。解鎖一定在 finally。 */
+function masterEditLock(on){
+  if(typeof document==='undefined') return;
+  ['p-emp','staffSync'].forEach(id=>{ const el=document.getElementById(id); if(!el) return;
+    if(on){ el.setAttribute('inert',''); el.style.opacity='.6'; } else { el.removeAttribute('inert'); el.style.opacity=''; } });
+}
 async function saveMasterAfterSync(btn){
   const run=MSYNC_RUN, st=STORE, m0=MASTER, label='儲存主檔';
   MASTER_WAIT=true;
   if(btn){btn.disabled=true;btn.classList.remove('done');btn.textContent='存取中…';}
-  const back=()=>{ if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} };
-  let out;
-  try{ out=await run.p; } finally{ MASTER_WAIT=false; }
-  if(out!=='ok'){ if(MASTER===m0&&STORE===st) MASTER_ST=''; toast(SAVE_UNSURE_MSG,true); back(); return false; }
-  if(STORE!==st||MASTER!==m0||MASTER_ST!==st){ toast(SAVE_UNSURE_MSG,true); back(); return false; }
-  const r=await saveMaster(btn);   // 同步已結束：照一般路徑再檢查一次（讀取在途、別的寫入）
-  if(r===false) back();
-  return r;
+  /* 鎖之前先讓還有焦點的欄位提交：使用者按了儲存，最後打的字就是要存的。滑鼠點按鈕通常會先離焦；Safari 點按鈕不會移走焦點、change 不會觸發，所以這裡明確 blur（blur 會同步觸發 change）。 */
+  try{ const ae=typeof document!=='undefined'?document.activeElement:null; if(ae&&ae.closest&&ae.closest('#p-emp')&&typeof ae.blur==='function') ae.blur(); }catch(e){}
+  masterEditLock(true);
+  try{
+    const back=()=>{ if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} };
+    let out;
+    try{ out=await run.p; } finally{ MASTER_WAIT=false; }
+    if(out!=='ok'){ if(MASTER===m0&&STORE===st) MASTER_ST=''; toast(SAVE_UNSURE_MSG,true); back(); return false; }
+    if(STORE!==st||MASTER!==m0||MASTER_ST!==st){ toast(SAVE_UNSURE_MSG,true); back(); return false; }
+    const r=await saveMaster(btn);   // 同步已結束：照一般路徑再檢查一次（讀取在途、別的寫入）
+    if(r===false) back();
+    return r;
+  } finally{ masterEditLock(false); }
 }
 async function saveMaster(btn){
   if(MASTER_WAIT){ toast('存取中…',true); return false; }   // 已經在等同步了：連按不送第二次

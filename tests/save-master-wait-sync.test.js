@@ -25,7 +25,7 @@ function fnSrc(name) {
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const defer = () => { let res; const p = new Promise((r) => { res = r; }); return { p, res }; };
 const settle = () => new Promise((r) => setTimeout(r, 15));
-const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'writeFence', 'dataStop', 'saveFX', 'saveMasterAfterSync', 'saveMaster', 'autoSyncMaster', 'autoSyncMaster1'];
+const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'writeFence', 'dataStop', 'saveFX', 'masterEditLock', 'saveMasterAfterSync', 'saveMaster', 'autoSyncMaster', 'autoSyncMaster1'];
 
 const SYNC_OK = { ok: true, autosync: { added: [{ emp_id: 'N1', name: '新人', is_full_time: 'false', hire_date: '2026-12-01' }], changed: [{ emp_id: 'A', name: '甲', kind: 'leave', leave_date: '2026-12-03', old: '' }, { emp_id: 'B', name: '乙', kind: 'stop', leave_date: '2026-12-01', old: '' }], flags: [], recent: [] } };
 
@@ -44,6 +44,11 @@ function mk(o) {
       if (a === 'payroll_master_set') { log.saves.push(clone(body.master)); SRV.master = clone(body.master); return Promise.resolve({ ok: true }); }
       return Promise.resolve({ ok: true });
     } };
+  // 假畫面：只記 #p-emp／#staffSync 有沒有被鎖（inert）、焦點在哪個欄位、blur 有沒有被叫
+  const els = {}; ['p-emp', 'staffSync'].forEach((id) => { els[id] = { inert: false, locks: 0, style: { opacity: '' }, setAttribute(n) { if (n === 'inert') { this.inert = true; this.locks++; } }, removeAttribute(n) { if (n === 'inert') this.inert = false; } }; });
+  const fld = { blurred: 0, closest: (sel) => (sel === '#p-emp' ? els['p-emp'] : null), blur() { this.blurred++; } };
+  ctx.document = { getElementById: (id) => els[id] || null, activeElement: o.focus ? fld : null };
+  ctx.els = els; ctx.fld = fld;
   vm.createContext(ctx);
   vm.runInContext(FN.map(fnSrc).join('\n'), ctx);
   const btn = () => ({ disabled: false, textContent: '儲存主檔', isConnected: true, cls: new Set(), classList: { add() {}, remove() {} } });
@@ -60,7 +65,9 @@ const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], 
     t.ctx.MASTER[2].emp_id = 'C2';   // 使用者在畫面上改了編號（還沒存；同步沒碰這一列）
     const sv = t.ctx.saveMaster(b); await settle();
     ok(t.log.saves.length === 0 && b.disabled === true && b.textContent === '存取中…', 'A1 同步中按儲存：先不送、按鈕停用顯示「存取中…」', { saves: t.log.saves.length, d: b.disabled, tx: b.textContent });
+    ok(t.ctx.els['p-emp'].inert && t.ctx.els['staffSync'].inert && t.ctx.els['p-emp'].style.opacity === '.6', 'A1b 等待中：員工設定區塊與同仁名單比對區都被鎖（inert＋灰階）');
     t.sync.res(clone(SYNC_OK)); await sp; const r = await sv; await settle();
+    ok(!t.ctx.els['p-emp'].inert && !t.ctx.els['staffSync'].inert && t.ctx.els['p-emp'].style.opacity === '', 'A2b 存完：解鎖');
     ok(t.log.saves.length === 1, 'A2 同步完成後只送一次', t.log.saves.length);
     const m = t.log.saves[0] || [], by = (id) => m.find((e) => e.emp_id === id);
     ok(!!by('C2') && !by('C'), 'A3 送出的內容含使用者改的編號（C→C2）', m.map((e) => e.emp_id));
@@ -102,6 +109,7 @@ const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], 
     mut(t); t.log.toasts.length = 0;
     t.sync.res(clone(SYNC_OK)); await sp; const r = await sv; await settle();
     ok(t.log.saves.length === 0 && r === false, 'C 等待中' + name + '：不送', { n: t.log.saves.length, r });
+    ok(!t.ctx.els['p-emp'].inert && !t.ctx.els['staffSync'].inert && t.ctx.els['p-emp'].locks === 1, 'C 等待中' + name + '：有鎖過、而且已解鎖');
     ok(b.disabled === false && b.textContent === '儲存主檔', 'C 等待中' + name + '：按鈕還原', { d: b.disabled, tx: b.textContent });
     ok(t.log.toasts.includes(tip), 'C 等待中' + name + '：提示「' + tip + '」（沒有默默丟掉）', t.log.toasts);
   }
@@ -110,6 +118,7 @@ const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], 
     const t = mk(); const b = t.btn(); t.ctx.LOAD_INFLIGHT = { seq: 1, key: 'S|2026-12' };   // 月資料讀取在途（讀完會換掉 MASTER）
     const sp = t.startSync(); await settle();
     const r = await t.ctx.saveMaster(b); await settle();
+    ok(t.ctx.els['p-emp'].locks === 0, 'D1c 照舊擋的路徑不鎖');
     ok(r === false && t.log.saves.length === 0 && b.disabled === false && b.textContent === '儲存主檔' && t.log.toasts.at(-1) === '讀取中…', 'D1 月資料讀取在途（同步也在跑）：照舊擋、不等、提示「讀取中…」', { r, tx: b.textContent, toasts: t.log.toasts });
     t.sync.res(clone(SYNC_NOTHING)); await sp; await settle();
     ok(t.log.saves.length === 0, 'D1b 同步結束後也沒有偷偷補送', t.log.saves.length);
@@ -139,6 +148,7 @@ const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], 
   {
     const t = mk(); const b = t.btn(); t.ctx.MASTER[0].base = 9;
     const r = await t.ctx.saveMaster(b); await settle();
+    ok(t.ctx.els['p-emp'].locks === 0 && t.ctx.els['staffSync'].locks === 0, 'E0 沒有同步時的一般儲存：完全不鎖（與主線相同）');
     ok(r === true && t.log.saves.length === 1 && t.log.saves[0][0].base === 9 && b.textContent === '✓ 存檔完成' && t.log.posts.join() === 'payroll_master_set', 'E1 沒有同步：直接送一次、顯示「✓ 存檔完成」', { r, posts: t.log.posts });
     const t2 = mk(); t2.ctx.MASTER_ST = 'X';
     const r2 = await t2.ctx.saveMaster(t2.btn());
@@ -161,6 +171,7 @@ const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], 
     t.ctx.MASTER[0].base = 9;
     const sv = t.ctx.saveMaster(b); await settle();
     fire(t); await sp.catch(() => {}); const r = await sv; await settle();
+    ok(!t.ctx.els['p-emp'].inert && !t.ctx.els['staffSync'].inert && t.ctx.els['p-emp'].locks === 1, 'F 同步失敗（' + name + '）：有鎖過、而且已解鎖');
     if (sends) ok(r === true && t.log.saves.length === 1 && t.log.saves[0][0].base === 9 && t.ctx.MASTER_ST === 'S', 'F 同步失敗（' + name + '）：照常送出儲存', { r, n: t.log.saves.length });
     else ok(r === false && t.log.saves.length === 0 && t.ctx.MASTER_ST === '' && t.log.toasts.includes('U') && b.disabled === false && b.textContent === '儲存主檔',
       'F 同步結果不明（' + name + '）：不送、MASTER_ST 作廢、按鈕還原、提示重新整理', { r, n: t.log.saves.length, st: t.ctx.MASTER_ST, toasts: t.log.toasts });
@@ -230,6 +241,7 @@ const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], 
     if (act.dur) act.dur(t.ctx);
     t.log.toasts.length = 0;
     t.sync.res(clone(resp)); await sp; const r = await sv; await settle();
+    ok(!t.ctx.els['p-emp'].inert && !t.ctx.els['staffSync'].inert && t.ctx.els['p-emp'].locks === 1, 'I ' + name + '：有鎖過、而且已解鎖');
     if (want === 'send') {
       const m = t.log.saves[0] || [];
       ok(r === true && t.log.saves.length === 1 && chk(m) === true && b.textContent === '✓ 存檔完成', 'I ' + name + '：自動送出一次、內容含同步結果與使用者編輯、顯示存檔完成', { r, n: t.log.saves.length, m, tx: b.textContent });
@@ -241,6 +253,21 @@ const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], 
     const t = mk(); t.ctx.MASTER = ROWS(); t.ctx.MASTER[0].leave_date = '2026-12-20';
     const sp = t.startSync(); await settle(); t.sync.res(clone(syncOf([NEW], [LV('A', '甲', '2026-12-03'), ST('B', '乙', '2026-12-01')]))); await sp; await settle();
     ok(t.log.saves.length === 0 && t.ctx.MASTER_ST === 'S' && t.ctx.MASTER[0].leave_date === '2026-12-03' && t.ctx.MASTER[1].active === 'false' && t.ctx.MASTER.some((e) => e.emp_id === 'N1'), 'I 沒有人在等存檔：同步照舊併入（含蓋掉離職日，與主線相同）、不送、不動 MASTER_ST', { st: t.ctx.MASTER_ST, m: t.ctx.MASTER });
+  }
+  /* J 按下儲存時欄位還有焦點（Safari 點按鈕不會移走焦點）：鎖之前先 blur 讓它提交；沒有焦點在員工設定就不動 */
+  {
+    const t = mk({ focus: true }); const sp = t.startSync(); await settle(); const sv = t.ctx.saveMaster(t.btn()); await settle();
+    t.sync.res(clone(SYNC_NOTHING)); await sp; await sv; await settle();
+    ok(t.ctx.fld.blurred === 1 && t.log.saves.length === 1, 'J 欄位還有焦點時按儲存：鎖之前先 blur（提交最後打的字）、照常送出', { b: t.ctx.fld.blurred, n: t.log.saves.length });
+    const t2 = mk(); const sp2 = t2.startSync(); await settle(); const sv2 = t2.ctx.saveMaster(t2.btn()); await settle();
+    t2.sync.res(clone(SYNC_NOTHING)); await sp2; await sv2; await settle();
+    ok(t2.ctx.fld.blurred === 0, 'J2 焦點不在員工設定：不動');
+  }
+  {   // K 送出時丟例外（假的 post 對儲存 reject）：saveFX 接住；解鎖仍要發生
+    const t = mk(); const orig = t.ctx.post; t.ctx.post = (a, body) => (a === 'payroll_master_set' && !(body && body.mode) ? Promise.reject(new Error('boom')) : orig(a, body));
+    const sp = t.startSync(); await settle(); const sv = t.ctx.saveMaster(t.btn()); await settle();
+    t.sync.res(clone(SYNC_NOTHING)); await sp; const r = await sv.catch(() => 'threw'); await settle();
+    ok(!t.ctx.els['p-emp'].inert && !t.ctx.els['staffSync'].inert && t.ctx.els['p-emp'].locks === 1, 'K 送出時丟例外：已解鎖（finally）', { r });
   }
   /* G 同步結束後 MSYNC_RUN 一定清掉、WRITING 歸零（不卡死） */
   {

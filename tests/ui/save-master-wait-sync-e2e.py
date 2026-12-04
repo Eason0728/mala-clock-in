@@ -68,82 +68,138 @@ try:
     api('payroll_master_get')
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
-        b = pw.chromium.launch()
-        pg = b.new_page(viewport={'width': 1280, 'height': 900})
-        pg.on('dialog', lambda d: d.accept())
-        seen, held, cfg = [], [], {}
-        def router(route):
-            bd = act(route); a = bd.get('action'); seen.append(bd)
-            if a == 'payroll_master_set' and bd.get('mode') == 'autosync' and cfg.get('hold'):
-                held.append(route); return   # 同步的回應先扣住，測試決定何時放
-            if a == 'payroll_master_set' and bd.get('mode') == 'autosync' and cfg.get('sync_resp'):
-                fulfill(route, cfg['sync_resp']); return
-            route.continue_()
-        def fresh(hold):
-            seed(); cfg.clear(); del seen[:]; del held[:]; cfg['hold'] = hold
-            pg.unroute('**/*')
-            pg.goto(BASE + '/payroll.html?k=test-admin', wait_until='networkidle')
-            pg.evaluate("localStorage.setItem('pay_store','SSLGF')")
-            pg.route('**/*', router)
-            pg.goto(BASE + '/payroll.html?k=test-admin', wait_until='load'); pg.wait_for_timeout(2500)   # 同步回應被扣住時不會 networkidle
-            pg.click('button[data-p="emp"]'); pg.wait_for_timeout(300)
-        saves = lambda: [x for x in seen if x.get('action') == 'payroll_master_set' and x.get('mode') != 'autosync']
-        syncs = lambda: [x for x in seen if x.get('action') == 'payroll_master_set' and x.get('mode') == 'autosync']
-        sbtn = lambda: pg.locator('#p-emp button[onclick="saveMaster(this)"]').first
-        def edit_first_id(v):
-            return pg.evaluate("""(v)=>{ const el=[...document.querySelectorAll('#p-emp input')].find(x=>(x.getAttribute('onchange')||'').indexOf('.emp_id=')>=0);
-              if(!el) return null; const old=el.value; el.value=v; el.dispatchEvent(new Event('change',{bubbles:true})); return old; }""", v)
-        # ── 1 同步中按儲存：等同步完才送、只送一次、內容含編輯與新人 ──
-        fresh(True)
-        ok('E1 開頁後同步已送出、回應還在途（背景同步進行中）', len(syncs()) == 1 and len(held) == 1 and pg.evaluate('WRITING') == 1, (len(syncs()), len(held)))
-        old = edit_first_id('E777')
-        ok('E2 畫面上改了第一位的編號', old is not None and pg.evaluate('MASTER[0].emp_id') == 'E777', old)
-        pg.evaluate("$('msg').textContent=''; 0")
-        sbtn().click(); pg.wait_for_timeout(400)
-        t_mid = sbtn().inner_text(); d_mid = sbtn().is_disabled()
-        ok('E3 同步中按「儲存主檔」：按鈕停用、字樣「存取中…」、還沒送出儲存', t_mid == '存取中…' and d_mid and len(saves()) == 0, (t_mid, d_mid, len(saves())))
-        pg.evaluate("saveMaster(null); saveMaster(null); 0"); pg.wait_for_timeout(300)   # 連按（鍵盤、程式觸發）
-        ok('E4 連按也不會多送', len(saves()) == 0, len(saves()))
-        held[0].fulfill(status=200, content_type='application/json', body=json.dumps(SYNC)); pg.wait_for_timeout(1200)
-        s = saves()
-        ids = [m.get('emp_id') for m in (s[0].get('master') or [])] if s else []
-        ok('E5 同步完成後只送一次儲存', len(s) == 1, len(s))
-        ok('E6 送出的主檔含使用者改的編號 E777 與同步帶入的新人 T901', 'E777' in ids and 'T901' in ids and old not in ids, ids)
-        t_end = sbtn().inner_text()
-        ok('E7 完成後按鈕顯示「✓ 存檔完成」、提示「主檔已儲存」', t_end == '✓ 存檔完成' and pg.inner_text('#msg') == '主檔已儲存', (t_end, pg.inner_text('#msg')))
-        pg.wait_for_timeout(2200)
-        ok('E8 1.8 秒後按鈕還原「儲存主檔」可再按', sbtn().inner_text() == '儲存主檔' and not sbtn().is_disabled(), sbtn().inner_text())
-        # ── 2 等待中切門市 → 不送、按鈕還原、有提示 ──
-        fresh(True)
-        edit_first_id('E778'); sbtn().click(); pg.wait_for_timeout(300)
-        pg.evaluate("STORE='TESTB'; 0")
-        held[0].fulfill(status=200, content_type='application/json', body=json.dumps(SYNC)); pg.wait_for_timeout(1000)
-        ok('E9 等待中切了門市：不送、按鈕還原、提示既有的「先不能儲存…請重新整理」字句',
-           len(saves()) == 0 and sbtn().inner_text() == '儲存主檔' and not sbtn().is_disabled() and '先不能儲存' in pg.inner_text('#msg'), (len(saves()), sbtn().inner_text(), pg.inner_text('#msg')))
-        # ── 3 沒有同步在跑：與以前一樣直接存 ──
-        fresh(False); cfg['sync_resp'] = None
-        pg.wait_for_timeout(500)
-        edit_first_id('E779'); sbtn().click(); pg.wait_for_timeout(1200)
-        ok('E10 沒有同步在跑：按一下就送一次、顯示「✓ 存檔完成」', len(saves()) == 1 and sbtn().inner_text() == '✓ 存檔完成', (len(saves()), sbtn().inner_text()))
-        # ── 4 外部審查第三輪：同步中按「＋ 新增同仁」撞上同步要帶入的編號 → 不送（免得蓋掉後端剛新增的人） ──
-        fresh(True)
-        new_id = pg.evaluate("addEmpRow(); MASTER[MASTER.length-1].emp_id")
-        sbtn().click(); pg.wait_for_timeout(300)
-        resp = {'ok': True, 'store': 'SSLGF', 'autosync': {'added': [{'emp_id': new_id, 'name': '測試新人甲', 'is_full_time': 'true', 'hire_date': '2026-12-01'}], 'changed': [], 'flags': [], 'recent': []}}
-        held[0].fulfill(status=200, content_type='application/json', body=json.dumps(resp)); pg.wait_for_timeout(1000)
-        ok('E11 同步中按「＋ 新增同仁」、編號撞上同步新人：不送儲存、按鈕還原、提示「先不能儲存」', len(saves()) == 0 and sbtn().inner_text() == '儲存主檔' and '先不能儲存' in pg.inner_text('#msg'), (len(saves()), sbtn().inner_text(), pg.inner_text('#msg')))
-        # ── 5 同步中改了離職日、同步要寫別的值 → 不送、不蓋掉使用者打的字、不顯示存檔完成 ──
-        fresh(True)
-        who = pg.evaluate("({id: MASTER[0].emp_id, name: MASTER[0].name})")
-        pg.evaluate("""()=>{ const el=[...document.querySelectorAll('#p-emp input[type=date]')].find(x=>(x.getAttribute('onchange')||'').indexOf("MASTER[0]['leave_date']")>=0);
-          el.value='2026-12-20'; el.dispatchEvent(new Event('change',{bubbles:true})); }""")
-        sbtn().click(); pg.wait_for_timeout(300)
-        resp = {'ok': True, 'store': 'SSLGF', 'autosync': {'added': [], 'changed': [{'emp_id': who['id'], 'name': who['name'], 'kind': 'leave', 'leave_date': '2026-12-03', 'old': ''}], 'flags': [], 'recent': []}}
-        held[0].fulfill(status=200, content_type='application/json', body=json.dumps(resp)); pg.wait_for_timeout(1000)
-        # 注意：同步併入時 writeFence 會讓進行中的月資料重讀、之後畫面主檔會被後端的值換回來（主線既有機制），所以這裡不看畫面上的日期（單元測試看）；看的是「沒送、沒謊報已存」
-        ok('E12 同步中改了離職日、同步要寫別的值：不送儲存、按鈕還原、提示「先不能儲存」、沒有顯示「✓ 存檔完成」',
-           len(saves()) == 0 and sbtn().inner_text() == '儲存主檔' and '先不能儲存' in pg.inner_text('#msg'), (len(saves()), sbtn().inner_text(), pg.inner_text('#msg')))
-        b.close()
+        for bname in ('chromium', 'webkit'):
+            b = getattr(pw, bname).launch()
+            pg = b.new_page(viewport={'width': 1280, 'height': 900})
+            pg.on('dialog', lambda d: d.accept())
+            seen, held, cfg = [], [], {}
+            def router(route):
+                bd = act(route); a = bd.get('action'); seen.append(bd)
+                if a == 'payroll_master_set' and bd.get('mode') == 'autosync' and cfg.get('hold'):
+                    held.append(route); return   # 同步的回應先扣住，測試決定何時放
+                if a == 'payroll_master_set' and bd.get('mode') == 'autosync' and cfg.get('sync_resp'):
+                    fulfill(route, cfg['sync_resp']); return
+                route.continue_()
+            def fresh(hold):
+                seed(); cfg.clear(); del seen[:]; del held[:]; cfg['hold'] = hold
+                pg.unroute('**/*')
+                pg.goto(BASE + '/payroll.html?k=test-admin', wait_until='networkidle')
+                pg.evaluate("localStorage.setItem('pay_store','SSLGF')")
+                pg.route('**/*', router)
+                pg.goto(BASE + '/payroll.html?k=test-admin', wait_until='load'); pg.wait_for_timeout(2500)   # 同步回應被扣住時不會 networkidle
+                pg.click('button[data-p="emp"]'); pg.wait_for_timeout(300)
+            saves = lambda: [x for x in seen if x.get('action') == 'payroll_master_set' and x.get('mode') != 'autosync']
+            syncs = lambda: [x for x in seen if x.get('action') == 'payroll_master_set' and x.get('mode') == 'autosync']
+            sbtn = lambda: pg.locator('#p-emp button[onclick="saveMaster(this)"]').first
+            def edit_first_id(v):
+                return pg.evaluate("""(v)=>{ const el=[...document.querySelectorAll('#p-emp input')].find(x=>(x.getAttribute('onchange')||'').indexOf('.emp_id=')>=0);
+                  if(!el) return null; const old=el.value; el.value=v; el.dispatchEvent(new Event('change',{bubbles:true})); return old; }""", v)
+            # ── 1 同步中按儲存：等同步完才送、只送一次、內容含編輯與新人 ──
+            fresh(True)
+            ok(bname + ' E1 開頁後同步已送出、回應還在途（背景同步進行中）', len(syncs()) == 1 and len(held) == 1 and pg.evaluate('WRITING') == 1, (len(syncs()), len(held)))
+            old = edit_first_id('E777')
+            ok(bname + ' E2 畫面上改了第一位的編號', old is not None and pg.evaluate('MASTER[0].emp_id') == 'E777', old)
+            pg.evaluate("$('msg').textContent=''; 0")
+            sbtn().click(); pg.wait_for_timeout(400)
+            t_mid = sbtn().inner_text(); d_mid = sbtn().is_disabled()
+            ok(bname + ' E3 同步中按「儲存主檔」：按鈕停用、字樣「存取中…」、還沒送出儲存', t_mid == '存取中…' and d_mid and len(saves()) == 0, (t_mid, d_mid, len(saves())))
+            pg.evaluate("saveMaster(null); saveMaster(null); 0"); pg.wait_for_timeout(300)   # 連按（鍵盤、程式觸發）
+            ok(bname + ' E4 連按也不會多送', len(saves()) == 0, len(saves()))
+            held[0].fulfill(status=200, content_type='application/json', body=json.dumps(SYNC)); pg.wait_for_timeout(1200)
+            s = saves()
+            ids = [m.get('emp_id') for m in (s[0].get('master') or [])] if s else []
+            ok(bname + ' E5 同步完成後只送一次儲存', len(s) == 1, len(s))
+            ok(bname + ' E6 送出的主檔含使用者改的編號 E777 與同步帶入的新人 T901', 'E777' in ids and 'T901' in ids and old not in ids, ids)
+            t_end = sbtn().inner_text()
+            ok(bname + ' E7 完成後按鈕顯示「✓ 存檔完成」、提示「主檔已儲存」', t_end == '✓ 存檔完成' and pg.inner_text('#msg') == '主檔已儲存', (t_end, pg.inner_text('#msg')))
+            pg.wait_for_timeout(2200)
+            ok(bname + ' E8 1.8 秒後按鈕還原「儲存主檔」可再按', sbtn().inner_text() == '儲存主檔' and not sbtn().is_disabled(), sbtn().inner_text())
+            # ── 2 等待中切門市 → 不送、按鈕還原、有提示 ──
+            fresh(True)
+            edit_first_id('E778'); sbtn().click(); pg.wait_for_timeout(300)
+            pg.evaluate("STORE='TESTB'; 0")
+            held[0].fulfill(status=200, content_type='application/json', body=json.dumps(SYNC)); pg.wait_for_timeout(1000)
+            ok(bname + ' E9 等待中切了門市：不送、按鈕還原、提示既有的「先不能儲存…請重新整理」字句',
+               len(saves()) == 0 and sbtn().inner_text() == '儲存主檔' and not sbtn().is_disabled() and '先不能儲存' in pg.inner_text('#msg'), (len(saves()), sbtn().inner_text(), pg.inner_text('#msg')))
+            # ── 3 沒有同步在跑：與以前一樣直接存 ──
+            fresh(False); cfg['sync_resp'] = None
+            pg.wait_for_timeout(500)
+            edit_first_id('E779'); sbtn().click(); pg.wait_for_timeout(1200)
+            ok(bname + ' E10 沒有同步在跑：按一下就送一次、顯示「✓ 存檔完成」', len(saves()) == 1 and sbtn().inner_text() == '✓ 存檔完成', (len(saves()), sbtn().inner_text()))
+            # ── 4 外部審查第三輪：同步中按「＋ 新增同仁」撞上同步要帶入的編號 → 不送（免得蓋掉後端剛新增的人） ──
+            fresh(True)
+            new_id = pg.evaluate("addEmpRow(); MASTER[MASTER.length-1].emp_id")
+            sbtn().click(); pg.wait_for_timeout(300)
+            resp = {'ok': True, 'store': 'SSLGF', 'autosync': {'added': [{'emp_id': new_id, 'name': '測試新人甲', 'is_full_time': 'true', 'hire_date': '2026-12-01'}], 'changed': [], 'flags': [], 'recent': []}}
+            held[0].fulfill(status=200, content_type='application/json', body=json.dumps(resp)); pg.wait_for_timeout(1000)
+            ok(bname + ' E11 同步中按「＋ 新增同仁」、編號撞上同步新人：不送儲存、按鈕還原、提示「先不能儲存」', len(saves()) == 0 and sbtn().inner_text() == '儲存主檔' and '先不能儲存' in pg.inner_text('#msg'), (len(saves()), sbtn().inner_text(), pg.inner_text('#msg')))
+            # ── 5 同步中改了離職日、同步要寫別的值 → 不送、不蓋掉使用者打的字、不顯示存檔完成 ──
+            fresh(True)
+            who = pg.evaluate("({id: MASTER[0].emp_id, name: MASTER[0].name})")
+            pg.evaluate("""()=>{ const el=[...document.querySelectorAll('#p-emp input[type=date]')].find(x=>(x.getAttribute('onchange')||'').indexOf("MASTER[0]['leave_date']")>=0);
+              el.value='2026-12-20'; el.dispatchEvent(new Event('change',{bubbles:true})); }""")
+            sbtn().click(); pg.wait_for_timeout(300)
+            resp = {'ok': True, 'store': 'SSLGF', 'autosync': {'added': [], 'changed': [{'emp_id': who['id'], 'name': who['name'], 'kind': 'leave', 'leave_date': '2026-12-03', 'old': ''}], 'flags': [], 'recent': []}}
+            held[0].fulfill(status=200, content_type='application/json', body=json.dumps(resp)); pg.wait_for_timeout(1000)
+            # 注意：同步併入時 writeFence 會讓進行中的月資料重讀、之後畫面主檔會被後端的值換回來（主線既有機制），所以這裡不看畫面上的日期（單元測試看）；看的是「沒送、沒謊報已存」
+            ok(bname + ' E12 同步中改了離職日、同步要寫別的值：不送儲存、按鈕還原、提示「先不能儲存」、沒有顯示「✓ 存檔完成」',
+               len(saves()) == 0 and sbtn().inner_text() == '儲存主檔' and '先不能儲存' in pg.inner_text('#msg'), (len(saves()), sbtn().inner_text(), pg.inner_text('#msg')))
+            # ── 6 外部審查第四輪：等同步期間鎖住員工設定（inert），打字不會被重畫吃掉 ──
+            INERT = "document.getElementById('p-emp').hasAttribute('inert') || document.getElementById('staffSync').hasAttribute('inert')"
+            def release(resp=SYNC): held[0].fulfill(status=200, content_type='application/json', body=json.dumps(resp)); pg.wait_for_timeout(1000)
+            base_box = lambda: pg.evaluate("""()=>{ const el=[...document.querySelectorAll('#p-emp input')].find(x=>(x.getAttribute('onchange')||'').indexOf("MASTER[0]['base']")>=0);
+              const r=el.getBoundingClientRect(); return {x:r.x+r.width/2, y:r.y+r.height/2, v:el.value}; }""")
+            fresh(True)
+            sbtn().click(); pg.wait_for_timeout(300)
+            bx = base_box(); pg.mouse.click(bx['x'], bx['y']); pg.keyboard.type('999'); pg.wait_for_timeout(200)
+            ok(bname + ' E13 等待中：員工設定區塊被鎖（inert）、點欄位打字進不去（欄位值沒變、焦點不在員工設定欄位）',
+               pg.evaluate(INERT) and base_box()['v'] == bx['v'] and not pg.evaluate("!!document.activeElement && document.activeElement.closest && !!document.activeElement.closest('#empList')"), (bx['v'], base_box()['v']))
+            ok(bname + ' E13b 看起來像鎖住（灰階）', pg.evaluate("getComputedStyle(document.getElementById('p-emp')).opacity") == '0.6', pg.evaluate("getComputedStyle(document.getElementById('p-emp')).opacity"))
+            pg.evaluate("renderEmp()")
+            ok(bname + ' E14 等待中重畫（renderEmp 重建欄位）後仍然鎖著', pg.evaluate(INERT) and pg.evaluate("document.querySelectorAll('#empList input').length") > 0)
+            release()
+            ok(bname + ' E15 存完解鎖、灰階還原，可以再點欄位輸入', not pg.evaluate(INERT) and pg.evaluate("getComputedStyle(document.getElementById('p-emp')).opacity") == '1' and sbtn().inner_text() in ('✓ 存檔完成', '儲存主檔') and len(saves()) == 1,
+               (pg.evaluate(INERT), sbtn().inner_text(), len(saves())))
+            bx = base_box(); pg.mouse.click(bx['x'], bx['y']); pg.keyboard.type('7')
+            ok(bname + ' E15b 解鎖後欄位可輸入', pg.evaluate("!!document.activeElement.closest('#empList')"))
+            # 每條「不送」的路徑都要解鎖
+            paths = [
+                ('同步逾時（結果不明）', lambda: held[0].fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'error': 'timeout', 'message': '等候逾時，請稍後再試'})), None),
+                ('同步連線失敗（結果不明）', lambda: (held[0].abort(), pg.wait_for_timeout(400), [r.abort() for r in held[1:]]), None),   # 直連斷線會自動重送一次，兩次都斷
+                ('等待中切門市', lambda: (pg.evaluate("STORE='TESTB'; 0"), held[0].fulfill(status=200, content_type='application/json', body=json.dumps(SYNC))), None),
+                ('撞編號（不送）', lambda: held[0].fulfill(status=200, content_type='application/json', body=json.dumps(dict(SYNC, autosync=dict(SYNC['autosync'], added=[dict(SYNC['autosync']['added'][0], emp_id=NEWID[0])])))), 'addrow'),
+            ]
+            NEWID = ['']
+            for nm, fire, pre in paths:
+                fresh(True)
+                if pre == 'addrow': NEWID[0] = pg.evaluate("addEmpRow(); MASTER[MASTER.length-1].emp_id")
+                sbtn().click(); pg.wait_for_timeout(300)
+                locked = pg.evaluate(INERT)
+                fire(); pg.wait_for_timeout(1200)
+                ok(bname + ' E16 不送的路徑「' + nm + '」：等待時有鎖、結束後解鎖、沒送儲存', locked and not pg.evaluate(INERT) and len(saves()) == 0, (locked, pg.evaluate(INERT), len(saves())))
+            # 等待中切分頁：鎖不會卡住
+            fresh(True); sbtn().click(); pg.wait_for_timeout(300)
+            pg.click('button[data-p="cfg"]'); pg.wait_for_timeout(300)
+            release(); pg.click('button[data-p="emp"]'); pg.wait_for_timeout(300)
+            ok(bname + ' E16b 等待中切分頁（開參數頁會讀假別＝讀取在途，所以可能照舊擋掉不送）：回來時已解鎖、按鈕沒卡在「存取中…」', not pg.evaluate(INERT) and sbtn().inner_text() != '存取中…', (pg.evaluate(INERT), sbtn().inner_text(), len(saves())))
+            # 按下前最後打的字：欄位還有焦點、change 還沒觸發（Safari 點按鈕的情形）——用 JS click 不會離焦
+            fresh(True)
+            pg.evaluate("""()=>{ const el=[...document.querySelectorAll('#p-emp input')].find(x=>(x.getAttribute('onchange')||'').indexOf("MASTER[0]['base']")>=0); el.focus(); }""")
+            pg.keyboard.type('4'); pg.keyboard.press('Control+A') if False else None
+            pg.evaluate("""()=>{ const el=document.activeElement; el.select(); }"""); pg.keyboard.type('12345')
+            still_focus = pg.evaluate("document.activeElement.tagName") == 'INPUT' and pg.evaluate("MASTER[0].base") != 12345
+            pg.evaluate("document.querySelector('#p-emp button[onclick=\"saveMaster(this)\"]').click()"); pg.wait_for_timeout(300)
+            release(); s_ = saves()
+            ok(bname + ' E17 按下儲存時欄位還有焦點（沒離焦、change 還沒觸發）：最後打的字有存到、新人也在', still_focus and len(s_) == 1 and s_[0]['master'][0]['base'] == 12345 and any(m.get('emp_id') == 'T901' for m in s_[0]['master']),
+               (still_focus, len(s_), s_[0]['master'][0]['base'] if s_ else None))
+            # 鍵盤：欄位打字後 Tab 到按鈕再按 Enter
+            fresh(True)
+            pg.evaluate("""()=>{ const el=[...document.querySelectorAll('#p-emp input')].find(x=>(x.getAttribute('onchange')||'').indexOf("MASTER[0]['base']")>=0); el.focus(); el.select(); }""")
+            pg.keyboard.type('23456')
+            pg.evaluate("document.querySelector('#p-emp button[onclick=\"saveMaster(this)\"]').focus()"); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+            release(); s_ = saves()
+            ok(bname + ' E18 鍵盤（打字→移到按鈕→Enter）：最後打的字有存到', len(s_) == 1 and s_[0]['master'][0]['base'] == 23456, (len(s_), s_[0]['master'][0]['base'] if s_ else None))
+            b.close()
 finally:
     proc.terminate()
     try: proc.wait(timeout=5)
