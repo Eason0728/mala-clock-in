@@ -316,7 +316,7 @@ console.log('\n════ 九、門檻只經 capNeedH_／capDayRule_（掃原�
   const tens = lines.filter((l) => /[^\d.]10 \* 3600000|\b10\s*\*\s*3600000|>=\s*10\b|36000000\b/.test(l));
   check('K81', '沒有別處直接寫 10 小時（10 * 3600000、>= 10、36000000）', tens.map((l) => l.trim()), []);
   const judge = lines.filter((l) => /\* 3600000/.test(l) && /need|CAP_H|CAP_REST_H/.test(l)).map((l) => l.trim());
-  check('K82', '門檻換成毫秒只在 capJudge_（needH）、capCheck_（tNeed、寫卡前重讀的條件）、capLockNeedH_（字句）、capReach_ 預設', judge.filter((l) => !/needH \* 3600000|tNeed \* 3600000|capNeedH_\(null\) \* 3600000|CAP_H \* 3600000 \? CAP_REST_H|r\.today_ms >= CAP_REST_H \* 3600000/.test(l)), []);
+  check('K82', '門檻換成毫秒只在 capJudge_（needH）、capCheck_（tNeed、寫卡前重讀的條件）、capLockNeedH_（字句）、capReach_ 預設、capApproveCap8_（核定合計上限 8，2026-12-04 驗收補）', judge.filter((l) => !/needH \* 3600000|tNeed \* 3600000|capNeedH_\(null\) \* 3600000|CAP_H \* 3600000 \? CAP_REST_H|r\.today_ms >= CAP_REST_H \* 3600000|^over = sum > CAP_REST_H \* 3600000;$/.test(l)), []);
 }
 
 done();
