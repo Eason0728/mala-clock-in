@@ -91,6 +91,16 @@ function attDigestCapSys_(eventRows, from, to, store, nm, hidden) {
   });
 }
 
+/** approved 的 doc_flags（Code.gs handleMgrApprove 寫的 JSON 陣列，第 4 批 A01）→ 只留認得的代碼（Requests.gs REQ_RELAX_RULES_ 的格式：小寫英文＋底線）；空白、壞掉＝[] */
+function attDigestDocFlags_(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return [];
+  let arr;
+  try { arr = JSON.parse(s); } catch (e) { return []; }
+  if (!Array.isArray(arr)) return [];
+  return arr.filter(function (x, i) { return typeof x === 'string' && /^[a-z_]{1,24}$/.test(x) && arr.indexOf(x) === i; }).slice(0, 8);
+}
+
 /** 請假表（日期→姓名→[{type,hours}]）：同 Code.gs leaveByDateName_，只多跳過鏡像列（Mirror.gs 也抄 leave 分頁）。 */
 function attDigestLeaveMap_(ss) {
   const out = {};
@@ -228,6 +238,7 @@ function handleAttDigestData(body) {
     Object.keys(approvedMap[d]).forEach(function (emp) { dayKeys[d + '|' + emp] = true; });
   });
   // 跨夜班：只有下班事件落在隔天、沒有歸屬 segments（in 日才算）也沒有核定的那天不出列，時數都在 in 日。
+  const docOn = typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC');   // 第 4 批 A01：開關開才輸出 doc_flags（2026-12-03 Codex 擋項 4：關掉時歷史資料也不能多欄）
   const days = Object.keys(dayKeys).sort().map(function (k) {
     const d = k.slice(0, 10), emp = k.slice(11);
     const hasPunch = (rawBy[emp] || []).some(function (e) { return tsDateStr(e.ts) === d; });
@@ -239,7 +250,7 @@ function handleAttDigestData(body) {
     const blocked = inEvs.length > 0 && !inEvs.some(function (e) { return String(e.status) === 'ok'; });
     const at = rec ? String(normCellTs(rec.entered_at)).trim() : '';
     if (!rec && !blocked && !(punch && punch.segments.length)) return null;
-    return {
+    const row = {
       store: store, date: d, emp_id: emp, name: nm(emp),
       punch_hours: hasPunch ? dayReferenceHours_(punch, d, today) : null,
       punch_blocked: blocked,
@@ -250,6 +261,9 @@ function handleAttDigestData(body) {
       home_hidden: hidden(emp),
       leave_hours: leaveHoursOf(d, emp),
     };
+    const flags = rec && docOn ? attDigestDocFlags_(rec.doc_flags) : [];
+    if (flags.length) row.doc_flags = flags;   // 第 4 批 A01（2026-12-02）：這天最新一筆核定是先放行的單據不符（重新核定沒問題就自然消失）；開關關或沒有就不帶，回應跟改之前逐位元組相同
+    return row;
   }).filter(function (x) { return x !== null; });
 
   // ── newly_approved：entered_at ∈ (since, until]，不看工作日期 ──

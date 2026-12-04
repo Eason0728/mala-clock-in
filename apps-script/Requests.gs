@@ -1564,7 +1564,7 @@ function reqMgrApproveCheck_(body) {
     try { r = reqMgrApproveHome_(b); } catch (e) { r = { ok: false, error: 'server_error', message: String(e && e.message || e) }; }
     if (r && r.error === 'unauthorized') return { emp_id: String(it.emp_id == null ? '' : it.emp_id), ok: false, error: 'unauthorized' };
     var out = { emp_id: String(it.emp_id == null ? '' : it.emp_id), ok: !!(r && r.ok) };
-    ['error', 'message', 'approved_hours', 'status_text', 'need', 'diff_min', 'probs', 'need_doc', 'hint'].forEach(function (k) { if (r && r[k] !== undefined) out[k] = r[k]; });      // probs／need_doc／hint：營運系統逐條顯示要補的單（2026-11-14）
+    ['error', 'message', 'approved_hours', 'status_text', 'need', 'diff_min', 'probs', 'need_doc', 'hint', 'relaxed', 'doc_flags'].forEach(function (k) { if (r && r[k] !== undefined) out[k] = r[k]; });      // probs／need_doc／hint：營運系統逐條顯示要補的單（2026-11-14）；relaxed／doc_flags：第 4 批 A01 先放行的（有才帶）
     return out;
     } finally { perEmp.push(Date.now() - tE); }
   });
@@ -2574,6 +2574,30 @@ function reqPendBlock_(rows, empId, date) {
   }).length;
   return n ? { ok: false, error: 'pending_request', message: REQ_PEND_BLOCK_MSG_, pending: n } : null;
 }
+/* ── 考勤管理體驗優化 第 4 批（2026-12-02 主管：「使用者操作體驗為最優先等級，在不影響正確性的前提下，防護或審查機制可以先拿掉」；常設規則「會影響薪資金額的都要擋」）──
+   放寬性開關 REQ_RELAX_DOC（A01，指令碼屬性）：只有明確填 on／true／1／yes／開 才放寬；沒設、off 類、認不得的值、讀屬性丟錯＝現行（擋），跟改之前逐位元組相同。
+   （2026-12-03 Codex 第一輪擋項 4、5：沒設也要等於基準——mini 核定引擎的屬性只看 relay_pull 帶過去的，RelayG.gs 只在這裡判定為開時才帶這個鍵，拿不到鍵＝照擋）
+   A02（審不了的單先核）已整個撤掉（2026-12-03 Codex 第一輪擋項 1–3：鎖月前擋不住，會少算請假／出差工時）。 */
+function reqRelaxOn_(key) {
+  var raw;
+  try { raw = reqProp_(key); } catch (e) { return false; }
+  var v = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (REQ_SWITCH_ON_.indexOf(v) >= 0) return true;
+  if (v !== '' && REQ_SWITCH_OFF_.indexOf(v) < 0) { try { console.warn('指令碼屬性 ' + key + ' 的值認不得，照現行（擋）處理（要放寬請填 on）'); } catch (e) {} }      // 不印值
+  return false;
+}
+/* A01 可先放行的（代碼＝approved doc_flags 與營運系統提醒用的字）：只有這三條（2026-12-02 主管常設規則「會影響薪資金額的都要擋」）
+     ot_slot 加班單不在核定時段內、ot_in_sched 加班單落在班表上班時段內、ot_excess 加班單比應有的多超過 15 分（單店與兩家合計）。
+   三條都只看加班單的時段／時數，核定時段與時數是主管送的，不因放行而變：
+     薪資工時＝Payroll.gs payCollect 逐日 approved_hours；加班費＝payOtDailySum 用逐日核定時數（day_h），補休從那裡扣、扣不掉記 comp_over_h 擋鎖月；
+     加班單時數只進補休帳（payCompMonthCalc 的 ot_h）＝檢查與顯示，補休本來就不限餘額（Payroll.gs 補休檔頭 ③）；鎖月前加班單檢查 payOtFormCheck_ 只抓「單不夠」。
+   照擋、不在這裡：ot_gap（放行後狀態寫「第N段下班無打卡」→ payMissingCards 算忘刷、影響全勤／績效獎金）、leave 假別／時數不符（假別不同扣法不同、時數不同扣款不同，含出差）。 */
+var REQ_RELAX_RULES_ = ['ot_slot', 'ot_in_sched', 'ot_excess'];
+/** 在一句擋項上標「可先放行」的代碼（不可列舉：JSON、回應、預覽一律看不到，改之前逐字相同）；code 不在 REQ_RELAX_RULES_ 就不標 */
+function reqRelTag_(p, code) {
+  if (code && REQ_RELAX_RULES_.indexOf(code) >= 0) Object.defineProperty(p, 'rel', { value: code, enumerable: false });
+  return p;
+}
 
 /* ── 二段班中途離開又回來，比照遲到記（2026-11-20 Eason 第 11 題 B；例 班表 16:00–20:00，16:03 走、17:24 回 → 遲到 81 分）──
    營運系統核定會把那段空檔一起核進去（跟開頭晚到「核定留班表」一樣），Code.gs computeApprovalStatus（gapLate）照記「遲到N分」、薪資照扣；
@@ -3168,8 +3192,8 @@ function reqFt8_(date, approvedHours, otHave, opt, okRows) {
           out.probs.push({ rule: 'ot_hours', text: '兩家上班合計 ' + f(x.comb) + ' 小時' + tx + '，超過 ' + REQ_FT8_H + ' 的部分要在這家' + (support ? '（被支援）' : '（原單位）') + '開 ' + f(hereNeed) + ' 小時加班單（已核准 ' + f(otHave) + ' 小時）' +
             (x.atSup > 0.005 && !x.selfAbs ? '；另外 ' + f(x.atSup) + ' 小時算在 ' + reqFt8StoreNames_([x.abs]) : '') });
         }
-        if (otHave > hereNeed + tol) out.probs.push({ rule: 'ot_hours', text: '兩家上班合計 ' + f(x.comb) + ' 小時' + tx + '，這家應有的加班是 ' + f(hereNeed) + ' 小時，已核准的加班單 ' + f(otHave) + ' 小時太多，請作廢或改單' +
-          (x.atSup > 0.005 && !x.selfAbs ? '（' + f(x.atSup) + ' 小時加班要開在 ' + reqFt8StoreNames_([x.abs]) + '）' : '') });
+        if (otHave > hereNeed + tol) out.probs.push(reqRelTag_({ rule: 'ot_hours', text: '兩家上班合計 ' + f(x.comb) + ' 小時' + tx + '，這家應有的加班是 ' + f(hereNeed) + ' 小時，已核准的加班單 ' + f(otHave) + ' 小時太多，請作廢或改單' +
+          (x.atSup > 0.005 && !x.selfAbs ? '（' + f(x.atSup) + ' 小時加班要開在 ' + reqFt8StoreNames_([x.abs]) + '）' : '') }, 'ot_excess'));   // 第 4 批 A01：加班單太多可先放行
         if (!x.selfAbs && x.atSup > 0.005 && x.absOt + 0.005 < x.atSup) {
           out.probs.push({ rule: 'ot_peer', text: '兩家上班合計 ' + f(x.comb) + ' 小時' + tx + '，超過 ' + REQ_FT8_H + ' 的 ' + f(x.atSup) + ' 小時要在被支援的 ' + reqFt8StoreNames_([x.abs]) +
             ' 開加班單（那邊已核准 ' + f(x.absOt) + ' 小時）' });
@@ -3317,7 +3341,8 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   var otRows = ok.filter(function (r) { return r.kind === 'ot'; });
   var otHave = otRows.reduce(function (a, r) { return a + (Number(r.hours) || 0); }, 0);
   var otNeed = Math.round((Number(approvedHours) - REQ_BIND_OT_BASE_H) * 100) / 100;
-  var probs = [], add = function (rule, text) { probs.push({ rule: rule, text: text }); };
+  // rel（第 4 批 A01）：這句是「單據跟核定細項不一致」、開關開時可先放行的那幾種（REQ_RELAX_RULES_）；不可列舉，回應裡看不到
+  var probs = [], add = function (rule, text, rel) { probs.push(reqRelTag_({ rule: rule, text: text }, rel)); };
   var otBad = false;
   if (strict) {
     var ot = reqStrictOtNeed_(approvedHours, String(opt.sched_day || ''));
@@ -3329,11 +3354,11 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
     var voidIt = schedKnown && otHave > 0.005 && otNeed <= 0.005 && !peerDay();
     if (voidIt) add('ot_void', '核定沒有超過 ' + REQ_BIND_OT_BASE_H + ' 小時，卻有 ' + reqBindFmt_(otHave) + ' 小時的已核准加班單，請先把加班單作廢');
     else if (otNeed > 0.005 && otHave + 0.005 < otNeed) { otBad = true; add('ot_hours', label + '（已核准 ' + reqBindFmt_(otHave) + ' 小時）'); }
-    else if (schedKnown && otNeed > 0.005 && otHave > otNeed + REQ_STRICT_TOL_MIN / 60 + 0.005 && !peerDay()) add('ot_hours', '加班單 ' + reqBindFmt_(otHave) + ' 小時比應有的 ' + reqBindFmt_(otNeed) + ' 小時多超過 ' + REQ_STRICT_TOL_MIN + ' 分鐘');
+    else if (schedKnown && otNeed > 0.005 && otHave > otNeed + REQ_STRICT_TOL_MIN / 60 + 0.005 && !peerDay()) add('ot_hours', '加班單 ' + reqBindFmt_(otHave) + ' 小時比應有的 ' + reqBindFmt_(otNeed) + ' 小時多超過 ' + REQ_STRICT_TOL_MIN + ' 分鐘', 'ot_excess');
     if (!voidIt && !(Number(opt.trip_hours) > 0)) {
       var merged = reqStrictMerged_(periods);
       otRows.forEach(function (r) {
-        if (!reqStrictSlotOk_(date, String(r.start), String(r.end), merged)) add('ot_slot', '加班單 ' + r.start + '–' + r.end + ' 不在核定時段內（前後可差 ' + REQ_STRICT_TOL_MIN + ' 分鐘）');
+        if (!reqStrictSlotOk_(date, String(r.start), String(r.end), merged)) add('ot_slot', '加班單 ' + r.start + '–' + r.end + ' 不在核定時段內（前後可差 ' + REQ_STRICT_TOL_MIN + ' 分鐘）', 'ot_slot');
       });
       /* 班表內是正常上班，不能算加班事實（Eason 2026-11-09）。班表時段由營運系統帶入，休息日、例假整天都算加班不比；沒帶＝不檢查。 */
       var spans = ot.rest || !Array.isArray(opt.sched_spans) ? [] : opt.sched_spans;
@@ -3342,7 +3367,7 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
       if (spans.length) otRows.forEach(function (r) {
         var by = reqOtInSchedBySpan_(String(r.start), String(r.end), spans);
         var inMin = by.reduce(function (a, m, i) { var use = Math.min(m, brkLeft[i]); brkLeft[i] -= use; return a + m - use; }, 0);
-        if (inMin > REQ_STRICT_TOL_MIN && !peerDay()) add('ot_in_sched', '加班單 ' + r.start + '–' + r.end + ' 有 ' + inMin + ' 分鐘在班表上班時段內（' + spans.map(function (x) { return x.start + '–' + x.end + (Number(x.break_min) > 0 ? '，含休息 ' + Math.round(Number(x.break_min)) + ' 分' : ''); }).join('、') + '），班表內是正常上班，不能算加班（沒休息的時間可以開，最多到班表排的休息分鐘），請改成實際加班的時段');
+        if (inMin > REQ_STRICT_TOL_MIN && !peerDay()) add('ot_in_sched', '加班單 ' + r.start + '–' + r.end + ' 有 ' + inMin + ' 分鐘在班表上班時段內（' + spans.map(function (x) { return x.start + '–' + x.end + (Number(x.break_min) > 0 ? '，含休息 ' + Math.round(Number(x.break_min)) + ' 分' : ''); }).join('、') + '），班表內是正常上班，不能算加班（沒休息的時間可以開，最多到班表排的休息分鐘），請改成實際加班的時段', 'ot_in_sched');
       });
     }
   } else if (bindOn && otNeed > 0.005 && otHave + 0.005 < otNeed) {   // bindOn：只有滿 8 小時開著時（綁單關或沒時段）不跑舊規則
@@ -3369,14 +3394,14 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   else if (missBad) add('miss', '少了 ' + miss + ' 張打卡，要有忘打卡單（已核准 ' + missHave + ' 張）');
   // 認定曠職（2026-11-26，Code.gs kzApprovePre_／Post_ 已驗過）：曠職沒有假單，登記不要求單（只有 opt.kz 為真時才拿掉；其他假別照舊）
   var leavesForReq = opt.kz ? (opt.leaves || []).filter(function (x) { return String(x && x.type) !== '曠職'; }) : opt.leaves;
-  if (strict) reqStrictLeaveProbs_(ok, leavesForReq).forEach(function (t) { add('leave', t); });
+  if (strict) reqStrictLeaveProbs_(ok, leavesForReq).forEach(function (t) { add('leave', t); });   // 第 4 批：假別／時數不符照擋（2026-12-02 主管「會影響薪資金額的都要擋」）
   if (strict) reqLeaveOverlapProbs_(date, ok, periods).forEach(function (t) { add('leave_overlap', t); });   // 2026-11-18 Eason：核定上班不能跟已核准假單／出差單時段重疊
   // 正職上班日滿 8 小時＋跨店加班算被支援那家（2026-11-13 Eason，見 reqFt8_ 檔頭）
   var ft8 = reqFt8_(date, approvedHours, otHave, opt, ok);
   if (ft8) {
     if (ft8.drop.length) { probs = probs.filter(function (p) { return ft8.drop.indexOf(p.rule) < 0; }); if (!ft8.otNeed) otBad = false; }   // 跨店：加班單照兩家合計重算（下面）
     if (ft8.otNeed) { otBad = true; otNeed = ft8.otNeed; }
-    ft8.probs.forEach(function (p) { add(p.rule, p.text); });
+    ft8.probs.forEach(function (p) { add(p.rule, p.text, p.rel); });
   }
   var diffMin = strict ? reqPunchDiffMin_(periods, segs, breakWindow) : null;
   // 2026-11-14 Eason「打卡＋單＝核定時數」：不再「差 30 分鐘寫原因」，只看核定比打卡多（沒打卡卻要算的時間），要有單；早到晚走不算、不用原因
@@ -3393,6 +3418,16 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   }
   if (overMin != null && overMin >= REQ_STRICT_DIFF_MIN) add('over_credit', '核定比打卡多 ' + overMin + ' 分鐘（沒有打卡的時間要有忘打卡單、假單或補休單）');
   if (opt.preview) return { probs: probs, diff_min: diffMin, over_min: overMin, ot_have: otHave, ot_need: otNeed, ft8_gap: ft8 ? ft8.gap : 0 };
+  // 第 4 批 A01（確認清單 Q1 乙「改成先放行」）：開關 REQ_RELAX_DOC 開時，REQ_RELAX_RULES_ 那幾句不擋——
+  //   只剩它們＝照常往下（卡差原因照舊要），呼叫端把 relaxed_out 記進 approved 的 doc_flags，每天 08:50 提醒與考勤檢查事後補；
+  //   還有別的要擋＝訊息只講要擋的（不叫主管去改已經不擋的），這幾句另放回應的 relaxed。開關關／沒有這幾句＝跟改之前逐字相同
+  var relaxed = [];
+  if (probs.some(function (p) { return p.rel; }) && reqRelaxOn_('REQ_RELAX_DOC')) {
+    relaxed = probs.filter(function (p) { return p.rel; });
+    probs = probs.filter(function (p) { return !p.rel; });
+  }
+  if (Array.isArray(opt.relaxed_out)) relaxed.forEach(function (p) { opt.relaxed_out.push({ rule: p.rule, code: p.rel, text: p.text }); });
+  var relOut = function (res) { if (relaxed.length) res.relaxed = relaxed.map(function (p) { return { rule: p.rule, code: p.rel, text: p.text }; }); return res; };
   if (probs.length) {
     var noLine = false;
     try { noLine = reqNoLine_(findRosterByEmpId(readSheetAsObjects(ss.getSheetByName('roster')).rows, empId)); } catch (e) {}   // 只在要擋的時候才讀名冊；讀不到照一般字句
@@ -3410,9 +3445,9 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
         (stillMiss > 0 ? '；核准後還少 ' + stillMiss + ' 張，' + hint
           : '，再回來核定（核准後就不用補忘打卡單）。' + (otBad || pend.length ? hint : ''));
     }
-    return { ok: false, error: 'need_request', message: '這天還不能核定：' + probs.map(function (p) { return p.text; }).join('；') + '。' + hint,
+    return relOut({ ok: false, error: 'need_request', message: '這天還不能核定：' + probs.map(function (p) { return p.text; }).join('；') + '。' + hint,
              need: { ot_hours: otBad ? otNeed : 0, ot_have: otHave, miss_cards: missBad ? miss : 0, miss_have: missHave, pending: pend.length, leave_hours: ft8 ? ft8.gap : 0, over_min: overMin || 0 },
-             probs: probs.map(function (p) { return { rule: p.rule, text: p.text }; }), need_doc: !!needDoc, hint: hint };      // 營運系統逐條顯示用（2026-11-14）
+             probs: probs.map(function (p) { return { rule: p.rule, text: p.text }; }), need_doc: !!needDoc, hint: hint });      // 營運系統逐條顯示用（2026-11-14）
   }
   // 每一張打卡跟核定時間差超過 30 分鐘要寫原因（2026-11-16 Eason；REQ_CARD_REASON_FROM 預設 2026-11-17 起的日子，off＝關）。
   // 取代 11/14「不再寫原因」：缺單照上面擋（寫原因不能代替補單），單都齊了才看這條。原因存 approved 的 diff_reason
@@ -3420,9 +3455,9 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   if (from && cardFrom && date >= cardFrom && periods.length) {
     var cards = reqCardDiffs_(periods, segs || [], reqLateGiven_(opt.late_min));
     if (cards.length && !reqCleanDiffReason_(opt.diff_reason)) {
-      return { ok: false, error: 'need_diff_reason', cards: cards, diff_min: cards.reduce(function (a, c) { return Math.max(a, c.min); }, 0),
+      return relOut({ ok: false, error: 'need_diff_reason', cards: cards, diff_min: cards.reduce(function (a, c) { return Math.max(a, c.min); }, 0),
                message: '核定和打卡差超過 ' + REQ_CARD_DIFF_MIN + ' 分鐘：' + cards.map(function (c) { return (c.side === 'in' ? '上班卡 ' : '下班卡 ') + c.card + '（核定 ' + c.core + '，差 ' + c.min + ' 分）'; }).join('、') +
-                 '，每張卡要選原因才能送出。' + (opt.acting === false ? '舊的值班核定頁不能填原因，請到管理系統「考勤管理」核定。' : '') };
+                 '，每張卡要選原因才能送出。' + (opt.acting === false ? '舊的值班核定頁不能填原因，請到管理系統「考勤管理」核定。' : '') });
     }
   }
   return null;
