@@ -3131,7 +3131,29 @@ async function saveFX(btn,label,fn){
     setTimeout(()=>{btn.textContent=label;btn.disabled=false;btn.classList.remove('done');},1800); }
   return true;
 }
+/* 背景「同仁名單自動同步」在途時按「儲存主檔」（2026-12-04）：以前被 loadingStop 的 WRITING>0 擋掉，只閃一下「存取中…」、沒送出也不補存。
+   現在只在「擋住的唯一原因是這支自動同步」（沒有讀取在途、WRITING 只有它那一件、同一家店）時：按鈕停用顯示「存取中…」，等同步「寫入結束＋結果併進畫面 MASTER」都做完（MSYNC_RUN.p），
+   再用同一個 saveMaster 重新走一遍檢查（讀取在途、別的寫入、主檔來源）後送出——送的是併入新人／離職日／停用之後的 MASTER，使用者還沒存的編輯也在裡面。
+   等的期間切了門市、主檔被整份換掉（MASTER 不是按下時那個陣列）、MASTER_ST 變了 → 不送、按鈕還原、顯示既有的 SAVE_UNSURE_MSG。
+   同步結果不明（前端逾時、連線斷、回應壞掉：後端可能已經寫入新人或離職日，畫面上的 MASTER 是舊的）→ 不送、MASTER_ST 作廢（要重新整理讀回才能再存）、同樣顯示 SAVE_UNSURE_MSG；
+   後端明確拒絕（忙碌、沒寫入）或回 ok → 照常送。同步要改的那一列在畫面上找不到（使用者剛好改了它的編號）→ 同樣視為結果不明。 */
+let MSYNC_RUN=null, MASTER_WAIT=false;
+async function saveMasterAfterSync(btn){
+  const run=MSYNC_RUN, st=STORE, m0=MASTER, label='儲存主檔';
+  MASTER_WAIT=true;
+  if(btn){btn.disabled=true;btn.classList.remove('done');btn.textContent='存取中…';}
+  const back=()=>{ if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} };
+  let out;
+  try{ out=await run.p; } finally{ MASTER_WAIT=false; }
+  if(out!=='ok'){ if(MASTER===m0&&STORE===st) MASTER_ST=''; toast(SAVE_UNSURE_MSG,true); back(); return false; }
+  if(STORE!==st||MASTER!==m0||MASTER_ST!==st){ toast(SAVE_UNSURE_MSG,true); back(); return false; }
+  const r=await saveMaster(btn);   // 同步已結束：照一般路徑再檢查一次（讀取在途、別的寫入）
+  if(r===false) back();
+  return r;
+}
 async function saveMaster(btn){
+  if(MASTER_WAIT){ toast('存取中…',true); return false; }   // 已經在等同步了：連按不送第二次
+  if(MSYNC_RUN&&MSYNC_RUN.st===syncCurStore()&&WRITING===1&&!readBusy()) return saveMasterAfterSync(btn);
   if(loadingStop()) return false;   // 規則一
   if(dataStop(MASTER_ST!==STORE,SAVE_UNSURE_MSG)) return false;   // 主檔是別店的或沒讀到：不送（後端整店取代，2026-11-23）
   return saveFX(btn,'儲存主檔',async()=>{
@@ -3215,11 +3237,18 @@ async function loadStaffSync(force){
    （Payroll.gs handlePayrollMasterAutosync），畫面不自己寫主檔。後端有改才把那幾格併進畫面上的主檔（不整份換掉，員工設定沒存的修改不會被洗掉）。
    試跑模式、後端還沒更新（回應沒有 autosync）＝當作沒同步，只在差異清單上方顯示原因。 */
 let MSYNC=null;
+/* 外層：登記「同步進行中」給 saveMaster 等（MSYNC_RUN，見 saveMasterAfterSync）；p 在內層全部做完（含併進 MASTER）之後才 resolve，值＝'ok'｜'unsure'。 */
 async function autoSyncMaster(st,r){
+  let fin; const run={st,out:'unsure',p:new Promise(f=>{ fin=f; })};
+  MSYNC_RUN=run;
+  try{ await autoSyncMaster1(st,r,run); } finally{ if(MSYNC_RUN===run) MSYNC_RUN=null; fin(run.out); }
+}
+async function autoSyncMaster1(st,r,run){
   MSYNC=null;
   let a;
   try{ a=await wpost('payroll_master_set',{store:st,mode:'autosync',roster:{store:String(r.store||st),staff:r.staff||[]},operator:'薪資頁開啟'},{noToast:true,quiet:true}); }
   catch(e){ a={ok:false,message:String(e&&e.message||e)}; }
+  if(a&&(a.ok||a.error==='busy'||a.error===BR_BUSY)) run.out='ok';   // 回 ok＝後端處理完；busy／系統忙碌＝後端明確沒寫入；其餘（逾時、斷線、回應壞掉、例外）＝結果不明
   if(syncCurStore()!==st) return;
   if(!a||!a.ok||!a.autosync){ MSYNC={error:String((a&&(a.message||a.error))||'後端還沒有自動同步功能')}; return; }
   MSYNC=a.autosync;
@@ -3233,7 +3262,7 @@ async function autoSyncMaster(st,r){
         base:'',wage:'',ot_rate:'',skill_allow:'',job_allow:'',night_allow:'',mgr_allow:'',attend_cap:'',meal_allow:'',gap_rate:'',
         labor_ins:'',health_ins:'',group_ins:'',pension:'',dormitory:'',co_labor:'',co_health:'',co_pension:'',
         hire_date:x.hire_date||'',leave_date:x.leave_date||'',active:'true',store:st}); });
-    ch.forEach(x=>{ const e=MASTER.find(e=>k(e)===x.emp_id); if(!e) return;
+    ch.forEach(x=>{ const e=MASTER.find(e=>k(e)===x.emp_id); if(!e){ run.out='unsure'; return; }   // 畫面上找不到那一列（編號剛被改掉）＝同步的離職日／停用併不進去：等著儲存的人不能送，否則整店取代會把它蓋掉
       if(x.kind==='leave') e.leave_date=x.leave_date; else if(x.kind==='stop') e.active='false'; });
     renderEmp(); renderAtt(); vClear();
   }

@@ -1,0 +1,182 @@
+/* 薪資頁「儲存主檔」遇到背景「同仁名單自動同步」在途（2026-12-04，fix/save-master-wait-sync）——不開瀏覽器，抓 payroll.html 的函式原文丟進 vm 實跑。
+ * 以前：autoSyncMaster 的 wpost 在途時 WRITING>0，saveMaster 第一行 loadingStop() 擋掉——只閃一下「存取中…」、沒送出、之後也不補存。
+ * 現在：擋住的唯一原因是這支同步時，按鈕停用顯示「存取中…」，等同步「寫入結束＋結果併進 MASTER」都做完，再送一次（送的是併入後的 MASTER，含使用者還沒存的編輯）。
+ *   A 同步中按儲存：同步完成後只送一次，內容含使用者編輯（改編號）與同步併入的新人、離職日、停用；成功顯示「✓ 存檔完成」
+ *   B 連按兩次（有按鈕、沒按鈕）只送一次
+ *   C 等待中切門市／月資料讀取開始／主檔被整份換掉 → 不送、按鈕還原、有提示
+ *   D 其他原因照舊擋：月資料讀取在途、其他寫入在途 → 不等、不送、提示照舊
+ *   E 沒有同步時行為與主線相同
+ *   F 同步失敗：結果不明（逾時／斷線／壞回應／例外）→ 不送、MASTER_ST 作廢、提示；後端明確忙碌（沒寫入）／回 ok 但沒有 autosync → 照送
+ * PAY_HTML_ROOT＝拿別的版本的 payroll.html 跑（改版前 origin/main 的目錄：A、B 應該紅）。 用法：node tests/save-master-wait-sync.test.js */
+'use strict';
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const ROOT = path.join(__dirname, '..');
+const T = fs.readFileSync(path.join(process.env.PAY_HTML_ROOT || ROOT, 'payroll.html'), 'utf8');
+let pass = 0, fail = 0, finished = false;
+process.on('exit', () => { if (!finished) { console.error('✗ 測試沒有跑到最後'); process.exitCode = 3; } });
+const ok = (c, n, extra) => { c ? pass++ : fail++; console.log((c ? '✓ ' : '✗ ') + n + (c || extra === undefined ? '' : '  ' + JSON.stringify(extra))); };
+function fnSrc(name) {
+  const m = new RegExp('(?:async\\s+)?function\\s+' + name + '\\s*\\(').exec(T);
+  if (!m) return '';
+  let d = 0, j = T.indexOf('{', m.index);
+  for (; j < T.length; j++) { if (T[j] === '{') d++; else if (T[j] === '}' && --d === 0) break; }
+  return T.slice(m.index, j + 1);
+}
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const defer = () => { let res; const p = new Promise((r) => { res = r; }); return { p, res }; };
+const settle = () => new Promise((r) => setTimeout(r, 15));
+const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'writeFence', 'dataStop', 'saveFX', 'saveMasterAfterSync', 'saveMaster', 'autoSyncMaster', 'autoSyncMaster1'];
+
+const SYNC_OK = { ok: true, autosync: { added: [{ emp_id: 'N1', name: '新人', is_full_time: 'false', hire_date: '2026-12-01' }], changed: [{ emp_id: 'A', kind: 'leave', leave_date: '2026-12-03' }, { emp_id: 'B', kind: 'stop' }], flags: [], recent: [] } };
+
+function mk() {
+  const log = { saves: [], syncs: 0, toasts: [], posts: [] };
+  const SRV = { master: [{ emp_id: 'A', name: '甲', base: 1, active: 'true', leave_date: '' }, { emp_id: 'B', name: '乙', base: 2, active: 'true', leave_date: '' }, { emp_id: 'C', name: '丙', base: 3, active: 'true', leave_date: '' }] };
+  const sync = defer();   // 同步的回應：測試自己決定何時、回什麼
+  const ctx = { STORE: 'S', _ym: '2026-12', ym: () => ctx._ym, RES_GEN: {}, LOAD_INFLIGHT: null, BOOT_BUSY: 0, ONCE: {}, WRITING: 0, WRITE_WAITERS: [], MSYNC: null, MSYNC_RUN: null, MASTER_WAIT: false,
+    MASTER: clone(SRV.master), MASTER_ST: 'S', SAVE_UNSURE_MSG: 'U', BR_BUSY: '系統忙碌，請稍後再試',
+    setTimeout: (f, ms) => (ms >= 1000 ? 0 : setTimeout(f, ms)), clearTimeout, toast: (t) => log.toasts.push(t), syncCurStore: () => String(ctx.STORE).toUpperCase(),
+    renderEmp: () => {}, renderAtt: () => {}, vClear: () => {},
+    post: (a, body) => {
+      log.posts.push(a + (body && body.mode ? ':' + body.mode : ''));
+      if (a === 'payroll_master_set' && body && body.mode === 'autosync') { log.syncs++; return sync.p; }
+      if (a === 'payroll_master_set') { log.saves.push(clone(body.master)); SRV.master = clone(body.master); return Promise.resolve({ ok: true }); }
+      return Promise.resolve({ ok: true });
+    } };
+  vm.createContext(ctx);
+  vm.runInContext(FN.map(fnSrc).join('\n'), ctx);
+  const btn = () => ({ disabled: false, textContent: '儲存主檔', isConnected: true, cls: new Set(), classList: { add() {}, remove() {} } });
+  return { ctx, log, SRV, sync, btn,
+    startSync: () => ctx.autoSyncMaster('S', { store: 'S', staff: [] }) };
+}
+const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], recent: [] } };
+
+(async () => {
+  /* A 同步中按儲存 */
+  {
+    const t = mk(); const b = t.btn();
+    const sp = t.startSync(); await settle();
+    t.ctx.MASTER[2].emp_id = 'C2';   // 使用者在畫面上改了編號（還沒存；同步沒碰這一列）
+    const sv = t.ctx.saveMaster(b); await settle();
+    ok(t.log.saves.length === 0 && b.disabled === true && b.textContent === '存取中…', 'A1 同步中按儲存：先不送、按鈕停用顯示「存取中…」', { saves: t.log.saves.length, d: b.disabled, tx: b.textContent });
+    t.sync.res(clone(SYNC_OK)); await sp; const r = await sv; await settle();
+    ok(t.log.saves.length === 1, 'A2 同步完成後只送一次', t.log.saves.length);
+    const m = t.log.saves[0] || [], by = (id) => m.find((e) => e.emp_id === id);
+    ok(!!by('C2') && !by('C'), 'A3 送出的內容含使用者改的編號（C→C2）', m.map((e) => e.emp_id));
+    ok(!!by('N1') && by('N1').name === '新人', 'A4 同步併入的新人沒被蓋掉', m.map((e) => e.emp_id));
+    ok(by('A') && by('A').leave_date === '2026-12-03', 'A5 同步填的離職日沒被蓋掉', by('A'));
+    ok(by('B') && by('B').active === 'false', 'A6 同步停用的人沒被蓋掉', by('B'));
+    ok(r === true && b.textContent === '✓ 存檔完成', 'A7 成功顯示「✓ 存檔完成」', { r, tx: b.textContent });
+    ok(t.log.posts.join() === 'payroll_master_set:autosync,payroll_master_set', 'A8 請求順序：先同步、後儲存', t.log.posts);
+  }
+  /* A9 使用者剛好改了「同步要改的那一列」的編號：同步併不進去，送出會把後端剛寫的停用蓋掉 → 不送 */
+  {
+    const t = mk(); const b = t.btn();
+    const sp = t.startSync(); await settle();
+    t.ctx.MASTER[1].emp_id = 'B2';
+    const sv = t.ctx.saveMaster(b); await settle();
+    t.sync.res(clone(SYNC_OK)); await sp; const r = await sv; await settle();
+    ok(r === false && t.log.saves.length === 0 && t.ctx.MASTER_ST === '' && t.log.toasts.includes('U') && b.textContent === '儲存主檔' && b.disabled === false, 'A9 同步要改的那一列被使用者改了編號：不送（免得蓋掉停用）、提示重新整理、按鈕還原', { r, n: t.log.saves.length, st: t.ctx.MASTER_ST });
+  }
+  /* B 連按兩次 */
+  for (const withBtn of [true, false]) {
+    const t = mk(); const b = withBtn ? t.btn() : null;
+    const sp = t.startSync(); await settle();
+    const s1 = t.ctx.saveMaster(b), s2 = t.ctx.saveMaster(b), s3 = t.ctx.saveMaster(b); await settle();
+    t.sync.res(clone(SYNC_OK)); await sp; const rs = await Promise.all([s1, s2, s3]); await settle();
+    ok(t.log.saves.length === 1 && rs[0] === true && rs[1] === false && rs[2] === false, 'B 連按三次只送一次（' + (withBtn ? '有' : '沒有') + '按鈕）', { n: t.log.saves.length, rs });
+  }
+  /* C 等待中環境變了 → 不送、按鈕還原、有提示 */
+  const cases = [
+    ['切了門市', (t) => { t.ctx.STORE = 'T'; }, 'U'],
+    ['月資料開始讀取', (t) => { t.ctx.LOAD_INFLIGHT = { seq: 1, key: 'S|2026-12' }; }, '讀取中…'],
+    ['MASTER 陣列被整份換掉', (t) => { t.ctx.MASTER = clone(t.SRV.master); }, 'U'],
+    ['MASTER_ST 變成別店', (t) => { t.ctx.MASTER_ST = 'T'; }, 'U'],
+    ['等的時候有別的寫入開始', (t) => { t.ctx.WRITING++; }, '存取中…'],
+  ];
+  for (const [name, mut, tip] of cases) {
+    const t = mk(); const b = t.btn();
+    const sp = t.startSync(); await settle();
+    const sv = t.ctx.saveMaster(b); await settle();
+    mut(t); t.log.toasts.length = 0;
+    t.sync.res(clone(SYNC_OK)); await sp; const r = await sv; await settle();
+    ok(t.log.saves.length === 0 && r === false, 'C 等待中' + name + '：不送', { n: t.log.saves.length, r });
+    ok(b.disabled === false && b.textContent === '儲存主檔', 'C 等待中' + name + '：按鈕還原', { d: b.disabled, tx: b.textContent });
+    ok(t.log.toasts.includes(tip), 'C 等待中' + name + '：提示「' + tip + '」（沒有默默丟掉）', t.log.toasts);
+  }
+  /* D 其他原因照舊擋 */
+  {
+    const t = mk(); const b = t.btn(); t.ctx.LOAD_INFLIGHT = { seq: 1, key: 'S|2026-12' };   // 月資料讀取在途（讀完會換掉 MASTER）
+    const sp = t.startSync(); await settle();
+    const r = await t.ctx.saveMaster(b); await settle();
+    ok(r === false && t.log.saves.length === 0 && b.disabled === false && b.textContent === '儲存主檔' && t.log.toasts.at(-1) === '讀取中…', 'D1 月資料讀取在途（同步也在跑）：照舊擋、不等、提示「讀取中…」', { r, tx: b.textContent, toasts: t.log.toasts });
+    t.sync.res(clone(SYNC_NOTHING)); await sp; await settle();
+    ok(t.log.saves.length === 0, 'D1b 同步結束後也沒有偷偷補送', t.log.saves.length);
+  }
+  {
+    const t = mk(); const b = t.btn(); t.ctx.BOOT_BUSY = 1;
+    const sp = t.startSync(); await settle();
+    const r = await t.ctx.saveMaster(b); t.sync.res(clone(SYNC_NOTHING)); await sp; await settle();
+    ok(r === false && t.log.saves.length === 0 && t.log.toasts.at(-1) === '讀取中…', 'D2 開頁載入中：照舊擋', t.log.toasts);
+  }
+  {
+    const t = mk(); const b = t.btn();
+    const sp = t.startSync(); await settle();
+    t.ctx.WRITING++;   // 另一件寫入（例如存獎金）在途：WRITING=2
+    const r = await t.ctx.saveMaster(b); await settle();
+    ok(r === false && t.log.saves.length === 0 && b.disabled === false && b.textContent === '儲存主檔' && t.log.toasts.at(-1) === '存取中…', 'D3 另有其他寫入在途：照舊擋、不等、提示「存取中…」', { r, toasts: t.log.toasts });
+    t.sync.res(clone(SYNC_NOTHING)); await sp; await settle();
+    ok(t.log.saves.length === 0, 'D3b 同步結束後也沒有偷偷補送', t.log.saves.length);
+  }
+  {
+    const t = mk(); const b = t.btn();   // 只有別的寫入在途（沒有同步）：照舊
+    t.ctx.WRITING = 1;
+    const r = await t.ctx.saveMaster(b);
+    ok(r === false && t.log.saves.length === 0 && t.log.toasts.at(-1) === '存取中…', 'D4 沒有同步、別的寫入在途：照舊擋', t.log.toasts);
+  }
+  /* E 沒有同步：與主線相同 */
+  {
+    const t = mk(); const b = t.btn(); t.ctx.MASTER[0].base = 9;
+    const r = await t.ctx.saveMaster(b); await settle();
+    ok(r === true && t.log.saves.length === 1 && t.log.saves[0][0].base === 9 && b.textContent === '✓ 存檔完成' && t.log.posts.join() === 'payroll_master_set', 'E1 沒有同步：直接送一次、顯示「✓ 存檔完成」', { r, posts: t.log.posts });
+    const t2 = mk(); t2.ctx.MASTER_ST = 'X';
+    const r2 = await t2.ctx.saveMaster(t2.btn());
+    ok(r2 === false && t2.log.saves.length === 0 && t2.log.toasts.at(-1) === 'U', 'E2 沒有同步、主檔來源不對：照舊擋並提示', t2.log.toasts);
+  }
+  /* F 同步失敗 */
+  const fails = [
+    ['逾時', (t) => t.sync.res({ ok: false, error: 'timeout', message: '等候逾時，請稍後再試' }), false],
+    ['斷線', (t) => t.sync.res({ ok: false, error: 'network' }), false],
+    ['回應壞掉', (t) => t.sync.res({ ok: false, error: 'bad_response' }), false],
+    ['丟例外', (t) => { t.sync.rej(new Error('boom')); }, false],
+    ['後端忙碌（明確沒寫入）', (t) => t.sync.res({ ok: false, error: 'busy', message: '薪資資料正在被另一台裝置儲存，請幾秒後再按一次' }), true],
+    ['系統忙碌（代轉擋下、沒送到後端）', (t) => t.sync.res({ ok: false, error: '系統忙碌，請稍後再試' }), true],
+    ['後端還沒有自動同步功能（回 ok、沒有 autosync）', (t) => t.sync.res({ ok: true }), true],
+  ];
+  for (const [name, fire, sends] of fails) {
+    const t = mk(); const b = t.btn();
+    t.sync.rej = (e) => { t.sync.res(Promise.reject(e)); };
+    const sp = t.startSync(); await settle();
+    t.ctx.MASTER[0].base = 9;
+    const sv = t.ctx.saveMaster(b); await settle();
+    fire(t); await sp.catch(() => {}); const r = await sv; await settle();
+    if (sends) ok(r === true && t.log.saves.length === 1 && t.log.saves[0][0].base === 9 && t.ctx.MASTER_ST === 'S', 'F 同步失敗（' + name + '）：照常送出儲存', { r, n: t.log.saves.length });
+    else ok(r === false && t.log.saves.length === 0 && t.ctx.MASTER_ST === '' && t.log.toasts.includes('U') && b.disabled === false && b.textContent === '儲存主檔',
+      'F 同步結果不明（' + name + '）：不送、MASTER_ST 作廢、按鈕還原、提示重新整理', { r, n: t.log.saves.length, st: t.ctx.MASTER_ST, toasts: t.log.toasts });
+  }
+  {   // F 之後：使用者再按一次也不送（要重新整理讀回主檔）
+    const t = mk(); const b = t.btn();
+    t.sync.rej = (e) => { t.sync.res(Promise.reject(e)); };
+    const sp = t.startSync(); await settle(); const sv = t.ctx.saveMaster(b); await settle();
+    t.sync.res({ ok: false, error: 'timeout' }); await sp; await sv; await settle(); t.log.toasts.length = 0;
+    const r = await t.ctx.saveMaster(b);
+    ok(r === false && t.log.saves.length === 0 && t.log.toasts.at(-1) === 'U', 'F 結果不明之後再按：照樣不送（防止用舊畫面蓋掉後端已寫入的新人）', t.log.toasts);
+  }
+  /* G 同步結束後 MSYNC_RUN 一定清掉、WRITING 歸零（不卡死） */
+  {
+    const t = mk(); const sp = t.startSync(); await settle(); t.sync.res(clone(SYNC_OK)); await sp; await settle();
+    ok(t.ctx.MSYNC_RUN === null && t.ctx.WRITING === 0 && t.ctx.MASTER_WAIT === false, 'G 同步結束：MSYNC_RUN 清掉、WRITING 歸零、沒有殘留等待旗標', { run: t.ctx.MSYNC_RUN, w: t.ctx.WRITING });
+  }
+  console.log('\n' + (fail ? '✗ ' : '✓ ') + pass + ' 通過、' + fail + ' 失敗');
+  finished = true; process.exitCode = fail ? 1 : 0;
+})();
