@@ -287,6 +287,8 @@ function handleRelayPull_(body) {
     var p = PropertiesService.getScriptProperties();
     RELAYG_PROPS_.forEach(function (k) { var v = p.getProperty(k); if (v !== null) out.props[k] = v; });
     relayGVerStrictOut_(p, out.props);   // 審查第 10 項：Google 實際採用的「版本讀不到就擋」（關＝不帶，回應不變）
+    // 考勤第 4 批 A01 開關（2026-12-03 Codex 擋項 5）：只有 Google 判定為「開」（Requests.gs reqRelaxOn_）才帶 REQ_RELAX_DOC；關／沒設／認不得＝不帶這個鍵，props 跟改之前完全相同，mini 拿不到鍵＝照擋
+    if (typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC')) { var rr = null; try { rr = p.getProperty('REQ_RELAX_DOC'); } catch (e) { rr = null; } if (rr !== null) out.props.REQ_RELAX_DOC = String(rr).trim(); }
   }
   if (w.rows || w.fp) relayGRowsOut_(ss, out, !!w.rows);   // P3-1：沒帶就完全不讀這幾張
   if (w.mark === 'on' || w.mark === 'off') out.mark = relayGMarkOut_(ss, w.mark);   // P5-1：表頭註記（沒帶＝不碰）

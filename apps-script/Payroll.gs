@@ -8313,6 +8313,13 @@ function handlePayrollPunch(body) {
   const stP = payStore(body.store);
   if (!payHasClock(stP)) return { ok: false, error: 'no_clock',
     message: '門市 ' + stP + ' 尚未連結打卡系統，沒有打卡紀錄可看。' };
+  let ownP;   // 共用打卡表的單位只列自己的人（2026-12-05 主管：比照出勤紀錄表，同一支判斷）；其他門市是 null＝不過濾
+  try { ownP = payAttOwnUnit_(stP, ym, payScopeOf_(body)); }
+  catch (e) {
+    Logger.log('payAttOwnUnit_：' + (e && e.message));
+    return { ok: false, error: '暫時讀不到薪資主檔，請稍後再試',   // 打卡紀錄分頁直接顯示 error 這一欄，所以寫中文
+      message: '暫時讀不到薪資主檔，分不出哪些人屬於這個單位，所以先不列出打卡紀錄。請稍後再試；一直這樣請找系統管理者。' };
+  }
   const roster = payClockRead(stP, 'roster');
   const nameById = {};
   roster.forEach(function (r) { nameById[String(r.emp_id)] = r.name; });
@@ -8409,8 +8416,9 @@ function handlePayrollPunch(body) {
     const b = sum[k]; b.hours = payR2(b.hours); b.leave_h = payR2(b.leave_h); return b;
   }).sort(function (a, b) { return String(a.emp_id) < String(b.emp_id) ? -1 : 1; });
 
-  return { ok: true, ym: ym, rows: rows, summary: summary,
-    roster: roster.filter(function (r) { return String(r.active).toLowerCase() === 'true'; })
+  const mineP = function (list) { return ownP ? list.filter(function (x) { return ownP(x.emp_id); }) : list; };   // 最後才濾：忘刷配對、請假認人照舊看整張打卡表
+  return { ok: true, ym: ym, rows: mineP(rows), summary: mineP(summary),
+    roster: mineP(roster).filter(function (r) { return String(r.active).toLowerCase() === 'true'; })
                   .map(function (r) { return { emp_id: String(r.emp_id), name: r.name }; }) };
 }
 
@@ -8554,6 +8562,82 @@ function payAttendanceBuild(ym, rosterRows, eventRows, approvedRows, leaveRows, 
   });
   return { employees: employees };
 }
+/* 出勤紀錄表只列這個單位的同仁（2026-12-04 主管）：只管跟別的單位共用同一份打卡表的（總部、墨竹亭總部、小辛辣總部），其他門市回 null＝不過濾、不多讀任何表。
+ *  一位同仁屬於哪個單位，依序看（前一項有答案就不看下一項；可以同時屬於兩個單位）：
+ *   ①這個月在哪個單位的薪資名單（payInRosterYm_：在職，或停用但離職日在這個月以後）②打卡對照確認的發薪單位 ③主檔有他的列（停用也算）。
+ *  三項都沒有（新人還沒建檔、也沒有對照）＝分不出來：共用的每個單位都列，但只給看得到全部這些單位的人（sc＝payScopeOf_ 的結果）。
+ *  主檔讀不到或是空的就丟錯，由呼叫端回錯誤——不可以當成沒有人，也不可以放出整張打卡表。 */
+function payAttOwnUnit_(st, ym, sc) {
+  const home = payXsupCode_(st), storeBy = payXsupStoreBy_(payRead('store')), key = payXsupClockKey_(home, storeBy);
+  const units = Object.keys(storeBy).filter(function (c) {   // 已停用的單位選不到，不算共用（不然只剩它認得的人會從每個單位消失）
+    return key && payXsupClockKey_(c, storeBy) === key && (c === home || String(storeBy[c].active).toLowerCase() !== 'false');
+  });
+  if (units.length < 2) return null;
+  const inRoster = {}, paidBy = {}, inMaster = {};
+  const put = function (o, empId, unit) { const k = payXsupId_(empId); if (units.indexOf(unit) >= 0) (o[k] = o[k] || {})[unit] = true; };
+  const master = payRead('master');
+  if (!master.length) throw new Error('薪資主檔是空的');
+  master.forEach(function (m) {
+    const u = payXsupRowStore_(m.store);
+    put(inMaster, m.emp_id, u);
+    if (payInRosterYm_(m, ym)) put(inRoster, m.emp_id, u);
+  });
+  payXsupPayRows_(payRead('xmap')).forEach(function (r) {
+    if (payXsupConfirmed_(r) && payXsupClockKey_(r.acct_store, storeBy) === key) put(paidBy, r.emp_id, payXsupCode_(r.pay_store));
+  });
+  const seeAll = !Array.isArray(sc) || units.every(function (u) { return sc.indexOf(u) >= 0; });
+  return function (empId) {
+    const k = payXsupId_(empId), by = inRoster[k] || paidBy[k] || inMaster[k];
+    return by ? by[home] === true : seeAll;
+  };
+}
+/* 出勤紀錄表「支援 ○○店 4H」（2026-12-04 主管）：替本店同仁有支援的日子多帶 support:[{name, hours, trip?}]，其他欄位一個字都不動，不進任何合計。
+ *  哪些算支援＝薪資頁「跨店支援逐日明細」同一份結果（paySupportAutoCore_ 的 stores＋cross：打卡對照認人、別家主管已核定、not_support 不算、2026-11 起）；
+ *  總部鏡像抄進本店的那天，來源店不再列一次。trip＝那天在支援帳號是整天出差，不是支援上班。
+ *  只帶計薪單位是這家店的人；別家的打卡表讀不到、或讀太久（PAY_ATT_SUP_MS_）＝那家不列。回 true＝有沒讀到的。 */
+var PAY_ATT_SUP_MS_ = 20000;
+function payAttSupport_(st, ym, employees) {
+  if (!payXsupOn_(ym)) return false;
+  let miss = false;
+  try {
+    const d = payXsupData_(true), read = d.approvedMap, t0 = Date.now(), trip = {}, mirror = {}, by = {};
+    const storeBy = payXsupStoreBy_(d.stores), ck = function (c) { return payXsupClockKey_(c, storeBy); };   // 共用同一份打卡表的門市算同一家
+    d.events = null;   // 只要已核定的，不讀別家打卡事件
+    d.approvedMap = function (code) {
+      let m = {};
+      try { if (Date.now() - t0 > PAY_ATT_SUP_MS_) throw new Error('timeout'); m = read(code); }
+      catch (e) { miss = true; Logger.log('payAttSupport_ 沒讀到 ' + code + '：' + (e && e.message)); }
+      Object.keys(m).forEach(function (dt) {
+        Object.keys(m[dt]).forEach(function (id) {
+          const r = m[dt][id];
+          if (!String(r.periods || '') && String(r.status_text || '').split('、').indexOf('出差') >= 0) trip[ck(code) + '|' + payXsupId_(id) + '|' + dt] = true;
+        });
+      });
+      return m;
+    };
+    const auto = paySupportAutoCore_(ym, st, d);
+    if (auto.empty) miss = true;   // 打卡對照沒同步或讀不到＝不知道誰有支援
+    payClockRead(st, 'approved').forEach(function (r) {
+      if (payIsMirrorRow_(r)) mirror[payXsupId_(r.emp_id) + '|' + normCellDate(r.date) + '|' + ck(r.mirror_src)] = true;
+    });
+    Object.keys(auto.byEmp).forEach(function (id) {
+      const ent = auto.byEmp[id], k = payXsupId_(id);
+      ent.stores.concat(ent.cross).forEach(function (s) {
+        s.days.forEach(function (x) {
+          if (mirror[k + '|' + x.date + '|' + ck(s.code)]) return;
+          const o = { name: s.name, hours: x.hours };
+          if (trip[ck(s.code) + '|' + s.acct + '|' + x.date]) o.trip = true;
+          ((by[k] = by[k] || {})[x.date] = by[k][x.date] || []).push(o);
+        });
+      });
+    });
+    employees.forEach(function (e) {
+      const mine = by[payXsupId_(e.emp_id)];
+      if (mine) e.days.forEach(function (x) { if (mine[x.date]) x.support = mine[x.date]; });
+    });
+  } catch (e) { miss = true; Logger.log('payAttSupport_：' + (e && e.message)); }   // 支援只是附註：出勤表照常出
+  return miss;
+}
 /** 管理者：某店某月出勤紀錄（逐日、整月）。{admin_key, store, ym, emp_id?} 唯讀，不寫任何東西。 */
 function handlePayrollAttendanceExport(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
@@ -8562,11 +8646,19 @@ function handlePayrollAttendanceExport(body) {
   const st = payStore(body.store);
   if (!payHasClock(st)) return { ok: false, error: 'no_clock',
     message: '門市 ' + st + ' 尚未連結打卡系統，沒有出勤紀錄可匯出。' };
+  let isOwn;
+  try { isOwn = payAttOwnUnit_(st, ym, payScopeOf_(body)); }
+  catch (e) {
+    Logger.log('payAttOwnUnit_：' + (e && e.message));
+    return { ok: false, error: 'master_unreadable', message: '暫時讀不到薪資主檔，分不出哪些人屬於這個單位，所以先不列出勤紀錄。請稍後再試；一直這樣請找系統管理者。' };
+  }
   const srow = payStoreRow(st) || {};
   const built = payAttendanceBuild(ym, payClockRead(st, 'roster'), payClockRead(st, 'events'),
     payClockRead(st, 'approved'), payClockRead(st, 'leave'), body.emp_id ? String(body.emp_id) : '', payClockRead(st, 'requests'), st, payRequestsFor_(st));
+  if (isOwn) built.employees = built.employees.filter(function (e) { return isOwn(e.emp_id); });
+  const supMiss = payAttSupport_(st, ym, built.employees);
   return { ok: true, store: st, store_name: String(srow.name || st), ym: ym,
-    generated_at: nowTaipeiIso(), employees: built.employees };
+    generated_at: nowTaipeiIso(), employees: built.employees, support_partial: supMiss || undefined };
 }
 /** 管理者：出勤紀錄表上的申請證明（2026-10-30）。{admin_key, store, attach_id} → {ok, mime, data}。
  *  驗：這個附件掛在那家店某筆已核准的申請上、而且檔案在附件資料夾裡（不能拿 ID 撈任意雲端檔）。唯讀。 */
@@ -9358,9 +9450,12 @@ function payMyPayslipFor_(me, meStore, ym) {
   // 員工所屬門市（主檔為準；找不到就用打卡名冊所在門市）
   const mineMaster = payMineMaster_(me, meStore);
   const stMy = payStore((mineMaster && mineMaster.store) || meStore);
-  const run = payRead('run').filter(function (r) {
-    return String(r.ym) === ym && String(r.emp_id) === String(me.emp_id) && payStore(r.store) === stMy;
-  })[0];
+  // 哪些薪資列是本人的：跟 LINE 薪資明細同一個判斷（LineHub.gs lineHubPayRuns_；同店同工號換過人時，前一位已鎖定的月份不給現任看，2026-12-04）。
+  // 沒部署 LineHub 的環境（不該發生）＝只看工號與門市。
+  const mineRuns = typeof lineHubPayRuns_ === 'function' ? lineHubPayRuns_({ me: me, store: meStore }) : payRead('run').filter(function (r) {
+    return String(r.emp_id) === String(me.emp_id) && payStore(r.store) === stMy;
+  });
+  const run = mineRuns.filter(function (r) { return String(r.ym) === ym; })[0];
   const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;
   /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。
      回空陣列，前端 payLeaveCard 的 `if (!list || !list.length) return ''` 就整張卡不畫。

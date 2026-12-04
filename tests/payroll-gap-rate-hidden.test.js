@@ -45,6 +45,7 @@ const sb = {
   isFT: e => String(e.is_full_time) === 'true',
   n: v => { const x = parseFloat(v); return isNaN(x) ? 0 : x; },
   $: id => id === 'empList' ? { set innerHTML(v) { html = v; }, get innerHTML() { return html; } } : { disabled: false, title: '' },
+  MSYNC_RUN: null, MASTER_WAIT: false, WRITING: 0, readBusy: () => false, syncCurStore: () => ST,
   loadingStop: () => false, dataStop: () => false, writeFence() {}, toast() {},
   saveFX: async (btn, label, fn) => fn(),
   wpost: async (action, body) => { sent = JSON.parse(JSON.stringify(body)); last = post('handlePayrollMasterSet', Object.assign({ store: ST }, body)); return last; },
