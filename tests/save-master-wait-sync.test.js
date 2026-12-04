@@ -27,7 +27,7 @@ const defer = () => { let res; const p = new Promise((r) => { res = r; }); retur
 const settle = () => new Promise((r) => setTimeout(r, 15));
 const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'writeFence', 'dataStop', 'saveFX', 'saveMasterAfterSync', 'saveMaster', 'autoSyncMaster', 'autoSyncMaster1'];
 
-const SYNC_OK = { ok: true, autosync: { added: [{ emp_id: 'N1', name: '新人', is_full_time: 'false', hire_date: '2026-12-01' }], changed: [{ emp_id: 'A', kind: 'leave', leave_date: '2026-12-03' }, { emp_id: 'B', kind: 'stop' }], flags: [], recent: [] } };
+const SYNC_OK = { ok: true, autosync: { added: [{ emp_id: 'N1', name: '新人', is_full_time: 'false', hire_date: '2026-12-01' }], changed: [{ emp_id: 'A', name: '甲', kind: 'leave', leave_date: '2026-12-03', old: '' }, { emp_id: 'B', name: '乙', kind: 'stop', leave_date: '2026-12-01', old: '' }], flags: [], recent: [] } };
 
 function mk(o) {
   o = o || {};
@@ -186,6 +186,61 @@ const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], 
         tag + '：併不進畫面 MASTER → 不送、MASTER_ST 作廢、提示、按鈕還原', { r, n: t.log.saves.length, st: t.ctx.MASTER_ST });
       else ok(r === true && t.log.saves.length === 1 && t.log.saves[0][0].base === 9, tag + '：照常送出', { r, n: t.log.saves.length });
     }
+  }
+
+  /* I 逐格表（外部審查第三輪）：同步會寫進 MASTER 的每一種動作 × 使用者同時做的事。每格都要「不掉資料、不謊報已存」：
+       自動送出 → 送出的主檔同時含同步的結果與使用者的編輯、畫面顯示「✓ 存檔完成」；
+       不自動送 → 沒有任何 payroll_master_set（儲存）、MASTER_ST 作廢、提示 SAVE_UNSURE_MSG、按鈕還原，而且使用者打的字還在畫面上。 */
+  const mkRow = (id, name, o) => Object.assign({ emp_id: id, name, base: 1, active: 'true', leave_date: '' }, o || {});
+  const ROWS = () => [mkRow('A', '甲'), mkRow('B', '乙'), mkRow('C', '丙')];
+  const syncOf = (added, changed) => ({ ok: true, autosync: { added: added || [], changed: changed || [], flags: [], recent: [] } });
+  const NEW = { emp_id: 'N1', name: '新人', is_full_time: 'false', hire_date: '2026-12-01' };
+  const LV = (id, name, to, old) => ({ emp_id: id, name, kind: 'leave', leave_date: to, old: old || '' });
+  const ST = (id, name, last) => ({ emp_id: id, name, kind: 'stop', leave_date: last, old: '' });
+  // [名稱, 同步回應, 使用者動作（在同步開始前 pre 或同步期間 dur）, 期望：'send' 或 'hold'，送出後檢查／沒送時檢查]
+  const GRID = [
+    ['新人×使用者新增同編號列（自動編號撞上）', syncOf([NEW]), { dur: (c) => { c.MASTER.push(mkRow('N1', '手動新增')); } }, 'hold', (c) => c.MASTER.filter((e) => e.emp_id === 'N1').length === 1 && c.MASTER.find((e) => e.emp_id === 'N1').name === '手動新增'],
+    ['新人×同編號列在同步開始前就加好（沒存）', syncOf([NEW]), { pre: (c) => { c.MASTER.push(mkRow('N1', '手動新增')); } }, 'hold', () => true],
+    ['新人×使用者新增不同編號列', syncOf([NEW]), { dur: (c) => { c.MASTER.push(mkRow('N9', '手動新增')); } }, 'send', (m) => !!m.find((e) => e.emp_id === 'N1') && !!m.find((e) => e.emp_id === 'N9')],
+    ['新人×使用者改了別人的編號', syncOf([NEW]), { dur: (c) => { c.MASTER[2].emp_id = 'C2'; } }, 'send', (m) => !!m.find((e) => e.emp_id === 'N1') && !!m.find((e) => e.emp_id === 'C2')],
+    ['離職日×使用者在同步期間改成第三個值', syncOf([], [LV('A', '甲', '2026-12-03')]), { dur: (c) => { c.MASTER[0].leave_date = '2026-12-20'; } }, 'hold', (c) => c.MASTER[0].leave_date === '2026-12-20'],
+    ['離職日×使用者在同步開始前就改好沒存（第三個值）', syncOf([], [LV('A', '甲', '2026-12-03')]), { pre: (c) => { c.MASTER[0].leave_date = '2026-12-20'; } }, 'hold', (c) => c.MASTER[0].leave_date === '2026-12-20'],
+    ['離職日×後端原本有日期、使用者改成別的日期', syncOf([], [LV('A', '甲', '2026-12-03', '2026-12-01')]), { pre: (c) => { c.MASTER[0].leave_date = '2026-12-01'; }, dur: (c) => { c.MASTER[0].leave_date = '2026-12-20'; } }, 'hold', (c) => c.MASTER[0].leave_date === '2026-12-20'],
+    ['離職日×後端原本有日期、使用者清空', syncOf([], [LV('A', '甲', '2026-12-03', '2026-12-01')]), { pre: (c) => { c.MASTER[0].leave_date = '2026-12-01'; }, dur: (c) => { c.MASTER[0].leave_date = ''; } }, 'hold', (c) => c.MASTER[0].leave_date === ''],
+    ['離職日×使用者改成跟同步一樣', syncOf([], [LV('A', '甲', '2026-12-03')]), { dur: (c) => { c.MASTER[0].leave_date = '2026-12-03'; } }, 'send', (m) => m[0].leave_date === '2026-12-03'],
+    ['離職日×使用者沒動（畫面＝後端原值）', syncOf([], [LV('A', '甲', '2026-12-03', '2026-12-01')]), { pre: (c) => { c.MASTER[0].leave_date = '2026-12-01'; } }, 'send', (m) => m[0].leave_date === '2026-12-03'],
+    ['離職日×使用者改編號（找不到那一列）', syncOf([], [LV('A', '甲', '2026-12-03')]), { dur: (c) => { c.MASTER[0].emp_id = 'A2'; } }, 'hold', (c) => c.MASTER[0].emp_id === 'A2' && c.MASTER[0].leave_date === ''],
+    ['離職日×該列不見了（目前畫面沒有刪列功能，仍守住）', syncOf([], [LV('A', '甲', '2026-12-03')]), { dur: (c) => { c.MASTER.splice(0, 1); } }, 'hold', (c) => c.MASTER.length === 2],
+    ['離職日×別列借走了那個編號（同編號兩列）', syncOf([], [LV('A', '甲', '2026-12-03')]), { dur: (c) => { c.MASTER[2].emp_id = 'A'; } }, 'hold', () => true],
+    ['離職日×使用者把那列編號讓給另一個人（姓名對不上）', syncOf([], [LV('A', '甲', '2026-12-03')]), { dur: (c) => { c.MASTER[0].emp_id = 'A2'; c.MASTER[2].emp_id = 'A'; } }, 'hold', () => true],
+    ['離職日×使用者改了同一列的別格（底薪）', syncOf([], [LV('A', '甲', '2026-12-03')]), { dur: (c) => { c.MASTER[0].base = 77; } }, 'send', (m) => m[0].leave_date === '2026-12-03' && m[0].base === 77],
+    ['停用×使用者沒動', syncOf([], [ST('B', '乙', '2026-12-01')]), {}, 'send', (m) => m[1].active === 'false'],
+    ['停用×使用者自己取消在職（同一格、結果一樣）', syncOf([], [ST('B', '乙', '2026-12-01')]), { dur: (c) => { c.MASTER[1].active = 'false'; } }, 'send', (m) => m[1].active === 'false'],
+    ['停用×使用者改編號', syncOf([], [ST('B', '乙', '2026-12-01')]), { dur: (c) => { c.MASTER[1].emp_id = 'B2'; } }, 'hold', (c) => c.MASTER[1].emp_id === 'B2'],
+    ['停用×該列不見了', syncOf([], [ST('B', '乙', '2026-12-01')]), { dur: (c) => { c.MASTER.splice(1, 1); } }, 'hold', (c) => c.MASTER.length === 2],
+    ['停用×使用者改了同一列的離職日（沒有離職日異動：同步時畫面＝後端）', syncOf([], [ST('B', '乙', '2026-12-01')]), { dur: (c) => { c.MASTER[1].leave_date = '2026-12-09'; } }, 'send', (m) => m[1].active === 'false' && m[1].leave_date === '2026-12-09'],
+    ['停用（含離職日）×使用者把離職日改成第三個值', syncOf([], [LV('B', '乙', '2026-12-01'), ST('B', '乙', '2026-12-01')]), { dur: (c) => { c.MASTER[1].leave_date = '2026-12-09'; } }, 'hold', (c) => c.MASTER[1].leave_date === '2026-12-09'],
+    ['新人＋離職＋停用同時、使用者都沒動', syncOf([NEW], [LV('A', '甲', '2026-12-03'), ST('B', '乙', '2026-12-01')]), {}, 'send', (m) => !!m.find((e) => e.emp_id === 'N1') && m[0].leave_date === '2026-12-03' && m[1].active === 'false'],
+  ];
+  for (const [name, resp, act, want, chk] of GRID) {
+    const t = mk(); t.ctx.MASTER = ROWS(); const b = t.btn();
+    if (act.pre) act.pre(t.ctx);
+    const sp = t.startSync(); await settle();
+    const sv = t.ctx.saveMaster(b); await settle();
+    if (act.dur) act.dur(t.ctx);
+    t.log.toasts.length = 0;
+    t.sync.res(clone(resp)); await sp; const r = await sv; await settle();
+    if (want === 'send') {
+      const m = t.log.saves[0] || [];
+      ok(r === true && t.log.saves.length === 1 && chk(m) === true && b.textContent === '✓ 存檔完成', 'I ' + name + '：自動送出一次、內容含同步結果與使用者編輯、顯示存檔完成', { r, n: t.log.saves.length, m, tx: b.textContent });
+    } else {
+      ok(r === false && t.log.saves.length === 0 && t.ctx.MASTER_ST === '' && t.log.toasts.includes('U') && b.disabled === false && b.textContent === '儲存主檔' && chk(t.ctx) === true, 'I ' + name + '：不送、MASTER_ST 作廢、提示、按鈕還原、使用者打的字還在', { r, n: t.log.saves.length, st: t.ctx.MASTER_ST, toasts: t.log.toasts, tx: b.textContent });
+    }
+  }
+  {   // I 沒有人在等存檔：既有行為不變（同步值照樣併進畫面、不動 MASTER_ST）
+    const t = mk(); t.ctx.MASTER = ROWS(); t.ctx.MASTER[0].leave_date = '2026-12-20';
+    const sp = t.startSync(); await settle(); t.sync.res(clone(syncOf([NEW], [LV('A', '甲', '2026-12-03'), ST('B', '乙', '2026-12-01')]))); await sp; await settle();
+    ok(t.log.saves.length === 0 && t.ctx.MASTER_ST === 'S' && t.ctx.MASTER[0].leave_date === '2026-12-03' && t.ctx.MASTER[1].active === 'false' && t.ctx.MASTER.some((e) => e.emp_id === 'N1'), 'I 沒有人在等存檔：同步照舊併入（含蓋掉離職日，與主線相同）、不送、不動 MASTER_ST', { st: t.ctx.MASTER_ST, m: t.ctx.MASTER });
   }
   /* G 同步結束後 MSYNC_RUN 一定清掉、WRITING 歸零（不卡死） */
   {

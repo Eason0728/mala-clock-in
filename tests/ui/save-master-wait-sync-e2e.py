@@ -125,6 +125,24 @@ try:
         pg.wait_for_timeout(500)
         edit_first_id('E779'); sbtn().click(); pg.wait_for_timeout(1200)
         ok('E10 沒有同步在跑：按一下就送一次、顯示「✓ 存檔完成」', len(saves()) == 1 and sbtn().inner_text() == '✓ 存檔完成', (len(saves()), sbtn().inner_text()))
+        # ── 4 外部審查第三輪：同步中按「＋ 新增同仁」撞上同步要帶入的編號 → 不送（免得蓋掉後端剛新增的人） ──
+        fresh(True)
+        new_id = pg.evaluate("addEmpRow(); MASTER[MASTER.length-1].emp_id")
+        sbtn().click(); pg.wait_for_timeout(300)
+        resp = {'ok': True, 'store': 'SSLGF', 'autosync': {'added': [{'emp_id': new_id, 'name': '測試新人甲', 'is_full_time': 'true', 'hire_date': '2026-12-01'}], 'changed': [], 'flags': [], 'recent': []}}
+        held[0].fulfill(status=200, content_type='application/json', body=json.dumps(resp)); pg.wait_for_timeout(1000)
+        ok('E11 同步中按「＋ 新增同仁」、編號撞上同步新人：不送儲存、按鈕還原、提示「先不能儲存」', len(saves()) == 0 and sbtn().inner_text() == '儲存主檔' and '先不能儲存' in pg.inner_text('#msg'), (len(saves()), sbtn().inner_text(), pg.inner_text('#msg')))
+        # ── 5 同步中改了離職日、同步要寫別的值 → 不送、不蓋掉使用者打的字、不顯示存檔完成 ──
+        fresh(True)
+        who = pg.evaluate("({id: MASTER[0].emp_id, name: MASTER[0].name})")
+        pg.evaluate("""()=>{ const el=[...document.querySelectorAll('#p-emp input[type=date]')].find(x=>(x.getAttribute('onchange')||'').indexOf("MASTER[0]['leave_date']")>=0);
+          el.value='2026-12-20'; el.dispatchEvent(new Event('change',{bubbles:true})); }""")
+        sbtn().click(); pg.wait_for_timeout(300)
+        resp = {'ok': True, 'store': 'SSLGF', 'autosync': {'added': [], 'changed': [{'emp_id': who['id'], 'name': who['name'], 'kind': 'leave', 'leave_date': '2026-12-03', 'old': ''}], 'flags': [], 'recent': []}}
+        held[0].fulfill(status=200, content_type='application/json', body=json.dumps(resp)); pg.wait_for_timeout(1000)
+        # 注意：同步併入時 writeFence 會讓進行中的月資料重讀、之後畫面主檔會被後端的值換回來（主線既有機制），所以這裡不看畫面上的日期（單元測試看）；看的是「沒送、沒謊報已存」
+        ok('E12 同步中改了離職日、同步要寫別的值：不送儲存、按鈕還原、提示「先不能儲存」、沒有顯示「✓ 存檔完成」',
+           len(saves()) == 0 and sbtn().inner_text() == '儲存主檔' and '先不能儲存' in pg.inner_text('#msg'), (len(saves()), sbtn().inner_text(), pg.inner_text('#msg')))
         b.close()
 finally:
     proc.terminate()

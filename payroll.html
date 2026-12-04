@@ -3256,13 +3256,25 @@ async function autoSyncMaster1(st,r,run){
   writeFence(st+'|'+ym());   // 主檔被改了：這之前發出、還沒回來的讀取一律作廢（同 syncWrite）
   if(MASTER_ST===st&&Array.isArray(MASTER)){
     const k=e=>String(e&&e.emp_id!=null?e.emp_id:'').trim();
-    add.forEach(x=>{ if(MASTER.some(e=>k(e)===x.emp_id)) return;
+    /* 逐項併入；等著儲存（MASTER_WAIT）的人只有在「每一項都確實併進、而且沒蓋掉使用者打的字」時才可以自動送（run.out 留 ok），否則一律 unsure＝不送：
+       新人：畫面已有同編號（使用者剛按「＋ 新增同仁」、自動編號剛好撞上）→ 沒併進去＝後端剛新增的人會被整店取代蓋掉 → unsure。
+       離職日／停用：找不到那一列（編號被改掉）、同編號有多列、姓名對不上（編號被別列借走）→ unsure；
+         離職日這一格畫面上的值既不是後端原本的值（x.old）也不是同步要寫的值＝使用者改過（同步開始前沒存、或同步期間改的）→ unsure，而且等著儲存時不用同步值蓋掉使用者打的字；
+         停用沒有「使用者改過」的衝突（畫面是在職＝沒動過，已取消在職＝跟同步一樣）。 */
+    const d10=v=>String(v==null?'':v).trim().slice(0,10), nm=v=>String(v==null?'':v).trim(), waiting=MASTER_WAIT;
+    add.forEach(x=>{ if(MASTER.some(e=>k(e)===x.emp_id)){ run.out='unsure'; return; }
       MASTER.push({emp_id:x.emp_id,name:x.name,is_full_time:x.is_full_time,
         base:'',wage:'',ot_rate:'',skill_allow:'',job_allow:'',night_allow:'',mgr_allow:'',attend_cap:'',meal_allow:'',gap_rate:'',
         labor_ins:'',health_ins:'',group_ins:'',pension:'',dormitory:'',co_labor:'',co_health:'',co_pension:'',
         hire_date:x.hire_date||'',leave_date:x.leave_date||'',active:'true',store:st}); });
-    ch.forEach(x=>{ const e=MASTER.find(e=>k(e)===x.emp_id); if(!e){ run.out='unsure'; return; }   // 畫面上找不到那一列（編號剛被改掉）＝同步的離職日／停用併不進去：等著儲存的人不能送，否則整店取代會把它蓋掉
-      if(x.kind==='leave') e.leave_date=x.leave_date; else if(x.kind==='stop') e.active='false'; });
+    ch.forEach(x=>{ const rows=MASTER.filter(e=>k(e)===x.emp_id), e=rows[0];
+      if(!e){ run.out='unsure'; return; }   // 畫面上找不到那一列（編號剛被改掉）
+      if(rows.length>1||nm(e.name)!==nm(x.name)) run.out='unsure';   // 同編號多列、或那個編號現在是別人的
+      if(x.kind==='leave'){
+        const cur=d10(e.leave_date);
+        if(cur!==d10(x.leave_date)&&cur!==d10(x.old)){ run.out='unsure'; if(waiting) return; }   // 使用者改過這一格：等著儲存時不蓋掉
+        e.leave_date=x.leave_date;
+      } else if(x.kind==='stop') e.active='false'; });
     renderEmp(); renderAtt(); vClear();
   } else run.out='unsure';   // 後端有寫入、但這份畫面主檔不是這家店的（MASTER_ST 與 st 大小寫／空字串寫法不同、或還沒讀到）＝併不進去：等著儲存的人不能送，否則整店取代會把新人、離職日、停用蓋掉
   const nStop=ch.filter(x=>x.kind==='stop').length, nLeave=ch.filter(x=>x.kind==='leave').length;
