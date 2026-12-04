@@ -29,13 +29,14 @@ const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle',
 
 const SYNC_OK = { ok: true, autosync: { added: [{ emp_id: 'N1', name: '新人', is_full_time: 'false', hire_date: '2026-12-01' }], changed: [{ emp_id: 'A', kind: 'leave', leave_date: '2026-12-03' }, { emp_id: 'B', kind: 'stop' }], flags: [], recent: [] } };
 
-function mk() {
+function mk(o) {
+  o = o || {};
   const log = { saves: [], syncs: 0, toasts: [], posts: [] };
   const SRV = { master: [{ emp_id: 'A', name: '甲', base: 1, active: 'true', leave_date: '' }, { emp_id: 'B', name: '乙', base: 2, active: 'true', leave_date: '' }, { emp_id: 'C', name: '丙', base: 3, active: 'true', leave_date: '' }] };
   const sync = defer();   // 同步的回應：測試自己決定何時、回什麼
-  const ctx = { STORE: 'S', _ym: '2026-12', ym: () => ctx._ym, RES_GEN: {}, LOAD_INFLIGHT: null, BOOT_BUSY: 0, ONCE: {}, WRITING: 0, WRITE_WAITERS: [], MSYNC: null, MSYNC_RUN: null, MASTER_WAIT: false,
-    MASTER: clone(SRV.master), MASTER_ST: 'S', SAVE_UNSURE_MSG: 'U', BR_BUSY: '系統忙碌，請稍後再試',
-    setTimeout: (f, ms) => (ms >= 1000 ? 0 : setTimeout(f, ms)), clearTimeout, toast: (t) => log.toasts.push(t), syncCurStore: () => String(ctx.STORE).toUpperCase(),
+  const ctx = { STORE: 'STORE' in o ? o.STORE : 'S', _ym: '2026-12', ym: () => ctx._ym, RES_GEN: {}, LOAD_INFLIGHT: null, BOOT_BUSY: 0, ONCE: {}, WRITING: 0, WRITE_WAITERS: [], MSYNC: null, MSYNC_RUN: null, MASTER_WAIT: false,
+    MASTER: clone(SRV.master), MASTER_ST: 'STORE' in o ? o.STORE : 'S', SAVE_UNSURE_MSG: 'U', BR_BUSY: '系統忙碌，請稍後再試',
+    setTimeout: (f, ms) => (ms >= 1000 ? 0 : setTimeout(f, ms)), clearTimeout, toast: (t) => log.toasts.push(t), syncCurStore: () => String(ctx.STORE || 'SSLGF').toUpperCase(),
     renderEmp: () => {}, renderAtt: () => {}, vClear: () => {},
     post: (a, body) => {
       log.posts.push(a + (body && body.mode ? ':' + body.mode : ''));
@@ -47,7 +48,7 @@ function mk() {
   vm.runInContext(FN.map(fnSrc).join('\n'), ctx);
   const btn = () => ({ disabled: false, textContent: '儲存主檔', isConnected: true, cls: new Set(), classList: { add() {}, remove() {} } });
   return { ctx, log, SRV, sync, btn,
-    startSync: () => ctx.autoSyncMaster('S', { store: 'S', staff: [] }) };
+    startSync: () => ctx.autoSyncMaster(ctx.syncCurStore(), { store: ctx.syncCurStore(), staff: [] }) };
 }
 const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], recent: [] } };
 
@@ -171,6 +172,20 @@ const SYNC_NOTHING = { ok: true, autosync: { added: [], changed: [], flags: [], 
     t.sync.res({ ok: false, error: 'timeout' }); await sp; await sv; await settle(); t.log.toasts.length = 0;
     const r = await t.ctx.saveMaster(b);
     ok(r === false && t.log.saves.length === 0 && t.log.toasts.at(-1) === 'U', 'F 結果不明之後再按：照樣不送（防止用舊畫面蓋掉後端已寫入的新人）', t.log.toasts);
+  }
+  /* H STORE 寫法與同步用的門市（syncCurStore 一律大寫、空字串＝SSLGF）不同：後端有寫入但併不進畫面 MASTER → 不送；後端沒寫入 → 照送 */
+  for (const sName of ['mztjs', '']) {
+    for (const wrote of [true, false]) {
+      const t = mk({ STORE: sName }); const b = t.btn();
+      const sp = t.startSync(); await settle();
+      t.ctx.MASTER[0].base = 9;
+      const sv = t.ctx.saveMaster(b); await settle();
+      t.sync.res(clone(wrote ? SYNC_OK : SYNC_NOTHING)); await sp; const r = await sv; await settle();
+      const tag = 'H STORE=' + JSON.stringify(sName) + '、後端' + (wrote ? '有' : '沒有') + '寫入';
+      if (wrote) ok(r === false && t.log.saves.length === 0 && t.ctx.MASTER_ST === '' && t.log.toasts.includes('U') && b.disabled === false && b.textContent === '儲存主檔' && !t.ctx.MASTER.some((e) => e.emp_id === 'N1'),
+        tag + '：併不進畫面 MASTER → 不送、MASTER_ST 作廢、提示、按鈕還原', { r, n: t.log.saves.length, st: t.ctx.MASTER_ST });
+      else ok(r === true && t.log.saves.length === 1 && t.log.saves[0][0].base === 9, tag + '：照常送出', { r, n: t.log.saves.length });
+    }
   }
   /* G 同步結束後 MSYNC_RUN 一定清掉、WRITING 歸零（不卡死） */
   {

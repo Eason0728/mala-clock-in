@@ -3265,7 +3265,7 @@ async function autoSyncMaster1(st,r,run){
     ch.forEach(x=>{ const e=MASTER.find(e=>k(e)===x.emp_id); if(!e){ run.out='unsure'; return; }   // 畫面上找不到那一列（編號剛被改掉）＝同步的離職日／停用併不進去：等著儲存的人不能送，否則整店取代會把它蓋掉
       if(x.kind==='leave') e.leave_date=x.leave_date; else if(x.kind==='stop') e.active='false'; });
     renderEmp(); renderAtt(); vClear();
-  }
+  } else run.out='unsure';   // 後端有寫入、但這份畫面主檔不是這家店的（MASTER_ST 與 st 大小寫／空字串寫法不同、或還沒讀到）＝併不進去：等著儲存的人不能送，否則整店取代會把新人、離職日、停用蓋掉
   const nStop=ch.filter(x=>x.kind==='stop').length, nLeave=ch.filter(x=>x.kind==='leave').length;
   toast('已依同仁名單自動更新薪資主檔：'+[add.length?'帶入新人 '+add.length+' 位（金額待補）':'',nLeave?'填／改離職日 '+nLeave+' 位':'',nStop?'停用 '+nStop+' 位':''].filter(Boolean).join('、')+'。試算數字請按「重新計算」更新');
 }
