@@ -1536,7 +1536,12 @@ function reqMgrApproveHomeIn_(body, cfg) {
   if (stale) return stale;
   var hide = reqHomeHide_(body);
   if (hide && reqInList_(hide, String(body.emp_id == null ? '' : body.emp_id))) return { ok: false, error: 'home_review', message: hide[REQ_ALL_] ? REQ_LIST_BAD_MSG_ : REQ_HOME_MSG_ };
-  return handleMgrApprove(body);
+  // 休假日 8 小時核定檢查的查核標記（2026-12-04 主管「都照推薦」B，Cap10.gs CAP8_AP_NOTE_）：別家店讀不到而放行時回應多 cap8_note（營運系統不顯示，日後查用）；
+  // 開關關、沒載入 Cap10＝標記永遠是 null＝回應跟改之前逐字相同。每次核定前清掉（mini 核定引擎的全域變數跨請求不歸零）
+  if (typeof CAP8_AP_NOTE_ !== 'undefined') CAP8_AP_NOTE_ = null;
+  var res = handleMgrApprove(body);
+  if (typeof CAP8_AP_NOTE_ !== 'undefined' && CAP8_AP_NOTE_ && res && typeof res === 'object') res.cap8_note = CAP8_AP_NOTE_;
+  return res;
 }
 /** {action:'mgr_approve_check', mgr_key, acting_name, date, items:[{emp_id, periods, leaves, late_min, diff_reason, dup_ignore, sched_*}]}
  *  → {ok, date, results:[{emp_id, ok, error, message, approved_hours, status_text}]}（2026-11-14 考勤管理好上手第 1 項）
