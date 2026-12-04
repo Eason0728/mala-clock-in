@@ -28,6 +28,9 @@ const CONFIG = {
   STORE_LAT: 24.7840945,   // 2026-07-13 依店內實測校正（原地址標記點偏差約 35m）
   STORE_LNG: 121.0157448,
   RADIUS_M: 20,             // 允許打卡半徑（公尺）。演變 50→5→30→20；2026-07-14 Eason 指定收緊為 20（已知代價：室內 GPS 飄移＞20m 的在店打卡可能被擋，如 7/13 有一筆 25.5m）
+  // 額外打卡點（2026-12-03，可選；沒有這行＝只有上面的原點）：同一個單位另一個地點也能打卡，規則跟原點完全相同。
+  // 一定要寫成單行 JSON（tools/verify-store-backends.py 照 tools/stores.json 的 extra_points 逐點比對；tools/set-extra-points.py 會幫你寫）：
+  // EXTRA_POINTS: [{"name": "某某第二打卡點", "lat": 24.0, "lng": 120.0, "radius_m": 50}],
   ADMIN_KEY: 'PASTE_ADMIN_KEY_HERE',
   // 上下班交替判斷的回看視窗（小時）：看得到跨夜班前一晚的上班卡，
   // 但昨天忘打的下班卡（超過視窗）不會鎖死今天的上班卡。
@@ -356,6 +359,26 @@ function haversineM(lat1, lng1, lat2, lng2) {
   const a = Math.pow(Math.sin(dPhi / 2), 2) + Math.cos(phi1) * Math.cos(phi2) * Math.pow(Math.sin(dLambda / 2), 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
+}
+
+/**
+ * 額外打卡點（2026-12-03）：CONFIG.EXTRA_POINTS 裡格式正確的點 → [{name, lat, lng, radius_m}]。
+ * 沒設、不是陣列、空陣列＝[]（＝跟以前一樣只有原點）。單一點壞掉（座標不是數字、超出經緯度範圍、半徑不是正數）只略過那一點，
+ * 原點與其他點照常——設定打錯不能讓整家店打不了卡。radius_m 沒寫＝用 CONFIG.RADIUS_M（寫了 null 算壞掉）；半徑超過 200 公尺＝當成打錯、略過；name 不是字串＝空字串。
+ * 同一套檢查在 LineHub.gs lineHubExtraPoints_、clock-line-core.js extraPoints、快速通道 predict.js extraPoints（tests/extra-points.test.js 逐案比對）。
+ */
+function clockExtraPoints_() {
+  const list = (typeof CONFIG !== 'undefined' && CONFIG && Array.isArray(CONFIG.EXTRA_POINTS)) ? CONFIG.EXTRA_POINTS : [];
+  const out = [];
+  list.forEach(function (p) {
+    if (!p || typeof p !== 'object') return;
+    if (typeof p.lat !== 'number' || typeof p.lng !== 'number' || !isFinite(p.lat) || !isFinite(p.lng)) return;
+    if (Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return;
+    const r = p.radius_m === undefined ? CONFIG.RADIUS_M : p.radius_m;   // 沒寫才用店家半徑；寫了 null／字串＝當成壞掉
+    if (typeof r !== 'number' || !isFinite(r) || r <= 0 || r > 200) return;   // 半徑上限 200 公尺（2026-12-03 驗收：打錯成 5000 不能讓整個區域都能打卡）
+    out.push({ name: typeof p.name === 'string' ? p.name : '', lat: p.lat, lng: p.lng, radius_m: r });   // name 不轉型：怪物件不能讓整家店打不了卡
+  });
+  return out;
 }
 
 function genKey(n) {
@@ -792,7 +815,7 @@ function handleClock(body, preRead, preRoster) {   // preRead／preRoster：LINE
   const lat = parseFloat(body.lat);
   const lng = parseFloat(body.lng);
   const deviceId = String(body.device_id || '').replace(/^[=+\-@]/, function (c) { return { '=': '＝', '+': '＋', '-': '－', '@': '＠' }[c]; });
-  const distanceM = Math.round(haversineM(CONFIG.STORE_LAT, CONFIG.STORE_LNG, lat, lng) * 10) / 10;
+  let distanceM = Math.round(haversineM(CONFIG.STORE_LAT, CONFIG.STORE_LNG, lat, lng) * 10) / 10;
   const ts = nowTaipeiIso();
   // 手機沒給或給了怪值就存空白（舊版前端不會帶這個欄位，不能因此讓打卡失敗）
   const rawAccuracy = parseFloat(body.accuracy);
@@ -803,7 +826,15 @@ function handleClock(body, preRead, preRoster) {   // preRead／preRoster：LINE
   // 2026-11-11（B20）：相減後再取到 0.1 公尺。兩個 0.1 一格的數字相減，「剛好等於半徑」時小數運算會多出 0.000000000000004，
   // 被判成超出範圍（例：32.2 − 12.2）。LineHub.gs lineHubPickStore_、clock-line-core.js 同一條算式，要一起改。
   const effectiveDistanceM = Math.max(0, Math.round((distanceM - accuracyCredit) * 10) / 10);
-  const withinRange = effectiveDistanceM <= CONFIG.RADIUS_M;
+  let withinRange = effectiveDistanceM <= CONFIG.RADIUS_M;
+  // 額外打卡點（2026-12-03，例：央廚第二打卡點）：每個點各算一次上面同一條算式（同一個距離公式、同一個誤差折抵），任一點過就過；
+  // distance_m 記最近那個點的距離。CONFIG 沒有 EXTRA_POINTS／空陣列＝這段什麼都不做，跟以前一模一樣。
+  // LineHub.gs lineHubPickStore_、clock-line-core.js pickStore、快速通道 predict.js 同一套規則，要一起改。
+  (typeof clockExtraPoints_ === 'function' ? clockExtraPoints_() : []).forEach(function (p) {
+    const d = Math.round(haversineM(p.lat, p.lng, lat, lng) * 10) / 10;
+    if (Math.max(0, Math.round((d - accuracyCredit) * 10) / 10) <= p.radius_m) withinRange = true;
+    if (d < distanceM) distanceM = d;
+  });
 
   // 檢查順序：重複檢查 → 裝置檢查 → 範圍檢查
   // events.ts 若被 Sheets 轉成 Date 物件要先 normCellTs 正規化，否則交替防呆的回看視窗可能誤判
