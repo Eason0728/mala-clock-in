@@ -897,8 +897,13 @@ def phase_attexp(page, data, exp):
     page.click('button[data-p="attexp"]')
     page.wait_for_timeout(800)
     CM.mark('button「🗂️出勤紀錄表」', '切到出勤紀錄表')
-    page.fill('#axYm', ym)
-    page.dispatch_event('#axYm', 'change')
+    # 2026-12-04：出勤紀錄表的月份跟著最上方（下方自己的門市／月份選單已拿掉）
+    check('出勤紀錄表：下方沒有自己的門市／月份選單，只剩同仁', page.locator('#axStore, #axYm').count() == 0 and page.locator('#axWho').count() == 1)
+    top_ym0 = page.input_value('#ym')   # 結束時還原：後面的階段都用原本的月份
+    if top_ym0 != ym:
+        page.fill('#ym', ym)
+        page.dispatch_event('#ym', 'change')
+        page.wait_for_timeout(1500)
     page.wait_for_selector('.att-sheet', timeout=15000)
     page.wait_for_timeout(500)
     n = page.locator('.att-sheet').count()
@@ -967,14 +972,21 @@ def phase_attexp(page, data, exp):
     check(f'出勤紀錄表：PDF 一人一頁（{page.locator(".att-sheet").count()} 張 → {pages} 頁）',
           pages == page.locator('.att-sheet').count())
     CM.scan(page, '薪酬頁（出勤紀錄表）')
-    # 門市下拉與「重新載入」：真的操作一次，並確認資料仍在
-    page.select_option('#axStore', index=0)
-    page.wait_for_timeout(1200)
-    mark_el(page, '#axStore', '換門市（只有一家時重選同一家）會重新載入')
+    # 最上方換月份（上個月按鈕）→ 出勤表自動換成上個月；再按下個月回來；然後「重新載入」仍在
+    pm = f'{y - 1}-12' if m == 1 else f'{y}-{m - 1:02d}'
+    click(page, 'button.mstep[onclick="stepMonth(-1)"]', '最上方「‹ 上個月」（出勤紀錄表跟著換）')
+    page.wait_for_function("(pm) => document.getElementById('axStat').textContent.includes(pm)", arg=pm, timeout=15000)
+    check('出勤紀錄表：最上方按上個月，出勤表自動換成上個月', pm in text_of(page, '#axStat') and page.locator('.att-sheet').count() >= 1, text_of(page, '#axStat'))
+    click(page, 'button.mstep[onclick="stepMonth(1)"]', '最上方「下個月 ›」回到原月份')
+    page.wait_for_function("(ym) => document.getElementById('axStat').textContent.includes(ym)", arg=ym, timeout=15000)
     click(page, 'button.btn.ghost[onclick="loadAttExp(true)"]', '重新載入出勤紀錄')
     page.wait_for_timeout(1200)
     mark_el(page, '#axWho', '選同仁／選回全部')
     check('出勤紀錄表：重新載入後資料仍在', page.locator('.att-sheet').count() >= len(data['people']))
+    if top_ym0 != ym:
+        page.fill('#ym', top_ym0)
+        page.dispatch_event('#ym', 'change')
+        page.wait_for_timeout(2500)
 
 
 def phase_payroll(page, data, exp_att):

@@ -387,10 +387,8 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-attexp">
   <div class="card noprint">
     <h2>出勤紀錄匯出</h2>
-    <p class="hint">正式出勤紀錄（勞基法施行細則第 21 條：逐日記載至分鐘），供勞檢、稽核、同仁索取。資料來自打卡系統，唯讀；選門市與月份，再選一位同仁或「全部」。每人每月一張表，整月每天都列，Excel 一人一個工作表，PDF 一人一頁（A4，底部留員工／主管簽名）。</p>
+    <p class="hint">正式出勤紀錄（勞基法施行細則第 21 條：逐日記載至分鐘），供勞檢、稽核、同仁索取。資料來自打卡系統，唯讀；門市與月份跟著頁面最上方，再選一位同仁或「全部」。每人每月一張表，整月每天都列，Excel 一人一個工作表，PDF 一人一頁（A4，底部留員工／主管簽名）。</p>
     <div class="row" style="margin-bottom:12px;align-items:flex-end">
-      <div class="fld"><label for="axStore">門市</label><select id="axStore" onchange="loadAttExp(true)" style="min-width:170px"></select></div>
-      <div class="fld"><label for="axYm">月份</label><input type="month" id="axYm" onchange="loadAttExp(true)" style="min-width:150px"></div>
       <div class="fld"><label for="axWho">同仁</label><select id="axWho" onchange="renderAttExp()" style="min-width:160px"><option value="">全部</option></select></div>
       <button class="btn ghost" onclick="loadAttExp(true)">重新載入</button>
       <button class="btn" id="axXlsx" onclick="exportAttExcel()">匯出出勤 Excel</button>
@@ -2668,6 +2666,7 @@ async function switchStore(code){
   // 原本只有切月份會問，切門市是靜默丟掉）
   if(!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
   STORE=String(code); localStorage.setItem('pay_store',STORE); vClear();
+  attFollowTop();   // 出勤紀錄表跟著最上方的門市：舊表立刻清掉（不等 loadMonth），在出勤分頁就同時載新的（代轉自己排隊，同時最多 3 件）
   await loadMonth();
   const on=document.querySelector('#nav button.on');
   if(on&&on.dataset.p==='punch') loadPunch();
@@ -4014,29 +4013,43 @@ function attIsLeft(e,x){
 function attLeftMark(e,x){ return attIsLeft(e,x)?'（已離職）':''; }
 /* ATTX-PURE-END */
 let ATTX={key:'',data:null,master:null,prefix:''};   // master／prefix：判斷「已離職」用的該單位主檔（讀不到＝null＝不標）
-function attStoreOptions(){
-  const sel=$('axStore'); if(!sel||sel.options.length) return;
-  const list=(STORE_LIST||[]).filter((s,i)=>i===0||String(s.clock_ss_id||'').trim());
-  const opts=list.length?list:[{code:STORE||'',name:'本店'}];
-  sel.innerHTML=opts.map(s=>`<option value="${esc(s.code)}">${esc(s.name||s.code)}</option>`).join('');
-  const cur=opts.find(s=>String(s.code)===String(STORE)); if(cur) sel.value=String(cur.code);
+/* 出勤紀錄表的門市與月份＝整頁最上方的 STORE／ym()（2026-12-04：原本下方自己有一組門市／月份選單，跟上面不連動、容易選錯，已拿掉；只剩「同仁」）。
+   不是有打卡系統的單位（門市表沒填 clock_ss_id；第一家照舊放行）沒有出勤資料可讀。 */
+function attHasClock(code){
+  const list=STORE_LIST||[]; const i=list.findIndex(s=>String(s.code)===String(code));
+  return i<=0||!!String(list[i].clock_ss_id||'').trim();
+}
+function attStoreName(code){ const o=(STORE_LIST||[]).find(s=>String(s.code)===String(code)); return (o&&o.name)||code||'這個單位'; }
+/* 把畫面上的出勤表清掉、快取作廢：舊單位／舊月份的表不可以留著，也不能被匯出 */
+function attReset(statHtml){
+  ATTX={key:'',data:null,master:null,prefix:''};
+  $('axBody').innerHTML=''; $('axStat').innerHTML=statHtml||'';
+}
+/* 最上方換了門市或月份（已通過「未存變更」確認才會呼叫）：先清掉舊表；人正停在出勤紀錄表就立刻載入新的，
+   不在這個分頁就不打 API（切回來時 loadAttExp 發現沒有快取才載入）。快速連切以最後一次為準（loadAttExp 回來時比對目前的門市與月份）。 */
+function attFollowTop(){
+  attReset('');
+  const on=document.querySelector('#nav button.on');
+  if(on&&on.dataset.p==='attexp') loadAttExp(true);
 }
 /* 開頁時停在「出勤紀錄表」：管理系統一 ready 就切分頁，這裡會跟 boot 的三支平行呼叫撞在一起，
    超過薪酬代轉同時 3 件的上限就被擋（「系統忙碌」），門市下拉也只剩「本店」——先等 boot 做完（2026-10-30） */
 async function loadAttExp(force){
   try{ await BOOT_P; }catch(e){}
-  attStoreOptions();
-  if(!$('axYm').value) $('axYm').value=ym();
-  const store=$('axStore').value, month=$('axYm').value;
-  if(!/^\d{4}-\d{2}$/.test(month)) return;
+  const store=String(STORE||''), month=ym();
+  if(!/^\d{4}-\d{2}$/.test(month)){ attReset('請先在頁面最上方選好薪資月份。'); return; }
+  if(!attHasClock(store)){
+    attReset('「'+esc(attStoreName(store))+'」沒有接打卡系統，沒有出勤紀錄可看；請在頁面最上方改選有打卡的門市。');
+    $('axWho').innerHTML='<option value="">全部</option>'; return;
+  }
   const key=store+'|'+month;
   if(!force&&ATTX.key===key&&ATTX.data&&ATTX.master){ renderAttExp(); return; }   // master 沒讀到的不算快取：下次再試一次
-  $('axStat').textContent='載入中…'; $('axBody').innerHTML='';
+  $('axStat').textContent='載入中…（'+attStoreName(store)+'　'+month+'）'; $('axBody').innerHTML='';
   // 「已離職」看該單位的薪資主檔：畫面上已載入的主檔就是這一家（MASTER_ST）就直接用，否則多讀一次（與出勤資料平行）；讀不到＝不標（attIsLeft）
   const useM=MASTER_ST===store&&Array.isArray(MASTER);
   const [r,mr]=await Promise.all([post('payroll_attendance_export',{store,ym:month},{noToast:true}),   // 排隊與「忙碌」重試在 post（bridgeCallQueued）
     useM?Promise.resolve({ok:true,master:MASTER}):post('payroll_master_get',{store},{noToast:true,quiet:true})]);
-  if($('axStore').value!==store||$('axYm').value!==month) return;   // 等的時候換了門市／月份：交給新的那次
+  if(String(STORE||'')!==store||ym()!==month) return;   // 等的時候最上方換了門市／月份：交給新的那次
   if(!r.ok){ ATTX={key:'',data:null,master:null,prefix:''}; $('axStat').innerHTML='<span class="bad">讀取失敗：'+esc(r.message||r.error||'')+'</span>'; return; }
   const sr=(STORE_LIST||[]).find(x=>String(x.code)===String(store))||{};
   ATTX={key,data:r,master:(mr&&mr.ok&&Array.isArray(mr.master))?mr.master.slice():null,prefix:String(sr.emp_prefix||'')};
@@ -4240,6 +4253,7 @@ $('ym').addEventListener('change',function(){
   if(!confirmLeaveAtt('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }
   YM_LAST=$('ym').value;
   loadMonth();
+  attFollowTop();   // 出勤紀錄表跟著最上方的月份
 });
 let YM_LAST=$('ym').value;
 const BOOT_P=boot();
