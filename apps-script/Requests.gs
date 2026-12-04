@@ -1746,13 +1746,34 @@ function handleMgrReqVoid_(body, viaAuth) {
     if (why) return { ok: false, error: 'upper_review', message: reqUpperMsg_(why) };
     if (!r.proxy_by && !reqIsMiss_(r) && reqKeyBlind_(mgr, ss)) return { ok: false, error: 'upper_review', message: REQ_KEY_BLIND_MSG_ };
     // 那天的核定一起打回待核定（2026-11-14 Eason 1A 2A）：工時核定＋假別紀錄搬到留底分頁，搬完才標作廢；搬的時候出錯＝單子不作廢、請主管再按一次
-    var revoked;
-    try { revoked = reqRevokeFinal_(ss, String(r.emp_id), reqFinalName_(ss, r), String(r.date), '作廢申請 ' + String(r.id) + '（' + actor + '）：' + reason); }
+    var revoked, moved = reqRevokeMirrorOn_() ? [] : null;   // moved：這次實際搬走的列（作廢同步用；開關關＝null，跟改版前一樣）
+    try { revoked = reqRevokeFinal_(ss, String(r.emp_id), reqFinalName_(ss, r), String(r.date), '作廢申請 ' + String(r.id) + '（' + actor + '）：' + reason, moved); }
     catch (err) { console.log('mgr_req_void 打回核定失敗：' + err); return { ok: false, error: 'revoke_failed', message: '這天的核定沒有打回成功，申請也還沒作廢，請再按一次' }; }
     reqHeads_(sh);   // 舊分頁沒有 voided_* 欄，先補表頭
     reqSetCells_(sh, r.__rowIndex, { status: 'voided', voided_at: nowTaipeiIso(), voided_by: actor, void_reason: reason });
-    return { ok: true, id: String(r.id), status: 'voided', date: String(r.date), revoked: revoked };
+    var out = { ok: true, id: String(r.id), status: 'voided', date: String(r.date), revoked: revoked };
+    // 作廢已經完成（留底搬完、單子標作廢）之後，才去拿掉別家抄過去的鏡像列（2026-12-03 主管選乙）；失敗不影響作廢、留給 04:00 重抄
+    var mp = moved ? reqMirrorPush_(ss, r, moved) : null;
+    if (mp) out.mirror = mp;
+    return out;
   } finally { lock.releaseLock(); }
+}
+
+/* ── 作廢時同步拿掉別家的鏡像列（2026-12-03 主管選「乙，作廢時同步拿掉」）──
+   開關 REVOKE_MIRROR_SYNC（指令碼屬性，保護性修正）：沒設、空白、亂填＝開；只有 off（不分大小寫、可帶空白）＝關。
+   關＝跟改版前逐位元組相同（作廢不收集搬走的列、不推、reqRevokeFinal_ 搬假別紀錄不排除鏡像列）。
+   開＝兩件事：①作廢後呼叫 Mirror.gs mirrorPushRevoke_（只有設了 MirrorPushConfig.js 的來源店會真的做事）；
+              ②reqRevokeFinal_ 搬 leave 時跳過鏡像列（跟 approved 一樣；在抄入方打回時不把別家抄來的列當本店正本搬走）。 */
+function reqRevokeMirrorOn_() {
+  var v = null;
+  try { v = reqProp_('REVOKE_MIRROR_SYNC'); } catch (e) { return true; }   // 讀不到屬性＝開（保護性）
+  return String(v == null ? '' : v).trim().toLowerCase() !== 'off';
+}
+/** 呼叫 Mirror.gs 的作廢同步；沒載入 Mirror.gs 的店回 null。絕不丟錯（作廢已經完成）。 */
+function reqMirrorPush_(ss, r, moved) {
+  if (!moved || !moved.length || typeof mirrorPushRevoke_ !== 'function') return null;
+  try { return mirrorPushRevoke_({ req_id: String(r.id), emp_id: String(r.emp_id), date: String(r.date), moved: moved, ss: ss }); }
+  catch (e) { console.log('mgr_req_void 作廢同步失敗（作廢已完成，留給重抄）：' + e); return { result: 'failed', error: 'push_error' }; }
 }
 
 /* ── 作廢申請時，那天的核定一起打回待核定（2026-11-14 Eason：1A 整天打回、2A 四種單都算、3A 鎖月由營運系統擋、4A 舊資料先只讀列清單）──
@@ -1773,7 +1794,7 @@ function reqFinalCount_(ss, emp, name, date) {
   return { approved: a, leave: l };
 }
 /** 把一張分頁裡符合 match 的列搬到留底分頁（先寫留底、再由下往上刪）。回搬了幾列。 */
-function reqMoveRows_(ss, sh, bakName, extraHead, match, extraVals) {
+function reqMoveRows_(ss, sh, bakName, extraHead, match, extraVals, sink) {
   if (!sh) return 0;
   var vals = sh.getDataRange().getValues();
   if (!vals.length) return 0;
@@ -1784,6 +1805,8 @@ function reqMoveRows_(ss, sh, bakName, extraHead, match, extraVals) {
     drop.push({ row: i + 1, vals: keep });
   }
   if (!drop.length) return 0;
+  // sink（作廢同步用，2026-12-03）：把要搬的列原樣記下來（表頭＋內容），讓 Mirror.gs 找抄入方對應的鏡像列；沒給＝跟以前一樣
+  if (sink) drop.forEach(function (d) { sink.rows.push({ sheet: sink.sheet, head: head.map(function (h) { return h == null ? '' : String(h); }), vals: d.vals.slice() }); });
   var bak = ss.getSheetByName(bakName);
   if (!bak) { bak = ss.insertSheet(bakName); bak.appendRow(head.concat(extraHead)); }
   drop.forEach(function (d) { bak.appendRow(d.vals.concat(extraVals)); });
@@ -1802,18 +1825,24 @@ function reqLeaveOwner_(ss, emp, name) {
   });
   return owner === null || owner === String(emp);
 }
-function reqRevokeFinal_(ss, emp, name, date, why) {
+/** moved（選填，作廢同步用）：陣列；有給就把這次搬走的列一列一列推進去（{sheet, head, vals}）。回傳值不變。 */
+function reqRevokeFinal_(ss, emp, name, date, why, moved) {
   var now = nowTaipeiIso();
+  var sinkA = moved ? { sheet: 'approved', rows: moved } : undefined, sinkL = moved ? { sheet: 'leave', rows: moved } : undefined;
   var a = reqMoveRows_(ss, ss.getSheetByName('approved'), BIND_REVOKE_SHEET_, ['revoked_at', 'revoke_reason'], function (row, h) {
     var im = h.indexOf('mirror_src');
     return normCellDate(row[h.indexOf('date')]) === date && String(row[h.indexOf('emp_id')]) === emp && !(im >= 0 && String(row[im] || '').trim());
-  }, [now, why]);
+  }, [now, why], sinkA);
   // 假別紀錄只有姓名、沒有編號：同名的人照薪資的算法（Payroll.gs nameToEmp）算給名冊最後一位同名的人。
   // 作廢的不是那一位＝這些假別紀錄不是他的，不搬（2026-11-15 考勤挑錯 B14：原本作廢甲的單會把同名乙那天的假別搬走）
   if (name && !reqLeaveOwner_(ss, emp, name)) name = '';
+  // 鏡像列（mirror_src 有值，別家抄來的）跟 approved 一樣不搬（2026-12-03；開關 REVOKE_MIRROR_SYNC＝off 時照舊連鏡像列一起搬）：
+  //   正本在來源店，抄入方打回不能把它當本店的搬走（搬了隔天 04:00 又抄回來，中間薪資少算）
+  var skipMirror = reqRevokeMirrorOn_();
   var l = !name ? 0 : reqMoveRows_(ss, ss.getSheetByName('leave'), REQ_LEAVE_REVOKE_SHEET_, ['emp_id', 'revoked_at', 'revoke_reason'], function (row, h) {
+    if (skipMirror) { var im = h.indexOf('mirror_src'); if (im >= 0 && String(row[im] || '').trim()) return false; }
     return normCellDate(row[h.indexOf('日期')]) === date && String(row[h.indexOf('姓名')] || '').trim() === name;
-  }, [emp, now, why]);
+  }, [emp, now, why], sinkL);
   return { approved: a, leave: l };
 }
 
