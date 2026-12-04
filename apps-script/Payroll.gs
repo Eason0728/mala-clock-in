@@ -8554,6 +8554,53 @@ function payAttendanceBuild(ym, rosterRows, eventRows, approvedRows, leaveRows, 
   });
   return { employees: employees };
 }
+/* 出勤紀錄表「支援 ○○店 4H」（2026-12-04 主管）：替本店同仁有支援的日子多帶 support:[{name, hours, trip?}]，其他欄位一個字都不動，不進任何合計。
+ *  哪些算支援＝薪資頁「跨店支援逐日明細」同一份結果（paySupportAutoCore_ 的 stores＋cross：打卡對照認人、別家主管已核定、not_support 不算、2026-11 起）；
+ *  總部鏡像抄進本店的那天，來源店不再列一次。trip＝那天在支援帳號是整天出差，不是支援上班。
+ *  只帶計薪單位是這家店的人；別家的打卡表讀不到、或讀太久（PAY_ATT_SUP_MS_）＝那家不列。回 true＝有沒讀到的。 */
+var PAY_ATT_SUP_MS_ = 20000;
+function payAttSupport_(st, ym, employees) {
+  if (!payXsupOn_(ym)) return false;
+  let miss = false;
+  try {
+    const d = payXsupData_(true), read = d.approvedMap, t0 = Date.now(), trip = {}, mirror = {}, by = {};
+    const storeBy = payXsupStoreBy_(d.stores), ck = function (c) { return payXsupClockKey_(c, storeBy); };   // 共用同一份打卡表的門市算同一家
+    d.events = null;   // 只要已核定的，不讀別家打卡事件
+    d.approvedMap = function (code) {
+      let m = {};
+      try { if (Date.now() - t0 > PAY_ATT_SUP_MS_) throw new Error('timeout'); m = read(code); }
+      catch (e) { miss = true; Logger.log('payAttSupport_ 沒讀到 ' + code + '：' + (e && e.message)); }
+      Object.keys(m).forEach(function (dt) {
+        Object.keys(m[dt]).forEach(function (id) {
+          const r = m[dt][id];
+          if (!String(r.periods || '') && String(r.status_text || '').split('、').indexOf('出差') >= 0) trip[ck(code) + '|' + payXsupId_(id) + '|' + dt] = true;
+        });
+      });
+      return m;
+    };
+    const auto = paySupportAutoCore_(ym, st, d);
+    if (auto.empty) miss = true;   // 打卡對照沒同步或讀不到＝不知道誰有支援
+    payClockRead(st, 'approved').forEach(function (r) {
+      if (payIsMirrorRow_(r)) mirror[payXsupId_(r.emp_id) + '|' + normCellDate(r.date) + '|' + ck(r.mirror_src)] = true;
+    });
+    Object.keys(auto.byEmp).forEach(function (id) {
+      const ent = auto.byEmp[id], k = payXsupId_(id);
+      ent.stores.concat(ent.cross).forEach(function (s) {
+        s.days.forEach(function (x) {
+          if (mirror[k + '|' + x.date + '|' + ck(s.code)]) return;
+          const o = { name: s.name, hours: x.hours };
+          if (trip[ck(s.code) + '|' + s.acct + '|' + x.date]) o.trip = true;
+          ((by[k] = by[k] || {})[x.date] = by[k][x.date] || []).push(o);
+        });
+      });
+    });
+    employees.forEach(function (e) {
+      const mine = by[payXsupId_(e.emp_id)];
+      if (mine) e.days.forEach(function (x) { if (mine[x.date]) x.support = mine[x.date]; });
+    });
+  } catch (e) { miss = true; Logger.log('payAttSupport_：' + (e && e.message)); }   // 支援只是附註：出勤表照常出
+  return miss;
+}
 /** 管理者：某店某月出勤紀錄（逐日、整月）。{admin_key, store, ym, emp_id?} 唯讀，不寫任何東西。 */
 function handlePayrollAttendanceExport(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
@@ -8565,8 +8612,9 @@ function handlePayrollAttendanceExport(body) {
   const srow = payStoreRow(st) || {};
   const built = payAttendanceBuild(ym, payClockRead(st, 'roster'), payClockRead(st, 'events'),
     payClockRead(st, 'approved'), payClockRead(st, 'leave'), body.emp_id ? String(body.emp_id) : '', payClockRead(st, 'requests'), st, payRequestsFor_(st));
+  const supMiss = payAttSupport_(st, ym, built.employees);
   return { ok: true, store: st, store_name: String(srow.name || st), ym: ym,
-    generated_at: nowTaipeiIso(), employees: built.employees };
+    generated_at: nowTaipeiIso(), employees: built.employees, support_partial: supMiss || undefined };
 }
 /** 管理者：出勤紀錄表上的申請證明（2026-10-30）。{admin_key, store, attach_id} → {ok, mime, data}。
  *  驗：這個附件掛在那家店某筆已核准的申請上、而且檔案在附件資料夾裡（不能拿 ID 撈任意雲端檔）。唯讀。 */
