@@ -918,8 +918,8 @@ def phase_attexp(page, data, exp):
         want_in = hhmm(p['segments'][0][0])
         if want_in not in cells[2]:
             bad.append(f'{p["name"]} 打卡欄少了 {want_in}：{cells[2]!r}')
-        if cells[5].strip() and abs(float(cells[5]) - e['approved']) > 0.001:
-            bad.append(f'{p["name"]} 核定 {cells[5]} ≠ {e["approved"]}')
+        if cells[4].strip() and abs(float(cells[4]) - e['approved']) > 0.001:
+            bad.append(f'{p["name"]} 核定 {cells[4]} ≠ {e["approved"]}')
     check('出勤紀錄表：當天打卡時間與核定時數對得上獨立算出的預期', not bad, '；'.join(bad[:3]))
     # 選單一同仁
     first = data['people'][0]

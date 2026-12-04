@@ -171,11 +171,10 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px;borde
 .att-tbl{table-layout:fixed;width:100%;border-collapse:collapse;font-size:11.5px}
 .att-tbl th,.att-tbl td{border:1px solid #cfc7bf;padding:2px 4px;text-align:center;white-space:normal;word-break:break-all;line-height:1.35;vertical-align:middle}
 .att-tbl th{background:#f3eee9;color:var(--ink);font-size:11px}
-.att-tbl td.l{text-align:left}
+.att-tbl td.l{text-align:left;word-break:normal;overflow-wrap:anywhere}
 .att-tbl tr.off td{background:#faf7f3;color:#8a817a}
 .att-tbl tr.wk td{background:#f8f5f1}
 .att-tbl .mute{color:#b3aaa1}
-.att-tbl .warn{color:var(--bad);font-weight:700}
 .att-proof{border:0;background:none;cursor:pointer;font-size:13px;padding:0 2px;line-height:1}
 .att-proof-view{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:50;display:flex;align-items:center;justify-content:center;padding:16px}
 .att-proof-view .apv-card{background:#fff;color:var(--ink);border-radius:10px;padding:12px;max-width:min(720px,100%);max-height:100%;overflow:auto;text-align:right}
@@ -3910,7 +3909,6 @@ function attSegText(s){
   if(s.in) return s.in+'–（未打下班卡）';
   return '（未打上班卡）–'+s.out;
 }
-function attInvalidText(x){ return x.time+' '+(x.type==='in'?'上班':x.type==='out'?'下班':x.type)+'（'+x.label+'）'; }
 function attLeaveText(d){
   return (d.leave||[]).map(l=>l.type+(l.hours!=null?' '+l.hours+'H':'')).join('；');
 }
@@ -3934,8 +3932,27 @@ function attOtNote(d){
   const h=Number(d.ot_h);
   return h>0?'加班 '+(Math.round(h*100)/100)+'H':'';
 }
+/* 狀態欄帶出差、補休與各種假別的時數（2026-12-04 主管）：「出差 8H」「補休 4H」「特休假 8H」。
+   來源＝後端 d.leave（打卡 leave 分頁，跟「請假」欄、請假合計同一份；作廢或退回的單不在裡面），同日同假別多筆相加。純顯示，不進任何合計。
+   ・核定狀態已有同一個詞（「出差」）→ 就地補時數，不重複列；「全天請假」→ 換成實際假別時數
+   ・時數沒填的假別不寫（不猜）；這時「全天請假」「出差」照原字樣 */
+function attStatusLeave(d){
+  const sum=new Map();
+  (d.leave||[]).forEach(l=>{ const t=String(l.type||'').trim(); if(t) sum.set(t,(sum.has(t)?sum.get(t):0)+(l.hours==null||l.hours===''?NaN:Number(l.hours))); });
+  const parts=attStatusText(d).split('、').filter(Boolean), add=[];
+  let all=true;
+  sum.forEach((h,t)=>{
+    if(!(h>0)){ all=false; return; }
+    const txt=t+' '+(Math.round(h*100)/100)+'H', i=parts.indexOf(t);
+    if(i>=0) parts[i]=txt;
+    else if(!parts.some(p=>p.indexOf(t+' ')===0)) add.push(txt);
+  });
+  const g=all&&add.length?parts.indexOf('全天請假'):-1;
+  if(g>=0) parts.splice(g,1);
+  return parts.concat(add).join('、');
+}
 function attStatusFull(d){
-  return [attStatusText(d),attMissNote(d),attOtNote(d)].filter(Boolean).join('、');
+  return [attStatusLeave(d),attMissNote(d),attOtNote(d)].filter(Boolean).join('、');
 }
 /* 一天 → 表格各欄的純文字（Excel 與畫面共用同一份，避免兩邊不一致）。
    sep＝同一格內多筆的分隔：畫面用換行（預設）；Excel 用「、」——社群版 SheetJS 不能設儲存格自動換行，
@@ -3945,7 +3962,6 @@ function attDayCells(d,sep){
   return {
     date:d.date, weekday:d.weekday,
     punch:(d.segments||[]).map(attSegText).join(j),
-    invalid:(d.invalid||[]).map(attInvalidText).join(j),
     periods:attPeriodsText(d,j),
     hours:d.approved_hours==null?'':d.approved_hours,
     leave:attLeaveText(d),
@@ -4033,7 +4049,6 @@ function attSheetHtml(e){
     const nl=t=>esc(t).replace(/\n/g,'<br>');
     return `<tr class="${wk?'wk':''}"><td>${esc(c.date.slice(5))}</td><td>${esc(c.weekday)}</td>
       <td>${nl(c.punch)||'<span class="mute"></span>'}</td>
-      <td class="warn">${nl(c.invalid)}</td>
       <td>${nl(c.periods)}</td><td>${c.hours===''?'':esc(c.hours)}</td>
       <td>${esc(c.leave)}${(day.attach||[]).map(a=>`<button type="button" class="att-proof" data-aid="${esc(a.attach_id)}" title="看${esc(a.label)}的證明" aria-label="看${esc(a.label)}的證明">📎</button>`).join('')}</td><td class="l">${esc(c.status)}</td></tr>`;
   }).join('');
@@ -4044,11 +4059,11 @@ function attSheetHtml(e){
       <div><b>公司　</b>${esc(ATT_COMPANY)}</div><div><b>門市　</b>${esc(d.store_name)}</div><div><b>年月　</b>${esc(d.ym)}</div>
       <div><b>姓名　</b>${esc(e.name)}${attLeftMark(e,ATTX)}</div><div><b>工號　</b>${esc(e.emp_id)}</div><div><b>匯出時間　</b>${esc(d.generated_at.replace('T',' ').slice(0,16))}</div>
     </div>
-    <table class="att-tbl"><colgroup><col style="width:7.5%"><col style="width:5%"><col style="width:17%"><col style="width:17%"><col style="width:15%"><col style="width:7%"><col style="width:12%"><col style="width:19.5%"></colgroup>
-      <thead><tr><th>日期</th><th>星期</th><th>實際打卡</th><th>未入帳的卡（不計）</th><th>主管核定時段</th><th>核定時數</th><th>請假</th><th>狀態</th></tr></thead>
+    <table class="att-tbl"><colgroup><col style="width:7.5%"><col style="width:5%"><col style="width:17%"><col style="width:15%"><col style="width:7%"><col style="width:12%"><col style="width:36.5%"></colgroup>
+      <thead><tr><th>日期</th><th>星期</th><th>實際打卡</th><th>主管核定時段</th><th>核定時數</th><th>請假</th><th>狀態</th></tr></thead>
       <tbody>${rows}</tbody></table>
     <div class="att-sum"><span>核定時數合計：${esc(t.approved_hours)} 小時</span><span>請假時數合計：${esc(t.leave_hours)} 小時</span><span>出勤天數：${esc(t.work_days)} 天</span>${t.pending_days?`<span class="warn">尚有 ${esc(t.pending_days)} 天有打卡未核定</span>`:''}${t.miss_count>=3?`<span class="warn">本月忘打卡補登 ${esc(t.miss_count)} 次</span>`:''}</div>
-    <div class="att-note">出勤天數＝核定時數大於 0 的天數。未入帳的卡（超出範圍、待核准裝置、被系統擋下）不計入工時。本表依打卡系統紀錄與主管核定產生。</div>
+    <div class="att-note">出勤天數＝核定時數大於 0 的天數。本表依打卡系統紀錄與主管核定產生。</div>
     <div class="att-sign"><div>員工簽名：</div><div>主管簽名：</div></div>
   </div>`;
 }
@@ -4109,19 +4124,19 @@ async function exportAttExcel(){
       ['公司',ATT_COMPANY,'門市',d.store_name,'年月',d.ym],
       ['姓名',e.name+attLeftMark(e,ATTX),'工號',e.emp_id,'匯出時間',d.generated_at.replace('T',' ').slice(0,16)],
       [],
-      ['日期','星期','實際打卡','未入帳的卡（不計）','主管核定時段','核定時數','請假','狀態']
+      ['日期','星期','實際打卡','主管核定時段','核定時數','請假','狀態']
     ];
     e.days.forEach(day=>{ const c=attDayCells(day,'、');
-      aoa.push([c.date,c.weekday,c.punch,c.invalid,c.periods,c.hours,c.leave+(c.proof?'（'+c.proof+'）':''),c.status]); });
+      aoa.push([c.date,c.weekday,c.punch,c.periods,c.hours,c.leave+(c.proof?'（'+c.proof+'）':''),c.status]); });
     aoa.push([]);
     aoa.push(['核定時數合計',e.totals.approved_hours,'請假時數合計',e.totals.leave_hours,'出勤天數',e.totals.work_days]);
     if(e.totals.pending_days) aoa.push(['尚有有打卡未核定的天數',e.totals.pending_days]);
     if(e.totals.miss_count>=3) aoa.push(['本月忘打卡補登次數',e.totals.miss_count]);
-    aoa.push(['出勤天數＝核定時數大於 0 的天數；未入帳的卡不計入工時。']);
+    aoa.push(['出勤天數＝核定時數大於 0 的天數。']);
     aoa.push([]);
     aoa.push(['員工簽名：','','','主管簽名：']);
     const ws=XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols']=[{wch:12},{wch:6},{wch:24},{wch:30},{wch:22},{wch:10},{wch:16},{wch:26}];
+    ws['!cols']=[{wch:12},{wch:6},{wch:24},{wch:22},{wch:10},{wch:16},{wch:56}];
     XLSX.utils.book_append_sheet(wb,ws,attSheetName(e,used));
   });
   const who=list.length===1?list[0].name:'全部';
