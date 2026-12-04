@@ -14,6 +14,15 @@
 
 換版時開關都沒開＝回應與換版前逐字相同（`tests/mm-wp6-google.test.js` 對基準版本比），所以第 2 步做到一半、或第 2、3 步之間，同仁與主管都感覺不到差別。
 
+## 綁死的值（給只檢查腳本用；內容的 sha1 前 12 碼＝`shasum` 的結果，`git diff --numstat origin/main`）
+| 雲端檔 | 服務中應該是（＝origin/main `79c1b0e` 那份） | 新檔（這個分支） | 增減行 |
+|---|---|---|---|
+| `Requests.js` | `a2b61e8a04c5`（＝attb4 12/04 上線的新檔，九店 `--go` 紀錄都在 `attb4-deploy/runs/`） | `5c71c618f1c6` | +7 −4 |
+| `DutyFeed.js` | `ba54e7b1abb0`（attb4 沒動它；是不是＝九店服務中＝**未確認**，要用只檢查模式比） | `13ee048ea4d7` | +3 −2 |
+| `RelayG.js` | `e4e2000a321e`（同 attb4） | `bd016e1a6072` | +19 −6 |
+允許改動的頂層名稱：`handleReqAttach_`；`dutyWbTarget_`、`DUTY_LINE_ACTIONS_`、`dutyLineWbRun_`（只改註解）；`RELAYG_ROW_SHEETS_`、`handleRelayPull_`、`relayGLockRowsIn_`、`relayGLockRowsBlock_`。
+**這包沒有 `mm-wp6-deploy` 腳本**（attb4 的骨架綁死四檔＋`程式碼.js` 合併，沒有真的對正式環境跑過就改常數風險大）：換版前請大腦照 attb4 的 `attb4_common.py` 改 `TARGETS`（拿掉 `程式碼.js`、`AttDigest.js`，換成上表三檔）、`DEPLOY_REF`、`--expect-sha1`，先只檢查（不加 `--go`）。
+
 ## 時段
 同 attb4：平日 14:00–16:30、每天 01:00–03:15；硬性避開 03:15–04:50、05:25–07:10（光復 06:00 薪資草稿）、08:25–09:20、08:45–11:00、19:45–22:00。
 
