@@ -897,8 +897,13 @@ def phase_attexp(page, data, exp):
     page.click('button[data-p="attexp"]')
     page.wait_for_timeout(800)
     CM.mark('button「🗂️出勤紀錄表」', '切到出勤紀錄表')
-    page.fill('#axYm', ym)
-    page.dispatch_event('#axYm', 'change')
+    # 2026-12-04：出勤紀錄表的月份跟著最上方（下方自己的門市／月份選單已拿掉）
+    check('出勤紀錄表：下方沒有自己的門市／月份選單，只剩同仁', page.locator('#axStore, #axYm').count() == 0 and page.locator('#axWho').count() == 1)
+    top_ym0 = page.input_value('#ym')   # 結束時還原：後面的階段都用原本的月份
+    if top_ym0 != ym:
+        page.fill('#ym', ym)
+        page.dispatch_event('#ym', 'change')
+        page.wait_for_timeout(1500)
     page.wait_for_selector('.att-sheet', timeout=15000)
     page.wait_for_timeout(500)
     n = page.locator('.att-sheet').count()
@@ -967,14 +972,21 @@ def phase_attexp(page, data, exp):
     check(f'出勤紀錄表：PDF 一人一頁（{page.locator(".att-sheet").count()} 張 → {pages} 頁）',
           pages == page.locator('.att-sheet').count())
     CM.scan(page, '薪酬頁（出勤紀錄表）')
-    # 門市下拉與「重新載入」：真的操作一次，並確認資料仍在
-    page.select_option('#axStore', index=0)
-    page.wait_for_timeout(1200)
-    mark_el(page, '#axStore', '換門市（只有一家時重選同一家）會重新載入')
+    # 最上方換月份（上個月按鈕）→ 出勤表自動換成上個月；再按下個月回來；然後「重新載入」仍在
+    pm = f'{y - 1}-12' if m == 1 else f'{y}-{m - 1:02d}'
+    click(page, 'button.mstep[onclick="stepMonth(-1)"]', '最上方「‹ 上個月」（出勤紀錄表跟著換）')
+    page.wait_for_function("(pm) => { const t = document.getElementById('axStat').textContent; return t.includes(pm) && t.includes('共'); }", arg=pm, timeout=15000)
+    check('出勤紀錄表：最上方按上個月，出勤表自動換成上個月', pm in text_of(page, '#axStat') and page.locator('.att-sheet').count() >= 1, text_of(page, '#axStat'))
+    click(page, 'button.mstep[onclick="stepMonth(1)"]', '最上方「下個月 ›」回到原月份')
+    page.wait_for_function("(ym) => { const t = document.getElementById('axStat').textContent; return t.includes(ym) && t.includes('共'); }", arg=ym, timeout=15000)
     click(page, 'button.btn.ghost[onclick="loadAttExp(true)"]', '重新載入出勤紀錄')
     page.wait_for_timeout(1200)
     mark_el(page, '#axWho', '選同仁／選回全部')
     check('出勤紀錄表：重新載入後資料仍在', page.locator('.att-sheet').count() >= len(data['people']))
+    if top_ym0 != ym:
+        page.fill('#ym', top_ym0)
+        page.dispatch_event('#ym', 'change')
+        page.wait_for_timeout(2500)
 
 
 def phase_payroll(page, data, exp_att):
@@ -1129,11 +1141,20 @@ def phase_staff_sync(page):
     def new_count():
         m = _re.search(r'新人\s*(\d+)', text_of(page, '#staffSync'))
         return int(m.group(1)) if m else None
+    # 2026-12-04：這個框只在「員工設定」分頁顯示。先確認停在別的分頁（薪資計算）時看不到，再切過去才有得按
+    shown = lambda: page.evaluate("() => { const e = document.getElementById('staffSync'); return !!e && e.getClientRects().length > 0; }")
+    check('差異清單：在別的分頁（薪資計算）看不到', not shown(), '')
+    click_text(page, '#nav', '員工設定', '切到員工設定看差異清單')
+    page.wait_for_timeout(600)
+    check('差異清單：切到員工設定才看得到', shown(), '')
     before = new_count()
-    if before is None or not click_text(page, '#staffSync', '看清單', '展開差異清單', exact=True):
+    # 逐分頁掃描時，員工設定分頁那一輪可能已經按過「看清單」（框只在這個分頁，掃一輪就點一次）：已經展開就不再按
+    already_open = '收起' in text_of(page, '#staffSync')
+    if before is None or (not already_open and not click_text(page, '#staffSync', '看清單', '展開差異清單', exact=True)):
         check('差異清單：有新人可帶入', False, text_of(page, '#staffSync')[:80])
         return
     page.wait_for_timeout(400)
+    CM.scan(page, '薪酬頁（員工設定・差異清單展開）')
     for label, done in (('帶入', '已帶入'), ('重新啟用', '已重新啟用')):
         if not click_text(page, '#staffSync', label, f'差異清單「{label}」（寫入主檔）', exact=True):
             check(f'差異清單：有「{label}」可按', False)
@@ -1143,6 +1164,7 @@ def phase_staff_sync(page):
         check(f'差異清單：按「{label}」後提示「{done}…」', done in msg, msg)
     after = new_count()
     check(f'差異清單：新人數減 2（{before} → {after}）', after == before - 2, str(after))
+    click_text(page, '#staffSync', '收起', '收起差異清單', exact=True)
 
 
 def _has_number(text, value):

@@ -280,10 +280,6 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 
 <main>
 
-<!-- 同仁名單 ↔ 薪資主檔差異（2026-10-28，Eason 選 B：不自動建檔，財務按了才寫入）；只在管理系統裡顯示。
-     noprint：放在分頁外面，列印出勤紀錄表、薪資 PDF 時原本會多印一頁這個框（2026-11-01 e2e 抓到） -->
-<div class="card noprint" id="staffSync" style="display:none;padding:14px 18px"></div>
-
 <section class="panel on" id="p-dash">
   <div class="stats" id="dashStats"></div>
   <div class="card">
@@ -387,10 +383,8 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-attexp">
   <div class="card noprint">
     <h2>出勤紀錄匯出</h2>
-    <p class="hint">正式出勤紀錄（勞基法施行細則第 21 條：逐日記載至分鐘），供勞檢、稽核、同仁索取。資料來自打卡系統，唯讀；選門市與月份，再選一位同仁或「全部」。每人每月一張表，整月每天都列，Excel 一人一個工作表，PDF 一人一頁（A4，底部留員工／主管簽名）。</p>
+    <p class="hint">正式出勤紀錄（勞基法施行細則第 21 條：逐日記載至分鐘），供勞檢、稽核、同仁索取。資料來自打卡系統，唯讀；門市與月份跟著頁面最上方，再選一位同仁或「全部」。每人每月一張表，整月每天都列，Excel 一人一個工作表，PDF 一人一頁（A4，底部留員工／主管簽名）。</p>
     <div class="row" style="margin-bottom:12px;align-items:flex-end">
-      <div class="fld"><label for="axStore">門市</label><select id="axStore" onchange="loadAttExp(true)" style="min-width:170px"></select></div>
-      <div class="fld"><label for="axYm">月份</label><input type="month" id="axYm" onchange="loadAttExp(true)" style="min-width:150px"></div>
       <div class="fld"><label for="axWho">同仁</label><select id="axWho" onchange="renderAttExp()" style="min-width:160px"><option value="">全部</option></select></div>
       <button class="btn ghost" onclick="loadAttExp(true)">重新載入</button>
       <button class="btn" id="axXlsx" onclick="exportAttExcel()">匯出出勤 Excel</button>
@@ -448,6 +442,12 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 </section>
 
 <section class="panel" id="p-emp">
+  <!-- 同仁名單 ↔ 薪資主檔差異（2026-10-28，Eason 選 B：不自動建檔，財務按了才寫入）；只在管理系統裡顯示。
+       2026-12-04 起放在「員工設定」分頁裡面（原本在分頁外面，每個分頁最上方都有，看出勤紀錄表時擋住）：
+       顯示與否只交給分頁切換（.panel.on），這個框自己的 style.display 仍只管載入中／失敗／沒資料，兩邊互不蓋掉；
+       載入與自動同步照舊在開頁、換門市／月份時背景跑（loadStaffSync），不看現在停在哪一頁。
+       noprint：列印時不印這個框（2026-11-01 e2e 抓到會多印一頁） -->
+  <div class="card noprint" id="staffSync" style="display:none;padding:14px 18px"></div>
   <div class="card">
     <h2>員工薪資主檔</h2>
     <p class="hint">員工的基本固定資料（底薪／時薪／加班費率／各津貼／勞健保／宿舍／到職日）填一次就固定在這裡，之後只有調薪或新人才要動。正職用「底薪＋加班費率」，計時用「時薪」。填了到職／離職日才會做月中折算。</p>
@@ -2668,6 +2668,7 @@ async function switchStore(code){
   // 原本只有切月份會問，切門市是靜默丟掉）
   if(!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
   STORE=String(code); localStorage.setItem('pay_store',STORE); vClear();
+  attFollowTop();   // 出勤紀錄表跟著最上方的門市：舊表立刻清掉（不等 loadMonth），在出勤分頁就同時載新的（代轉自己排隊，同時最多 3 件）
   await loadMonth();
   const on=document.querySelector('#nav button.on');
   if(on&&on.dataset.p==='punch') loadPunch();
@@ -2850,10 +2851,26 @@ function renderDash(){
 }
 
 /* ═════ 打卡紀錄（唯讀，讀打卡系統 events/approved）═════ */
+/* PUNCHWHO-PURE-BEGIN */
 let PUNCH_ROSTER=[];
+/** 名單內容（工號＋姓名，依序）；不能只比人數：兩個單位人數剛好一樣時會留著上一個單位的名字 */
+const punchRosterKey=ro=>(ro||[]).map(e=>String(e.emp_id)+'\u0001'+String(e.name)).join('\u0002');
+/** 名單內容不同才重建下拉；重建後原選的同仁還在名單裡就保留，不在（換單位）就回「全部同仁」。名單內容相同＝完全不動 */
+function punchSyncWho(roster,sel){
+  if(!roster||!roster.length||!sel) return;
+  if(punchRosterKey(PUNCH_ROSTER)===punchRosterKey(roster)) return;
+  const keep=sel.value||'';
+  PUNCH_ROSTER=roster;
+  sel.innerHTML='<option value="">全部同仁</option>'+roster.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}</option>`).join('');
+  if(keep&&roster.some(e=>String(e.emp_id)===keep)) sel.value=keep;
+}
+/* PUNCHWHO-PURE-END */
+let PUNCH_STORE='';
 async function loadPunch(force){
   const box=$('punchBody'); if(!box) return;
-  const who=$('punchWho').value||'';
+  const sel=$('punchWho');
+  if(PUNCH_STORE!==STORE){ PUNCH_STORE=STORE; sel.value=''; }   // 換單位：同仁選單回「全部同仁」（上一個單位的工號帶去新單位只會查到空的）
+  const who=sel.value||'';
   const c=vGet('punch:'+who);
   if(c&&!force){ renderPunch(c); return; }
   box.innerHTML='<div style="color:var(--muted);padding:14px 2px">載入中…</div>';
@@ -2863,10 +2880,7 @@ async function loadPunch(force){
 }
 function renderPunch(r){
   const box=$('punchBody'); if(!box) return;
-  if(r.roster&&r.roster.length&&PUNCH_ROSTER.length!==r.roster.length){
-    PUNCH_ROSTER=r.roster;
-    $('punchWho').innerHTML='<option value="">全部同仁</option>'+r.roster.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}</option>`).join('');
-  }
+  punchSyncWho(r.roster,$('punchWho'));
   // 總表：全體同仁當月出勤統計
   const sm=r.summary||[];
   const num=(v,bad)=>v?`<b class="${bad?'bad':''}">${v}</b>`:'<span style="color:var(--muted)">0</span>';
@@ -3131,7 +3145,42 @@ async function saveFX(btn,label,fn){
     setTimeout(()=>{btn.textContent=label;btn.disabled=false;btn.classList.remove('done');},1800); }
   return true;
 }
+/* 背景「同仁名單自動同步」在途時按「儲存主檔」（2026-12-04）：以前被 loadingStop 的 WRITING>0 擋掉，只閃一下「存取中…」、沒送出也不補存。
+   現在只在「擋住的唯一原因是這支自動同步」（沒有讀取在途、WRITING 只有它那一件、同一家店）時：按鈕停用顯示「存取中…」，等同步「寫入結束＋結果併進畫面 MASTER」都做完（MSYNC_RUN.p），
+   再用同一個 saveMaster 重新走一遍檢查（讀取在途、別的寫入、主檔來源）後送出——送的是併入新人／離職日／停用之後的 MASTER，使用者還沒存的編輯也在裡面。
+   等的期間切了門市、主檔被整份換掉（MASTER 不是按下時那個陣列）、MASTER_ST 變了 → 不送、按鈕還原、顯示既有的 SAVE_UNSURE_MSG。
+   同步結果不明（前端逾時、連線斷、回應壞掉：後端可能已經寫入新人或離職日，畫面上的 MASTER 是舊的）→ 不送、MASTER_ST 作廢（要重新整理讀回才能再存）、同樣顯示 SAVE_UNSURE_MSG；
+   後端明確拒絕（忙碌、沒寫入）或回 ok → 照常送。同步要改的那一列在畫面上找不到（使用者剛好改了它的編號）→ 同樣視為結果不明。 */
+let MSYNC_RUN=null, MASTER_WAIT=false;
+/* 按了儲存、等同步到存完（或確定不送）為止，鎖住員工設定區塊（#p-emp：欄位、勾選、「＋ 新增同仁」、「從打卡名冊建立」）與同仁名單比對區（#staffSync：一鍵帶入／停用）：
+   欄位只在 change（離焦）時才寫進 MASTER，同步併入後的 renderEmp 用 innerHTML 重建會丟掉還沒離焦的字，所以等待期間不准再改。
+   用容器的 inert 屬性（renderEmp 重建裡面的內容後仍有效），不逐欄 disabled；opacity 沿用停用的灰階樣式（同 .btn:disabled）。解鎖一定在 finally。 */
+function masterEditLock(on){
+  if(typeof document==='undefined') return;
+  ['p-emp','staffSync'].forEach(id=>{ const el=document.getElementById(id); if(!el) return;
+    if(on){ el.setAttribute('inert',''); el.style.opacity='.6'; } else { el.removeAttribute('inert'); el.style.opacity=''; } });
+}
+async function saveMasterAfterSync(btn){
+  const run=MSYNC_RUN, st=STORE, m0=MASTER, label='儲存主檔';
+  MASTER_WAIT=true;
+  if(btn){btn.disabled=true;btn.classList.remove('done');btn.textContent='存取中…';}
+  /* 鎖之前先讓還有焦點的欄位提交：使用者按了儲存，最後打的字就是要存的。滑鼠點按鈕通常會先離焦；Safari 點按鈕不會移走焦點、change 不會觸發，所以這裡明確 blur（blur 會同步觸發 change）。 */
+  try{ const ae=typeof document!=='undefined'?document.activeElement:null; if(ae&&ae.closest&&ae.closest('#p-emp')&&typeof ae.blur==='function') ae.blur(); }catch(e){}
+  masterEditLock(true);
+  try{
+    const back=()=>{ if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} };
+    let out;
+    try{ out=await run.p; } finally{ MASTER_WAIT=false; }
+    if(out!=='ok'){ if(MASTER===m0&&STORE===st) MASTER_ST=''; toast(SAVE_UNSURE_MSG,true); back(); return false; }
+    if(STORE!==st||MASTER!==m0||MASTER_ST!==st){ toast(SAVE_UNSURE_MSG,true); back(); return false; }
+    const r=await saveMaster(btn);   // 同步已結束：照一般路徑再檢查一次（讀取在途、別的寫入）
+    if(r===false) back();
+    return r;
+  } finally{ masterEditLock(false); }
+}
 async function saveMaster(btn){
+  if(MASTER_WAIT){ toast('存取中…',true); return false; }   // 已經在等同步了：連按不送第二次
+  if(MSYNC_RUN&&MSYNC_RUN.st===syncCurStore()&&WRITING===1&&!readBusy()) return saveMasterAfterSync(btn);
   if(loadingStop()) return false;   // 規則一
   if(dataStop(MASTER_ST!==STORE,SAVE_UNSURE_MSG)) return false;   // 主檔是別店的或沒讀到：不送（後端整店取代，2026-11-23）
   return saveFX(btn,'儲存主檔',async()=>{
@@ -3215,11 +3264,18 @@ async function loadStaffSync(force){
    （Payroll.gs handlePayrollMasterAutosync），畫面不自己寫主檔。後端有改才把那幾格併進畫面上的主檔（不整份換掉，員工設定沒存的修改不會被洗掉）。
    試跑模式、後端還沒更新（回應沒有 autosync）＝當作沒同步，只在差異清單上方顯示原因。 */
 let MSYNC=null;
+/* 外層：登記「同步進行中」給 saveMaster 等（MSYNC_RUN，見 saveMasterAfterSync）；p 在內層全部做完（含併進 MASTER）之後才 resolve，值＝'ok'｜'unsure'。 */
 async function autoSyncMaster(st,r){
+  let fin; const run={st,out:'unsure',p:new Promise(f=>{ fin=f; })};
+  MSYNC_RUN=run;
+  try{ await autoSyncMaster1(st,r,run); } finally{ if(MSYNC_RUN===run) MSYNC_RUN=null; fin(run.out); }
+}
+async function autoSyncMaster1(st,r,run){
   MSYNC=null;
   let a;
   try{ a=await wpost('payroll_master_set',{store:st,mode:'autosync',roster:{store:String(r.store||st),staff:r.staff||[]},operator:'薪資頁開啟'},{noToast:true,quiet:true}); }
   catch(e){ a={ok:false,message:String(e&&e.message||e)}; }
+  if(a&&(a.ok||a.error==='busy'||a.error===BR_BUSY)) run.out='ok';   // 回 ok＝後端處理完；busy／系統忙碌＝後端明確沒寫入；其餘（逾時、斷線、回應壞掉、例外）＝結果不明
   if(syncCurStore()!==st) return;
   if(!a||!a.ok||!a.autosync){ MSYNC={error:String((a&&(a.message||a.error))||'後端還沒有自動同步功能')}; return; }
   MSYNC=a.autosync;
@@ -3228,15 +3284,27 @@ async function autoSyncMaster(st,r){
   writeFence(st+'|'+ym());   // 主檔被改了：這之前發出、還沒回來的讀取一律作廢（同 syncWrite）
   if(MASTER_ST===st&&Array.isArray(MASTER)){
     const k=e=>String(e&&e.emp_id!=null?e.emp_id:'').trim();
-    add.forEach(x=>{ if(MASTER.some(e=>k(e)===x.emp_id)) return;
+    /* 逐項併入；等著儲存（MASTER_WAIT）的人只有在「每一項都確實併進、而且沒蓋掉使用者打的字」時才可以自動送（run.out 留 ok），否則一律 unsure＝不送：
+       新人：畫面已有同編號（使用者剛按「＋ 新增同仁」、自動編號剛好撞上）→ 沒併進去＝後端剛新增的人會被整店取代蓋掉 → unsure。
+       離職日／停用：找不到那一列（編號被改掉）、同編號有多列、姓名對不上（編號被別列借走）→ unsure；
+         離職日這一格畫面上的值既不是後端原本的值（x.old）也不是同步要寫的值＝使用者改過（同步開始前沒存、或同步期間改的）→ unsure，而且等著儲存時不用同步值蓋掉使用者打的字；
+         停用沒有「使用者改過」的衝突（畫面是在職＝沒動過，已取消在職＝跟同步一樣）。 */
+    const d10=v=>String(v==null?'':v).trim().slice(0,10), nm=v=>String(v==null?'':v).trim(), waiting=MASTER_WAIT;
+    add.forEach(x=>{ if(MASTER.some(e=>k(e)===x.emp_id)){ run.out='unsure'; return; }
       MASTER.push({emp_id:x.emp_id,name:x.name,is_full_time:x.is_full_time,
         base:'',wage:'',ot_rate:'',skill_allow:'',job_allow:'',night_allow:'',mgr_allow:'',attend_cap:'',meal_allow:'',gap_rate:'',
         labor_ins:'',health_ins:'',group_ins:'',pension:'',dormitory:'',co_labor:'',co_health:'',co_pension:'',
         hire_date:x.hire_date||'',leave_date:x.leave_date||'',active:'true',store:st}); });
-    ch.forEach(x=>{ const e=MASTER.find(e=>k(e)===x.emp_id); if(!e) return;
-      if(x.kind==='leave') e.leave_date=x.leave_date; else if(x.kind==='stop') e.active='false'; });
+    ch.forEach(x=>{ const rows=MASTER.filter(e=>k(e)===x.emp_id), e=rows[0];
+      if(!e){ run.out='unsure'; return; }   // 畫面上找不到那一列（編號剛被改掉）
+      if(rows.length>1||nm(e.name)!==nm(x.name)) run.out='unsure';   // 同編號多列、或那個編號現在是別人的
+      if(x.kind==='leave'){
+        const cur=d10(e.leave_date);
+        if(cur!==d10(x.leave_date)&&cur!==d10(x.old)){ run.out='unsure'; if(waiting) return; }   // 使用者改過這一格：等著儲存時不蓋掉
+        e.leave_date=x.leave_date;
+      } else if(x.kind==='stop') e.active='false'; });
     renderEmp(); renderAtt(); vClear();
-  }
+  } else run.out='unsure';   // 後端有寫入、但這份畫面主檔不是這家店的（MASTER_ST 與 st 大小寫／空字串寫法不同、或還沒讀到）＝併不進去：等著儲存的人不能送，否則整店取代會把新人、離職日、停用蓋掉
   const nStop=ch.filter(x=>x.kind==='stop').length, nLeave=ch.filter(x=>x.kind==='leave').length;
   toast('已依同仁名單自動更新薪資主檔：'+[add.length?'帶入新人 '+add.length+' 位（金額待補）':'',nLeave?'填／改離職日 '+nLeave+' 位':'',nStop?'停用 '+nStop+' 位':''].filter(Boolean).join('、')+'。試算數字請按「重新計算」更新');
 }
@@ -4014,29 +4082,43 @@ function attIsLeft(e,x){
 function attLeftMark(e,x){ return attIsLeft(e,x)?'（已離職）':''; }
 /* ATTX-PURE-END */
 let ATTX={key:'',data:null,master:null,prefix:''};   // master／prefix：判斷「已離職」用的該單位主檔（讀不到＝null＝不標）
-function attStoreOptions(){
-  const sel=$('axStore'); if(!sel||sel.options.length) return;
-  const list=(STORE_LIST||[]).filter((s,i)=>i===0||String(s.clock_ss_id||'').trim());
-  const opts=list.length?list:[{code:STORE||'',name:'本店'}];
-  sel.innerHTML=opts.map(s=>`<option value="${esc(s.code)}">${esc(s.name||s.code)}</option>`).join('');
-  const cur=opts.find(s=>String(s.code)===String(STORE)); if(cur) sel.value=String(cur.code);
+/* 出勤紀錄表的門市與月份＝整頁最上方的 STORE／ym()（2026-12-04：原本下方自己有一組門市／月份選單，跟上面不連動、容易選錯，已拿掉；只剩「同仁」）。
+   不是有打卡系統的單位（門市表沒填 clock_ss_id；第一家照舊放行）沒有出勤資料可讀。 */
+function attHasClock(code){
+  const list=STORE_LIST||[]; const i=list.findIndex(s=>String(s.code)===String(code));
+  return i<=0||!!String(list[i].clock_ss_id||'').trim();
+}
+function attStoreName(code){ const o=(STORE_LIST||[]).find(s=>String(s.code)===String(code)); return (o&&o.name)||code||'這個單位'; }
+/* 把畫面上的出勤表清掉、快取作廢：舊單位／舊月份的表不可以留著，也不能被匯出 */
+function attReset(statHtml){
+  ATTX={key:'',data:null,master:null,prefix:''};
+  $('axBody').innerHTML=''; $('axStat').innerHTML=statHtml||'';
+}
+/* 最上方換了門市或月份（已通過「未存變更」確認才會呼叫）：先清掉舊表；人正停在出勤紀錄表就立刻載入新的，
+   不在這個分頁就不打 API（切回來時 loadAttExp 發現沒有快取才載入）。快速連切以最後一次為準（loadAttExp 回來時比對目前的門市與月份）。 */
+function attFollowTop(){
+  attReset('');
+  const on=document.querySelector('#nav button.on');
+  if(on&&on.dataset.p==='attexp') loadAttExp(true);
 }
 /* 開頁時停在「出勤紀錄表」：管理系統一 ready 就切分頁，這裡會跟 boot 的三支平行呼叫撞在一起，
    超過薪酬代轉同時 3 件的上限就被擋（「系統忙碌」），門市下拉也只剩「本店」——先等 boot 做完（2026-10-30） */
 async function loadAttExp(force){
   try{ await BOOT_P; }catch(e){}
-  attStoreOptions();
-  if(!$('axYm').value) $('axYm').value=ym();
-  const store=$('axStore').value, month=$('axYm').value;
-  if(!/^\d{4}-\d{2}$/.test(month)) return;
+  const store=String(STORE||''), month=ym();
+  if(!/^\d{4}-\d{2}$/.test(month)){ attReset('請先在頁面最上方選好薪資月份。'); return; }
+  if(!attHasClock(store)){
+    attReset('「'+esc(attStoreName(store))+'」沒有接打卡系統，沒有出勤紀錄可看；請在頁面最上方改選有打卡的門市。');
+    $('axWho').innerHTML='<option value="">全部</option>'; return;
+  }
   const key=store+'|'+month;
   if(!force&&ATTX.key===key&&ATTX.data&&ATTX.master){ renderAttExp(); return; }   // master 沒讀到的不算快取：下次再試一次
-  $('axStat').textContent='載入中…'; $('axBody').innerHTML='';
+  $('axStat').textContent='載入中…（'+attStoreName(store)+'　'+month+'）'; $('axBody').innerHTML='';
   // 「已離職」看該單位的薪資主檔：畫面上已載入的主檔就是這一家（MASTER_ST）就直接用，否則多讀一次（與出勤資料平行）；讀不到＝不標（attIsLeft）
   const useM=MASTER_ST===store&&Array.isArray(MASTER);
   const [r,mr]=await Promise.all([post('payroll_attendance_export',{store,ym:month},{noToast:true}),   // 排隊與「忙碌」重試在 post（bridgeCallQueued）
     useM?Promise.resolve({ok:true,master:MASTER}):post('payroll_master_get',{store},{noToast:true,quiet:true})]);
-  if($('axStore').value!==store||$('axYm').value!==month) return;   // 等的時候換了門市／月份：交給新的那次
+  if(String(STORE||'')!==store||ym()!==month) return;   // 等的時候最上方換了門市／月份：交給新的那次
   if(!r.ok){ ATTX={key:'',data:null,master:null,prefix:''}; $('axStat').innerHTML='<span class="bad">讀取失敗：'+esc(r.message||r.error||'')+'</span>'; return; }
   const sr=(STORE_LIST||[]).find(x=>String(x.code)===String(store))||{};
   ATTX={key,data:r,master:(mr&&mr.ok&&Array.isArray(mr.master))?mr.master.slice():null,prefix:String(sr.emp_prefix||'')};
@@ -4240,6 +4322,7 @@ $('ym').addEventListener('change',function(){
   if(!confirmLeaveAtt('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }
   YM_LAST=$('ym').value;
   loadMonth();
+  attFollowTop();   // 出勤紀錄表跟著最上方的月份
 });
 let YM_LAST=$('ym').value;
 const BOOT_P=boot();
