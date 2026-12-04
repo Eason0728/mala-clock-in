@@ -19,7 +19,7 @@ function world() {
     DB: {
       store: [S('SSLGF', '麻的小辛辣 新竹光復店', '', 'sxl'), S('SSLHQ', '小辛辣品牌辦公室', 'HQ', 'sxl'), S('HQ', '總部', 'HQ', '*'), S('CF', '央廚', 'CF', '*'), S('CF2', '央廚二', 'CF', '*'),
         S('MZTJS', '墨竹亭 金山店', 'JS', 'mzt'), S('MZTGF', '墨竹亭 光復店', 'GF', 'mzt')],
-      master: [M('E1', 'MZTGF'), M('E2', 'MZTGF'), M('7', 'MZTGF'), M('E4', 'MZTGF'), M('HQ-01', 'HQ'), M('HQ-02', 'HQ')],
+      master: [M('E1', 'MZTGF'), M('E2', 'MZTGF'), M('7', 'MZTGF'), M('E4', 'MZTGF'), M('HQ-01', 'HQ'), M('HQ-02', 'HQ'), M('HQ-02', 'SSLHQ')],   // HQ-02 兩個總部單位都有主檔：共用打卡表的單位只列自己的人（att-own-unit）
       xmap: [X('P0', 'MZTGF', 'MZTGF', 'E4'), X('P0', 'MZTGF', 'CF2', 'C4'),                       // 央廚二與央廚同一份打卡表（先讀到的是 CF2）
         X('P1', 'MZTGF', 'MZTGF', 'E1'), X('P1', 'MZTGF', 'MZTJS', 'J9'), X('P1', 'MZTGF', 'CF', 'C9'), X('P1', 'MZTGF', 'SSLGF', 'S9'),   // 去三家、工號都不同
         X('P2', 'MZTGF', 'MZTGF', 'E2'),                                                            // 沒去別家；金山剛好有同工號、同名的人
