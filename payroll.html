@@ -280,10 +280,6 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 
 <main>
 
-<!-- 同仁名單 ↔ 薪資主檔差異（2026-10-28，Eason 選 B：不自動建檔，財務按了才寫入）；只在管理系統裡顯示。
-     noprint：放在分頁外面，列印出勤紀錄表、薪資 PDF 時原本會多印一頁這個框（2026-11-01 e2e 抓到） -->
-<div class="card noprint" id="staffSync" style="display:none;padding:14px 18px"></div>
-
 <section class="panel on" id="p-dash">
   <div class="stats" id="dashStats"></div>
   <div class="card">
@@ -446,6 +442,12 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 </section>
 
 <section class="panel" id="p-emp">
+  <!-- 同仁名單 ↔ 薪資主檔差異（2026-10-28，Eason 選 B：不自動建檔，財務按了才寫入）；只在管理系統裡顯示。
+       2026-12-04 起放在「員工設定」分頁裡面（原本在分頁外面，每個分頁最上方都有，看出勤紀錄表時擋住）：
+       顯示與否只交給分頁切換（.panel.on），這個框自己的 style.display 仍只管載入中／失敗／沒資料，兩邊互不蓋掉；
+       載入與自動同步照舊在開頁、換門市／月份時背景跑（loadStaffSync），不看現在停在哪一頁。
+       noprint：列印時不印這個框（2026-11-01 e2e 抓到會多印一頁） -->
+  <div class="card noprint" id="staffSync" style="display:none;padding:14px 18px"></div>
   <div class="card">
     <h2>員工薪資主檔</h2>
     <p class="hint">員工的基本固定資料（底薪／時薪／加班費率／各津貼／勞健保／宿舍／到職日）填一次就固定在這裡，之後只有調薪或新人才要動。正職用「底薪＋加班費率」，計時用「時薪」。填了到職／離職日才會做月中折算。</p>
