@@ -66,8 +66,8 @@ console.log('════ 一、開關 ════');
     check('K03-' + i, '開關填錯值 ' + JSON.stringify(v) + '＝關：18:30 不鎖', lockAt(D + 'T18:30:00', ev, { sched: sched(H), props: { CAP8_REST_ON: v } }).locked, false);
   });
   check('K04', '開關開、收卡開關（REST_CAP_ON）關：整個不收', lockAt(D + 'T18:30:00', ev, { sched: sched(H), props: { REST_CAP_ON: undefined } }).locked, false);
-  check('K05', '開關開：休息日 18:04 開頁 → 鎖在 18:00、字講 8 小時、cap_h 8', lockAt(D + 'T18:04:00', ev, { sched: sched(H) }),
-    { locked: true, sys: '18:00', cap_h: 8, reason: '今天出勤（含已核准請假、出差）已滿 8 小時，系統在 18:00 幫你記了下班卡' });
+  check('K05', '開關開：休息日 18:04 開頁 → 鎖在 18:00、字句照主管定案（12/04「文字照這個」）、cap_h 8', lockAt(D + 'T18:04:00', ev, { sched: sched(H) }),
+    { locked: true, sys: '18:00', cap_h: 8, reason: '今天是休假日，出勤上限 8 小時（含已核准請假、出差），系統在 18:00 幫你記了下班卡，超過的時數不計' });
 }
 
 console.log('\n════ 二、哪些日子 ════');
@@ -234,7 +234,7 @@ console.log('\n════ 七、鎖住之後、跨午夜、同時寫卡 ══
   status(m);
   const pi = punch(m, 'in'), po = punch(m, 'out');
   check('K60', '鎖住後按上班、按下班都不收，字講 8 小時、隔天 05:00 才能打（鎖 11 小時照舊）',
-    [pi.status, po.status, po.reason, po.hint], ['cap_locked', 'cap_locked', '今天出勤（含已核准請假、出差）已滿 8 小時，系統在 18:00 幫你記了下班卡', '12/6 05:00 以後才能再打卡']);
+    [pi.status, po.status, po.reason, po.hint], ['cap_locked', 'cap_locked', '今天是休假日，出勤上限 8 小時（含已核准請假、出差），系統在 18:00 幫你記了下班卡，超過的時數不計', '12/6 05:00 以後才能再打卡']);
   m.setNow(D2 + 'T05:00:00');
   check('K61', '隔天 05:00 打上班 → 收', punch(m, 'in').ok, true);
   check('K62', '鎖住後再開頁也是同一張系統卡、cap_h 8', (() => { const m2 = world(D + 'T19:00:00', [[D + 'T10:00:00', 'E01', 'in']], { sched: sched(H) }); status(m2); const s = status(m2); return [sysHm(m2), s.cap_h]; })(), [['12-05 18:00'], 8]);

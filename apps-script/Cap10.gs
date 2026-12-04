@@ -864,7 +864,8 @@ function capLockNeedH_(needOf, segs, lastSys, brk, leaves) {
     segs.forEach(function (x) { if (!x.lone && x.out === lastSys.ms) s = x; });
     if (!s) return CAP_H;
     var day = capDay_(s.in);
-    return capDayMs_(segs, null, lastSys.ms, day, brk, capLiveLeaves_(leaves, day, null, brk)).total < CAP_H * 3600000 ? CAP_REST_H : CAP_H;
+    // 假單照寫卡當時的篩法（capJudge_ 正在上班那段＝capLiveLeaves_(…, 那段上班卡, …)）：上班後才核准的假單寫卡時沒算，這裡也不算（2026-12-04，不然 8 小時日收的卡會被講成 10）
+    return capDayMs_(segs, null, lastSys.ms, day, brk, capLiveLeaves_(leaves, day, s.in, brk)).total < CAP_H * 3600000 ? CAP_REST_H : CAP_H;
   } catch (e) { return CAP_H; }
 }
 /** 開關值 → needOf(day, refMs)（回 8 或 10）或 null（關）。同一個 needOf 內同一天、同一個參考時刻只算一次。 */
@@ -954,6 +955,101 @@ function capRestSched_(alias, period, fresh) {
   try { cache.putAll(put, CAP_SCHED_CACHE_S); } catch (e) { Logger.log('CAP8 班表快取寫不進去（下次再讀）：' + e); }
   return Object.prototype.hasOwnProperty.call(all, k) ? all[k] : null;
 }
+/* ── 8 小時日：核定不能超過系統下班卡（2026-12-04 外部審查第 1 輪擋項 4）──
+   主管原話：審查規則題「1 甲、2 甲」＝「不可以補，休假日上限就是 8 小時，超過的不計」；「文字照這個，已鎖卡後班表改回維持不解除」
+            ＝核定擋下的字「休假日出勤上限 8 小時，核定不能超過系統下班卡 HH:MM」（一字不改）。
+   為什麼要這道：現行核定綁單（Requests.gs reqBindCheck_）超過系統卡不到 30 分（例 18:15）會過、該店 REQ_BIND_FROM=off 全放，
+            主管就能把被收掉的時數核回來。入口四條（Code.gs router、Liff mgr_approve、mgr_approve_check、DUTY_AUTH 寫回）都經 reqBindCheck_，
+            所以由它開頭呼叫這支；Google 與 mini 擋卡引擎載入同一份 Cap10／Requests。
+   規則：開關 CAP8_REST_ON 恰為 '1'、核定有上班時段、本店打卡紀錄那天有「8 小時日收的系統下班卡」→ 任一核定時段結束晚於那張卡（取到分鐘）＝擋。
+     「8 小時日收的」只照卡本身判（跟鎖卡字句同一支 capLockNeedH_：那一刻那天出勤含已核准請假／出差未滿 10 小時），
+     不重讀班表 → 鎖卡後班表改回上班日照樣擋（＝維持不解除）。
+   不擋（照現行）：開關不是 '1'（不讀任何表）、沒有上班時段、那天沒有本店系統卡、卡是 10 小時日收的、
+     資料不完整（讀表出錯、那天在系統卡之前有配不成段的卡、要看別家店卻沒有姓名或別家讀不到）——拿不準不擋，跟「讀不到班表不要鎖」同方向。
+   別家店那段的系統卡寫在那家店（capWrite_ 只寫本店段落），由那家店核定時擋；這家店核定不讀別家的系統卡。 */
+var CAP8_APPROVE_ERR = 'cap8_over';
+/** 核定檢查：回 null（不擋）或擋下的回應 {ok:false, error:'cap8_over', message, probs, need_doc:false, sys_hm}。
+ *  periods：[{startMs, endMs}]（Code.gs handleMgrApprove 算好的，跨夜 end +1 天）；name：名冊姓名（讀別家店用，沒有＝要讀別家時不擋）。 */
+function capApproveCap8_(ss, empId, date, periods, name) {
+  var v8;
+  try { v8 = PropertiesService.getScriptProperties().getProperty(CAP8_PROP); } catch (e) { return null; }
+  if (v8 !== '1') return null;                                         // 關：什麼都不讀、不擋
+  if (!Array.isArray(periods) || !periods.length || !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return null;
+  try {
+    var day0 = capMs_(date + 'T00:00:00+08:00');
+    if (isNaN(day0)) return null;
+    var since = day0 - CAP_LOOKBACK_H * 3600000, emp = String(empId);
+    var own = readEventsSince(ss.getSheetByName('events'), since).rows
+      .filter(function (e) { return String(e.emp_id) === emp && !String(e.mirror_src || ''); })
+      .map(function (e) { return { ts: normCellTs(e.ts), type: String(e.type), status: String(e.status), source: String(e.source || ''), store: '' }; });
+    // 那天本店的系統下班卡（由早到晚）
+    var cards = capCounted_(own).filter(function (e) { return e.source === CAP_SRC && e.type === 'out'; });
+    if (!cards.length) return null;
+    var brk = capBreak_(), leaves = capLeaveItems_(capReqRows_(ss, [date]), [emp], '', [date], Date.now());
+    var peer = null;   // 要的時候才讀別家店：{ev, lv}；讀不到＝false
+    var found = null;
+    for (var i = 0; i < cards.length && found === null; i++) {
+      var S = cards[i].ms, h = capApproveCardH_(own, S, date, brk, leaves);
+      if (h !== CAP_REST_H && h !== null) continue;                      // 10 小時日收的（CAP_H）／不是這天那段的卡（0）
+      if (h === null) return null;                                       // 拿不準
+      if (typeof REST_PEERS_ !== 'undefined' && REST_PEERS_.length) {    // 本店看起來未滿 10：別家店的時數、請假也要算進去才知道
+        if (peer === null) peer = capApprovePeers_(String(name || ''), since, date);
+        if (peer === false) return null;
+        if (peer.ev.length || peer.lv.length) h = capApproveCardH_(own.concat(peer.ev), S, date, brk, leaves.concat(peer.lv));
+        if (h !== CAP_REST_H) { if (h === null) return null; continue; }
+      }
+      found = S;
+    }
+    if (found === null) return null;
+    var lim = Math.floor(found / 60000) * 60000;                         // 取到分鐘（字句也只講到分）
+    if (!periods.some(function (p) { return p && Number(p.endMs) > lim; })) return null;
+    var hm = capHm_(found), text = '休假日出勤上限 8 小時，核定不能超過系統下班卡 ' + hm;
+    return { ok: false, error: CAP8_APPROVE_ERR, message: text, probs: [{ rule: CAP8_APPROVE_ERR, text: text }], need_doc: false, sys_hm: hm };
+  } catch (e) { Logger.log('CAP8 核定檢查讀不到資料（不擋）：' + e); return null; }
+}
+/** 系統卡 S 是哪一種：CAP_REST_H＝8 小時日收的、CAP_H＝10 小時日收的、0＝不是 date 那天那段的卡、null＝拿不準（那天 S 之前有配不成段的卡）。 */
+function capApproveCardH_(evs, S, date, brk, leaves) {
+  var segs = capSegs_(evs, S, null).segs, seg = null, lone = false;
+  segs.forEach(function (x) {
+    if (x.lone) { if (capDay_(x.in) === date && x.in <= S) lone = true; return; }
+    if (x.out === S && !x.store) seg = x;
+  });
+  if (!seg || capDay_(seg.in) !== date) return 0;
+  if (lone) return null;
+  return capLockNeedH_(null, segs, { ms: S }, brk, leaves) === CAP_REST_H ? CAP_REST_H : CAP_H;
+}
+/** 別家店（REST_PEERS_，同名在職）這段期間的卡＋那天已核准請假／出差；任何一家讀不到回 false（拿不準）。有別家店卻沒有姓名也回 false。 */
+function capApprovePeers_(name, sinceMs, date) {
+  var selfId = '', ev = [], lv = [], bad = false;
+  try { selfId = getSS().getId(); } catch (e) { selfId = ''; }
+  var others = REST_PEERS_.filter(function (p) { return p && p.ss && p.ss !== selfId; });
+  if (!others.length) return { ev: ev, lv: lv };                        // 沒有別家店
+  var nm = (typeof restName_ === 'function') ? restName_(name) : '';
+  if (!nm) return false;
+  var cache = CacheService.getScriptCache();
+  others.forEach(function (p) {
+    if (bad) return;
+    try {
+      var pss = null, ck = 'rpr:' + p.ss.slice(-12), hit = cache.get(ck), roster = hit ? JSON.parse(hit) : null;
+      if (!roster) {   // 同 restPeerEvents_：名冊快取 6 小時、格式 [[姓名去空白, 工號]]
+        pss = SpreadsheetApp.openById(p.ss);
+        roster = readSheetAsObjects(pss.getSheetByName('roster')).rows
+          .filter(function (r) { return String(r.active).toLowerCase() === 'true'; })
+          .map(function (r) { return [restName_(r.name), String(r.emp_id)]; });
+        try { cache.put(ck, JSON.stringify(roster), REST_PEER_CACHE_S); } catch (e) {}
+      }
+      var ids = roster.filter(function (r) { return r[0] === nm; }).map(function (r) { return r[1]; });
+      if (!ids.length) return;
+      pss = pss || SpreadsheetApp.openById(p.ss);
+      readEventsSince(pss.getSheetByName('events'), sinceMs).rows.forEach(function (e) {
+        if (ids.indexOf(String(e.emp_id)) >= 0 && !String(e.mirror_src || '')) ev.push({ ts: normCellTs(e.ts), type: String(e.type), status: String(e.status), source: String(e.source || ''), store: p.code });
+      });
+      lv = lv.concat(capLeaveItems_(capReqRows_(pss, [date]), ids, p.code, [date], Date.now()));
+    } catch (e) { Logger.log('CAP8 核定檢查讀別家店 ' + p.code + ' 失敗（不擋）：' + e); bad = true; }
+  });
+  return bad ? false : { ev: ev, lv: lv };
+}
+
 /* ── 讀寫 ── */
 
 /** 本店不打卡休息時段（央廚 12:00–13:00、總部 14:00–15:00；其他店空白＝null） */
@@ -1085,7 +1181,10 @@ function capCheck_(ss, me, nowMs, ownRows, mode) {
       var until = sys + CAP_LOCK_H * 3600000;
       st.locked = true; st.sys = sys; st.until = until;
       if (needH === CAP_REST_H) st.need_h = CAP_REST_H;   // 8 小時日：開頁回 cap_h（capStatusFor_）
-      st.reason = '今天出勤（含已核准請假、出差）已滿 ' + needH + ' 小時，系統在 ' + (capDay_(sys) === capDay_(now) ? '' : capMd_(sys) + ' ') + capHm_(sys) + ' 幫你記了下班卡';
+      var sysHm = (capDay_(sys) === capDay_(now) ? '' : capMd_(sys) + ' ') + capHm_(sys);   // 跨日才加「月/日 」（跟 10 小時同一套）
+      // 8 小時日的字句（2026-12-04 主管定案「文字照這個」，原文一字不改，HH:MM＝系統卡時間）；10 小時日照舊（逐字跟改版前相同）
+      st.reason = needH === CAP_REST_H ? '今天是休假日，出勤上限 8 小時（含已核准請假、出差），系統在 ' + sysHm + ' 幫你記了下班卡，超過的時數不計'
+                                       : '今天出勤（含已核准請假、出差）已滿 ' + needH + ' 小時，系統在 ' + sysHm + ' 幫你記了下班卡';
       st.hint = (capDay_(until) === capDay_(now) ? '' : capMd_(until) + ' ') + capHm_(until) + ' 以後才能再打卡';
       return st;
     }

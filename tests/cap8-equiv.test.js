@@ -1,5 +1,5 @@
 /* 休息日／例假 8 小時（2026-12-03；國定假日改定同正常出勤＝10）不變式：
- *  ① 開關關（沒設、填錯值）＝現行：跟主線（CAP8_BASE，預設 afb860c）逐位元組相同——每一步回應、寫進的列、讀表次數、快取鍵；
+ *  ① 開關關（沒設、填錯值）＝現行：跟主線（CAP8_BASE，預設 79c1b0e；12-03 原為 afb860c）逐位元組相同——每一步回應、寫進的列、讀表次數、快取鍵；
  *     屬性讀取只多「CAP8_REST_ON」那一次（收卡開著時才讀），relay_pull 回應相同。
  *  ② 開關開、不是 8 小時日（上班日、請假日、空白、沒發布、發布不穩定、讀不到）＝現行：回應與寫入跟開關關相同。
  *  ③ 開關開、8 小時日：鎖卡時刻＝主線演算法把門檻換成 8 算出的時刻（主線檔案只把 CAP_H 改 8 跑），其餘相同。
@@ -10,7 +10,7 @@
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { make, T, at, check, done, R } = require('./helpers/gs-sandbox');
-const BASE = process.env.CAP8_BASE || 'afb860c';
+const BASE = process.env.CAP8_BASE || '79c1b0e';   // 2026-12-04 換到新主線（PR 294–299 合併後）
 const git = (f) => execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE + ':' + f], { encoding: 'utf8' });
 const OLD = { cap: git('apps-script/Cap10.gs'), relay: git('apps-script/RelayG.gs') };
 if (OLD.cap.indexOf('CAP8_REST_ON') >= 0) throw new Error('基準 ' + BASE + ' 已經有 8 小時日，CAP8_BASE 指錯');
