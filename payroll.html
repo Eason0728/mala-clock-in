@@ -2851,10 +2851,26 @@ function renderDash(){
 }
 
 /* ═════ 打卡紀錄（唯讀，讀打卡系統 events/approved）═════ */
+/* PUNCHWHO-PURE-BEGIN */
 let PUNCH_ROSTER=[];
+/** 名單內容（工號＋姓名，依序）；不能只比人數：兩個單位人數剛好一樣時會留著上一個單位的名字 */
+const punchRosterKey=ro=>(ro||[]).map(e=>String(e.emp_id)+'\u0001'+String(e.name)).join('\u0002');
+/** 名單內容不同才重建下拉；重建後原選的同仁還在名單裡就保留，不在（換單位）就回「全部同仁」。名單內容相同＝完全不動 */
+function punchSyncWho(roster,sel){
+  if(!roster||!roster.length||!sel) return;
+  if(punchRosterKey(PUNCH_ROSTER)===punchRosterKey(roster)) return;
+  const keep=sel.value||'';
+  PUNCH_ROSTER=roster;
+  sel.innerHTML='<option value="">全部同仁</option>'+roster.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}</option>`).join('');
+  if(keep&&roster.some(e=>String(e.emp_id)===keep)) sel.value=keep;
+}
+/* PUNCHWHO-PURE-END */
+let PUNCH_STORE='';
 async function loadPunch(force){
   const box=$('punchBody'); if(!box) return;
-  const who=$('punchWho').value||'';
+  const sel=$('punchWho');
+  if(PUNCH_STORE!==STORE){ PUNCH_STORE=STORE; sel.value=''; }   // 換單位：同仁選單回「全部同仁」（上一個單位的工號帶去新單位只會查到空的）
+  const who=sel.value||'';
   const c=vGet('punch:'+who);
   if(c&&!force){ renderPunch(c); return; }
   box.innerHTML='<div style="color:var(--muted);padding:14px 2px">載入中…</div>';
@@ -2864,10 +2880,7 @@ async function loadPunch(force){
 }
 function renderPunch(r){
   const box=$('punchBody'); if(!box) return;
-  if(r.roster&&r.roster.length&&PUNCH_ROSTER.length!==r.roster.length){
-    PUNCH_ROSTER=r.roster;
-    $('punchWho').innerHTML='<option value="">全部同仁</option>'+r.roster.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}</option>`).join('');
-  }
+  punchSyncWho(r.roster,$('punchWho'));
   // 總表：全體同仁當月出勤統計
   const sm=r.summary||[];
   const num=(v,bad)=>v?`<b class="${bad?'bad':''}">${v}</b>`:'<span style="color:var(--muted)">0</span>';
