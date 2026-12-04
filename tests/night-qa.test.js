@@ -344,10 +344,19 @@ ok('對照：同一筆直接打 req_cancel 仍能取消（只是畫面沒入口�
   m.setNow('2026-10-05T10:00:00');
   assert.ok(m.sb.handleReqCancel_({ id_token: 'TOK_U1', id: r.request.id }).ok);
 });
-KNOWN('只請一段但沒選時間（前端 mode=span 送 start:"" end:""）：錯誤碼應指向「請選時間」而不是 bad_hours「請填請假時數」', () => {
+ok('只請一段但沒選時間（前端 mode=span 送 start:"" end:""）：錯誤碼指向「請選時間」而不是 bad_hours「請填請假時數」（2026-12-05 修）', () => {
   const { m } = lineFixture('2026-11-04T10:00:00');
   const r = sub(m, { kind: 'leave', date: '2026-11-05', leave_type: '事假', start: '', end: '' });
   assert.notStrictEqual(r.error, 'bad_hours', JSON.stringify(r));
+  assert.strictEqual(r.error, 'bad_time', JSON.stringify(r));
+  assert.strictEqual(r.message, '請選請假的開始和結束時間');
+});
+ok('整天請假沒填時數：仍回 bad_hours「請填請假時數」（只請一段那條的對照）', () => {
+  const { m } = lineFixture('2026-11-04T10:00:00');
+  const r = sub(m, { kind: 'leave', date: '2026-11-05', leave_type: '事假', hours: '' });
+  assert.strictEqual(r.error, 'bad_hours', JSON.stringify(r));
+  const r2 = sub(m, { kind: 'leave', date: '2026-11-05', leave_type: '事假' });
+  assert.strictEqual(r2.error, 'bad_hours', JSON.stringify(r2));
 });
 // 2026-11-11 Eason 定：兩張都有時段且不重疊可同時在審（B29）。原本這條寫的是舊規則「同日同類只能一筆審核中、第二段回 duplicate」。
 ok('同日第二段不重疊加班：第一筆 pending 時也收（2026-11-11 Eason 定：兩張都有時段且不重疊可同時在審）', () => {
