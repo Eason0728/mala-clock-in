@@ -21,7 +21,7 @@ function sandbox(over) {
   const sb = Object.assign({
     console, STORE: 'MZTJS', MASTER: [], EMBED: true, LOCAL_HOST: false, SCOPE: '*', scopeLimited: () => false,
     $: () => null, esc: (s) => String(s), toast: (m, bad) => calls.push(['toast', m, !!bad]),
-    renderEmp() {}, renderAtt() {}, vClear() {}, confirm: () => true, prompt: () => '2026-12-01', MASTER_ST: 'MZTJS', ym: () => '2026-11', WRITING: 0, WRITE_WAITERS: [], setTimeout, writeFence() {}, loadingStop: () => false, get wpost() { return this.post; },
+    renderEmp() {}, renderAtt() {}, vClear() {}, confirm: () => true, prompt: () => '2026-12-01', MASTER_ST: 'MZTJS', ym: () => '2026-11', WRITING: 0, WRITE_WAITERS: [], setTimeout, writeFence() {}, loadingStop: () => false, BR_BUSY: '系統忙碌，請稍後再試', MSYNC_RUN: null, MASTER_WAIT: false, get wpost() { return this.post; },
     post: async () => ({ ok: false })
   }, over || {});
   vm.createContext(sb);
