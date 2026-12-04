@@ -40,7 +40,7 @@ const AP_H = ['date', 'emp_id', 'name', 'approved_hours', 'periods', 'entered_at
 
 /** 一個沙盒（新版或舊版 Requests.gs）＋假的多家店。books：{店代碼: {roster:[[id,名,active]], events:[[ts,id,type,status,mirror]], approved:[[date,id,名,h,periods,at,mirror]], requests:[{...}]}} */
 function makeEnv(src, books, self) {
-  const props = {};
+  const props = { REQ_RELAX_DOC: 'off' };   // 第 4 批（2026-12-02）：這支測改之前的擋法，A01 放寬開關固定關；放行另見 att-ux-b4.test.js
   const opened = [];
   const sb = {
     console, Date, JSON, Math, String, Number, isNaN, isFinite, parseInt, parseFloat, Object, Array, RegExp, Error,
