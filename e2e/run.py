@@ -1141,11 +1141,20 @@ def phase_staff_sync(page):
     def new_count():
         m = _re.search(r'新人\s*(\d+)', text_of(page, '#staffSync'))
         return int(m.group(1)) if m else None
+    # 2026-12-04：這個框只在「員工設定」分頁顯示。先確認停在別的分頁（薪資計算）時看不到，再切過去才有得按
+    shown = lambda: page.evaluate("() => { const e = document.getElementById('staffSync'); return !!e && e.getClientRects().length > 0; }")
+    check('差異清單：在別的分頁（薪資計算）看不到', not shown(), '')
+    click_text(page, '#nav', '員工設定', '切到員工設定看差異清單')
+    page.wait_for_timeout(600)
+    check('差異清單：切到員工設定才看得到', shown(), '')
     before = new_count()
-    if before is None or not click_text(page, '#staffSync', '看清單', '展開差異清單', exact=True):
+    # 逐分頁掃描時，員工設定分頁那一輪可能已經按過「看清單」（框只在這個分頁，掃一輪就點一次）：已經展開就不再按
+    already_open = '收起' in text_of(page, '#staffSync')
+    if before is None or (not already_open and not click_text(page, '#staffSync', '看清單', '展開差異清單', exact=True)):
         check('差異清單：有新人可帶入', False, text_of(page, '#staffSync')[:80])
         return
     page.wait_for_timeout(400)
+    CM.scan(page, '薪酬頁（員工設定・差異清單展開）')
     for label, done in (('帶入', '已帶入'), ('重新啟用', '已重新啟用')):
         if not click_text(page, '#staffSync', label, f'差異清單「{label}」（寫入主檔）', exact=True):
             check(f'差異清單：有「{label}」可按', False)
@@ -1155,6 +1164,7 @@ def phase_staff_sync(page):
         check(f'差異清單：按「{label}」後提示「{done}…」', done in msg, msg)
     after = new_count()
     check(f'差異清單：新人數減 2（{before} → {after}）', after == before - 2, str(after))
+    click_text(page, '#staffSync', '收起', '收起差異清單', exact=True)
 
 
 def _has_number(text, value):
