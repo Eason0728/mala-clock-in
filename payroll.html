@@ -1527,10 +1527,10 @@ function xsupNetRows(total){
   if(!xsupShown()) return [];
   const X=XSUP_COST, inT=n(X.in.total), outT=n(X.out.total), net=total+inT-outT;
   const est=(X.in.from||[]).some(f=>f.status!=='final');
-  const out=[['h','跨店支援 · 成本跟著人走：在哪家做事就算哪家的成本（被支援門市加、派出門市扣，集團合計不變）']];
+  const out=[['h','跨店支援 · 成本跟著人走：在哪家做事就算哪家的成本（被支援門市加、派出門市扣，集團合計不變）'],['m','損益表目前仍是未含跨店支援的數字，之後接上時會另行通知。']];
   if((X.in.from||[]).length||(X.in.pending||[]).length) out.push(['他店支援人力成本（轉入）'+(est?'（含暫估）':''),inT]);
   if((X.out.rows||[]).length) out.push(['支援他店（轉出）'+(X.out.status==='final'?'':'（暫估，本店還沒鎖定）'),-outT]);
-  out.push(['n','本店人事成本（含跨店支援，對應損益表）',net]);
+  out.push(['n','本店人事成本（含跨店支援）',net]);
   if(net<0) out.push(['h','本店人事成本是負數：派出支援的請款（時數 × 固定費率）比本店實際發的薪資多，照實顯示、不截成 0']);
   return out;
 }
@@ -1831,6 +1831,7 @@ function renderCost(){
   const ab=$('costAuditBox'); if(ab){ ab.style.display='none'; ab.innerHTML=''; }   // 換月份就收起舊結果
   $('costTbl').innerHTML='<tbody>'+costRows(costTotals()).map(r=>{
     if(r[0]==='h')return `<tr style="background:#faf7f3;font-weight:900"><td colspan="2">${r[1]}</td></tr>`;
+    if(r[0]==='m')return `<tr><td colspan="2" style="font-size:12px;color:var(--muted)">${r[1]}</td></tr>`;   // 說明小字（跨店支援區）
     if(r[0]==='s')return `<tr style="font-weight:900"><td>${r[1]}</td><td>${nf(r[2])}</td></tr>`;
     if(r[0]==='g')return `<tr style="font-weight:900;background:var(--black);color:#fff"><td>${r[1]}</td><td style="color:var(--gold)">${nf(r[2])}</td></tr>`;
     if(r[0]==='n')return `<tr style="font-weight:900;background:var(--black);color:#fff"><td>${r[1]}</td><td style="color:${n(r[2])<0?'#ff9b9b':'var(--gold)'}">${nf(r[2])}</td></tr>`;   // XSUPCOST：本店人事成本（含跨店支援）
@@ -1856,7 +1857,7 @@ function costAudit(){
   rows.forEach(r=>{
     if(r[0]==='h'){ acc=0; hd=String(r[1]).split(' ·')[0]; return; }
     if(r[0]==='s'){ ok(hd+' → '+r[1], acc, r[2]); subs.push([r[1],n(r[2])]); acc=0; return; }
-    if(r[0]==='g') return;
+    if(r[0]==='g'||r[0]==='m') return;
     acc+=n(r[1]);
   });
   const pick=nm=>subs.filter(x=>x[0]===nm).reduce((a,x)=>a+x[1],0);
@@ -3947,6 +3948,7 @@ function exportExcel(){
   let cost=`<table border="1"><tr><th>科目</th><th>金額</th></tr>`;
   costRows(costTotals()).forEach(r=>{
     if(r[0]==='h') cost+=`<tr><td colspan="2"><b>${esc(r[1])}</b></td></tr>`;
+    else if(r[0]==='m') cost+=`<tr><td colspan="2">${esc(r[1])}</td></tr>`;
     else if(r[0]==='s'||r[0]==='g'||r[0]==='n') cost+=`<tr><td><b>${esc(r[1])}</b></td><td><b>${Math.round(r[2])}</b></td></tr>`;   // n：XSUPCOST 本店人事成本
     else if(r[0]==='d') cost+=`<tr><td>${esc(r[1])}</td><td>${Math.round(r[2])}</td></tr>`;
     else cost+=`<tr><td>${esc(r[0])}</td><td>${Math.round(r[1])}</td></tr>`;
