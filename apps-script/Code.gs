@@ -2495,9 +2495,12 @@ function handleMgrApprove(body) {
   }
   // 核定綁定申請單（2026-11-06）＋核定加嚴（2026-11-16 起，Requests.gs reqBindCheck_）：單對不上＝整天送不出；舊 Requests 沒有就不擋。
   // sched_day（那天班表 H／R／W）只有營運系統個人帳號代轉時才採信，由營運系統伺服器讀排班資料帶入、前端送的會被蓋掉
+  // 第 4 批 A01（2026-12-02）：綁單檢查放行的「單據跟核定細項不一致」（Requests.gs reqBindCheck_ relaxed_out）；採用哪一次檢查的結果就用那一次的
+  let docRel = [];
   if (typeof reqBindCheck_ === 'function' && !kzRevoke) {
     const acting = reqMgrActing_(mgr, body);
-    const bindOpt = { leaves: leaves, trip_hours: tripHours, name: String(roster.name || ''),
+    const rel1 = [];
+    const bindOpt = { leaves: leaves, trip_hours: tripHours, name: String(roster.name || ''), relaxed_out: rel1,
         rows: reqRowsAll || undefined,   // 上面待審檢查讀過的申請表，不再讀一次（2026-11-20）
         // 正職上班日滿 8 小時（2026-11-13）：正職與否、是不是支援帳號只信營運系統個人帳號代轉帶來的（伺服器讀排班與管理系統身分填）
         sched_ft: acting && body.sched_ft === true, sched_support: acting && typeof body.sched_support === 'boolean' ? body.sched_support : null,
@@ -2514,25 +2517,31 @@ function handleMgrApprove(body) {
     // 第九輪／第十輪：照主線（還沒下班，或新規則那兩條判不過）、主線被擋時，訊息照新規則那份（例 12:47 到忘了下班卡：要 1 張下班忘打卡單，不是主線的 3 張；
     //   補了那張就視同已下班＝新規則，K3）；新規則這時判得過也不寫（照主線的送出一律不寫新規則）＝回主線的訊息
     if (bind && llBase && !lateLead && llSegsMs) {
-      const bindNew = reqBindCheck_(ss, String(body.emp_id), date, approvedHours, periodsMs, llSegsMs, noPunchBreakWindow(date), Object.assign({}, bindOpt, { late_lead: true }));
+      const bindNew = reqBindCheck_(ss, String(body.emp_id), date, approvedHours, periodsMs, llSegsMs, noPunchBreakWindow(date), Object.assign({}, bindOpt, { late_lead: true, relaxed_out: [] }));
       // 只在新規則那份「擋的規則不比主線多、要的忘打卡單比主線少」時才換訊息（其他情形照主線的訊息，跟主線逐字相同）
       const rulesOf = function (b) { return ((b && b.probs) || []).map(function (p) { return p.rule; }); };
       if (bindNew && rulesOf(bindNew).every(function (r) { return rulesOf(bind).indexOf(r) !== -1; })
           && bindNew.need && bind.need && Number(bindNew.need.miss_cards) < Number(bind.need.miss_cards)) bind = bindNew;
     }
     // 不變式的保險（2026-11-26 第六輪）：套了新規則還是被擋、同一份照主線卻過得了 → 照主線（上面不看班表的判斷擋不到、只差在班表放寬的那種）
+    let relUsed = rel1;
     if (bind && lateLead && statusFor) {
-      const bind0 = reqBindCheck_(ss, String(body.emp_id), date, approvedHours, periodsMs, punchMs, noPunchBreakWindow(date), Object.assign({}, bindOpt, { late_lead: false }));
-      if (!bind0) { lateLead = false; statusText = statusFor(false); bind = null; }
+      const rel0 = [];
+      const bind0 = reqBindCheck_(ss, String(body.emp_id), date, approvedHours, periodsMs, punchMs, noPunchBreakWindow(date), Object.assign({}, bindOpt, { late_lead: false, relaxed_out: rel0 }));
+      if (!bind0) { lateLead = false; statusText = statusFor(false); bind = null; relUsed = rel0; }
     }
     if (bind) return bind;
+    docRel = relUsed;
   }
+  // 記進 approved 的 doc_flags（規則代碼，不含姓名與時間）：同一個代碼只記一次；沒有放行的＝空字串＝核定列跟以前一模一樣
+  const docFlags = docRel.length ? JSON.stringify(docRel.map(function (x) { return x.code; }).filter(function (c, i, a) { return a.indexOf(c) === i; })) : '';
   // 只檢查不寫入（2026-11-14 考勤管理好上手第 1 項，營運系統 docs/duty-easy/）：上面所有檢查都跑過、會不會被擋已經知道，這裡停下、什麼都不寫
   if (body.dry_run === true) {
     const dry = { ok: true, dry_run: true, date: date, emp_id: body.emp_id, name: roster.name, periods: rawPeriods,
              approved_hours: approvedHours, leaves: leaves, status_text: statusText, late_lead: lateLead };   // late_lead：這份最後有沒有套新規則（第六輪，給對照測試看；畫面不用）
     if (kzPlan) dry.kz = { hours: kzPlan.hours };   // 認定曠職的試核定（放在 late_lead 後面；kzPlan 成立時 late_lead 一定是 false）
     if (kzRevoke) dry.kz_revoke = true;
+    if (docFlags) { dry.doc_flags = JSON.parse(docFlags); dry.relaxed = docRel.map(function (x) { return { rule: x.rule, code: x.code, text: x.text }; }); }   // 第 4 批 A01：會先放行、核定後列入提醒的（沒有就不帶）
     return dry;
   }
   // 規則乙的競態（2026-11-21 出勤核定舊問題 3，Codex 20261121-rules-ab 問題 5）：開頭的待審檢查到這裡中間跑了一長串檢查，同仁可能剛好送出一張單
@@ -2563,7 +2572,7 @@ function handleMgrApprove(body) {
     empIdColText_(approvedSheet);
     appendApprovedRow_(approvedSheet, [date, body.emp_id, roster.name, periodsStr, approvedHours, statusText, actor, enteredAt],
       rawPeriods.length ? dupList : [],
-      rawPeriods.length && typeof reqCleanDiffReason_ === 'function' ? reqCleanDiffReason_(body.diff_reason) : '');
+      rawPeriods.length && typeof reqCleanDiffReason_ === 'function' ? reqCleanDiffReason_(body.diff_reason) : '', docFlags);
     replaceLeaveRows(ss, date, String(roster.name), leaves);
     }
   } finally { if (pendLock) pendLock.releaseLock(); }
@@ -2581,6 +2590,7 @@ function handleMgrApprove(body) {
     status_text: statusText, manager_name: actor, entered_at: enteredAt,
     dup_ignore: rawPeriods.length ? dupList : [],
   };
+  if (docFlags) done.doc_flags = JSON.parse(docFlags);   // 第 4 批 A01：這次先放行、已記進核定列的（沒有就不帶，回應跟以前一樣）
   if (kzPlan) {   // 句 8
     done.kz = { hours: kzPlan.hours };
     done.message = KZ_MSG_.ok.replace('{日期}', kzMd_(date)).replace('{N}', kzNum_(kzPlan.hours));
@@ -2962,9 +2972,13 @@ function applyDupNote_(statusText, list) {
 }
 
 /** 寫一列核定紀錄：照實際表頭放，沒有 dup_ignore 表頭就先補在最右邊（舊試算表只有 8 欄）。 */
-function appendApprovedRow_(sheet, row8, dupList, diffReason) {
-  const hasDup = !!(dupList && dupList.length), reason = String(diffReason || '');
-  if (!hasDup && !reason) { sheet.appendRow(row8); return; }   // 沒有認定也沒有原因＝跟以前一模一樣，不碰表頭
+/** 重算寫回時要不要把舊列的 doc_flags 帶到新列（第 4 批 A01）：開關 REQ_RELAX_DOC 開才帶；關／沒設＝跟改之前一樣不帶（2026-12-03 Codex 擋項 4） */
+function docFlagsCarry_(rec) {
+  return typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC') ? String((rec && rec.doc_flags) || '') : '';
+}
+function appendApprovedRow_(sheet, row8, dupList, diffReason, docFlags) {
+  const hasDup = !!(dupList && dupList.length), reason = String(diffReason || ''), flags = String(docFlags || '');
+  if (!hasDup && !reason && !flags) { sheet.appendRow(row8); return; }   // 沒有認定、沒有原因、沒有先放行的單據不符＝跟以前一模一樣，不碰表頭
   const lastCol = Math.max(sheet.getLastColumn(), 1);
   const heads = (sheet.getRange(1, 1, 1, lastCol).getValues()[0] || []).map(String);
   const colOf = function (name) {
@@ -2972,7 +2986,8 @@ function appendApprovedRow_(sheet, row8, dupList, diffReason) {
     if (at === -1) {
       at = heads.length;
       while (at > 0 && !heads[at - 1]) at--;   // 跳過右邊空白表頭
-      at = Math.max(at, APPROVED_HEADERS.indexOf(name));
+      // doc_flags（2026-12-02 第 4 批 A01）不在 APPROVED_HEADERS（新建分頁的表頭不變）：排在 diff_reason 後面
+      at = Math.max(at, APPROVED_HEADERS.indexOf(name) >= 0 ? APPROVED_HEADERS.indexOf(name) : APPROVED_HEADERS.length);
       sheet.getRange(1, at + 1).setValue(name);
       heads[at] = name;
     }
@@ -2982,6 +2997,7 @@ function appendApprovedRow_(sheet, row8, dupList, diffReason) {
   const put = function (name, v) { const at = colOf(name); while (row.length < at) row.push(''); row[at] = v; };
   put('dup_ignore', hasDup ? JSON.stringify(dupList) : '');
   if (reason) put('diff_reason', reason);
+  if (flags) put('doc_flags', flags);
   sheet.appendRow(row);
 }
 
@@ -4138,7 +4154,7 @@ function recheckPendingApprovalStatuses() {
       appendApprovedRow_(approvedSheet, [
         date, empId, r.name, rec.periods, rec.approved_hours,
         r.newStatusText, String(rec.manager_name || '') + RECHECK_MARK, nowTaipeiIso(),
-      ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''));   // 主管填的差異原因要帶到新列
+      ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec));   // 主管填的差異原因要帶到新列；第 4 批先放行的單據不符（doc_flags）開關開才帶
       fixed++;
     });
   });
@@ -4258,7 +4274,7 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
         appendApprovedRow_(approvedSheet, [
           date, empId, r.name, rec.periods, rec.approved_hours,
           r.newStatusText, String(rec.manager_name || '') + RECHECK_MARK, nowTaipeiIso(),
-        ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''));
+        ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec));
       }
     });
   }

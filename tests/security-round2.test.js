@@ -45,8 +45,14 @@ ok(pick([{ emp_id: 'E1', name: '', store: 'MZTJS' }], { emp_id: 'E1', name: '' }
   ok(JSON.stringify(r).indexOf('99999') === -1, '查薪資單：看不到別店同編號的人的金額');
 }
 const hub = read('apps-script/LineHub.gs');
-ok(!/payRead\('master'\)\.filter\(function \(m\) \{ return String\(m\.emp_id\) === String\(pick\.me\.emp_id\)/.test(hub), 'LINE 薪資卡不再只比編號');
-ok((hub.match(/payMineMaster_\(pick\.me, pick\.store\)/g) || []).length === 3, 'LINE 三條路徑（薪資卡、月份、補休）都用同一套比對');
+ok(!/payRead\('master'\)\.filter\(function \(m\) \{ return String\(m\.emp_id\) === String\(\w+\.me\.emp_id\)/.test(hub), 'LINE 薪資卡不再只比編號');
+// 2026-12-03 起薪資卡與月份的對人收在 lineHubPaySt_（店別）、lineHubPayRuns_（薪資列）兩支共用函式
+for (const f of ['lineHubPaySt_', 'lineHubPayRuns_']) ok(fnSrc(hub, f).includes('payMineMaster_(h.me, h.store)'), 'LINE 薪資共用函式用同一套比對：' + f);
+ok(fnSrc(hub, 'lineHubCompFor_').includes('payMineMaster_(pick.me, pick.store)') &&
+  /lineHubPaySt_\(/.test(fnSrc(hub, 'lineHubPayslipLite_')) && /lineHubPayRuns_\(/.test(fnSrc(hub, 'lineHubPayslipLite_')) &&
+  /lineHubPayFinalOf_\(/.test(fnSrc(hub, 'lineHubPayFinalMonths_')) && /lineHubPayRuns_\(/.test(fnSrc(hub, 'lineHubPayFinalOf_')) &&
+  ['lineHubPayslipLite_', 'lineHubPayFinalMonths_', 'lineHubPayFinalOf_'].every((f) => !/payRead\('(master|run)'\)/.test(fnSrc(hub, f))),
+  'LINE 三條路徑（薪資卡、月份、補休）都用同一套比對');
 
 /* ── 定案的寫入鎖 ── */
 const pay = read('apps-script/Payroll.gs');

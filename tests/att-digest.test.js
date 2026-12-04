@@ -125,7 +125,7 @@ console.log('══ att_digest_data ══');
   chk('沒核定＝null', [d('2026-11-06', 'E01').approved_hours, d('2026-11-06', 'E01').approved_at], [null, null]);
   chk('忘刷下班 punch_hours null', d('2026-11-04', 'E02').punch_hours, null);
   chk('每列帶 store', r.days.every(x => x.store === 'mztjs'), true);
-  chk('欄位集合', Object.keys(r.days[0]).sort(), ['approved_at', 'approved_hours', 'date', 'emp_id', 'home_hidden', 'leave_hours', 'name', 'punch_blocked', 'punch_hours', 'store']);
+  chk('欄位集合', Object.keys(r.days[0]).sort(), ['approved_at', 'approved_hours', 'date', 'emp_id', 'first_approved_at', 'home_hidden', 'leave_hours', 'name', 'punch_blocked', 'punch_hours', 'revoked', 'store']);
   chk('範圍外(今天 11/07)不在 days', r.days.some(x => x.date === '2026-11-07'), false);
   chk('離職者姓名仍帶出', d('2026-11-05', 'E03').name, 'Cara');
 }
@@ -190,7 +190,7 @@ console.log('══ att_digest_data ══');
   const c = makeCtx(), r = c.digest(Object.assign({}, base, { unapproved_from: '2026-10-01' }));
   chk('unapproved 跨月(10/30 在內)、不含今天、不含已核定', r.unapproved.map(x => x.date + ':' + x.emp_id),
     ['2026-10-30:E01', '2026-11-04:E02', '2026-11-05:E03', '2026-11-06:E01']);
-  chk('unapproved 欄位', Object.keys(r.unapproved[0]).sort(), ['date', 'emp_id', 'home_hidden', 'name', 'store']);
+  chk('unapproved 欄位', Object.keys(r.unapproved[0]).sort(), ['date', 'emp_id', 'home_hidden', 'name', 'revoked', 'store']);
   chk('older_count 只算 unapproved_from 之前(9/1 一天)', r.unapproved_older_count, 1);
   const r2 = c.digest(Object.assign({}, base, { unapproved_from: '2026-11-01' }));
   chk('縮小 unapproved_from→10/30 變成 older', [r2.unapproved.length, r2.unapproved_older_count], [3, 2]);
@@ -465,6 +465,115 @@ console.log('══ att_digest_data ══');
   const r = c.digest(base);
   chk('leave 鏡像列不算（2 不是 10）', r.days.filter(x => x.emp_id === 'E02' && x.date === '2026-11-03').map(x => x.leave_hours), [2]);
   chk('沒有 mirror_src 欄的舊 leave 表照常讀', makeCtx({ leave: [['2026-11-03', 'Bob', '事假', 2]] }).digest(base).days.filter(x => x.emp_id === 'E02' && x.date === '2026-11-03').map(x => x.leave_hours), [2]);
+}
+
+
+// ── first_approved_at／revoked（2026-12-01 月結核定逾期次數：approved 與被打回留底 approved_revoked 同人日最早核定時間、是否曾被打回）──
+{
+  const AH = ['date', 'emp_id', 'name', 'periods', 'approved_hours', 'status_text', 'manager_name', 'entered_at', 'dup_ignore'];
+  const day = (r, date, emp) => r.days.filter(x => x.date === date && x.emp_id === emp)[0];
+  const pick = x => [x.first_approved_at, x.approved_at, x.revoked];
+
+  // 沒有 approved_revoked 分頁：第一次＝approved 同人日最早；approved_at 仍是最新；revoked 全 false；complete 不受影響
+  const c0 = makeCtx(), r0 = c0.digest(base);
+  chk('沒有留底分頁：只有 approved，取最早的一筆(11/02 20:00)、approved_at 仍最新', pick(day(r0, '2026-11-02', 'E01')), ['2026-11-02T20:00:00+08:00', '2026-11-06T10:00:00+08:00', false]);
+  chk('沒有留底分頁：單筆核定 first＝approved_at', pick(day(r0, '2026-11-03', 'E02')), ['2026-11-03T20:00:00+08:00', '2026-11-03T20:00:00+08:00', false]);
+  chk('沒有留底分頁：未核定 first／approved_at 皆 null、revoked false', pick(day(r0, '2026-11-06', 'E01')), [null, null, false]);
+  chk('沒有留底分頁：complete 仍 true、全部 revoked false', [r0.complete, r0.days.every(x => x.revoked === false)], [true, true]);
+
+  const revoked = [
+    ['2026-11-02', 'E01', 'Amy', '09:00-17:00', 7, '正常', '主管', '2026-11-02T12:00:00+08:00', '', '', '2026-11-05T10:00:00+08:00', '作廢申請 R9'],   // 被打回的原始核定，比 approved 裡兩筆都早
+    ['2026-11-04', 'E02', 'Bob', '09:00-13:00', 4, '正常', '主管', '2026-11-05T09:00:00+08:00', '', '', '2026-11-06T09:00:00+08:00', 'bind_revoke'], // 只有留底、打回後沒重核
+    ['2026-11-03', 'E02', 'Bob', '09:00-18:00', 8, '正常', '主管', '2026-11-01T00:00:00+08:00', '', 'CF', '2026-11-06T09:00:00+08:00', 'x'],            // 鏡像列：不算
+    ['2026-11-06', 'E01', 'Amy', '09:00-18:00', 9, '正常', '主管', { __d: Date.UTC(2026, 10, 6, 1, 0, 0) }, '', '', '2026-11-06T12:00:00+08:00', 'x'],   // entered_at 被 Sheets 轉成 Date
+  ];
+  const RH = AH.concat(['mirror_src', 'revoked_at', 'revoke_reason']);
+  const c1 = makeCtx({ sheets: { approved_revoked: new FakeSheet(RH, revoked) } }), r1 = c1.digest(base);
+  chk('打回後重核：first 取留底那列較早時間(12:00)、approved_at 不變(最新 11/06)、revoked true', pick(day(r1, '2026-11-02', 'E01')), ['2026-11-02T12:00:00+08:00', '2026-11-06T10:00:00+08:00', true]);
+  chk('只有留底（打回後沒重核）：first＝留底時間、approved_at／approved_hours null、revoked true', [pick(day(r1, '2026-11-04', 'E02')), day(r1, '2026-11-04', 'E02').approved_hours], [['2026-11-05T09:00:00+08:00', null, true], null]);
+  chk('鏡像列排除：E02 11/03 first 仍是 approved 的 20:00、revoked false', pick(day(r1, '2026-11-03', 'E02')), ['2026-11-03T20:00:00+08:00', '2026-11-03T20:00:00+08:00', false]);
+  chk('留底 entered_at 是 Date 物件也正規化成台北 ISO', pick(day(r1, '2026-11-06', 'E01')), ['2026-11-06T09:00:00+08:00', null, true]);
+  chk('complete 仍 true', r1.complete, true);
+  chk('newly_approved 不受留底影響（只看 approved）', r1.newly_approved.map(x => x.emp_id + x.date), r0.newly_approved.map(x => x.emp_id + x.date));
+  chk('unapproved 照舊、只多 revoked：E02 11/04 與 E01 11/06 有留底列＝revoked true，其餘 false', r1.unapproved.map(x => [x.date, x.emp_id, x.revoked]), r0.unapproved.map(x => [x.date, x.emp_id, (x.date === '2026-11-04' && x.emp_id === 'E02') || (x.date === '2026-11-06' && x.emp_id === 'E01')]));
+  chk('unapproved 沒有留底分頁：全 revoked false 且欄位集合含 revoked', [r0.unapproved.every(x => x.revoked === false), Object.keys(r0.unapproved[0]).sort()], [true, ['date', 'emp_id', 'home_hidden', 'name', 'revoked', 'store']]);
+
+  // 留底表沒有 mirror_src 欄（舊表）照常讀；entered_at 空白的列仍算 revoked、但不參與 first
+  const c2 = makeCtx({ sheets: { approved_revoked: new FakeSheet(AH.concat(['revoked_at', 'revoke_reason']), [
+    ['2026-11-02', 'E01', 'Amy', '09:00-17:00', 7, '正常', '主管', '', '', '2026-11-05T10:00:00+08:00', 'x'],
+    ['2026-11-03', 'E02', 'Bob', '09:00-18:00', 8, '正常', '主管', '2026-11-03T09:00:00+08:00', '', '2026-11-05T10:00:00+08:00', 'x'],
+  ]) } }), r2 = c2.digest(base);
+  chk('entered_at 空白的留底列：revoked true、first 仍取 approved 最早', pick(day(r2, '2026-11-02', 'E01')), ['2026-11-02T20:00:00+08:00', '2026-11-06T10:00:00+08:00', true]);
+  chk('沒有 mirror_src 欄的留底表照常讀：first 取留底 09:00', pick(day(r2, '2026-11-03', 'E02')), ['2026-11-03T09:00:00+08:00', '2026-11-03T20:00:00+08:00', true]);
+
+  // 缺欄位的留底表（沒有 date／emp_id 欄）：當空，不丟錯、complete 仍 true
+  const c3 = makeCtx({ sheets: { approved_revoked: new FakeSheet(['foo', 'bar'], [['a', 'b']]) } }), r3 = c3.digest(base);
+  chk('留底表缺欄位＝當空：ok／complete、全 revoked false', [r3.ok, r3.complete, r3.days.every(x => x.revoked === false)], [true, true, true]);
+  chk('留底表只有表頭（沒資料列）＝空', makeCtx({ sheets: { approved_revoked: new FakeSheet(RH, []) } }).digest(base).days.every(x => x.revoked === false), true);
+
+  // 讀留底分頁丟錯：complete false（既有 guarded 寫法），其餘照回；不讓整個回應失敗
+  const bad = new FakeSheet(RH, []); bad.getDataRange = function () { throw new Error('boom'); };
+  const r4 = makeCtx({ sheets: { approved_revoked: bad } }).digest(base);
+  chk('讀留底分頁丟錯：ok 仍 true、complete false、days 照回、first 退回 approved', [r4.ok, r4.complete, r4.days.length > 0, pick(day(r4, '2026-11-02', 'E01'))], [true, false, true, ['2026-11-02T20:00:00+08:00', '2026-11-06T10:00:00+08:00', false]]);
+
+  // 只讀：不寫任何東西
+  writes.n = 0; makeCtx({ sheets: { approved_revoked: new FakeSheet(RH, revoked) } }).digest(base);
+  chk('帶留底分頁也不呼叫任何寫入 API', writes.n, 0);
+}
+
+// cap_sys：系統滿 10 小時收卡名單（2026-12-02 主管定案；mala-store-ops docs/att-alert/spec.md 6.6）
+{
+  const EH = ['ts', 'emp_id', 'type', 'status', 'device_id', 'source', 'mirror_src'];
+  const ev = (d, hm, emp, type, o) => [`${d}T${hm}:00+08:00`, emp, type, (o && o.status) || 'ok', (o && o.sys) ? 'system' : 'd1', (o && o.sys) ? 'system_cap' : ((o && o.source) || ''), (o && o.mirror) || ''];
+  const mk = (rows) => makeCtx({ sheets: { events: new FakeSheet(EH, rows) } });
+  const r = mk([
+    ev('2026-11-02', '08:00', 'E01', 'in'), ev('2026-11-02', '18:00', 'E01', 'out', { sys: true }),            // 當天收卡
+    ev('2026-11-03', '20:00', 'E02', 'in'), ev('2026-11-04', '06:00', 'E02', 'out', { sys: true }),            // 跨夜：歸上班卡那天 11/03
+    ev('2026-11-04', '08:00', 'E01', 'in'), ev('2026-11-04', '18:00', 'E01', 'out', { sys: true }),
+    ev('2026-11-04', '18:01', 'E01', 'out', { sys: true }),                                                     // 同一段第二張系統卡（快速通道）：只留最早那張
+    ev('2026-11-05', '08:00', 'E03', 'in'), ev('2026-11-05', '18:00', 'E03', 'out'),                           // 本人下班卡：不算
+    ev('2026-11-05', '08:00', 'HQ-01', 'in', { mirror: 'CF' }), ev('2026-11-05', '18:00', 'HQ-01', 'out', { sys: true, mirror: 'CF' }),   // 鏡像列：不算
+    ev('2026-11-06', '08:00', 'E03', 'in'), ev('2026-11-06', '18:00', 'E03', 'out', { sys: true, status: 'rejected_dup' }),            // 被擋的列：不算
+    ev('2026-10-31', '20:00', 'E01', 'in'), ev('2026-11-01', '06:00', 'E01', 'out', { sys: true }),            // 歸 10/31：在 from 之前，不回
+    ev('2026-11-06', '10:00', 'E02', 'out', { sys: true }),                                                     // 前面 16 小時內沒有上班卡：用系統卡那天
+    ev('2026-11-07', '08:00', 'E01', 'in'), ev('2026-11-07', '18:00', 'E01', 'out', { sys: true }),            // 今天（在 to 之後）：不回
+  ]).digest(base);
+  chk('cap_sys：當天、跨夜歸上班卡那天、同段兩張只留最早、鏡像／被擋／本人下班卡／範圍外都不回', r.cap_sys.map(x => [x.date, x.emp_id, x.name, x.at, x.store, x.home_hidden]), [
+    ['2026-11-02', 'E01', 'Amy', '2026-11-02T18:00:00+08:00', 'mztjs', false],
+    ['2026-11-03', 'E02', 'Bob', '2026-11-04T06:00:00+08:00', 'mztjs', false],
+    ['2026-11-04', 'E01', 'Amy', '2026-11-04T18:00:00+08:00', 'mztjs', false],
+    ['2026-11-06', 'E02', 'Bob', '2026-11-06T10:00:00+08:00', 'mztjs', false],
+  ]);
+  chk('cap_sys 不影響 complete、沒有 cap_sys_error', [r.complete, 'cap_sys_error' in r], [true, false]);
+  // 同一批卡、source 全部清空（＝沒有系統卡）：除了 cap_sys，其他欄位逐字相同（只加欄位、不改既有欄位）
+  const plain = mk([
+    ev('2026-11-02', '08:00', 'E01', 'in'), ev('2026-11-02', '18:00', 'E01', 'out'),
+    ev('2026-11-03', '20:00', 'E02', 'in'), ev('2026-11-04', '06:00', 'E02', 'out'),
+    ev('2026-11-04', '08:00', 'E01', 'in'), ev('2026-11-04', '18:00', 'E01', 'out'), ev('2026-11-04', '18:01', 'E01', 'out'),
+    ev('2026-11-05', '08:00', 'E03', 'in'), ev('2026-11-05', '18:00', 'E03', 'out'),
+    ev('2026-11-05', '08:00', 'HQ-01', 'in', { mirror: 'CF' }), ev('2026-11-05', '18:00', 'HQ-01', 'out', { mirror: 'CF' }),
+    ev('2026-11-06', '08:00', 'E03', 'in'), ev('2026-11-06', '18:00', 'E03', 'out', { status: 'rejected_dup' }),
+    ev('2026-10-31', '20:00', 'E01', 'in'), ev('2026-11-01', '06:00', 'E01', 'out'),
+    ev('2026-11-06', '10:00', 'E02', 'out'),
+    ev('2026-11-07', '08:00', 'E01', 'in'), ev('2026-11-07', '18:00', 'E01', 'out'),
+  ]).digest(base);
+  const strip = (x) => JSON.stringify(Object.assign({}, x, { cap_sys: undefined }));
+  chk('有系統卡 vs 同一批卡沒有系統卡：cap_sys 以外逐字相同', strip(r) === strip(plain), true);
+  chk('沒有系統卡：cap_sys 空陣列', plain.cap_sys, []);
+  // 上班卡比系統卡早超過 16 小時：不歸那張上班卡
+  const r2 = mk([ev('2026-11-02', '08:00', 'E01', 'in'), ev('2026-11-03', '01:00', 'E01', 'out', { sys: true })]).digest(base);
+  chk('上班卡在 16 小時外：用系統卡那天', r2.cap_sys.map(x => x.date), ['2026-11-03']);
+  // 舊表沒有 source 欄：沒有系統卡
+  chk('沒有 source 欄的舊 events：cap_sys 空陣列', makeCtx().digest(base).cap_sys, []);
+  // 算失敗：cap_sys 空陣列＋cap_sys_error，其他欄位與 complete 不受影響
+  const c3 = makeCtx();
+  const before = JSON.stringify(Object.assign({}, c3.digest(base), { cap_sys: undefined }));
+  vm.runInContext("attDigestCapSys_ = function(){ throw new Error('boom'); };", c3.sb);
+  const r3 = c3.digest(base);
+  chk('算失敗：cap_sys []、cap_sys_error、complete 照舊 true', [r3.cap_sys, r3.cap_sys_error, r3.complete], [[], 'boom', true]);
+  chk('算失敗：其他欄位逐字相同', JSON.stringify(Object.assign({}, r3, { cap_sys: undefined, cap_sys_error: undefined })) === before, true);
+  writes.n = 0; mk([ev('2026-11-02', '08:00', 'E01', 'in'), ev('2026-11-02', '18:00', 'E01', 'out', { sys: true })]).digest(base);
+  chk('cap_sys 唯讀（不呼叫寫入 API）', writes.n, 0);
 }
 
 

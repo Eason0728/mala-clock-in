@@ -675,7 +675,7 @@ function lineHubReply_(replyToken, texts) {
    有店讀不到時不記，下次重查。 */
 var LINE_HUB_MINE_TTL = 300;
 function lineHubForget_(userId) {
-  CacheService.getScriptCache().removeAll(['lhm:' + userId, 'lhv:' + userId, 'lhp2:' + userId, 'lhpa:' + userId, 'lhix']);   // lhix：共用對照表（2026-11-18）也要重建
+  CacheService.getScriptCache().removeAll(['lhm:' + userId, 'lhv:' + userId, 'lhp3:' + userId, 'lhpb:' + userId, 'lhix']);   // lhix：共用對照表（2026-11-18）也要重建
 }
 /** view＝true：查詢用，含離職 60 天內（lineHubCanView_）；預設只算在職（綁定、打卡相關） */
 function lineHubMine_(userId, info, view) {
@@ -1096,21 +1096,25 @@ function lineHubAttendanceData_(userId) {
 function lineHubPayslipFor_(userId, ym) {
   var pick = lineHubPayPick_(userId);
   if (!pick) return null;
-  return payMyPayslipFor_(pick.me, pick.store, ym || currentYmTaipei());
+  var m = ym || currentYmTaipei(), j = payMyPayslipFor_(pick.me, pick.store, m);
+  // 那個月的薪資單是同工號前一位的 → 不給看（假別額度、補休照樣回）
+  if (j && j.ready && !lineHubPayRuns_(pick).some(function (r) { return String(r.ym) === m; })) { j.ready = false; delete j.result; j.message = '本月薪資尚未結算'; }
+  return j;
 }
 /* LINE 上查薪資明細／假別額度：2026-11-05 Eason 開放全部門市（原本只開小辛辣光復、央廚，2026-10-10 起）。
    還沒有已定案薪資單的人，薪資卡顯示「結算定案後這裡就會顯示明細」；薪資有接的店都找不到這個人＝LINE_HUB_NO_PAYROLL_TEXT。 */
-/** 用 LINE 身分在薪資有接的店找人：{me, store} 或 null（有薪資主檔的那家優先） */
+/** 用 LINE 身分在薪資有接的店找人：{me, store} 或 null（對得到使用中薪資主檔的綁定帳號優先）；還有別的薪資身分時多帶 ids（薪資單月份用）。
+ *  快取鍵 lhp3／lhpb（2026-12-03 起；改版前是 lhp2／lhpa，挑法不同，換鍵才不會沿用舊結果）。 */
 function lineHubPayPick_(userId) {
-  var cache = CacheService.getScriptCache(), key = 'lhp2:' + userId, hit = cache.get(key);
+  var cache = CacheService.getScriptCache(), key = 'lhp3:' + userId, hit = cache.get(key);
   if (hit) { try { return JSON.parse(hit); } catch (e) { /* 重查 */ } }
   var found = lineHubPayPickFresh_(userId);
-  if (found) cache.put(key, JSON.stringify({ me: { emp_id: String(found.me.emp_id), name: String(found.me.name) }, store: found.store }), LINE_HUB_MINE_TTL);
+  if (found) cache.put(key, JSON.stringify({ me: { emp_id: String(found.me.emp_id), name: String(found.me.name) }, store: found.store, ids: found.ids }), LINE_HUB_MINE_TTL);
   return found;
 }
 /** 補休帳用的版本（獨立快取鍵）：只用來算本月補休帳。 */
 function lineHubPayPickAny_(userId) {
-  var cache = CacheService.getScriptCache(), key = 'lhpa:' + userId, hit = cache.get(key);
+  var cache = CacheService.getScriptCache(), key = 'lhpb:' + userId, hit = cache.get(key);
   if (hit) { try { return JSON.parse(hit); } catch (e) { /* 重查 */ } }
   var found = lineHubPayPickFresh_(userId);
   if (found) cache.put(key, JSON.stringify({ me: { emp_id: String(found.me.emp_id), name: String(found.me.name) }, store: found.store }), LINE_HUB_MINE_TTL);
@@ -1123,6 +1127,22 @@ function lineHubCompFor_(userId) {
   var m = payMineMaster_(pick.me, pick.store);
   if (!m) return { allowed: false, known: false };
   return payCompMonthBook(payCompToday().slice(0, 7)).forEmp(m, payStore(m.store || pick.store));
+}
+/** 綁定帳號對到的薪資主檔（找法＝payMineMaster_）：'on'＝使用中；''＝沒有主檔或已停用；'x'＝同店同工號但姓名不同（工號後來給了別人，那是別人的主檔）。 */
+function lineHubPayMasterKind_(h) {
+  var m = payMineMaster_(h.me, h.store);
+  if (!m) return '';
+  if (!lineHubPaySameName_(m.name, h.me.name)) return 'x';
+  return String(m.active).toLowerCase() === 'true' ? 'on' : '';
+}
+function lineHubPaySameName_(a, b) {   // 有一邊沒填名字＝不比（照舊只看店別與工號）
+  a = lineHubNormName_(a); b = lineHubNormName_(b);
+  return !a || !b || a === b;
+}
+/** 這個身分的薪資單放在哪家店：主檔為準（同 payMyPayslipFor_）。 */
+function lineHubPaySt_(h) {
+  var mm = payMineMaster_(h.me, h.store);
+  return payStore((mm && mm.store) || h.store);
 }
 function lineHubPayPickFresh_(userId) {
   var hits = [];
@@ -1143,34 +1163,51 @@ function lineHubPayPickFresh_(userId) {
       if (lineHubCanView_(r) && r.line_user_id && String(r.line_user_id) === String(userId)) hits.push({ me: r, store: code });
     });
   });
-  if (!hits.length) return null;
+  // 調過單位的人舊主檔會停用（2026-12-03）：先用對得到使用中主檔的帳號，都沒有才照原本的順序（工號在主檔裡的第一個）；對到別人主檔的帳號不用。
+  var on = [], rest = [];
+  hits.forEach(function (h) { var k = lineHubPayMasterKind_(h); if (k !== 'x') (k === 'on' ? on : rest).push(h); });
+  if (!on.length && !rest.length) return null;
   var masterStore = {};
   payRead('master').forEach(function (m) { masterStore[String(m.emp_id)] = String(m.store || ''); });
-  var pick = hits.filter(function (h) { return masterStore[String(h.me.emp_id)] !== undefined; })[0] || hits[0];
-  return pick;
+  var pick = on[0] || rest.filter(function (h) { return masterStore[String(h.me.emp_id)] !== undefined; })[0] || rest[0];
+  // 這支 LINE 的其他薪資身分（使用中的排前面）：以前在舊工號底下已定案的月份也要看得到。只有一個身分＝照原本回那一筆。
+  var keyOf = function (h) { return String(h.me.emp_id) + '|' + lineHubPaySt_(h); }, seen = {};
+  seen[keyOf(pick)] = true;
+  var ids = on.concat(rest).filter(function (h) { var k = keyOf(h); if (seen[k]) return false; seen[k] = true; return true; });
+  if (!ids.length) return pick;
+  return { me: pick.me, store: pick.store, ids: ids.map(function (h) { return { me: { emp_id: String(h.me.emp_id), name: String(h.me.name) }, store: h.store }; }) };
+}
+/** 某個身分本人的薪資列（run）：月份清單、指定月份、單張薪資單都從這裡拿。
+ *  同店同工號換過人時，已鎖定的舊月份還是前一位的：列上有姓名就一定要是本人；列上沒有姓名才看有沒有對得到的主檔。 */
+function lineHubPayRuns_(h) {
+  var mm = payMineMaster_(h.me, h.store), st = lineHubPaySt_(h), own = lineHubNormName_(h.me.name) || lineHubNormName_(mm && mm.name);
+  return payRead('run').filter(function (r) {
+    return String(r.emp_id) === String(h.me.emp_id) && payStore(r.store) === st && (lineHubNormName_(r.name) ? !!own && lineHubPaySameName_(r.name, own) : !!mm);
+  });
+}
+/** 某個身分已定案的月份（可能重複、沒排序） */
+function lineHubPayFinalOf_(h) {
+  return lineHubPayRuns_(h).filter(function (r) { return String(r.status) === 'final' && /^\d{4}-\d{2}$/.test(String(r.ym)); })
+    .map(function (r) { return String(r.ym); });
 }
 /** 薪資卡只要「那個月的薪資單」：不像 payMyPayslipFor_ 還算特休額度與年資（那兩樣最慢，卡片又用不到）。
  *  回傳形狀與 payMyPayslipFor_ 已定案時相同（lineHubPayFlex_ 吃得下）。 */
 function lineHubPayslipLite_(pick, ym) {
-  var mm = payMineMaster_(pick.me, pick.store);
-  var st = payStore((mm && mm.store) || pick.store);
-  var run = payRead('run').filter(function (r) {
-    return String(r.ym) === ym && String(r.emp_id) === String(pick.me.emp_id) && payStore(r.store) === st;
-  })[0];
+  // 那個月已定案的薪資單在哪個身分底下就用哪個（pick 優先，其次其他使用中的）；都沒有＝照 pick 回「尚未結算／定案」
+  pick = [pick].concat(pick.ids || []).filter(function (h) { return lineHubPayFinalOf_(h).indexOf(ym) >= 0; })[0] || pick;
+  var st = lineHubPaySt_(pick);
+  var run = lineHubPayRuns_(pick).filter(function (r) { return String(r.ym) === ym; })[0];
   if (!run || String(run.status) !== 'final') return { ok: true, ym: ym, name: pick.me.name, ready: false, message: run ? '本月薪資結算中，尚未定案' : '本月薪資尚未結算' };
   var items = payRead('item').filter(function (i) {
     return String(i.ym) === ym && String(i.emp_id) === String(pick.me.emp_id) && payStore(i.store) === st;
   });
   return { ok: true, ym: ym, name: pick.me.name, ready: true, result: payRunItemsToResult(run, items), payday: payConfig().payday };
 }
-/** 這個人已定案的薪資月份（新到舊，最多 LINE_HUB_PAY_MONTHS 個）。店別照 payMyPayslipFor_：主檔為準。 */
+/** 這個人已定案的薪資月份（新到舊，最多 LINE_HUB_PAY_MONTHS 個）。店別照 payMyPayslipFor_：主檔為準；同一支 LINE 的其他身分一起列。 */
 var LINE_HUB_PAY_MONTHS = 12;
 function lineHubPayFinalMonths_(pick) {
-  var mm = payMineMaster_(pick.me, pick.store);
-  var st = payStore((mm && mm.store) || pick.store), seen = {};
-  return payRead('run').filter(function (r) {
-    return String(r.emp_id) === String(pick.me.emp_id) && payStore(r.store) === st && String(r.status) === 'final' && /^\d{4}-\d{2}$/.test(String(r.ym));
-  }).map(function (r) { return String(r.ym); })
+  var seen = {};
+  return [pick].concat(pick.ids || []).reduce(function (a, h) { return a.concat(lineHubPayFinalOf_(h)); }, [])
     .filter(function (y) { if (seen[y]) return false; seen[y] = true; return true; })
     .sort().reverse().slice(0, LINE_HUB_PAY_MONTHS);
 }
