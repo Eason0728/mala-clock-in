@@ -975,10 +975,10 @@ def phase_attexp(page, data, exp):
     # 最上方換月份（上個月按鈕）→ 出勤表自動換成上個月；再按下個月回來；然後「重新載入」仍在
     pm = f'{y - 1}-12' if m == 1 else f'{y}-{m - 1:02d}'
     click(page, 'button.mstep[onclick="stepMonth(-1)"]', '最上方「‹ 上個月」（出勤紀錄表跟著換）')
-    page.wait_for_function("(pm) => document.getElementById('axStat').textContent.includes(pm)", arg=pm, timeout=15000)
+    page.wait_for_function("(pm) => { const t = document.getElementById('axStat').textContent; return t.includes(pm) && t.includes('共'); }", arg=pm, timeout=15000)
     check('出勤紀錄表：最上方按上個月，出勤表自動換成上個月', pm in text_of(page, '#axStat') and page.locator('.att-sheet').count() >= 1, text_of(page, '#axStat'))
     click(page, 'button.mstep[onclick="stepMonth(1)"]', '最上方「下個月 ›」回到原月份')
-    page.wait_for_function("(ym) => document.getElementById('axStat').textContent.includes(ym)", arg=ym, timeout=15000)
+    page.wait_for_function("(ym) => { const t = document.getElementById('axStat').textContent; return t.includes(ym) && t.includes('共'); }", arg=ym, timeout=15000)
     click(page, 'button.btn.ghost[onclick="loadAttExp(true)"]', '重新載入出勤紀錄')
     page.wait_for_timeout(1200)
     mark_el(page, '#axWho', '選同仁／選回全部')
