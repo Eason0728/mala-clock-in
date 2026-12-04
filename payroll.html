@@ -3980,8 +3980,16 @@ function attStatusLeave(d){
   if(g>=0) parts.splice(g,1);
   return parts.concat(add).join('、');
 }
+/* 「支援 墨竹亭金山店 4H」（2026-12-04 主管）：後端 d.support＝這天在別單位、那邊主管已核定的時數（同薪資頁跨店支援逐日明細）；
+   trip＝那天在支援帳號是整天出差。舊後端沒有 support＝不顯示。不進任何合計。 */
+function attSupNote(d){
+  return (d.support||[]).filter(s=>Number(s.hours)>0).map(s=>{
+    const nm=String(s.name||'').replace(/\s+/g,''), h=(Math.round(Number(s.hours)*100)/100)+'H';
+    return s.trip?'出差 '+h+'（記在'+nm+'）':'支援 '+nm+' '+h;
+  }).join('、');
+}
 function attStatusFull(d){
-  return [attStatusLeave(d),attMissNote(d),attOtNote(d)].filter(Boolean).join('、');
+  return [attStatusLeave(d),attMissNote(d),attOtNote(d),attSupNote(d)].filter(Boolean).join('、');
 }
 /* 一天 → 表格各欄的純文字（Excel 與畫面共用同一份，避免兩邊不一致）。
    sep＝同一格內多筆的分隔：畫面用換行（預設）；Excel 用「、」——社群版 SheetJS 不能設儲存格自動換行，
@@ -4122,7 +4130,7 @@ async function attOpenProof(btn){
 function renderAttExp(){
   const list=attSelected(), d=ATTX.data;
   if(!d){ return; }
-  $('axStat').textContent=d.store_name+'　'+d.ym+'　共 '+d.employees.length+' 人'+(list.length!==d.employees.length?'，目前顯示 1 人':'')+(ATTX.master?'':'（薪資主檔沒讀到，暫不標示「已離職」）');   // textContent：不是 HTML，不需 esc
+  $('axStat').textContent=d.store_name+'　'+d.ym+'　共 '+d.employees.length+' 人'+(list.length!==d.employees.length?'，目前顯示 1 人':'')+(ATTX.master?'':'（薪資主檔沒讀到，暫不標示「已離職」）')+(d.support_partial?'（有單位的支援時數沒讀到，可按「重新載入」再試）':'');   // textContent：不是 HTML，不需 esc
   $('axBody').innerHTML=list.length?list.map(attSheetHtml).join(''):'<div class="hint">這個月沒有同仁資料。</div>';
   $('axBody').querySelectorAll('.att-proof').forEach(b=>b.onclick=()=>attOpenProof(b));
 }

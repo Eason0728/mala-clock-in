@@ -9,7 +9,7 @@ const OLD = `  const run = payRead('run').filter(function (r) {
   })[0];
 `;
 module.exports = function stripWebPayslip(src) {
-  const s = String(src), a = s.indexOf(BEGIN), b = s.indexOf(END);
+  const s = require('./strip-att-support')(src), a = s.indexOf(BEGIN), b = s.indexOf(END);
   if (a < 0 && b < 0 && !s.includes('mineRuns')) return s;
   if (a < 0 || b < a || b - a > 900) throw new Error('strip-web-payslip：找不到要拿掉的段落');
   return s.slice(0, a) + OLD + s.slice(b + END.length);
