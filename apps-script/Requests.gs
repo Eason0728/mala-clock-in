@@ -421,7 +421,7 @@ function reqStaff_(body) {
 }
 
 /* ── 簽名寫回的同仁身分（2026-11-21 方案 A，Eason 定案；契約 docs/contract-writeback.md 第 10 節）──
-   mini 驗過 LINE 身分、規則判可以之後，用 mini 的簽名寫回 req_submit／req_cancel（DutyFeed.gs dutyLineWbRun_）。
+   mini 驗過 LINE 身分、規則判可以之後，用 mini 的簽名寫回 req_submit／req_cancel／req_attach（DutyFeed.gs dutyLineWbRun_；req_attach 為 2026-12-04 G1 新增）。
    wbWho 只有那支包裝在「簽名對＋在職主管金鑰對」之後才傳進來（第二個參數；doPost 路由只傳一個參數）。
    其他（沒帶簽名、或 google 模式下簽名不合格＝當沒帶的 DUTY_LINE_PASS_）一律照舊用 id_token 認人。 */
 function reqWhoOf_(body, wbWho) { return wbWho && wbWho.me ? wbWho : reqStaff_(body); }
@@ -1376,9 +1376,12 @@ function handleReqCancel_(body, wbWho) {
 }
 
 /** {action:'req_attach', id_token, id, attach_id} → 補附證明：只能補自己的、審核中的請假（附件先傳光復 line_hub_attach_put 拿 ID）。
- *  已經有附件的也可以換一張（主管看最新的）。與主管審核同一把鎖。 */
-function handleReqAttach_(body) {
-  var who = reqStaff_(body);
+ *  已經有附件的也可以換一張（主管看最新的）。與主管審核同一把鎖。
+ *  wbWho（2026-12-04 考勤正本搬 mini G1，簽名對象＝工號|申請編號|attach_id）：同 handleReqCancel_，只有 DutyFeed.gs dutyLineWbRun_ 驗過簽名＋主管金鑰後才會傳；
+ *  沒帶簽名（body 沒有 wb_*）＝第一行不成立、行為與以前逐字相同（只多一次 dutyWbHas_ 判斷，不讀屬性）。 */
+function handleReqAttach_(body, wbWho) {
+  if (!wbWho && body && typeof body === 'object' && typeof dutyLineWbRun_ === 'function' && dutyWbHas_(body)) return dutyLineWbRun_(body, 'req_attach', handleReqAttach_);
+  var who = reqWhoOf_(body, wbWho);
   if (who.error) return { ok: false, error: who.error };
   var aid = String(body.attach_id || '');
   if (!REQ_ATTACH_RE_.test(aid)) return { ok: false, error: 'bad_attach', message: '附件沒有上傳成功，請再試一次' };

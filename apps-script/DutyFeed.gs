@@ -690,6 +690,7 @@ function dutyWbTarget_(action, b) {
   if (action === 'mgr_req_decide_batch') return (Array.isArray(b.ids) ? b.ids.map(dutyWbStr_).join(',') : '') + '|' + dutyWbStr_(b.decision);
   if (action === 'req_submit') return [dutyWbStr_(b.emp_id), dutyWbStr_(b.req_id), dutyWbStr_(b.kind), dutyWbStr_(b.date)].join('|');   // 2026-11-21 方案 A
   if (action === 'req_cancel') return dutyWbStr_(b.emp_id) + '|' + dutyWbStr_(b.id);
+  if (action === 'req_attach') return [dutyWbStr_(b.emp_id), dutyWbStr_(b.id), dutyWbStr_(b.attach_id)].join('|');   // 2026-12-04 G1：補證明（工號｜申請編號｜附件 ID）
   return dutyWbStr_(b.id);   // mgr_req_void
 }
 function dutyWbMsg_(store, action, b) {
@@ -778,14 +779,14 @@ function dutyAuthRun_(body, action, raw) {
 }
 
 /* ══ LINE 申請的簽名寫回（2026-11-21 方案 A，Eason 定案四題全照推薦；契約 docs/contract-writeback.md 第 10 節）══
- * mini 驗完同仁的 LINE 身分、規則判可以之後，寫回 req_submit／req_cancel 改用 mini 的簽名（同上面 wb|1 那一套），不再需要手機的 id_token。
+ * mini 驗完同仁的 LINE 身分、規則判可以之後，寫回 req_submit／req_cancel／req_attach 改用 mini 的簽名（同上面 wb|1 那一套），不再需要手機的 id_token。
  * 只有請求帶了 wb_* 才會進來（Requests.gs 兩個入口第一行判斷）；沒帶＝一個屬性都不多讀、逐字同以前。
  * 驗兩道（題 1）：①簽名（對象＝工號|單號|類別|日期；取消＝工號|申請編號），req_submit 的 wb_id 必須等於 req_id；②營運系統代管的在職主管金鑰（reqMgr_＋allow_acting）。
  * 認人：簽名綁住的工號 → 名冊（Requests.gs reqWbWho_）；帶了 id_token 且驗得過要是同一人。之後一律照原本規則判、寫（規則不變）。
  * 跟核定寫回一樣：DUTY_AUTH=mini 時簽名不合格直接回錯；google 模式下簽名不合格＝當沒帶（照以前用 id_token）。DUTY_AUTH 不擋 LINE 送單（設計 §4.3）。
  * 同一個 wb_id 只寫一次：同 dutyAuthRun_ 的「正在寫／已寫好」記號；送出申請另有試算表永久查重（req_id）。
  * 執行紀錄只留一行（店、動作、單號；題 4：試算表不加欄）。 */
-var DUTY_LINE_ACTIONS_ = { req_submit: 1, req_cancel: 1 };
+var DUTY_LINE_ACTIONS_ = { req_submit: 1, req_cancel: 1, req_attach: 1 };   // req_attach：2026-12-04 G1（考勤正本搬 mini，補證明先送 mini）
 var DUTY_LINE_PASS_ = { pass: true };   // google 模式下簽名不合格：交回原本函式照 id_token 認人（沒有 me，reqWhoOf_ 會走 reqStaff_）
 function dutyLineWbRun_(body, action, raw) {
   if (!DUTY_LINE_ACTIONS_[action]) return raw(body, DUTY_LINE_PASS_);

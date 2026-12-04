@@ -22,19 +22,25 @@ const J = (x) => JSON.parse(JSON.stringify(x));
 /** 建一個載入 req-line.js 的沙盒。opts: {flag, host, search, mini, post(url, body, ms)→Promise}。fake timers 用真的 setTimeout（測試只等 3 秒）。 */
 function load(opts) {
   // flag 明確給 true／false＝不靠檔案裡的預設值（預設值之後可能被改，疊在別的 PR 上也要照樣跑）；不給＝用檔案裡的預設值
-  const code = opts.flag === undefined ? src : src.replace(/var SUBMIT_MINI = (true|false);/, 'var SUBMIT_MINI = ' + opts.flag + ';');
+  let code = opts.flag === undefined ? src : src.replace(/var SUBMIT_MINI = (true|false);/, 'var SUBMIT_MINI = ' + opts.flag + ';');
   assert(opts.flag === undefined || /var SUBMIT_MINI = (true|false);/.test(src), '找不到 var SUBMIT_MINI = …;');
+  if (opts.stores !== undefined) {   // 2026-12-04 逐店開關：測試時換掉預設的空清單
+    assert(/\n  var SUBMIT_MINI_STORES = \[\];\n/.test(code), '找不到 var SUBMIT_MINI_STORES = [];');
+    code = code.replace(/var SUBMIT_MINI_STORES = \[\];/, 'var SUBMIT_MINI_STORES = ' + JSON.stringify(opts.stores) + ';');
+  }
   const calls = [], beacons = [];
   const E = { MINI_REQ_API: opts.mini === undefined ? MINI : opts.mini,
     post: function (url, body, ms) { calls.push({ url, body, ms, narg: arguments.length }); return opts.post(url, body, ms, calls.length); } };
-  const sb = { window: {}, document: {}, console, Promise, setTimeout, clearTimeout, Date, Math, JSON, String, Number, Object, Array, RegExp, Error, parseInt, parseFloat, isNaN, isFinite,
+  const FakeDate = opts.now === undefined ? Date : class extends Date { constructor(...a) { if (a.length) super(...a); else super(opts.now); } static now() { return opts.now; } };   // opts.now：台北時間的某一刻（毫秒）
+  const sb = { window: {}, document: {}, console, Promise, setTimeout, clearTimeout, Date: FakeDate, Math, JSON, String, Number, Object, Array, RegExp, Error, parseInt, parseFloat, isNaN, isFinite,
     URLSearchParams, Blob: function (parts) { this.text = parts.join(''); },
     navigator: { sendBeacon: function (u, b) { beacons.push({ url: u, body: JSON.parse(b.text) }); return true; } },
     fetch: function () { return Promise.resolve(); },
     location: { hostname: opts.host || 'example.github.io', search: opts.search || '' } };
   vm.createContext(sb);
-  vm.runInContext(code.replace(TAIL, TAIL + ' window.__t = { sendReq: sendReq, setE: function (e) { E = e; }, submitMiniOn: submitMiniOn, sumTail: sumTail };'), sb, { filename: 'req-line.js' });
+  vm.runInContext(code.replace(TAIL, TAIL + ' window.__t = { sendReq: sendReq, setE: function (e) { E = e; }, submitMiniOn: submitMiniOn, sumTail: sumTail, setStore: function (c) { st.store = c === null ? null : { code: c }; } };'), sb, { filename: 'req-line.js' });
   sb.window.__t.setE(E);
+  if (opts.store !== undefined) sb.window.__t.setStore(opts.store);
   return { T: sb.window.__t, calls, beacons, E };
 }
 const miniCalls = (c) => c.calls.filter((x) => x.url === MINI);
@@ -328,6 +334,118 @@ const ok = async (name, fn) => { await fn(); n++; console.log('✓ ' + name); };
   await ok('真形狀：mini 同單號重送 dup（沒有 summary）→ sendReq 照樣回那份 data（不送 Google）', async () => {
     const { c, r } = await sendBoth(null, 'submit', () => Promise.resolve(M_TAKEN({ ok: true, dup: true })));
     assert.strictEqual(gCalls(c).length, 0); assert.strictEqual(r.summary, undefined); assert.strictEqual(c.T.sumTail(r), '');
+  });
+
+
+  /* ───────── 2026-12-04 考勤正本搬 Mac mini（WP6）：逐店開關、瑞光文心 1/1 才開、補證明先送 mini ───────── */
+  const TZ = (t) => Date.parse(t + '+08:00');   // 台北時間字串 → 毫秒
+  await ok('逐店開關預設全關：SUBMIT_MINI_STORES 是空清單、瑞光 mztrg／文心 mztwx 1/1 前不開（上線檔案）', () => {
+    assert(/\n  var SUBMIT_MINI_STORES = \[\];\n/.test(src));
+    assert(/\n  var SUBMIT_MINI_NOT_BEFORE = \{ mztrg: '2027-01-01', mztwx: '2027-01-01' \};\n/.test(src));
+    for (const code of [null, '', 'cf', 'hq', 'mztjs', 'mztgf', 'mztlzl', 'mztmc', 'mztrg', 'mztwx']) assert.strictEqual(load({ store: code, post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), false, String(code));
+  });
+  await ok('逐店開關：只開 mztmc → 美村先送 mini、其他店（含還沒選店）照舊直接送 Google（一個 mini 請求都沒有）', async () => {
+    for (const [code, want] of [['mztmc', true], ['mztgf', false], ['', false], ['cf', false], ['mztrg', false], [null, false]]) {
+      const c = load({ flag: false, stores: ['mztmc'], store: code, now: TZ('2026-12-20T10:00:00'), post: (url) => url === MINI ? Promise.resolve(M_TAKEN({ ok: true, summary: 'mini' })) : Promise.resolve(G_OK) });
+      assert.strictEqual(c.T.submitMiniOn(), want, String(code));
+      const body = mkBody(), r = await c.T.sendReq('submit', GURL, body);
+      assert.strictEqual(miniCalls(c).length, want ? 1 : 0, String(code)); assert.strictEqual(gCalls(c).length, want ? 0 : 1, String(code));
+      if (!want) { assert.strictEqual(c.calls[0].body, body, '同一個物件'); assert.strictEqual(c.calls[0].narg, 2); assert.strictEqual(r, G_OK); }
+    }
+  });
+  await ok('逐店開關：小辛辣光復的店碼是空字串 \'\'，清單裡有 \'\' 才開，別家不受影響', () => {
+    assert.strictEqual(load({ flag: false, stores: [''], store: '', post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), true);
+    assert.strictEqual(load({ flag: false, stores: [''], store: 'cf', post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), false);
+    assert.strictEqual(load({ flag: false, stores: ['cf'], store: '', post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), false);
+  });
+  await ok('瑞光、文心 1/1 才開：總開關開著，12/31 23:59（台北）仍不開、1/1 00:00 才開；其他店不受影響', () => {
+    const on = (code, now, extra) => load(Object.assign({ flag: true, store: code, now: TZ(now), post: () => Promise.resolve(G_OK) }, extra || {})).T.submitMiniOn();
+    for (const code of ['mztrg', 'mztwx']) {
+      assert.strictEqual(on(code, '2026-12-04T10:00:00'), false, code + ' 今天'); assert.strictEqual(on(code, '2026-12-31T23:59:59'), false, code + ' 12/31 夜');
+      assert.strictEqual(on(code, '2027-01-01T00:00:00'), true, code + ' 1/1'); assert.strictEqual(on(code, '2027-03-01T09:00:00'), true, code + ' 之後');
+    }
+    for (const code of ['mztmc', 'mztgf', 'cf', 'hq', '']) assert.strictEqual(on(code, '2026-12-04T10:00:00'), true, code + ' 不受日期影響');
+    assert.strictEqual(on(null, '2026-12-04T10:00:00'), true, '還沒選店＝只看總開關（跟以前一樣）');
+  });
+  await ok('瑞光、文心就算被列進逐店清單，1/1 前也不開；1/1 起照清單', () => {
+    const on = (code, now) => load({ flag: false, stores: ['mztrg', 'mztwx', 'mztmc'], store: code, now: TZ(now), post: () => Promise.resolve(G_OK) }).T.submitMiniOn();
+    assert.strictEqual(on('mztrg', '2026-12-30T14:00:00'), false); assert.strictEqual(on('mztwx', '2026-12-31T14:00:00'), false);
+    assert.strictEqual(on('mztmc', '2026-12-30T14:00:00'), true);
+    assert.strictEqual(on('mztrg', '2027-01-01T08:00:00'), true); assert.strictEqual(on('mztwx', '2027-01-01T08:00:00'), true);
+  });
+  await ok('瑞光、文心 1/1 前被擋：送出照舊只打 Google 1 次（不碰 mini、不出聲），body 是原物件', async () => {
+    for (const code of ['mztrg', 'mztwx']) {
+      const c = load({ flag: true, store: code, now: TZ('2026-12-20T10:00:00'), post: (url) => url === MINI ? Promise.resolve(M_TAKEN({ ok: true })) : Promise.resolve(G_OK) });
+      const b1 = mkBody(), b2 = { action: 'req_cancel', id_token: 'TOK', id: 'R1' }, b3 = { action: 'req_attach', id_token: 'TOK', id: 'R1', attach_id: 'ATTACH_ID_0001' };
+      await c.T.sendReq('submit', GURL, b1); await c.T.sendReq('cancel', GURL, b2); await c.T.sendReq('attach', GURL, b3); await tick(10);
+      assert.deepStrictEqual(c.calls.map((x) => [x.url, x.narg]), [[GURL, 2], [GURL, 2], [GURL, 2]], code);
+      assert.strictEqual(c.calls[0].body, b1); assert.strictEqual(c.calls[1].body, b2); assert.strictEqual(c.calls[2].body, b3); assert.strictEqual(c.beacons.length, 0);
+    }
+  });
+  await ok('本機測試用的 ?submit_mini=1 照舊只在 localhost 有效（不受 1/1 日期擋；正式頁面沒有這條路）', () => {
+    const p = () => Promise.resolve(G_OK);
+    assert.strictEqual(load({ flag: false, store: 'mztrg', now: TZ('2026-12-04T10:00:00'), host: 'localhost', search: '?submit_mini=1', post: p }).T.submitMiniOn(), true);
+    assert.strictEqual(load({ flag: false, store: 'mztrg', now: TZ('2026-12-04T10:00:00'), host: 'example.github.io', search: '?submit_mini=1', post: p }).T.submitMiniOn(), false);
+  });
+  await ok('E.MINI_REQ_API 空：逐店清單開了也不開', () => {
+    assert.strictEqual(load({ flag: false, stores: ['mztmc'], store: 'mztmc', mini: '', now: TZ('2026-12-20T10:00:00'), post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), false);
+  });
+
+  const ATTACH = () => ({ action: 'req_attach', id_token: 'TOK', id: 'R1', attach_id: 'ATTACH_ID_0001' });
+  await ok('補證明 (a) 開關關：只打 Google 1 次、body 是原物件（沒有 req_id）、兩個參數、不打 mini', async () => {
+    const c = load({ flag: false, post: () => Promise.resolve(G_OK) }), body = ATTACH(), before = JSON.stringify(body);
+    const r = await c.T.sendReq('attach', GURL, body);
+    assert.strictEqual(c.calls.length, 1); assert.strictEqual(c.calls[0].url, GURL); assert.strictEqual(c.calls[0].body, body); assert.strictEqual(c.calls[0].narg, 2);
+    assert.strictEqual(JSON.stringify(body), before); assert.strictEqual(r, G_OK); assert.strictEqual(c.beacons.length, 0);
+  });
+  await ok('補證明 (b) 開關開＋mini 收下：不打 Google；mini 收到 op:attach、body 只有 {id, attach_id}（沒有 action／id_token）、req_id 格式對、帶 3 秒逾時', async () => {
+    const d = { ok: true, request: { id: 'R1', has_attach: true } };
+    const c = load({ flag: true, post: () => Promise.resolve(M_TAKEN(d)) });
+    const r = await c.T.sendReq('attach', GURL, ATTACH());
+    assert.deepStrictEqual(J(r), d); assert.strictEqual(gCalls(c).length, 0); assert.strictEqual(c.calls.length, 1);
+    const m = c.calls[0];
+    assert.strictEqual(m.ms, 3000); assert.deepStrictEqual(Object.keys(m.body).sort(), ['body', 'id_token', 'op', 'req_id', 'url']);
+    assert.strictEqual(m.body.op, 'attach'); assert.strictEqual(m.body.url, GURL); assert.strictEqual(m.body.id_token, 'TOK');
+    assert.deepStrictEqual(J(m.body.body), { id: 'R1', attach_id: 'ATTACH_ID_0001' }); assert(/^r[0-9a-f]{16}$/.test(m.body.req_id));
+    assert.strictEqual(c.beacons.length, 0);
+  });
+  await ok('補證明：mini 規則不准（data.ok===false）→ 把拒絕原因給畫面、Google 0 次', async () => {
+    const d = { ok: false, error: 'not_pending', message: '主管已經處理過這筆，不能再補附' };
+    const c = load({ flag: true, post: () => Promise.resolve(M_TAKEN(d)) });
+    assert.deepStrictEqual(J(await c.T.sendReq('attach', GURL, ATTACH())), d); assert.strictEqual(gCalls(c).length, 0);
+  });
+  await ok('補證明 (c) mini 3 秒沒回 → 改送 Google 1 次、body 與原本逐字相同（沒多帶 req_id）、沒有 shadow_note', async () => {
+    const c = load({ flag: true, post: (url) => url === MINI ? new Promise(() => {}) : Promise.resolve(G_OK) });
+    const t0 = Date.now(), r = await c.T.sendReq('attach', GURL, ATTACH()), dt = Date.now() - t0;
+    assert(dt >= 2950 && dt < 3600, '耗時 ' + dt); assert.strictEqual(r, G_OK); assert.strictEqual(gCalls(c).length, 1);
+    assert.deepStrictEqual(J(gCalls(c)[0].body), ATTACH()); await tick(20); assert.strictEqual(c.beacons.length, 0);
+  });
+  await ok('補證明：mini_off（該店不是正本）／mini_busy／HTTP 錯誤／非 JSON／其他 ok:false → 改送 Google 1 次、不送 shadow_note', async () => {
+    const cases = [() => Promise.resolve(M_OFF), () => Promise.resolve(M_BUSY), () => Promise.reject(new Error('HTTP 502')), () => Promise.reject(new SyntaxError('Unexpected token <')),
+      () => Promise.resolve({ ok: false, error: 'bad_request' }), () => Promise.resolve(WRAP({ ok: false, error: 'bad_input' })), () => Promise.resolve(null)];
+    for (const mk of cases) {
+      const c = load({ flag: true, post: (url) => url === MINI ? mk() : Promise.resolve(G_OK) });
+      assert.strictEqual(await c.T.sendReq('attach', GURL, ATTACH()), G_OK); assert.strictEqual(gCalls(c).length, 1); assert.deepStrictEqual(J(gCalls(c)[0].body), ATTACH());
+      await tick(10); assert.strictEqual(c.beacons.length, 0);
+    }
+  });
+  await ok('補證明 mini_off＋shadow:true：改送 Google、之後送 shadow_note（跟送出、取消一樣）', async () => {
+    const c = load({ flag: true, post: (url) => url === MINI ? Promise.resolve(M_OFF_SHADOW) : Promise.resolve(G_OK) });
+    await c.T.sendReq('attach', GURL, ATTACH()); await tick(10);
+    assert.strictEqual(gCalls(c).length, 1); assert.strictEqual(c.beacons.length, 1); assert.strictEqual(c.beacons[0].body.op, 'shadow_note');
+  });
+  await ok('補證明：mini、Google 都失敗 → 丟錯給畫面（顯示「連線失敗」）', async () => {
+    const c = load({ flag: true, post: (url) => Promise.reject(new Error(url === MINI ? 'mini' : 'google')) });
+    await assert.rejects(() => c.T.sendReq('attach', GURL, ATTACH()), /google/);
+  });
+  await ok('呼叫點：補證明改走 sendReq（op attach、body 欄位順序與內容沒變）；程式裡不再有直接 E.post 的 req_attach', () => {
+    assert(/return sendReq\('attach', E\.storeApi\(storeDef\(\)\), \{ action: 'req_attach', id_token: liff\.getIDToken\(\), id: m\.id, attach_id: aid \}\);/.test(src));
+    assert.strictEqual((src.match(/E\.post\([^\n]*req_attach/g) || []).length, 0);
+    assert.strictEqual((src.match(/sendReq\('(submit|cancel|attach)'/g) || []).length, 3);
+  });
+  await ok('逐店開關那一行的結構：submitMiniOn 只多讀 st.store（沒有就只看總開關）、不改 sendReq 第一行', () => {
+    assert(/function sendReq\(op, url, body\) \{\n    if \(!submitMiniOn\(\)\) return E\.post\(url, body\);\n/.test(src));
+    assert(/var code = st && st\.store \? st\.store\.code : null;/.test(src));
   });
 
   console.log('\n通過 ' + n + ' 條，失敗 0');

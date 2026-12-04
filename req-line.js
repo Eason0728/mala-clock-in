@@ -31,6 +31,12 @@
      改成 true＝合併到 main 就是 GitHub Pages 上線，由大腦決定時間。本機測試：只在 localhost／127.0.0.1，網址加 ?submit_mini=1 才打開。
      另外 E.MINI_REQ_API 要有值才算開。 */
   var SUBMIT_MINI = false;
+  /* 逐店開關（2026-12-04，考勤正本搬 Mac mini；主管 1乙＝LINE 送單、取消、補證明先送 Mac mini，3 秒沒回自動改送 Google）。預設全關＝跟現在逐字不變。
+     SUBMIT_MINI_STORES：只開這幾家（店代碼，見 clock-line.html 的 STORES；小辛辣光復是 ''）；SUBMIT_MINI 是整個一起開。哪一個都沒開＝這家店照舊直接送 Google。
+     SUBMIT_MINI_NOT_BEFORE：瑞光 mztrg、文心 mztwx 照主管 3乙 1/1 才開——這個日期（台北，含當天）以前，不管上面怎麼開都不先送 Mac mini（只擋正式開關；本機 ?submit_mini=1 測試不受影響）。
+     Mac mini 那邊另有一道：不是「mini 正本」的店一律回 mini_off，手機照舊改送 Google；這裡的開關是讓沒切的店連那一趟都不走。 */
+  var SUBMIT_MINI_STORES = [];
+  var SUBMIT_MINI_NOT_BEFORE = { mztrg: '2027-01-01', mztwx: '2027-01-01' };
   var E, $root, st = { init: null, store: null, info: null, tab: 'leave', busy: false,
                       quotaReady: false, quota: null, infoErr: false, touched: false, storeManual: false,
                       src: {}, peekAt: {}, infoReal: false, tm: null,
@@ -172,7 +178,12 @@
   var SUBMIT_MINI_MS = 3000;
   function submitMiniOn() {
     if (!E || !E.MINI_REQ_API) return false;
-    if (SUBMIT_MINI) return true;
+    var code = st && st.store ? st.store.code : null;   // 現在選的那家店（送出、取消、補證明的網址都是 storeDef() 這家）；還沒選＝null，只看總開關
+    var held = code !== null && Object.prototype.hasOwnProperty.call(SUBMIT_MINI_NOT_BEFORE, code) && taipeiToday(0) < SUBMIT_MINI_NOT_BEFORE[code];
+    if (!held) {
+      if (SUBMIT_MINI) return true;
+      if (code !== null && SUBMIT_MINI_STORES.indexOf(code) !== -1) return true;
+    }
     try {
       return ['localhost', '127.0.0.1'].indexOf(location.hostname) !== -1 && new URLSearchParams(location.search).get('submit_mini') === '1';
     } catch (e) { return false; }
@@ -193,7 +204,7 @@
       try { fetch(E.MINI_REQ_API, { method: 'POST', body: body, mode: 'no-cors', keepalive: true }).catch(function () {}); } catch (e) {}
     } catch (e) {}
   }
-  /** 送申請（op＝submit／cancel）。開關關：就是 E.post(url, body)。開關開：先 mini（3 秒），
+  /** 送申請（op＝submit／cancel／attach〔補證明，2026-12-04〕）。開關關：就是 E.post(url, body)。開關開：先 mini（3 秒），
    *  回 src:'mini' 就用它的 data；mini_off＋shadow、其他失敗、逾時、非 JSON 都改送 Google（同一個 req_id）。 */
   function sendReq(op, url, body) {
     if (!submitMiniOn()) return E.post(url, body);
@@ -1390,7 +1401,7 @@
         return members.reduce(function (pr, m) {
           return pr.then(function (acc) {
             if (acc && acc.ok === false) return acc;
-            return E.post(E.storeApi(storeDef()), { action: 'req_attach', id_token: liff.getIDToken(), id: m.id, attach_id: aid });
+            return sendReq('attach', E.storeApi(storeDef()), { action: 'req_attach', id_token: liff.getIDToken(), id: m.id, attach_id: aid });   // 開關關＝sendReq 第一行就是 E.post(url, body)，跟以前逐字相同
           });
         }, Promise.resolve({ ok: true }));
       }).then(function (x) {
