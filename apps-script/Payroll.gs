@@ -8313,6 +8313,13 @@ function handlePayrollPunch(body) {
   const stP = payStore(body.store);
   if (!payHasClock(stP)) return { ok: false, error: 'no_clock',
     message: '門市 ' + stP + ' 尚未連結打卡系統，沒有打卡紀錄可看。' };
+  let ownP;   // 共用打卡表的單位只列自己的人（2026-12-05 主管：比照出勤紀錄表，同一支判斷）；其他門市是 null＝不過濾
+  try { ownP = payAttOwnUnit_(stP, ym, payScopeOf_(body)); }
+  catch (e) {
+    Logger.log('payAttOwnUnit_：' + (e && e.message));
+    return { ok: false, error: '暫時讀不到薪資主檔，請稍後再試',   // 打卡紀錄分頁直接顯示 error 這一欄，所以寫中文
+      message: '暫時讀不到薪資主檔，分不出哪些人屬於這個單位，所以先不列出打卡紀錄。請稍後再試；一直這樣請找系統管理者。' };
+  }
   const roster = payClockRead(stP, 'roster');
   const nameById = {};
   roster.forEach(function (r) { nameById[String(r.emp_id)] = r.name; });
@@ -8409,8 +8416,9 @@ function handlePayrollPunch(body) {
     const b = sum[k]; b.hours = payR2(b.hours); b.leave_h = payR2(b.leave_h); return b;
   }).sort(function (a, b) { return String(a.emp_id) < String(b.emp_id) ? -1 : 1; });
 
-  return { ok: true, ym: ym, rows: rows, summary: summary,
-    roster: roster.filter(function (r) { return String(r.active).toLowerCase() === 'true'; })
+  const mineP = function (list) { return ownP ? list.filter(function (x) { return ownP(x.emp_id); }) : list; };   // 最後才濾：忘刷配對、請假認人照舊看整張打卡表
+  return { ok: true, ym: ym, rows: mineP(rows), summary: mineP(summary),
+    roster: mineP(roster).filter(function (r) { return String(r.active).toLowerCase() === 'true'; })
                   .map(function (r) { return { emp_id: String(r.emp_id), name: r.name }; }) };
 }
 
