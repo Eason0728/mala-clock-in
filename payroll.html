@@ -3959,8 +3959,37 @@ function attSheetName(e,used){
   let k=nm,i=2; while(used[k]){ k=nm.slice(0,28)+'_'+i++; }
   used[k]=1; return k;
 }
+/* 「（已離職）」標示（2026-12-04）：不能只看 e.active——那是「該單位打卡名冊」的帳號狀態，人在別的單位打卡、
+   這個單位的帳號刻意停用（例：央廚打卡、總部發薪）時 active=false，但人在職。改看該單位的薪資主檔（員工設定）：
+   ・打卡帳號啟用 → 不標（跟舊寫法一樣）
+   ・主檔沒讀到（x.master 不是陣列）、或主檔查無此人／工號重複對不到唯一一列 → 不標（不憑打卡帳號停用就說人離職）
+   ・主檔有離職日 → 離職日「已過」（早於今天）才標；今天或未來不標（離職日是最後一天上班日）
+   ・主檔沒離職日 → 主檔停用才標；主檔在職不標
+   x＝{master:[主檔列]|null, prefix:'該單位編號前綴', today:'YYYY-MM-DD'(測試用，沒給＝台北今天)}。畫面、列印、Excel 三處共用 attLeftMark。 */
+function attTodayTpe(){
+  const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  const g=t=>(p.find(x=>x.type===t)||{}).value;
+  return g('year')+'-'+g('month')+'-'+g('day');
+}
+function attYmd(v){ const m=/^(\d{4}-\d{2}-\d{2})/.exec(String(v==null?'':v).trim()); return m?m[1]:''; }
+function attMasterRow(list,empId,prefix){
+  const id=String(empId==null?'':empId).trim(); if(!id) return null;
+  const pre=String(prefix||'').trim();
+  const find=k=>{ const hit=list.filter(m=>String(m&&m.emp_id!=null?m.emp_id:'').trim()===k); return hit.length===1?hit[0]:(hit.length>1?false:null); };
+  let r=find(id); if(r===null&&pre) r=find(pre+id);
+  return r||null;   // 找不到、或同編號兩列（不知道哪列）都當查無
+}
+function attIsLeft(e,x){
+  if(e.active) return false;
+  const list=x&&Array.isArray(x.master)?x.master:null; if(!list) return false;
+  const row=attMasterRow(list,e.emp_id,x.prefix); if(!row) return false;
+  const ld=attYmd(row.leave_date);
+  if(ld) return ld<(x.today||attTodayTpe());
+  return !(row.active===true||String(row.active).toLowerCase()==='true');
+}
+function attLeftMark(e,x){ return attIsLeft(e,x)?'（已離職）':''; }
 /* ATTX-PURE-END */
-let ATTX={key:'',data:null};
+let ATTX={key:'',data:null,master:null,prefix:''};   // master／prefix：判斷「已離職」用的該單位主檔（讀不到＝null＝不標）
 function attStoreOptions(){
   const sel=$('axStore'); if(!sel||sel.options.length) return;
   const list=(STORE_LIST||[]).filter((s,i)=>i===0||String(s.clock_ss_id||'').trim());
@@ -3977,14 +4006,18 @@ async function loadAttExp(force){
   const store=$('axStore').value, month=$('axYm').value;
   if(!/^\d{4}-\d{2}$/.test(month)) return;
   const key=store+'|'+month;
-  if(!force&&ATTX.key===key&&ATTX.data){ renderAttExp(); return; }
+  if(!force&&ATTX.key===key&&ATTX.data&&ATTX.master){ renderAttExp(); return; }   // master 沒讀到的不算快取：下次再試一次
   $('axStat').textContent='載入中…'; $('axBody').innerHTML='';
-  const r=await post('payroll_attendance_export',{store,ym:month},{noToast:true});   // 排隊與「忙碌」重試在 post（bridgeCallQueued）
+  // 「已離職」看該單位的薪資主檔：畫面上已載入的主檔就是這一家（MASTER_ST）就直接用，否則多讀一次（與出勤資料平行）；讀不到＝不標（attIsLeft）
+  const useM=MASTER_ST===store&&Array.isArray(MASTER);
+  const [r,mr]=await Promise.all([post('payroll_attendance_export',{store,ym:month},{noToast:true}),   // 排隊與「忙碌」重試在 post（bridgeCallQueued）
+    useM?Promise.resolve({ok:true,master:MASTER}):post('payroll_master_get',{store},{noToast:true,quiet:true})]);
   if($('axStore').value!==store||$('axYm').value!==month) return;   // 等的時候換了門市／月份：交給新的那次
-  if(!r.ok){ ATTX={key:'',data:null}; $('axStat').innerHTML='<span class="bad">讀取失敗：'+esc(r.message||r.error||'')+'</span>'; return; }
-  ATTX={key,data:r};
+  if(!r.ok){ ATTX={key:'',data:null,master:null,prefix:''}; $('axStat').innerHTML='<span class="bad">讀取失敗：'+esc(r.message||r.error||'')+'</span>'; return; }
+  const sr=(STORE_LIST||[]).find(x=>String(x.code)===String(store))||{};
+  ATTX={key,data:r,master:(mr&&mr.ok&&Array.isArray(mr.master))?mr.master.slice():null,prefix:String(sr.emp_prefix||'')};
   const prev=$('axWho').value;
-  $('axWho').innerHTML='<option value="">全部（'+r.employees.length+' 人）</option>'+r.employees.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}${e.active?'':'（已離職）'}</option>`).join('');
+  $('axWho').innerHTML='<option value="">全部（'+r.employees.length+' 人）</option>'+r.employees.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}${attLeftMark(e,ATTX)}</option>`).join('');
   if(prev&&r.employees.some(e=>e.emp_id===prev)) $('axWho').value=prev;
   renderAttExp();
 }
@@ -4009,7 +4042,7 @@ function attSheetHtml(e){
     <h3>員工出勤紀錄表</h3>
     <div class="att-meta">
       <div><b>公司　</b>${esc(ATT_COMPANY)}</div><div><b>門市　</b>${esc(d.store_name)}</div><div><b>年月　</b>${esc(d.ym)}</div>
-      <div><b>姓名　</b>${esc(e.name)}${e.active?'':'（已離職）'}</div><div><b>工號　</b>${esc(e.emp_id)}</div><div><b>匯出時間　</b>${esc(d.generated_at.replace('T',' ').slice(0,16))}</div>
+      <div><b>姓名　</b>${esc(e.name)}${attLeftMark(e,ATTX)}</div><div><b>工號　</b>${esc(e.emp_id)}</div><div><b>匯出時間　</b>${esc(d.generated_at.replace('T',' ').slice(0,16))}</div>
     </div>
     <table class="att-tbl"><colgroup><col style="width:7.5%"><col style="width:5%"><col style="width:17%"><col style="width:17%"><col style="width:15%"><col style="width:7%"><col style="width:12%"><col style="width:19.5%"></colgroup>
       <thead><tr><th>日期</th><th>星期</th><th>實際打卡</th><th>未入帳的卡（不計）</th><th>主管核定時段</th><th>核定時數</th><th>請假</th><th>狀態</th></tr></thead>
@@ -4045,7 +4078,7 @@ async function attOpenProof(btn){
 function renderAttExp(){
   const list=attSelected(), d=ATTX.data;
   if(!d){ return; }
-  $('axStat').textContent=d.store_name+'　'+d.ym+'　共 '+d.employees.length+' 人'+(list.length!==d.employees.length?'，目前顯示 1 人':'');   // textContent：不是 HTML，不需 esc
+  $('axStat').textContent=d.store_name+'　'+d.ym+'　共 '+d.employees.length+' 人'+(list.length!==d.employees.length?'，目前顯示 1 人':'')+(ATTX.master?'':'（薪資主檔沒讀到，暫不標示「已離職」）');   // textContent：不是 HTML，不需 esc
   $('axBody').innerHTML=list.length?list.map(attSheetHtml).join(''):'<div class="hint">這個月沒有同仁資料。</div>';
   $('axBody').querySelectorAll('.att-proof').forEach(b=>b.onclick=()=>attOpenProof(b));
 }
@@ -4074,7 +4107,7 @@ async function exportAttExcel(){
     const aoa=[
       ['員工出勤紀錄表'],
       ['公司',ATT_COMPANY,'門市',d.store_name,'年月',d.ym],
-      ['姓名',e.name+(e.active?'':'（已離職）'),'工號',e.emp_id,'匯出時間',d.generated_at.replace('T',' ').slice(0,16)],
+      ['姓名',e.name+attLeftMark(e,ATTX),'工號',e.emp_id,'匯出時間',d.generated_at.replace('T',' ').slice(0,16)],
       [],
       ['日期','星期','實際打卡','未入帳的卡（不計）','主管核定時段','核定時數','請假','狀態']
     ];
