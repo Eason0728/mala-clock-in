@@ -309,7 +309,7 @@ const ROW = (o) => Object.assign({ ts: '2026-11-20T09:00:01+08:00', emp_id: 'E01
     return m;
   };
   const boom = (m, nm) => { m.self.sh[nm].getDataRange = () => { throw new Error('Exception: 服務發生錯誤 SECRET-INTERNAL-XYZ'); }; };
-  const strip = (r) => { const o = JSON.parse(JSON.stringify(r)); delete o.rows; delete o.fp; delete o.managers; delete o.rows_error; return o; };
+  const strip = (r) => { const o = JSON.parse(JSON.stringify(r)); delete o.rows; delete o.fp; delete o.managers; delete o.rows_error; if (o.config) delete o.config.lock_rows; return o; };   // lock_rows：2026-12-04 G2，跟 rows／fp 一樣只在帶列時才多回（tests/relay-wp6.test.js 另測）
   const m0 = mk();
   const base = m0.sb.handleRelayPull_({ relay_key: KEY, with: { roster: true, props: true, sheets: true } });
   const full = m0.sb.handleRelayPull_({ relay_key: KEY, with: { roster: true, props: true, sheets: true, rows: true } });

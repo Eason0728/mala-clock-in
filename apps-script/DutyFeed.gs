@@ -683,13 +683,23 @@ function dutyAuthCfg_() {
            key: String(all.DUTY_PUSH_KEY || ''), store: String(all.DUTY_PUSH_STORE || '').trim() };
 }
 function dutyWbStr_(v) { return v == null ? '' : String(v); }
+/* ── 2026-12-05 A1（考勤正本搬 mini，主管 12/05 定案）：正本店送來、帶正本旗標且簽名驗過的核定，Google 不再比「版本」（dutyVerOf_），
+ *    規則照判（待審單、鎖月、時數規則…）。旗標＝請求帶 wb_m===1（嚴格等於數字 1）＋正本序號 m_seq（非負整數）。
+ *    簽名對象改成 工號|日期|m:<m_seq>：舊公式簽的（工號|日期|base_ver）對不上＝bad_sig；沒帶旗標＝舊公式、舊行為逐字不變。 */
+function dutyMSeqOf_(v) {   // 正本序號的標準字串；不合格回 ''（非負整數、最多 15 位）
+  if (typeof v === 'number') return isFinite(v) && v >= 0 && Math.floor(v) === v && v <= 999999999999999 ? String(v) : '';
+  return typeof v === 'string' && /^[0-9]{1,15}$/.test(v) ? v : '';
+}
+function dutyWbMaster_(b) { return !!b && b.wb_m === 1; }
 /** 簽名的「對象」：綁住動作改的是誰（時數、理由等內容不綁，仍要正確的 mgr_key） */
 function dutyWbTarget_(action, b) {
+  if (action === 'mgr_approve' && dutyWbMaster_(b)) return [dutyWbStr_(b.emp_id), dutyWbStr_(b.date), 'm:' + dutyMSeqOf_(b.m_seq)].join('|');   // 2026-12-05 A1：正本店核定（wb_m===1）簽「工號|日期|m:正本序號」，不綁版本
   if (action === 'mgr_approve') return [dutyWbStr_(b.emp_id), dutyWbStr_(b.date), dutyWbStr_(b.base_ver)].join('|');
   if (action === 'mgr_req_decide') return dutyWbStr_(b.id) + '|' + dutyWbStr_(b.decision);
   if (action === 'mgr_req_decide_batch') return (Array.isArray(b.ids) ? b.ids.map(dutyWbStr_).join(',') : '') + '|' + dutyWbStr_(b.decision);
   if (action === 'req_submit') return [dutyWbStr_(b.emp_id), dutyWbStr_(b.req_id), dutyWbStr_(b.kind), dutyWbStr_(b.date)].join('|');   // 2026-11-21 方案 A
   if (action === 'req_cancel') return dutyWbStr_(b.emp_id) + '|' + dutyWbStr_(b.id);
+  if (action === 'req_attach') return [dutyWbStr_(b.emp_id), dutyWbStr_(b.id), dutyWbStr_(b.attach_id)].join('|');   // 2026-12-04 G1：補證明（工號｜申請編號｜附件 ID）
   return dutyWbStr_(b.id);   // mgr_req_void
 }
 function dutyWbMsg_(store, action, b) {
@@ -707,6 +717,7 @@ function dutyWbSame_(a, b) {   // 比對時間不依內容提早結束
 function dutyWbCheck_(action, b, cfg) {
   if (!DUTY_WB_ID_RE_.test(String(b.wb_id == null ? '' : b.wb_id)) || typeof b.wb_ts !== 'number' || !isFinite(b.wb_ts) ||
       !DUTY_WB_SIG_RE_.test(String(b.wb_sig == null ? '' : b.wb_sig))) return { ok: false, error: 'bad_wb', message: '寫回欄位格式不對' };
+  if (action === 'mgr_approve' && dutyWbMaster_(b) && !dutyMSeqOf_(b.m_seq)) return { ok: false, error: 'bad_wb', message: '寫回欄位格式不對' };   // A1：旗標要配合法的 m_seq
   if (cfg.key.length < 32 || !cfg.store) return { ok: false, error: 'wb_no_key', message: '這家店還沒設好寫回金鑰' };
   var now = Date.now();
   if (Math.abs(now - b.wb_ts) > DUTY_WB_SKEW_MS_) return { ok: false, error: 'wb_ts', message: '寫回簽名時間超過 10 分鐘', now: now };
@@ -748,7 +759,9 @@ function dutyAuthRun_(body, action, raw) {
   }
   var bad = dutyWbCheck_(action, body, cfg);
   if (bad) return cfg.mini ? bad : raw(body, cfg);   // 現行模式：帶了不合格的簽名＝當沒帶（照以前，不防重）
-  if (cfg.mini && action === 'mgr_approve' && !(typeof body.base_ver === 'string' && body.base_ver)) {
+  // 簽名已驗過（上面 bad 為 null）而且是 mini 模式才算數（大腦 12/05：非 mini 模式帶旗標＝照舊比版本，拿不準就比）；raw 只從這裡拿 master，不看 body
+  var master = cfg.mini && action === 'mgr_approve' && dutyWbMaster_(body);
+  if (cfg.mini && action === 'mgr_approve' && !master && !(typeof body.base_ver === 'string' && body.base_ver)) {
     return { ok: false, error: 'need_base_ver', message: '核定要帶版本' };
   }
   var id = String(body.wb_id);
@@ -765,7 +778,7 @@ function dutyAuthRun_(body, action, raw) {
     dutyWbPut_(action, id, { state: 'pending', a: action }, DUTY_WB_PENDING_TTL_S_);
   } finally { lock.releaseLock(); }
   var res;
-  try { res = raw(body, cfg); }
+  try { res = raw(body, master ? Object.assign({}, cfg, { master: true }) : cfg); }
   catch (err) { dutyWbDrop_(action, id); throw err; }
   if (res && res.ok === true) {
     var s = '';
@@ -778,14 +791,14 @@ function dutyAuthRun_(body, action, raw) {
 }
 
 /* ══ LINE 申請的簽名寫回（2026-11-21 方案 A，Eason 定案四題全照推薦；契約 docs/contract-writeback.md 第 10 節）══
- * mini 驗完同仁的 LINE 身分、規則判可以之後，寫回 req_submit／req_cancel 改用 mini 的簽名（同上面 wb|1 那一套），不再需要手機的 id_token。
+ * mini 驗完同仁的 LINE 身分、規則判可以之後，寫回 req_submit／req_cancel／req_attach 改用 mini 的簽名（同上面 wb|1 那一套），不再需要手機的 id_token。
  * 只有請求帶了 wb_* 才會進來（Requests.gs 兩個入口第一行判斷）；沒帶＝一個屬性都不多讀、逐字同以前。
  * 驗兩道（題 1）：①簽名（對象＝工號|單號|類別|日期；取消＝工號|申請編號），req_submit 的 wb_id 必須等於 req_id；②營運系統代管的在職主管金鑰（reqMgr_＋allow_acting）。
  * 認人：簽名綁住的工號 → 名冊（Requests.gs reqWbWho_）；帶了 id_token 且驗得過要是同一人。之後一律照原本規則判、寫（規則不變）。
  * 跟核定寫回一樣：DUTY_AUTH=mini 時簽名不合格直接回錯；google 模式下簽名不合格＝當沒帶（照以前用 id_token）。DUTY_AUTH 不擋 LINE 送單（設計 §4.3）。
  * 同一個 wb_id 只寫一次：同 dutyAuthRun_ 的「正在寫／已寫好」記號；送出申請另有試算表永久查重（req_id）。
  * 執行紀錄只留一行（店、動作、單號；題 4：試算表不加欄）。 */
-var DUTY_LINE_ACTIONS_ = { req_submit: 1, req_cancel: 1 };
+var DUTY_LINE_ACTIONS_ = { req_submit: 1, req_cancel: 1, req_attach: 1 };   // req_attach：2026-12-04 G1（考勤正本搬 mini，補證明先送 mini）
 var DUTY_LINE_PASS_ = { pass: true };   // google 模式下簽名不合格：交回原本函式照 id_token 認人（沒有 me，reqWhoOf_ 會走 reqStaff_）
 function dutyLineWbRun_(body, action, raw) {
   if (!DUTY_LINE_ACTIONS_[action]) return raw(body, DUTY_LINE_PASS_);
