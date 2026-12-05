@@ -570,6 +570,8 @@ function reqValidate_(b, me, events, today, existing, proxy) {   // proxy：主�
       if (lsp.error) return lsp;
       row.hours = lsp.hours;
     } else {
+      // 只請一段但時間沒選（前端 mode=span 送 start:"" end:""、沒有 hours）：講「請選時間」，不要叫人去填整天的時數
+      if ((b.hours === undefined || b.hours === null || b.hours === '') && (b.start !== undefined || b.end !== undefined)) return { error: 'bad_time', message: '請選請假的開始和結束時間' };
       var h = Math.round(Number(b.hours) * 4) / 4;   // 先取到 0.25 再檢查：0.1 小時原本會變成 0 小時的假（2026-10-30 審查）
       if (!isFinite(h) || h <= 0 || h > 24) return { error: 'bad_hours', message: '請填請假時數（最少 0.25 小時）' };
       row.hours = h;
