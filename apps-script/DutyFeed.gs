@@ -683,8 +683,17 @@ function dutyAuthCfg_() {
            key: String(all.DUTY_PUSH_KEY || ''), store: String(all.DUTY_PUSH_STORE || '').trim() };
 }
 function dutyWbStr_(v) { return v == null ? '' : String(v); }
+/* ── 2026-12-05 A1（考勤正本搬 mini，主管 12/05 定案）：正本店送來、帶正本旗標且簽名驗過的核定，Google 不再比「版本」（dutyVerOf_），
+ *    規則照判（待審單、鎖月、時數規則…）。旗標＝請求帶 wb_m===1（嚴格等於數字 1）＋正本序號 m_seq（非負整數）。
+ *    簽名對象改成 工號|日期|m:<m_seq>：舊公式簽的（工號|日期|base_ver）對不上＝bad_sig；沒帶旗標＝舊公式、舊行為逐字不變。 */
+function dutyMSeqOf_(v) {   // 正本序號的標準字串；不合格回 ''（非負整數、最多 15 位）
+  if (typeof v === 'number') return isFinite(v) && v >= 0 && Math.floor(v) === v && v <= 999999999999999 ? String(v) : '';
+  return typeof v === 'string' && /^[0-9]{1,15}$/.test(v) ? v : '';
+}
+function dutyWbMaster_(b) { return !!b && b.wb_m === 1; }
 /** 簽名的「對象」：綁住動作改的是誰（時數、理由等內容不綁，仍要正確的 mgr_key） */
 function dutyWbTarget_(action, b) {
+  if (action === 'mgr_approve' && dutyWbMaster_(b)) return [dutyWbStr_(b.emp_id), dutyWbStr_(b.date), 'm:' + dutyMSeqOf_(b.m_seq)].join('|');   // 2026-12-05 A1：正本店核定（wb_m===1）簽「工號|日期|m:正本序號」，不綁版本
   if (action === 'mgr_approve') return [dutyWbStr_(b.emp_id), dutyWbStr_(b.date), dutyWbStr_(b.base_ver)].join('|');
   if (action === 'mgr_req_decide') return dutyWbStr_(b.id) + '|' + dutyWbStr_(b.decision);
   if (action === 'mgr_req_decide_batch') return (Array.isArray(b.ids) ? b.ids.map(dutyWbStr_).join(',') : '') + '|' + dutyWbStr_(b.decision);
@@ -708,6 +717,7 @@ function dutyWbSame_(a, b) {   // 比對時間不依內容提早結束
 function dutyWbCheck_(action, b, cfg) {
   if (!DUTY_WB_ID_RE_.test(String(b.wb_id == null ? '' : b.wb_id)) || typeof b.wb_ts !== 'number' || !isFinite(b.wb_ts) ||
       !DUTY_WB_SIG_RE_.test(String(b.wb_sig == null ? '' : b.wb_sig))) return { ok: false, error: 'bad_wb', message: '寫回欄位格式不對' };
+  if (action === 'mgr_approve' && dutyWbMaster_(b) && !dutyMSeqOf_(b.m_seq)) return { ok: false, error: 'bad_wb', message: '寫回欄位格式不對' };   // A1：旗標要配合法的 m_seq
   if (cfg.key.length < 32 || !cfg.store) return { ok: false, error: 'wb_no_key', message: '這家店還沒設好寫回金鑰' };
   var now = Date.now();
   if (Math.abs(now - b.wb_ts) > DUTY_WB_SKEW_MS_) return { ok: false, error: 'wb_ts', message: '寫回簽名時間超過 10 分鐘', now: now };
@@ -749,7 +759,8 @@ function dutyAuthRun_(body, action, raw) {
   }
   var bad = dutyWbCheck_(action, body, cfg);
   if (bad) return cfg.mini ? bad : raw(body, cfg);   // 現行模式：帶了不合格的簽名＝當沒帶（照以前，不防重）
-  if (cfg.mini && action === 'mgr_approve' && !(typeof body.base_ver === 'string' && body.base_ver)) {
+  var master = action === 'mgr_approve' && dutyWbMaster_(body);   // 簽名已驗過（上面 bad 為 null）才算數；raw 只從這裡拿 master，不看 body
+  if (cfg.mini && action === 'mgr_approve' && !master && !(typeof body.base_ver === 'string' && body.base_ver)) {
     return { ok: false, error: 'need_base_ver', message: '核定要帶版本' };
   }
   var id = String(body.wb_id);
@@ -766,7 +777,7 @@ function dutyAuthRun_(body, action, raw) {
     dutyWbPut_(action, id, { state: 'pending', a: action }, DUTY_WB_PENDING_TTL_S_);
   } finally { lock.releaseLock(); }
   var res;
-  try { res = raw(body, cfg); }
+  try { res = raw(body, master ? Object.assign({}, cfg, { master: true }) : cfg); }
   catch (err) { dutyWbDrop_(action, id); throw err; }
   if (res && res.ok === true) {
     var s = '';

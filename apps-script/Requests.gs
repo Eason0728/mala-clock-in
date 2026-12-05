@@ -1526,16 +1526,61 @@ function reqMgrApproveHome_(body) {
 /** cfg（dutyAuthCfg_）.strict（DUTY_VER_STRICT 或 DUTY_AUTH=mini）：讀不到版本就擋（舊缺口 1）＋寫入前在 #195 那把鎖內再比一次版本
  *  （舊缺口 2，Code.gs handleMgrApprove 讀 REQ_APPROVE_VER_LOCK_）。沒給或沒開＝以前的流程。只檢查（dry_run）不受影響。 */
 function reqMgrApproveHomeRaw_(body, cfg) {
-  var strict = !!(cfg && cfg.strict) && !(body && body.dry_run === true);
-  var prev = REQ_APPROVE_VER_LOCK_;
+  var dry = !!(body && body.dry_run === true);
+  // 2026-12-05 A1：cfg.master（只有 dutyAuthRun_ 在正本旗標＋簽名驗過後才給）＝不比版本（入口那次、寫入前鎖內那次都不比），其他規則照判；
+  // 順便把正本序號交給 Code.gs handleMgrApprove 做防重複（只信 dutyAuthRun_ 驗過的 body.m_seq）
+  var master = !!(cfg && cfg.master === true) && !dry && typeof dutyMSeqOf_ === 'function' && !!dutyMSeqOf_(body && body.m_seq);
+  var strict = !!(cfg && cfg.strict) && !dry && !master;
+  var prev = REQ_APPROVE_VER_LOCK_, prevSeq = REQ_APPROVE_MSEQ_;
   REQ_APPROVE_VER_LOCK_ = strict;
-  try { return reqMgrApproveHomeIn_(body, cfg); }
-  finally { REQ_APPROVE_VER_LOCK_ = prev; }
+  REQ_APPROVE_MSEQ_ = master ? dutyMSeqOf_(body.m_seq) : '';
+  try { return reqMgrApproveHomeIn_(body, master ? Object.assign({}, cfg, { master: true }) : cfg); }
+  finally { REQ_APPROVE_VER_LOCK_ = prev; REQ_APPROVE_MSEQ_ = prevSeq; }
 }
+/* ── A1 防重複：同一個 m_seq（同工號、同日期）已經寫過，重送（例如超過 6 小時、wb_id 暫存已過期）就回 ok 不重寫。
+ * 記號放指令碼屬性 DWM_<日期>＝["工號:m_seq",…]（不動 approved 表的欄位，不影響兩邊的列指紋；放在 Requests.gs 而不放 DutyFeed.gs：DutyFeed.gs 有「新增行零屬性寫入」的守門測試 duty-push，屬於門鈴範圍）；每天最多 400 筆；超過 60 天的日期記號在新增日期時順手清掉。
+ * 讀寫失敗一律當「沒寫過」（寧可照舊走寫入，不吞掉核定）。 */
+var REQ_MSEQ_PREFIX_ = 'DWM_';
+var REQ_MSEQ_MAX_ = 400;
+var REQ_MSEQ_KEEP_DAYS_ = 60;
+function reqMSeqList_(date) {
+  try {
+    var v = PropertiesService.getScriptProperties().getProperty(REQ_MSEQ_PREFIX_ + date);
+    var a = v ? JSON.parse(v) : [];
+    return Array.isArray(a) ? a : [];
+  } catch (e) { return []; }
+}
+function reqMSeqSeen_(date, emp, seq) { return reqMSeqList_(date).indexOf(String(emp) + ':' + seq) >= 0; }
+function reqMSeqMark_(date, emp, seq) {
+  try {
+    var ps = PropertiesService.getScriptProperties(), a = reqMSeqList_(date), fresh = !a.length;
+    var k = String(emp) + ':' + seq;
+    if (a.indexOf(k) < 0) a.push(k);
+    while (a.length > REQ_MSEQ_MAX_) a.shift();
+    ps.setProperty(REQ_MSEQ_PREFIX_ + date, JSON.stringify(a));
+    if (fresh) {
+      var cut = REQ_MSEQ_PREFIX_ + addDaysStr(todayTaipeiStr(), -REQ_MSEQ_KEEP_DAYS_), all = ps.getProperties() || {};
+      Object.keys(all).forEach(function (n) { if (n.indexOf(REQ_MSEQ_PREFIX_) === 0 && /^DWM_\d{4}-\d\d-\d\d$/.test(n) && n < cut) ps.deleteProperty(n); });
+    }
+  } catch (e) { try { console.warn('A1 m_seq 記號寫不進去：' + (e && e.message || e)); } catch (e2) {} }
+}
+/** 重送時的回應：ok＋dup＋m_seq，並盡量帶那人那天最新一筆核定的欄位（讓呼叫端照常比對）；讀不到就只回前三項 */
+function reqMSeqDupRes_(ss, date, emp, seq) {
+  var out = { ok: true, dup: true, m_seq: Number(seq), date: date, emp_id: emp };
+  try {
+    var sh = ss.getSheetByName('approved'), last = null;
+    if (sh) readSheetAsObjects(sh).rows.forEach(function (r) { if (normCellDate(r.date) === date && String(r.emp_id) === String(emp)) last = r; });
+    if (last) { out.name = last.name; out.approved_hours = last.approved_hours; out.status_text = last.status_text; out.manager_name = last.manager_name; out.entered_at = last.entered_at; }
+  } catch (e) {}
+  return out;
+}
+
 var REQ_APPROVE_VER_LOCK_ = false;   // 每次請求是獨立執行，預設 false
+var REQ_APPROVE_MSEQ_ = '';          // A1：這次核定是正本店寫回（已驗簽名＋旗標）時的 m_seq；空＝一般核定
 function reqMgrApproveHomeIn_(body, cfg) {
   // 依副本核定（2026-11-14，DutyFeed.gs）：帶 base_ver 的先比版本，主管看到的不是最新的就退回
-  var stale = typeof dutyVerGuard_ === 'function' ? dutyVerGuard_(body, !!(cfg && cfg.strict)) : null;
+  // A1：正本店寫回（cfg.master）不比版本，規則照判
+  var stale = typeof dutyVerGuard_ === 'function' && !(cfg && cfg.master === true) ? dutyVerGuard_(body, !!(cfg && cfg.strict)) : null;
   if (stale) return stale;
   var hide = reqHomeHide_(body);
   if (hide && reqInList_(hide, String(body.emp_id == null ? '' : body.emp_id))) return { ok: false, error: 'home_review', message: hide[REQ_ALL_] ? REQ_LIST_BAD_MSG_ : REQ_HOME_MSG_ };
