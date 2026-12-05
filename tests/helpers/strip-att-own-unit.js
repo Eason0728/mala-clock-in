@@ -9,7 +9,7 @@ const PCALL = ['  let ownP;', "請稍後再試；一直這樣請找系統管理�
 const PUSE = ['  const mineP = function (list) {', '照舊看整張打卡表\n'];
 const ALL = [FN, CALL, USE, PCALL, PUSE];
 module.exports = function stripAttOwnUnit(src) {
-  let s = String(src);
+  let s = require('./strip-xsup-forget-card')(String(src));   // 支援門市忘刷卡算忘刷（2026-12-05）也先換回，所以任何套用順序都行
   const n = ALL.filter((x) => s.includes(x[0])).length;
   if (!n) return s;
   if (n !== ALL.length) throw new Error('strip-att-own-unit：只找到 ' + n + '/' + ALL.length + ' 處');

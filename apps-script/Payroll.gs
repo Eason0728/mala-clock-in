@@ -3150,6 +3150,26 @@ function payMissingCards(statusText) {
   return n;
 }
 
+/** 支援門市（別家店）一天的核定狀態算幾張忘刷卡（0＝這天不算忘刷）。paySupportAutoCore_ 的 forget_dates／forget_cards
+ *  只用這一支判斷（薪資計算、損益估算都經 paySupportAutoCore_，不另寫第二套）。
+ *  ①「第N段上班／下班無打卡」一行一張（payMissingCards）；②沒有①、但有「該段無打卡」（整段沒打）＝2 張（同 payNoPunchSeg_）；
+ *  ③ PAY_XSUP_FORGET_CARD_FROM 起，另加「上班忘刷卡」「下班忘刷卡」「第N段上班忘刷卡」「第N段下班忘刷卡」一行一張
+ *    （Code.gs computeApprovalStatus 只打了一張卡時標的字樣；本店是從打卡紀錄的孤卡算，支援門市只有核定狀態可看，
+ *    之前只認「…無打卡」→ 別店忘刷漏算。主管 2026-12-05「是同一人，要修」，2026-11 薪資起）。
+ *  不算：「上班中」（還沒到打下班卡的時候，每天重算會改掉）、「打卡未入帳，主管補登」、「出差」、遲到早退、主管認定類、其他字樣。
+ *  逐項整項比對（split('、')＋trim＋^…$），不可整串 indexOf：「主管說下班忘刷卡」這種不算。
+ *  ⚠ 只給支援門市用：本店的「…忘刷卡」已由 payCollect 從孤卡算過，本店再讀狀態會重複。payMissingCards 不能改（本店也用）。
+ *  ⚠ 放在 payR0～Handlers 之間（測試與 payroll_mock 只抽這段），只用同段的 payMissingCards 與常數。 */
+function payXsupForgetCards_(statusText, ym) {
+  const parts = String(statusText || '').split('、').map(function (x) { return String(x).trim(); });
+  let g = payMissingCards(statusText);
+  if (!g && parts.indexOf('該段無打卡') !== -1) g = 2;
+  if (String(ym || '') >= PAY_XSUP_FORGET_CARD_FROM) {
+    parts.forEach(function (t) { if (/^(第.+段)?(上班|下班)忘刷卡$/.test(t)) g += 1; });
+  }
+  return g;
+}
+
 /** 把 att 上的請假時數整理成 { 假別code: 時數 }。
  *  ⚠ 這五個舊欄位（personal_h…disaster_h）在工時分頁有手動輸入格，payInputsBase 已經處理過
  *  「空白＝用歸集值、有填＝以填的為準」，所以這裡一律以它們為準，其餘假別才取 att.leaves。 */
@@ -3747,6 +3767,9 @@ function payLeaveSpanDays(s) {
  * ⚠ ym < PAY_XSUP_FROM 一律不動作（回 null），輸出與改版前逐欄相同（tests/support-auto-regression.test.js 守）。
  * ⚠ 去重與「本人在本店的帳號」一律比打卡表（clock_ss_id），不比門市代碼（SSLHQ／MZTHQ 與 HQ 共用一份打卡表）。 */
 var PAY_XSUP_FROM = '2026-11';
+/* 支援門市的「上班忘刷卡／下班忘刷卡／第N段上班忘刷卡／第N段下班忘刷卡」也算忘刷（payXsupForgetCards_）的起始月份。
+ * 主管 2026-12-05 定案、2026-11 薪資起（跟支援門市併績效 PAY_RULES4_FROM 同月）。要退回：改晚（例 '9999-12'）＝回到只認「…無打卡」。 */
+var PAY_XSUP_FORGET_CARD_FROM = '2026-11';
 /* 舊手填列只有中文門市名（payroll.html 舊 STORES 下拉＋早期簡寫）→ 薪酬門市代碼。
  * 比對前去掉所有空白。認不出來的一律不猜：該人本月整個不自動帶入（manual_unresolved，spec §7-1）。
  * ⚠「光復」單獨兩字不收：小辛辣光復／墨竹亭光復都叫光復，猜錯就是付錯店。 */
@@ -3950,9 +3973,7 @@ function paySupportAutoCore_(ym, home, d) {
         const le = payLateEarlyMin_(rec.status_text);
         late += le.late; early += le.early;
         if (payRules4On_(ym)) {
-          let g = payMissingCards(rec.status_text);
-          // 整段沒打卡也算忘刷（同 payNoPunchSeg_；那支在測試抽取範圍外，這裡就地判斷）
-          if (!g && String(rec.status_text || '').split('、').some(function (x) { return x.trim() === '該段無打卡'; })) g = 2;
+          const g = payXsupForgetCards_(rec.status_text, ym);   // 無打卡、整段沒打、2026-11 起含「…忘刷卡」（判斷只在這一支）
           if (g) { fgD.push(day); fgCards += g; }
           if (g || payHasLateEarly(rec.status_text).any) absD.push(day);
         }
