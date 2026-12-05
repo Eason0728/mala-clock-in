@@ -99,6 +99,12 @@ try:
                     pg.evaluate("(h)=>{document.getElementById('f').style.height=h+'px'}", vh)
                     print('  fz=%d %s %-4s body=%.2fpx tbl=%s h=%d scrollW=%d/%d data-fz=%s' % (fz, tag, p, m['body'], m['tbl'], m['h'], m['scrollW'], m['clientW'], m['attr']), flush=True)
                     ok('fz=%d %s %s 嵌入頁、沒有 JS 錯誤' % (fz, tag, p), m['embed'] and not errs, errs[:2])
+                if tag == 'pc':   # 列印固定標準：不管 fz 多大，列印媒體下 body／表格字級都跟標準一樣
+                    pg.emulate_media(media='print')
+                    frame.evaluate("(p)=>document.querySelector('#nav button[data-p=\"'+p+'\"]').click()", 'run'); time.sleep(0.5)
+                    pm = frame.evaluate("()=>({body:parseFloat(getComputedStyle(document.body).fontSize), tbl:parseFloat(getComputedStyle(document.querySelector('#runTbl')).fontSize)})")
+                    ok('fz=%d 列印媒體：body 14px、表格 13px（固定標準）' % fz, abs(pm['body'] - 14) < 0.01 and abs(pm['tbl'] - 13) < 0.01, pm)
+                    pg.emulate_media(media='screen')
                 ctx.close()
         b.close()
 finally:
