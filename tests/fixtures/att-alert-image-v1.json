@@ -1,0 +1,29 @@
+{
+  "_note": "考勤異常月結附核定逾期次數圖片（2026-12-01）。mala-store-ops test/fixtures 與 mala-clock-in tests/fixtures 兩份必須逐字相同。enqueue＝mini 送給光復 att_alert_enqueue 的月結批（action、svcKey 另加）；prefix＝光復指令碼屬性 ATT_IMG_URL_PREFIX；expected_messages＝帶出時 reply 的 messages（文字那則照 notice 版面，圖片排在同一批文字之後）。",
+  "prefix": "https://example.test/store/att-img/",
+  "enqueue": {
+    "action": "att_alert_enqueue",
+    "run_date": "2026-12-01",
+    "batch_id": "monthly-2026-11",
+    "seq": 1764550500001,
+    "notice": [
+      "▍【11 月考勤異常月結】11/1–11/30",
+      "11 月無考勤異常",
+      "▍核定逾期次數",
+      "測試單位甲 3 次",
+      "測試單位乙 0 次",
+      "測試單位丙 資料查不到"
+    ],
+    "image": [
+      "https://example.test/store/att-img/0123456789abcdef0123456789abcdef.png"
+    ]
+  },
+  "expected_messages": [
+    "▍【11 月考勤異常月結】11/1–11/30\n・11 月無考勤異常\n\n▍核定逾期次數\n・測試單位甲 3 次\n・測試單位乙 0 次\n・測試單位丙 資料查不到",
+    {
+      "type": "image",
+      "originalContentUrl": "https://example.test/store/att-img/0123456789abcdef0123456789abcdef.png",
+      "previewImageUrl": "https://example.test/store/att-img/0123456789abcdef0123456789abcdef.png"
+    }
+  ]
+}
