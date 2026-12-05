@@ -3336,7 +3336,8 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   periods = periods || [];
   // 休假日 8 小時：核定不能超過系統下班卡（2026-12-04 外部審查擋項 4，Cap10.gs capApproveCap8_）。放在所有開關判斷之前（REQ_BIND_FROM=off 也擋）；
   // 開關 CAP8_REST_ON 不是 '1'＝只讀那個屬性、回 null、往下逐字照舊。只檢查不寫的試算（preview：bind_revoke、approve_strict_preview）不跑，回應形狀不變
-  if (!opt.preview && typeof capApproveCap8_ === 'function') { var cap8 = capApproveCap8_(ss, empId, date, periods, String(opt.name || ''), opt.rows); if (cap8) return cap8; }
+  // 表單出差欄時數（opt.trip_hours）也算進合計、整天出差（沒有時段）也檢查（2026-12-05 外部審查第 2 輪擋項 1）
+  if (!opt.preview && typeof capApproveCap8_ === 'function') { var cap8 = capApproveCap8_(ss, empId, date, periods, String(opt.name || ''), opt.rows, opt.trip_hours); if (cap8) return cap8; }
   var from = reqBindFrom_(), strictFrom = reqStrictFrom_();
   var bindOn = !!(from && date >= from && periods.length);
   var strict = !!opt.force_strict || !!(from && strictFrom && date >= strictFrom);

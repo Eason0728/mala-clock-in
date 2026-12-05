@@ -5,6 +5,8 @@
  *   核定擋下「休假日出勤上限 8 小時，核定不能超過系統下班卡 HH:MM」
  * 規則白話：開關 CAP8_REST_ON 恰為 '1'、核定有上班時段、本店那天有「8 小時日收的系統下班卡」（只照卡本身判：那一刻那天出勤含已核准請假／出差未滿 10 小時）
  *   → 任一核定時段結束晚於那張卡（取到分鐘）就擋。開關關＝跟主線（CAP8_BASE，預設 79c1b0e）逐位元組相同。拿不準（讀不到、配不成段的卡）不擋。
+ *   第 3 輪（12/05 主管「休假日鎖卡兩題都選甲」＋審查第 2 輪擋項 1–3）：表單出差欄算進合計（整天出差也查）；那天沒有系統卡、班表穩定 H／R 也照合計擋（題 2 甲）；
+ *   合計一律每項先換整數分鐘（別家 approved_hours×60 四捨五入），> 480 分＝擋。手算對照見「二之三」節首。
  * 手算對照（光復一般門市，不打卡休息；E01）：
  *   A1 休息日 10:00 上班、系統卡 18:00（8h）→ 核 10:00–18:30 擋「…18:00」；A2 核 10:00–18:15 擋（現行容差 30 分會過）；A3 核 10:00–18:00 照現行通過（8 小時）
  *   A4 REQ_BIND_FROM=off 核 10:00–20:00 擋（現行全放）；A5 上班日 10:00 上班、系統卡 20:00（10h）核 10:00–21:00（綁單關）照現行通過
@@ -172,6 +174,118 @@ console.log('\n════ 二之二、多段合計超過 8 小時（2026-12-04
   }
 }
 
+console.log('\n════ 二之三、第 3 輪（12/05 審查第 2 輪擋項 1、2、3＋主管「休假日鎖卡兩題都選甲」題 2 甲）════');
+/* 手算對照（整數分鐘口徑：每一項先換成整數分鐘再加，> 480 分＝擋；N＝分鐘÷60 無條件進位到小數一位）
+ *   T01 休息日、系統卡 18:00，核 10:00–18:00（480）＋表單出差欄 1h（60）＝540 → 擋「合計 9」（舊頭寫入 9）
+ *   T02 同上改整天出差：沒有時段、出差欄 9h（540）→ 擋「合計 9」（舊頭判卡前就放行）
+ *   T05 已核准出差單 10–11（1h）＋表單出差欄 1h＋核 11:00–18:00（420）：出差欄有時數＝出差單不另加 → 420＋60＝480 過；出差欄 1.5 → 510 擋「8.5」
+ *   Q01 兩店都 H：別家 06:00–10:01 已核定 4.02（＝241 分）＋本店核 11:01–15:00（239）＝480 → 過（舊頭 239＋4.02×60＝480.2 誤擋「8.1」）
+ *   Q02 同上本店核 11:00–15:00（240）＝481 → 擋「8.1」
+ *   O1 先核有系統卡的店 B（10:00–15:00＝300，A 還沒核定）→ 過；再核沒系統卡的店 A（06:00–09:30＝210）＋B 已核定 5（300）＝510 → 擋「8.5」（舊頭 A 直接寫入）
+ *   O2 先核 A（210，B 還沒核定）→ 過；再核 B（300）＋A 已核定 3.5（210）＝510 → 擋「8.5」
+ *   N01 休息日沒有系統卡（自己 10:01 上班、18:02 下班）核 10:01–18:02（481）→ 擋「8.1」；N02 核 10:02–18:02（480）→ 過
+ *   N03 上班日 W 核 10:00–19:00 → 不是這道擋；N05 班表在上班卡前不到 20 分才發布（不穩定）→ 不擋；剛好 20 分 → 擋 */
+{
+  const off = { REQ_BIND_FROM: 'off' };
+  const w = (o) => world(D2 + 'T12:00:00', Object.assign({ sched: H, props: off }, o || {}));
+  const ev10 = [[D + 'T10:00:00', 'E01', 'in']];
+  // ①出差欄
+  check('T01', '休息日、系統卡 18:00：核 10:00–18:00＋表單出差欄 1h → 合計 9 擋（新句）、不寫',
+    (() => { const m = w({ ev: ev10, sys: [D + 'T18:00:00'] }); const r = approve(m, [P('10:00', '18:00')], { leaves: [{ type: '出差', hours: 1 }] }); return [brief(r), m.self.sh.approved.values.length]; })(),
+    [{ ok: false, error: 'cap8_over', message: SUM8('9'), h: null }, 1]);
+  check('T01b', '同上出差欄 0.5h（核 10:00–17:30＋0.5＝8）→ 過、寫 8', brief(approve(w({ ev: ev10, sys: [D + 'T18:00:00'] }), [P('10:00', '17:30')], { leaves: [{ type: '出差', hours: 0.5 }] })), { ok: true, error: null, message: null, h: 8 });
+  check('T02', '同上改整天出差（沒有時段、出差欄 9h）→ 擋「合計 9」', brief(approve(w({ ev: ev10, sys: [D + 'T18:00:00'] }), [], { leaves: [{ type: '出差', hours: 9 }] })), { ok: false, error: 'cap8_over', message: SUM8('9'), h: null });
+  check('T03', '休息日沒有系統卡、沒有打卡：整天出差 9h → 擋（題 2 甲）', brief(approve(w({ ev: [] }), [], { leaves: [{ type: '出差', hours: 9 }] })), { ok: false, error: 'cap8_over', message: SUM8('9'), h: null });
+  check('T03b', '同上整天出差 8h → 過、寫 8', brief(approve(w({ ev: [] }), [], { leaves: [{ type: '出差', hours: 8 }] })), { ok: true, error: null, message: null, h: 8 });
+  check('T04', '上班日 W 整天出差 9h → 不是這道擋（寫 9）', brief(approve(w({ ev: [], sched: W }), [], { leaves: [{ type: '出差', hours: 9 }] })), { ok: true, error: null, message: null, h: 9 });
+  const tripReq = [['trip', D, '10:00', '11:00', 1]];
+  check('T05', '已核准出差單 10–11（1h）＋出差欄 1h＋核 11:00–18:00：出差單不重算 → 480 過',
+    brief(approve(w({ ev: [[D + 'T11:00:00', 'E01', 'in']], sys: [D + 'T18:00:00'], reqs: tripReq }), [P('11:00', '18:00')], { leaves: [{ type: '出差', hours: 1 }] })), { ok: true, error: null, message: null, h: 8 });
+  check('T05b', '同上出差欄 1.5h → 510 擋「8.5」', brief(approve(w({ ev: [[D + 'T11:00:00', 'E01', 'in']], sys: [D + 'T18:00:00'], reqs: tripReq }), [P('11:00', '18:00')], { leaves: [{ type: '出差', hours: 1.5 }] })).message, SUM8('8.5'));
+  check('T05c', '出差欄沒填（只有出差單 1h）＋核 11:00–18:00 → 照舊算出差單 480 過；核到 18:00 再加出差欄 0（只註記）一樣過',
+    [brief(approve(w({ ev: [[D + 'T11:00:00', 'E01', 'in']], sys: [D + 'T18:00:00'], reqs: tripReq }), [P('11:00', '18:00')])).ok,
+     brief(approve(w({ ev: [[D + 'T11:00:00', 'E01', 'in']], sys: [D + 'T18:00:00'], reqs: tripReq }), [P('11:00', '18:00')], { leaves: [{ type: '出差', hours: '' }] })).ok], [true, true]);
+
+  // ③取整口徑（跨店）
+  const pApp = (h, per) => [[D, 'P7', '測試一', per, h, '', '別家主管', '', '', '']];
+  const crossB = (peerAppr, peerEv) => {
+    const m = world(D + 'T15:04:00', { ev: [[D + 'T11:00:00', 'E01', 'in']], sched: H, props: off,
+      peers: { PEER1: { roster: [PEER_ME], events: peerEv, approved: peerAppr } } });
+    const s = status(m); m.setNow(D2 + 'T12:00:00');
+    return { m, sys: sysList(m), reason: s.reason };
+  };
+  {
+    const x = crossB(pApp(4.02, '06:00-10:01'), [[D + 'T06:00:00', 'P7', 'in'], [D + 'T10:01:00', 'P7', 'out']]);
+    check('Q00', '前提：別家 06:00–10:01（取整 4h）＋本店 11:00 上班 → 本店 15:00 收（8 小時那句）', [x.sys, x.reason], [['12-05 15:00'], LOCK8('15:00')]);
+    check('Q01', '別家已核定 4.02（06:00–10:01）＋本店核 11:01–15:00（3.98）＝正好 8 → 過', brief(approve(x.m, [P('11:01', '15:00')])), { ok: true, error: null, message: null, h: 3.98 });
+  }
+  check('Q02', '同上本店核 11:00–15:00（4）＝8 小時 1 分 → 擋「8.1」', brief(approve(crossB(pApp(4.02, '06:00-10:01'), [[D + 'T06:00:00', 'P7', 'in'], [D + 'T10:01:00', 'P7', 'out']]).m, [P('11:00', '15:00')])).message, SUM8('8.1'));
+  check('Q03', '三家店各 2.67（160 分×2）＋本店 160 分＝480 → 過（每項先換整數分鐘，店數多也不累積誤差）',
+    (() => {
+      const m = world(D2 + 'T12:00:00', { ev: [[D + 'T13:00:00', 'E01', 'in'], [D + 'T15:40:00', 'E01', 'out']], sched: H, props: off,
+        peers: { PEER1: { roster: [PEER_ME], events: [], approved: pApp(2.67, '06:00-08:40') }, PEER2: { roster: [Object.assign({}, PEER_ME, { emp_id: 'P8' })], events: [], approved: [[D, 'P8', '測試一', '09:00-11:40', 2.67, '', '別家主管', '', '', '']] } } });
+      m.sb.REST_PEERS_ = m.sb.REST_PEERS_.concat([{ code: 'p2', ss: 'PEER2' }].filter((p) => !m.sb.REST_PEERS_.some((q) => q.ss === p.ss)));
+      return [brief(approve(m, [P('13:00', '15:40')])).ok, brief(approve(m, [P('13:00', '15:41')])).message];
+    })(), [true, SUM8('8.1')]);
+
+  // ②兩店先後（真的照順序：第一家寫進去的核定列，當成第二家讀到的別家核定）
+  const toPeer = (row) => { const r = row.slice(); r[1] = 'P7'; return r; };
+  {
+    // 店 B（有系統卡）：別家 A 06:00–09:00 打卡、本店 10:00 上班 → 15:00 收
+    const B = (peerAppr) => { const m = world(D + 'T15:04:00', { ev: ev10, sched: H, props: off, peers: { PEER1: { roster: [PEER_ME], events: [[D + 'T06:00:00', 'P7', 'in'], [D + 'T09:00:00', 'P7', 'out']], approved: peerAppr } } }); status(m); m.setNow(D2 + 'T12:00:00'); return m; };
+    // 店 A（沒有系統卡）：本店 06:00–09:00 打卡；別家 B 10:00 上班、15:00 系統卡
+    const A = (peerAppr) => world(D2 + 'T12:00:00', { ev: [[D + 'T06:00:00', 'E01', 'in'], [D + 'T09:00:00', 'E01', 'out']], sched: H, props: off,
+      peers: { PEER1: { roster: [PEER_ME], events: [[D + 'T10:00:00', 'P7', 'in'], [D + 'T15:00:00', 'P7', 'out', 'ok', 'system']], approved: peerAppr } } });
+    // 順序一：先 B 後 A
+    const b1 = B([]), rb1 = approve(b1, [P('10:00', '15:00')]);
+    const a1 = A([toPeer(b1.self.sh.approved.values[1])]), ra1 = approve(a1, [P('06:00', '09:30')]);
+    check('O1', '先核有系統卡的 B（5h）→ 過；再核沒系統卡的 A 06:00–09:30（3.5）＋B 已核定 5 → 擋「8.5」、A 不寫',
+      [brief(rb1), brief(ra1), a1.self.sh.approved.values.length], [{ ok: true, error: null, message: null, h: 5 }, { ok: false, error: 'cap8_over', message: SUM8('8.5'), h: null }, 1]);
+    check('O1b', '同上 A 核 06:00–09:00（3）＋5＝8 → 過', brief(approve(A([toPeer(b1.self.sh.approved.values[1])]), [P('06:00', '09:00')])).ok, true);
+    // 順序二：先 A 後 B
+    const a2 = A([]), ra2 = approve(a2, [P('06:00', '09:30')]);
+    const b2 = B([toPeer(a2.self.sh.approved.values[1])]), rb2 = approve(b2, [P('10:00', '15:00')]);
+    check('O2', '先核 A 3.5（B 還沒核定）→ 過；再核 B 5＋A 已核定 3.5 → 擋「8.5」',
+      [brief(ra2), brief(rb2)], [{ ok: true, error: null, message: null, h: 3.5 }, { ok: false, error: 'cap8_over', message: SUM8('8.5'), h: null }]);
+  }
+
+  // 題 2 甲：沒有系統卡的休假日
+  const self2 = [[D + 'T10:01:00', 'E01', 'in'], [D + 'T18:02:00', 'E01', 'out']];
+  check('N01', '休息日沒有系統卡（自己 10:01 上班、18:02 下班）核 10:01–18:02（8 小時 1 分）→ 擋「8.1」、不寫',
+    (() => { const m = w({ ev: self2 }); return [brief(approve(m, [P('10:01', '18:02')])), m.self.sh.approved.values.length]; })(), [{ ok: false, error: 'cap8_over', message: SUM8('8.1'), h: null }, 1]);
+  check('N02', '同上核 10:02–18:02（正好 8）→ 過', brief(approve(w({ ev: self2 }), [P('10:02', '18:02')])), { ok: true, error: null, message: null, h: 8 });
+  check('N02b', '核定前檢查（dry_run）同一句', (() => { const r = approve(w({ ev: self2 }), [P('10:01', '18:02')], { dry_run: true }); return [r.ok, r.message]; })(), [false, SUM8('8.1')]);
+  check('N03', '上班日 W 核 10:00–19:00 → 不是這道擋', brief(approve(w({ ev: self2, sched: W }), [P('10:00', '19:00')])).error === 'cap8_over', false);
+  check('N04', '例假 R 一樣擋', brief(approve(w({ ev: self2, sched: R_ }), [P('10:01', '18:02')])).message, SUM8('8.1'));
+  check('N04b', '國定假日 L國／格子空白 → 不擋', [brief(approve(w({ ev: self2, sched: G }), [P('10:00', '19:00')])).ok, brief(approve(w({ ev: self2, sched: {} }), [P('10:00', '19:00')])).ok], [true, true]);
+  check('N05', '班表 09:51 才發布（上班卡 10:01 前不到 20 分，不穩定）→ 不擋（跟鎖卡同一套）', brief(approve(w({ ev: self2, updated: '2026-12-05T01:51:00.000Z' }), [P('10:01', '18:02')])).ok, true);
+  check('N05b', '09:41 發布（剛好 20 分）→ 擋', brief(approve(w({ ev: self2, updated: '2026-12-05T01:41:00.000Z' }), [P('10:01', '18:02')])).error, 'cap8_over');
+  check('N05c', '參考時刻取較早：09:45 發布、上班卡 10:10，核 09:50–18:00（8h10m，比上班卡早）→ 參考 09:50 不穩定 → 不擋；核 10:10–18:20 → 擋',
+    [brief(approve(w({ ev: [[D + 'T10:10:00', 'E01', 'in'], [D + 'T18:20:00', 'E01', 'out']], updated: '2026-12-05T01:45:00.000Z' }), [P('09:50', '18:00')])).ok,
+     brief(approve(w({ ev: [[D + 'T10:10:00', 'E01', 'in'], [D + 'T18:20:00', 'E01', 'out']], updated: '2026-12-05T01:45:00.000Z' }), [P('10:10', '18:20')])).error], [true, 'cap8_over']);
+  check('N06', '收卡關著（REST_CAP_ON 沒設）→ 不擋', brief(approve(w({ ev: self2, props: { REQ_BIND_FROM: 'off', REST_CAP_ON: undefined } }), [P('10:01', '18:02')])).ok, true);
+  check('N07', '班表讀不到（沒有 sched_pub 分頁）→ 不擋', brief(approve(w({ ev: self2, sched: null }), [P('10:01', '18:02')])).ok, true);
+  {
+    const r = approve(w({ ev: self2, badPeer: true }), [P('10:01', '18:02')]);
+    check('N08', '有一家別店讀不到 → 放行、帶 cap8_note', [brief(r).ok, r.cap8_note], [true, 'peer_unread']);
+  }
+  check('N09', '那天有系統卡但是 10 小時日收的（班表後來改成 H）→ 照卡判、不走沒系統卡那條：核 10:00–20:00 不擋',
+    brief(approve(w({ ev: ev10, sys: [D + 'T20:00:00'] }), [P('10:00', '20:00')])).error === 'cap8_over', false);
+  check('N10', '整天請假（沒有時段、沒有出差時數）→ 這道不看', brief(approve(w({ ev: [] }), [], { leave_type: '特休假', leave_hours: 9 })).error === 'cap8_over', false);
+  check('N11', '開關關：同 N01 → 照現行通過', brief(approve(w({ ev: self2, props: { REQ_BIND_FROM: 'off', CAP8_REST_ON: undefined } }), [P('10:01', '18:02')])).ok, true);
+  {
+    // 快取還是重發前的 H：先用快取判是 H → 略過快取重讀確認 → 已改成 W → 不擋（同鎖卡寫卡前那道）
+    const m = w({ ev: self2 });
+    check('N13a', '前提：快取熱了（第一次核 8 小時 1 分被擋）', brief(approve(m, [P('10:01', '18:02')])).error, 'cap8_over');
+    const row = m.self.sh.sched_pub.values[1]; row[3] = JSON.stringify(schedOf(W));
+    let nFresh = 0; const orr = m.sb.capRestSched_; m.sb.capRestSched_ = function (a, b, fresh) { if (fresh) nFresh++; return orr.apply(null, arguments); };
+    check('N13', '班表改成 W（發布時間不變、快取還是 H）→ 重讀確認後不擋；重讀 1 次', [brief(approve(m, [P('10:01', '18:02')])).ok, nFresh], [true, 1]);
+    const m2 = w({ ev: self2, sched: W }); let n2 = 0; const o2 = m2.sb.capRestSched_; m2.sb.capRestSched_ = function (a, b, fresh) { if (fresh) n2++; return o2.apply(null, arguments); };
+    check('N13b', '上班日 W：快取判不是 H／R 就停，不重讀班表', [brief(approve(m2, [P('10:00', '19:00')])).ok, n2], [true, 0]);
+  }
+  check('N12', '請假 2h（08–10）＋核 10:01–16:02（6h1m）＝8 小時 1 分 → 擋「8.1」', brief(approve(w({ ev: [[D + 'T10:01:00', 'E01', 'in'], [D + 'T16:02:00', 'E01', 'out']], reqs: [['leave', D, '08:00', '10:00', 2]] }), [P('10:01', '16:02')])).message, SUM8('8.1'));
+}
+
 console.log('\n════ 三、邊界：國定假日、例假、班表沒排／讀不到、班表改回、跨店、讀取失敗 ════');
 {
   const ev = [[D + 'T10:00:00', 'E01', 'in']];
@@ -266,7 +380,10 @@ console.log('\n════ 三、邊界：國定假日、例假、班表沒排�
     // 系統卡被作廢（status rejected_*）→ 不算
     const m = world(D2 + 'T12:00:00', { ev, sched: H, sys: [D + 'T18:00:00'], props: { REQ_BIND_FROM: 'off' } });
     const v = m.self.sh.events.values; v[v.length - 1][9] = 'rejected_dup';
-    check('B16', '系統卡被作廢（rejected_*）→ 不擋', brief(approve(m, [P('10:00', '18:30')])).error === 'cap8_over', false);
+    check('B16', '系統卡被作廢（rejected_*）→ 那天沒有系統卡、班表是 H＝題 2 甲：合計 8.5 擋（新句，不是「不能超過系統下班卡」）', brief(approve(m, [P('10:00', '18:30')])).message, SUM8('8.5'));
+    const mW = world(D2 + 'T12:00:00', { ev, sched: W, sys: [D + 'T18:00:00'], props: { REQ_BIND_FROM: 'off' } });
+    const vW = mW.self.sh.events.values; vW[vW.length - 1][9] = 'rejected_dup';
+    check('B16b', '同上班表是 W → 不擋', brief(approve(mW, [P('10:00', '18:30')])).error === 'cap8_over', false);
   }
   {
     // 只檢查不寫的試算（approve_strict_preview）：開關開跟關結果相同（這道不在試算裡跑，回應形狀不變）
@@ -290,6 +407,8 @@ console.log('\n════ 四、開關關＝主線逐位元組；開關開只�
     const firstIn = T(D + 'T00:00:00') + (5 + Math.floor(rnd() * 25) / 4) * 3600000 + Math.floor(rnd() * 15) * 60000;   // 05:00–11:14
     const ev = [[isoT(firstIn), 'E01', 'in']];
     if (rnd() < 0.35) { const o = firstIn + (2 + Math.floor(rnd() * 12) / 4) * 3600000; const i2 = o + (0.25 + Math.floor(rnd() * 4) / 4) * 3600000; ev.push([isoT(o), 'E01', 'out'], [isoT(i2), 'E01', 'in']); }
+    // 第 3 輪：四分之一自己打下班卡（常在滿 8 之前＝那天沒有系統卡，走題 2 甲那條）
+    if (rnd() < 0.25) { const li = T(ev[ev.length - 1][0]); ev.push([isoT(li + (1 + Math.floor(rnd() * 24) / 4) * 3600000 + Math.floor(rnd() * 3) * 60000), 'E01', 'out']); }
     const peer = rnd() < 0.2 ? [[isoT(firstIn - 4 * 3600000), 'P7', 'in'], [isoT(firstIn - (1 + Math.floor(rnd() * 4) / 4) * 3600000), 'P7', 'out']] : null;
     const leave = rnd() < 0.2 ? [['leave', D, hmOf(firstIn - 2 * 3600000), hmOf(firstIn), 2]] : [];
     return { cell, rc, cf, firstIn, ev, peer, leave, bind: pick([undefined, 'off']), deltas: [pick([-30, -15, 0, 1, 14, 15, 30, 60, 120]), pick([-15, 0, 15, 45])] };
@@ -318,7 +437,7 @@ console.log('\n════ 四、開關關＝主線逐位元組；開關開只�
     return { out: JSON.parse(JSON.stringify(out)), rows: JSON.stringify([m.self.sh.events.values, m.self.sh.approved.values, m.self.sh.leave.values]), sheets: reads.sheets, props: reads.props, cache: Object.keys(m.cache).sort(), ends, total,
              untouched: JSON.stringify([m.self.sh.events.values, m.self.sh.leave.values]) === JSON.stringify([p1.rows, [['日期', '姓名', '假別', '時數']]]) && m.self.sh.approved.values.length === 1 };
   };
-  const badOff = [], badOn = [], cov = { card8: 0, blocked: 0, passed8: 0, card10: 0 };
+  const badOff = [], badOn = [], cov = { card8: 0, blocked: 0, passed8: 0, card10: 0, nocard: 0 };
   for (let i = 0; i < N; i++) {
     const g = gen(), p1 = phase1(g);
     const a = phase2(g, p1, OLD.cap, OLD.req, undefined);
@@ -330,11 +449,14 @@ console.log('\n════ 四、開關關＝主線逐位元組；開關開只�
     // 開關開
     const c = phase2(g, p1, NEW.cap, null, '1');
     const lim = p1.card8 ? T(D + 'T' + p1.card8 + ':00') : null;
-    const expBlock = lim !== null && (c.ends.some((e) => e > lim) || c.total > 8 * 3600000);
+    // 題 2 甲：那天沒有系統卡、班表 H／R（OLDPUB 一定穩定、收卡一定開著）→ 合計超過 8 也擋（新句）
+    const restNoCard = !p1.cardAny && (g.cell === H || g.cell === R_);
+    if (restNoCard) cov.nocard++;
+    const expBlock = lim !== null && (c.ends.some((e) => e > lim) || c.total > 8 * 3600000) || restNoCard && c.total > 8 * 3600000;
     if (p1.card8) cov.card8++; else if (p1.cardAny) cov.card10++;
     if (expBlock) {
       cov.blocked++;
-      const want = c.ends.some((e) => e > lim) ? APPR8(p1.card8) : SUM8(String(Math.ceil(c.total / 360000 - 1e-9) / 10));
+      const want = lim !== null && c.ends.some((e) => e > lim) ? APPR8(p1.card8) : SUM8(String(Math.ceil(c.total / 360000 - 1e-9) / 10));
       const ok = c.out.every((r) => r.ok === false && r.error === 'cap8_over' && r.message === want) && c.untouched;
       if (!ok) badOn.push([i, 'should block', p1.card8, JSON.stringify(c.out).slice(0, 200)]);
     } else {
@@ -345,8 +467,8 @@ console.log('\n════ 四、開關關＝主線逐位元組；開關開只�
   badOff.slice(0, 3).forEach((x) => console.log('  ✗ ' + JSON.stringify(x)));
   badOn.slice(0, 3).forEach((x) => console.log('  ✗ ' + JSON.stringify(x)));
   check('E01', '開關沒設／填錯值，' + N + ' 組隨機（H／R／W／L國／空白、REST_CAP_ON 1～4、跨店、請假、央廚休息帶、綁單開／關；核定前檢查＋核定）：回應、寫入列、讀表、快取鍵跟主線 ' + BASE + ' 逐位元組相同；屬性只多讀 CAP8_REST_ON', badOff.length, 0);
-  check('E02', '開關開：8 小時日收的卡之後還核、或合計（含已核准請假）超過 8 小時＝擋（同一句、不寫）；其他一律跟主線回應與寫入相同', badOn.length, 0);
-  check('E02c', '涵蓋：8 小時卡、被擋、8 小時卡但沒超過、10 小時卡都有出現', [cov.card8 > 30, cov.blocked > 20, cov.passed8 > 5, cov.card10 > 20], [true, true, true, true]);
+  check('E02', '開關開：8 小時日收的卡之後還核、或合計（含已核准請假）超過 8 小時、或休假日沒有系統卡而合計超過 8 小時＝擋（同一句、不寫）；其他一律跟主線回應與寫入相同', badOn.length, 0);
+  check('E02c', '涵蓋：8 小時卡、被擋、8 小時卡但沒超過、10 小時卡、休假日沒有系統卡都有出現', [cov.card8 > 30, cov.blocked > 20, cov.passed8 > 5, cov.card10 > 20, cov.nocard > 5], [true, true, true, true, true]);
   console.log('  涵蓋 ' + JSON.stringify(cov));
 }
 
@@ -396,19 +518,21 @@ console.log('\n════ 六、Google 與 mini 核定引擎同句（mala-cloc
       g.peers.PEER1.sh.events.values.splice(0, Infinity, EH2, ...evRows('P7', sc.peer || []));
       if (sc.noPeerAppr) delete g.peers.PEER1.sh.approved;
       g.self.insertSheet('requests').values.splice(0, Infinity, ...reqRowsOf(sc.reqs || []));
-      const gr = g.sb.reqBindCheck_(g.self, 'E01', D, 0, per, [], null, { rows: g.sb.reqRows_(g.self), name: '測試一' });
+      const SPH = ['store', 'period', 'seq', 'data', 'last_op', 'updated_at'], spRows = sc.sched ? [SPH, ['', 'T02', 1, JSON.stringify(schedOf(sc.sched)), 'op', OLDPUB]] : null;
+      if (spRows) g.self.insertSheet('sched_pub').values.splice(0, Infinity, ...spRows.map((r) => r.slice()));
+      const gr = g.sb.reqBindCheck_(g.self, 'E01', D, 0, per, [], null, { rows: g.sb.reqRows_(g.self), name: '測試一', trip_hours: sc.trip });
       const gNote = g.sb.CAP8_AP_NOTE_;
       // mini（核定引擎同一批檔）
       const eng = makeEngine({ gasRoot: TMP, clock: () => now, files: DUTY_FILES, optional: DUTY_OPTIONAL });
       eng.addStore('', 'g-gf'); eng.addStore('p1', 'g-p1');
       eng.replaceData('', { heads: EH2, events: [], roster: [{ emp_id: 'E01', name: '測試一', active: 'TRUE' }], props: { REST_CAP_ON: '1', CAP8_REST_ON: '1', REQ_BIND_FROM: 'off' } });
       eng.replaceData('p1', { heads: EH2, events: [], roster: [{ emp_id: 'P7', name: '測試一', active: 'TRUE' }], props: {} });
-      eng.setSheets('', { events: [EH2].concat(evRows('E01', sc.own)), requests: reqRowsOf(sc.reqs || []), approved: [AH] });
+      eng.setSheets('', Object.assign({ events: [EH2].concat(evRows('E01', sc.own)), requests: reqRowsOf(sc.reqs || []), approved: [AH] }, spRows ? { sched_pub: spRows.map((r) => r.slice()) } : {}));
       const ps = { events: [EH2].concat(evRows('P7', sc.peer || [])), requests: [RQH] };
       if (!sc.noPeerAppr) ps.approved = [AH].concat(sc.peerAppr != null ? [[D, 'P7', '測試一', '06:00-09:00', sc.peerAppr, '', '', '', '', '']] : []);
       eng.setSheets('p1', ps);
       const sb = eng.sandbox('');
-      const mr = JSON.parse(JSON.stringify(sb.reqBindCheck_(sb.getSS(), 'E01', D, 0, per, [], null, { rows: sb.reqRows_(sb.getSS()), name: '測試一' }) || null));
+      const mr = JSON.parse(JSON.stringify(sb.reqBindCheck_(sb.getSS(), 'E01', D, 0, per, [], null, { rows: sb.reqRows_(sb.getSS()), name: '測試一', trip_hours: sc.trip }) || null));
       return { g: gr && { error: gr.error, message: gr.message }, m: mr && { error: mr.error, message: mr.message }, gNote, mNote: sb.CAP8_AP_NOTE_ };
     };
     const own2 = [[D + 'T10:00:00', 'in'], [D + 'T14:45:00', 'out'], [D + 'T15:00:00', 'in'], [D + 'T19:00:00', 'out', true]];
@@ -419,6 +543,15 @@ console.log('\n════ 六、Google 與 mini 核定引擎同句（mala-cloc
       ['G03', '別家已核定 3h＋本店 6h → 新句 9', { own: [[D + 'T10:00:00', 'in'], [D + 'T16:00:00', 'out', true]], peer: peer3, peerAppr: 3 }, [['10:00', '16:00']], { error: 'cap8_over', message: SUM8('9') }],
       ['G04', '別家已核定 3h＋本店 5h → 過', { own: [[D + 'T10:00:00', 'in'], [D + 'T15:00:00', 'out', true]], peer: peer3, peerAppr: 3 }, [['10:00', '15:00']], null],
       ['G05', '別家讀不到（沒有 approved 分頁）→ 過、兩邊標記都是 peer_unread', { own: [[D + 'T10:00:00', 'in'], [D + 'T16:00:00', 'out', true]], peer: peer3, noPeerAppr: true }, [['10:00', '16:00']], null],
+      // 第 3 輪（12/05）：題 2 甲（沒有系統卡的休假日）、出差欄、取整口徑
+      ['G06', '休息日沒有系統卡、核 10:01–18:02（8 小時 1 分）→ 合計句 8.1', { own: [[D + 'T10:01:00', 'in'], [D + 'T18:02:00', 'out']], sched: H }, [['10:01', '18:02']], { error: 'cap8_over', message: SUM8('8.1') }],
+      ['G07', '休息日沒有系統卡、核 10:02–18:02（正好 8）→ 過', { own: [[D + 'T10:01:00', 'in'], [D + 'T18:02:00', 'out']], sched: H }, [['10:02', '18:02']], null],
+      ['G08', '上班日 W 沒有系統卡、核 10:00–19:00 → 不擋', { own: [[D + 'T10:00:00', 'in'], [D + 'T19:00:00', 'out']], sched: W }, [['10:00', '19:00']], null],
+      ['G09', '系統卡 18:00、核 10:00–18:00＋出差欄 1h → 合計句 9', { own: [[D + 'T10:00:00', 'in'], [D + 'T18:00:00', 'out', true]], trip: 1 }, [['10:00', '18:00']], { error: 'cap8_over', message: SUM8('9') }],
+      ['G10', '沒有系統卡、休息日、整天出差 9h（沒有時段）→ 合計句 9', { own: [], sched: H, trip: 9 }, [], { error: 'cap8_over', message: SUM8('9') }],
+      ['G11', '別家已核定 4.02＋本店系統卡 15:00、核 11:01–15:00（正好 8）→ 過', { own: [[D + 'T11:00:00', 'in'], [D + 'T15:00:00', 'out', true]], peer: [[D + 'T06:00:00', 'in'], [D + 'T10:01:00', 'out']], peerAppr: 4.02 }, [['11:01', '15:00']], null],
+      ['G12', '同上核 11:00–15:00（8 小時 1 分）→ 合計句 8.1', { own: [[D + 'T11:00:00', 'in'], [D + 'T15:00:00', 'out', true]], peer: [[D + 'T06:00:00', 'in'], [D + 'T10:01:00', 'out']], peerAppr: 4.02 }, [['11:00', '15:00']], { error: 'cap8_over', message: SUM8('8.1') }],
+      ['G13', '先核有卡的店、再核沒卡的店：本店沒有系統卡（06:00–09:00）、別家已核定 5 → 核 06:00–09:30 合計句 8.5', { own: [[D + 'T06:00:00', 'in'], [D + 'T09:00:00', 'out']], sched: H, peer: [[D + 'T10:00:00', 'in'], [D + 'T15:00:00', 'out', true]], peerAppr: 5 }, [['06:00', '09:30']], { error: 'cap8_over', message: SUM8('8.5') }],
     ];
     cases.forEach(([id, desc, sc, periods, want]) => {
       const r = both(sc, periods);
