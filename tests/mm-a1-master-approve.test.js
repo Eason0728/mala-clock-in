@@ -156,10 +156,15 @@ console.log('\n══ 三、簽名不對、旗標偽造 ══');
   const g = world(GOOGLE), n0 = count(g);
   const r = g.post(signed(g, MAPV(1, { base_ver: BOGUS }), { old: true }));
   check('N2', 'google 模式：旗標＋簽名不對＝當沒帶 → 版本照比 stale_ver，旗標不生效、沒記號', [pick(r), count(g), g.dwm()], [{ ok: false, error: 'stale_ver' }, n0, []]);
-  // google 模式簽名合格＋旗標：照樣不比版本
+  // google（非 mini）模式簽名合格＋旗標：旗標不生效（大腦 12/05：只有 DUTY_AUTH=mini 才認旗標，拿不準就比版本）
   const g2 = world(GOOGLE), m0 = count(g2);
   const r2 = g2.post(signed(g2, MAPV(1, { base_ver: BOGUS })));
-  check('N3', 'google 模式：旗標＋簽名對 → 不比版本寫入、記 m_seq', [pick(r2), count(g2), g2.dwm()], [{ ok: true, error: undefined }, m0 + 1, ['DWM_2026-11-09']]);
+  check('N3', 'google 模式：旗標＋簽名對＋版本對不上 → 旗標不生效、照舊比版本 stale_ver，不寫、不記 m_seq', [pick(r2), count(g2), g2.dwm()], [{ ok: false, error: 'stale_ver' }, m0, []]);
+  const g3 = world(GOOGLE), v3 = g3.ver('E01');
+  const r3 = g3.post(signed(g3, MAPV(1, { base_ver: v3 })));
+  check('N4', 'google 模式：旗標＋簽名對＋版本剛好對 → 照常寫入（同一般核定），但不記 m_seq（不防重複）', [pick(r3), count(g3), g3.dwm()], [{ ok: true, error: undefined }, m0 + 1, []]);
+  const gs = world(Object.assign({ DUTY_VER_STRICT: '1' }, GOOGLE));
+  check('N5', 'strict（非 mini）：旗標＋簽名對＋版本對不上 → stale_ver', pick(gs.post(signed(gs, MAPV(1, { base_ver: BOGUS })))), { ok: false, error: 'stale_ver' });
 }
 
 console.log('\n══ 四、同一個 m_seq 重送不重寫 ══');
@@ -212,6 +217,31 @@ console.log('\n══ 四、同一個 m_seq 重送不重寫 ══');
   const nn = count(m4);
   const r4 = m4.post(signed(m4, MAPV(1, {})));
   check('P4', '指令碼屬性讀寫都壞掉 → 當沒寫過、核定照寫（不吞核定）', [r4.ok, count(m4)], [true, nn + 1]);
+}
+
+console.log('\n══ 四之二、撤銷認定曠職（kz_revoke）帶 m_seq 重送 ══');
+{
+  const D = '2026-12-10', KZS = { work: true, hours: 8, xpunch: false, xreq: false, end: T('2026-12-10T19:00:00') };
+  const m = make({ now: T('2026-12-11T10:00:00'), props: Object.assign({ REQ_STRICT_FROM: '2026-11-01', KUANGZHI_FROM: '2026-12-01', REQ_CARD_REASON_FROM: 'off' }, MINI),
+    config: { NO_PUNCH_BREAK_START: '', NO_PUNCH_BREAK_END: '' }, self: { roster: ROSTER, events: [] } });
+  m.sb.reqSheet_(m.self, true);
+  m.dwm = () => Object.keys(m.props).filter((k) => k.indexOf('DWM_') === 0).sort();
+  m.post = (b) => { m.advance(1000); return JSON.parse(m.sb.doPost({ postData: { contents: JSON.stringify(b) } }).text); };
+  const mark = () => m.sb.handleMgrApprove({ mgr_key: 'AK', acting_name: '店長甲', date: D, emp_id: 'E01', periods: [], leaves: [{ type: '曠職', hours: 8 }], kz_sched: KZS });
+  const rows = () => [m.self.sh.approved.values.slice(1).filter((r) => m.sb.normCellDate(r[0]) === D).length, m.self.sh.leave.values.slice(1).filter((r) => m.sb.normCellDate(r[0]) === D).length];
+  const bak = (nm) => (m.self.sh[nm] ? m.self.sh[nm].values.length - 1 : 0);
+  const rv = (id, seq) => signed(m, { action: 'mgr_approve', mgr_key: 'AK', acting_name: '店長乙', date: D, emp_id: 'E01', periods: [], leaves: [], late_min: '', wb_m: 1, m_seq: seq, wb_id: id });
+  check('K1', '（前提）先認定 12/10 曠職：核定 1 列、請假 1 列', [mark().ok, rows()], [true, [1, 1]]);
+  const a = m.post(rv('wb-kz-00001', 31));
+  check('K2', '簽名＋旗標的空送出＝撤銷：ok、kz_revoked、整天回到未核定、留底各 1 列、記下 m_seq', [a.ok, a.kz_revoked, rows(), bak('approved_revoked'), bak('leave_revoked'), m.dwm()], [true, true, [0, 0], 1, 1, ['DWM_2026-12-10']]);
+  const b = m.post(rv('wb-kz-00002', 31));
+  check('K3', '同 m_seq 新 wb_id 重送 → ok＋dup，不再動作（留底沒多）', [b.ok, b.dup, b.kz_revoked, rows(), bak('approved_revoked'), bak('leave_revoked')], [true, true, undefined, [0, 0], 1, 1]);
+  // 撤銷之後又重新認定了一次：舊撤銷重送不能把新的認定又撤掉
+  check('K4a', '（前提）撤銷後重新認定 12/10', [mark().ok, rows()], [true, [1, 1]]);
+  const c = m.post(rv('wb-kz-00003', 31));
+  check('K4', '舊 m_seq 的撤銷在重新認定之後才重送 → dup，新的認定還在（不重複撤）', [c.ok, c.dup, rows(), bak('approved_revoked'), bak('leave_revoked')], [true, true, [1, 1], 1, 1]);
+  const d = m.post(rv('wb-kz-00004', 32));
+  check('K5', '新 m_seq（主管真的又撤一次）→ 照規則撤', [d.ok, d.kz_revoked, rows(), bak('approved_revoked'), bak('leave_revoked')], [true, true, [0, 0], 2, 2]);
 }
 
 console.log('\n══ 五、無旗標：與改版前（基準）逐字相同 ══');

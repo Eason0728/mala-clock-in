@@ -759,7 +759,8 @@ function dutyAuthRun_(body, action, raw) {
   }
   var bad = dutyWbCheck_(action, body, cfg);
   if (bad) return cfg.mini ? bad : raw(body, cfg);   // 現行模式：帶了不合格的簽名＝當沒帶（照以前，不防重）
-  var master = action === 'mgr_approve' && dutyWbMaster_(body);   // 簽名已驗過（上面 bad 為 null）才算數；raw 只從這裡拿 master，不看 body
+  // 簽名已驗過（上面 bad 為 null）而且是 mini 模式才算數（大腦 12/05：非 mini 模式帶旗標＝照舊比版本，拿不準就比）；raw 只從這裡拿 master，不看 body
+  var master = cfg.mini && action === 'mgr_approve' && dutyWbMaster_(body);
   if (cfg.mini && action === 'mgr_approve' && !master && !(typeof body.base_ver === 'string' && body.base_ver)) {
     return { ok: false, error: 'need_base_ver', message: '核定要帶版本' };
   }
