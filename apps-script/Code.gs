@@ -2257,6 +2257,10 @@ function handleMgrApprove(body) {
 
   const date = String(body.date || '');
   if (!isRealDateStr_(date)) return { ok: false, error: 'bad_date' };   // 擋 2026-11-31、2026-13-01（2026-11-04 對抗驗證）
+  // 2026-12-05 A1 防重複：正本店寫回（REQ_APPROVE_MSEQ_ 只有 dutyAuthRun_ 驗過簽名＋旗標才會有值）同一個 m_seq 已經寫過，就回 ok、不重寫
+  //（wb_id 暫存 6 小時過了才重送的情況）。沒有 m_seq＝完全不走這段。
+  const mSeq = typeof REQ_APPROVE_MSEQ_ === 'string' && body.dry_run !== true && (typeof body.emp_id === 'string' || typeof body.emp_id === 'number') ? REQ_APPROVE_MSEQ_ : '';
+  if (mSeq && reqMSeqSeen_(date, String(body.emp_id), mSeq)) return reqMSeqDupRes_(ss, date, String(body.emp_id), mSeq);
   // 薪資鎖月後不可以再動（2026-11-15）：核定、重新核定、只檢查（dry_run）都擋
   const payLock = payLockedBlock_(date, false, ss);
   if (payLock) return payLock;
@@ -2520,10 +2524,11 @@ function handleMgrApprove(body) {
   // Requests.gs reqMgrApproveHomeRaw_ 設），有帶 base_ver 的核定在鎖內再比一次版本；REQ_PEND_BLOCK=off 時也照樣拿鎖。兩個都沒開＝跟 #195 一模一樣。
   const pendOn = !!(reqRowsAll && typeof reqPendBlockOn_ === 'function' && reqPendBlockOn_());
   const verLock = typeof REQ_APPROVE_VER_LOCK_ !== 'undefined' && REQ_APPROVE_VER_LOCK_ === true && typeof body.base_ver === 'string' && body.base_ver !== '' && typeof dutyVerGuard_ === 'function';
-  const pendLock = pendOn || verLock ? LockService.getScriptLock() : null;
+  const pendLock = pendOn || verLock || mSeq ? LockService.getScriptLock() : null;   // A1：正本旗標的核定一定拿鎖（防重複的查記號＋寫＋放記號要同一把）
   if (pendLock && !pendLock.tryLock(10000)) return { ok: false, error: 'busy', message: '系統忙碌，請再按一次' };
   let enteredAt, kzRevoked = null;
   try {
+    if (mSeq && reqMSeqSeen_(date, String(body.emp_id), mSeq)) return reqMSeqDupRes_(ss, date, String(body.emp_id), mSeq);   // 搶鎖的空檔別的請求剛寫完
     if (pendLock && pendOn) {
       const pendAgain = reqPendBlock_(reqRows_(ss), String(body.emp_id), date);
       if (pendAgain) return pendAgain;
@@ -2544,6 +2549,7 @@ function handleMgrApprove(body) {
       rawPeriods.length && typeof reqCleanDiffReason_ === 'function' ? reqCleanDiffReason_(body.diff_reason) : '', docFlags);
     replaceLeaveRows(ss, date, String(roster.name), leaves);
     }
+    if (mSeq) reqMSeqMark_(date, String(body.emp_id), mSeq);   // A1：寫完才記（寫失敗丟例外就不記）
   } finally { if (pendLock) pendLock.releaseLock(); }
 
   if (kzRevoke) {
