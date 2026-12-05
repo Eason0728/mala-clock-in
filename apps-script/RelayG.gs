@@ -284,6 +284,8 @@ function handleRelayPull_(body) {
   }
   if (w.props) {
     out.props = {};
+    // 休息日 8 小時（2026-12-03，Cap10.gs）：只有剛好是 '1'（開）才帶給 mini；其他值＝關＝不帶（relay_pull 回應跟改版前一樣，審查第 1 輪）
+    try { if (PropertiesService.getScriptProperties().getProperty('CAP8_REST_ON') === '1') out.props.CAP8_REST_ON = '1'; } catch (e) {}
     var p = PropertiesService.getScriptProperties();
     RELAYG_PROPS_.forEach(function (k) { var v = p.getProperty(k); if (v !== null) out.props[k] = v; });
     relayGVerStrictOut_(p, out.props);   // 審查第 10 項：Google 實際採用的「版本讀不到就擋」（關＝不帶，回應不變）
