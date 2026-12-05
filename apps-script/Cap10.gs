@@ -1034,7 +1034,8 @@ function capApproveCap8_(ss, empId, date, periods, name, rows, tripH, apH) {
 }
 /** 那天是不是要擋的休假日 → {sys: 系統卡時間（乙＝null）, lv: 那天已核准請假／出差（本店＋別家，別家已核定的不含出差單）, brk, peerWork: 別家那天核定時數（毫秒，整數分鐘）}；
  *  不是或拿不準回 null；要看別家店卻讀不到回 {unread:true}。st0＝核定最早開始（乙的參考時刻用；沒有時段＝null）。讀表丟錯往外丟（呼叫端＝不擋）。
- *  fresh：真的要寫入（不是 dry_run）＝乙的班表、別家申請表都略過快取重讀（12/05 第 3 輪後擋項 3、4）；甲（有系統卡）不受影響。 */
+ *  fresh：真的要寫入（不是 dry_run）＝別家申請表略過快取直接讀（甲、乙都是；只在要讀別家時才讀，12/05 第 3 輪後擋項 4＋補修 2）；
+ *    乙的班表見 capApproveRestDay_（快取說不是 H／R 時，參考時刻已過就照快取、還沒到才重讀）。 */
 function capApproveCard_(ss, emp, date, name, rows, st0, fresh) {
   var day0 = capMs_(date + 'T00:00:00+08:00');
   if (isNaN(day0)) return null;
@@ -1054,7 +1055,7 @@ function capApproveCard_(ss, emp, date, name, rows, st0, fresh) {
     if (h !== CAP_REST_H) continue;                                    // 10 小時日收的（CAP_H）
     var lvSum = leaves, pw = 0;
     if (peers) {                                                       // 本店看起來未滿 10：別家店的時數、請假也要算進去才知道
-      if (peer === null) peer = capApprovePeers_(String(name || ''), since, date);
+      if (peer === null) peer = capApprovePeers_(String(name || ''), since, date, false, fresh);   // 真寫入：別家申請表不用快取（12/05 補修 2）
       if (peer === false) return { unread: true };                     // 別家店讀不到：放行，回應帶標記（reqMgrApproveHomeIn_）
       if (peer.ev.length || peer.lv.length) h = capApproveCardH_(own.concat(peer.ev), S, date, brk, leaves.concat(peer.lv));
       if (h !== CAP_REST_H) { if (h === null) return null; continue; }
@@ -1073,12 +1074,16 @@ function capApproveCard_(ss, emp, date, name, rows, st0, fresh) {
   return { sys: null, lv: leaves.concat(pr.lvSum), brk: brk, peerWork: pr.work };
 }
 /** 乙：收卡開著（REST_CAP_ON，同 capCheck_）而且本店已發布班表那天是 H／R、在 refMs 之前已穩定（跟鎖卡同一支 capMakeNeed_／capRestDayH_）。出錯＝false。
- *  fresh（真的要寫入）：直接略過快取重讀班表判（12/05 第 3 輪後擋項 3：快取還是 W、剛改發成 H 時原本直接放行）。
- *  不是 fresh（dry_run 試算）：先用快取判（上班日停在這裡，不重讀班表）；快取說是 H／R 才略過快取重讀一次確認（同 capCheck_ 寫卡前那道），重讀後不是就不擋。 */
+ *  一律先用快取判；快取說是 H／R → 略過快取重讀一次確認（同 capCheck_ 寫卡前那道），重讀後不是就不擋。
+ *  快取說不是 H／R：
+ *    參考時刻 refMs 已經過了（≤ 現在；事後核定、當天核定幾乎都是）→ 照快取，不重讀（上班日核定跟 9006570 一樣快，12/05 補修 1）。
+ *      為什麼快取這時跟重讀一定同結果：快取最多是 CAP_SCHED_CACHE_S（5 分）前讀的；之後才發布的班表 updated_at ＞ 現在−5 分（mini 副本再晚約 5–10 分），
+ *      要算「穩定」得 updated_at＋20 分 ≤ refMs ≤ 現在 → 發布要早於現在−20 分，比快取讀的時間還早＝快取裡已經有它。所以 refMs 已過時，快取漏掉的發布一定還不穩定、重讀也是 10。
+ *    refMs 還沒到（事先核定未來的日子，12/05 第 3 輪後擋項 3 的例子）而且是真的要寫入（fresh）→ 略過快取重讀班表判。dry_run 照快取。 */
 function capApproveRestDay_(emp, date, refMs, fresh) {
   try {
     if (!capOnV_(capPropRead_())) return false;
-    if (!fresh && capNeedH_(capMakeNeed_({ emp_id: emp }, '1'), date, refMs, '') !== CAP_REST_H) return false;
+    if (capNeedH_(capMakeNeed_({ emp_id: emp }, '1'), date, refMs, '') !== CAP_REST_H && !(fresh && refMs > Date.now())) return false;
     return capNeedH_(capMakeNeed_({ emp_id: emp }, '1', true), date, refMs, '') === CAP_REST_H;
   } catch (e) { return false; }
 }

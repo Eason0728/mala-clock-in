@@ -281,9 +281,9 @@ console.log('\n════ 二之三、第 3 輪（12/05 審查第 2 輪擋項 
     let nFresh = 0; const orr = m.sb.capRestSched_; m.sb.capRestSched_ = function (a, b, fresh) { if (fresh) nFresh++; return orr.apply(null, arguments); };
     check('N13', '班表改成 W（發布時間不變、快取還是 H）→ 重讀確認後不擋；重讀 1 次', [brief(approve(m, [P('10:01', '18:02')])).ok, nFresh], [true, 1]);
     const m2 = w({ ev: self2, sched: W }); let n2 = 0; const o2 = m2.sb.capRestSched_; m2.sb.capRestSched_ = function (a, b, fresh) { if (fresh) n2++; return o2.apply(null, arguments); };
-    // 12/05 第 3 輪後擋項 3（主管選甲）：真的寫入一律略過快取重讀；只檢查（dry_run）照舊先看快取、快取不是 H／R 就停
+    // 12/05 補修 1（速度）：參考時刻已過的核定，快取說不是 H／R 就停（只檢查、真的寫入都一樣，跟 9006570 同）；只有參考時刻還沒到的真寫入才重讀（R3）
     const d2 = brief(approve(m2, [P('10:00', '19:00')], { dry_run: true })).ok, nDry = n2;
-    check('N13b', '上班日 W：只檢查（dry_run）快取判不是 H／R 就停、不重讀；真的寫入重讀 1 次（擋項 3）', [d2, nDry, brief(approve(m2, [P('10:00', '19:00')])).ok, n2], [true, 0, true, 1]);
+    check('N13b', '上班日 W（參考時刻已過）：只檢查、真的寫入都是快取判不是 H／R 就停、不重讀', [d2, nDry, brief(approve(m2, [P('10:00', '19:00')])).ok, n2], [true, 0, true, 0]);
   }
   check('N12', '請假 2h（08–10）＋核 10:01–16:02（6h1m）＝8 小時 1 分 → 擋「8.1」', brief(approve(w({ ev: [[D + 'T10:01:00', 'E01', 'in'], [D + 'T16:02:00', 'E01', 'out']], reqs: [['leave', D, '08:00', '10:00', 2]] }), [P('10:01', '16:02')])).message, SUM8('8.1'));
 }
@@ -299,7 +299,9 @@ console.log('\n════ 二之四、第 3 輪後（12/05 審查第 3 輪擋�
  *      （舊頭 round(185.4)＝185 → 480 放行）；R2b 核 10:00–14:54（294）＋186＝480 過、寫 4.9
  *   R3 12/4 14:00 只檢查 12/5 整天出差 9h（班表 W，快取熱了 W）→ 14:01 改發 12/5 為 H → 14:02 真的核 → 重讀班表 → 540 擋「9」（舊頭用 W 快取寫 9）；R3b 同流程出差 8h → 480 過、寫 8
  *   R4 A 自己 10:00–17:30（450）；別家 B 有一張待審假 08:00–09:00（1h）。A 先只檢查（暖 B 的申請表快取，裡面只有已核准＝沒有）→ B 核准那張假 → 60 秒內 A 真的核
- *      → 重讀 B 申請表 → 450＋60＝510 擋「8.5」（舊頭用快取寫 7.5）；R4b 同流程核 10:00–17:00（420＋60）＝480 過、寫 7 */
+ *      → 重讀 B 申請表 → 450＋60＝510 擋「8.5」（舊頭用快取寫 7.5）；R4b 同流程核 10:00–17:00（420＋60）＝480 過、寫 7
+ *   補修（12/05 主管「體驗優先、影響薪資都要擋」）：R7 上班日 ≤480 真寫入不重讀班表、不讀 sched_pub、不開別家（同 9006570）；R6 參考時刻已過時快取與重讀同結果；
+ *   R8 甲（系統卡 18:00）別家剛核准 1h 假：核 7.5 → 8.5 擋（舊頭寫 7.5）；R8b 核 7 → 8 過 */
 {
   const off = { REQ_BIND_FROM: 'off' };
   const w = (o) => world(D2 + 'T12:00:00', Object.assign({ sched: H, props: off }, o || {}));
@@ -356,6 +358,43 @@ console.log('\n════ 二之四、第 3 輪後（12/05 審查第 3 輪擋�
   check('R4', '別家剛核准 1h 假（快取還沒有）：A 真的核 10:00–17:30（7.5）→ 重讀別家申請表 → 合計 8.5 擋、不寫', r4('17:30'),
     { dry: { ok: true, error: null, message: null, h: 7.5 }, real: { ok: false, error: 'cap8_over', message: SUM8('8.5'), h: null }, rows: 1 });
   check('R4b', '對照：同流程核 10:00–17:00（7＋1＝8）→ 過、寫 7', r4('17:00').real, { ok: true, error: null, message: null, h: 7 });
+  // 12/05 補修 1：上班日日常核定不能變慢——參考時刻已過、快取說 W：不重讀班表、不讀 sched_pub、不開別家試算表
+  {
+    const m = world(D2 + 'T12:00:00', { ev: [[D + 'T10:00:00', 'E01', 'in'], [D + 'T17:00:00', 'E01', 'out']], sched: W, props: off, peers: { PEER1: { roster: [PEER_ME], events: [], approved: [] } } });
+    approve(m, [P('10:00', '17:00')], { dry_run: true });                      // 快取熱了（營運系統核定前會先試算）
+    let nFresh = 0, nPub = 0, nOpen = 0;
+    const orr = m.sb.capRestSched_; m.sb.capRestSched_ = function (a, b, fresh) { if (fresh) nFresh++; return orr.apply(null, arguments); };
+    const og = m.self.getSheetByName; m.self.getSheetByName = (nm) => { if (nm === 'sched_pub') nPub++; return og(nm); };
+    const oo = m.sb.SpreadsheetApp.openById; m.sb.SpreadsheetApp.openById = (id) => { if (id !== 'SELF') nOpen++; return oo(id); };
+    const r = brief(approve(m, [P('10:00', '17:00')]));
+    check('R7', '上班日 W 合計 420 分（≤480）真的寫入：班表重讀 0、讀 sched_pub 0、開別家試算表 0（跟 9006570 一樣）', [r.ok, r.h, nFresh, nPub, nOpen], [true, 7, 0, 0, 0]);
+    const r2 = brief(approve(m, [P('10:00', '19:00')]));
+    check('R7b', '同上核 10:00–19:00（540，上班日不歸這道管）：一樣 0／0／0、照現行通過', [r2.ok, nFresh, nPub, nOpen], [true, 0, 0, 0]);
+  }
+  {
+    // 參考時刻已過時快取不會漏：18:30 快取熱了 W → 18:31 改發 H → 18:33 真的核（上班卡 10:00）。新發布要 10:00 前 20 分才穩定，所以重讀也是不擋＝照快取同結果
+    const m = world(D + 'T18:30:00', { ev: [[D + 'T10:00:00', 'E01', 'in'], [D + 'T18:30:00', 'E01', 'out']], sched: W, props: off });
+    approve(m, [P('10:00', '18:30')], { dry_run: true });
+    const row = m.self.sh.sched_pub.values[1]; row[3] = JSON.stringify(schedOf(H)); row[5] = '2026-12-05T10:31:00.000Z';
+    m.setNow(D + 'T18:33:00');
+    let nFresh = 0; const orr = m.sb.capRestSched_; m.sb.capRestSched_ = function (a, b, fresh) { if (fresh) nFresh++; return orr.apply(null, arguments); };
+    const r = brief(approve(m, [P('10:00', '18:30')])), nAp = nFresh;
+    const freshSays = m.sb.capRestDayH_('', 'E01', D, T(D + 'T10:00:00'), true, {});
+    check('R6', '快取 W、剛改發 H、參考時刻（10:00）已過：照快取不擋、不重讀；強制重讀判也是 10（新發布不穩定）＝同結果', [r.ok, nAp, freshSays], [true, 0, 10]);
+  }
+  // 12/05 補修 2：有系統卡（甲）讀別家申請表也要最新
+  const r8 = (end) => {
+    const m = w({ ev: [[D + 'T10:00:00', 'E01', 'in']], sys: [D + 'T18:00:00'], peers: { PEER1: { roster: [PEER_ME], events: [], approved: [] } } });
+    const rq = m.peers.PEER1.insertSheet('requests'); rq.appendRow(RQH);
+    rq.appendRow(['q1', '', 'P7', '測試一', 'leave', D, '特休假', '08:00', '09:00', 1, '', '', '', 'pending', '']);
+    const dry = brief(approve(m, [P('10:00', end)], { dry_run: true }));
+    const v = m.peers.PEER1.sh.requests.values[1]; v[13] = 'approved'; v[14] = '2026-12-06T12:00:20+08:00';
+    m.setNow(D2 + 'T12:00:30');
+    return { dry, real: brief(approve(m, [P('10:00', end)])), rows: rows(m) };
+  };
+  check('R8', '甲（系統卡 18:00）：別家剛核准 1h 假（快取還沒有）→ 真的核 10:00–17:30（7.5）重讀別家申請表 → 合計 8.5 擋、不寫', r8('17:30'),
+    { dry: { ok: true, error: null, message: null, h: 7.5 }, real: { ok: false, error: 'cap8_over', message: SUM8('8.5'), h: null }, rows: 1 });
+  check('R8b', '對照：同流程核 10:00–17:00（7＋1＝8）→ 過、寫 7', r8('17:00').real, { ok: true, error: null, message: null, h: 7 });
   check('R5', '只檢查（dry_run）結束後旗標歸 false（mini 全域變數跨請求不殘留）', (() => { const m = w({ ev: [] }); approve(m, [P('10:00', '12:00')], { dry_run: true }); return m.run('CAP8_AP_DRY_'); })(), false);
 }
 
