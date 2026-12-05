@@ -24,6 +24,9 @@ var RELAYG_NOTICE_COLS_ = ['id', 'text', 'active', 'ends_on', 'created_at'];
 var RELAYG_ROW_SHEETS_ = { approved: 'date', leave: '日期', requests: 'date', approved_revoked: 'date', leave_revoked: '日期' };   // 分頁 → 算「哪一天」的欄
 // 2026-12-04 G3（考勤正本搬 mini）：後兩張是作廢／撤銷認定時搬去的「打回留底」（Requests.gs reqRevokeFinal_、Code.gs 撤銷認定）。
 // 舊版 mini 只認前三張（它自己的 ROW_SHEETS），多出來的兩張 rows／fp 它不看＝不受影響；分頁不存在＝回空表（沒人被打回過）。
+// 2026-12-05（第 5 輪審查擋項 2）：後兩張與 config.lock_rows 只在請求明講 with.m_rows:true 時才回（快速通道正本開關 G_DUTY_MASTER 開著才帶）；
+// 沒帶＝只讀、只回前三張，回應跟改版前逐字相同（正本全關時不管 Google 換不換版，拉回都跟主線一樣）。
+var RELAYG_ROW_BASE_ = ['approved', 'leave', 'requests'];
 var RELAYG_ROWS_MAX_ = 8000;                                                    // 單張超過就不送列（回 too_many）
 var RELAYG_MGR_COLS_ = ['name', 'active', 'allow_acting', 'emp_id'];           // 主管名單白名單：沒有 key、也不給雜湊
 var RELAYG_SECRET_COL_RE_ = /(^|_)(key|token|secret|pass|password|device_id|line_user_id)($|_)/i;   // 原始列這幾種欄一律不帶、不算指紋（mini 端同一條）
@@ -144,10 +147,10 @@ function relayGReadRows_(ss, name) {
     var o = {}; heads.forEach(function (h) { o[h] = relayGCell_(r[h]); }); o.__row = r.__rowIndex; return o;
   }) };
 }
-/** with.rows／with.fp：五張原始列（核定、請假、申請＋兩張打回留底，G3）＋主管名單（白名單欄）＋每天指紋。wantRows=false 只回 fp。 */
-function relayGRowsOut_(ss, out, wantRows) {
+/** with.rows／with.fp：三張原始列（核定、請假、申請；with.m_rows:true 再加兩張打回留底，G3）＋主管名單（白名單欄）＋每天指紋。wantRows=false 只回 fp。 */
+function relayGRowsOut_(ss, out, wantRows, wantM) {
   var rows = {}, fp = {}, rerr = null;
-  Object.keys(RELAYG_ROW_SHEETS_).forEach(function (nm) {
+  (wantM ? Object.keys(RELAYG_ROW_SHEETS_) : RELAYG_ROW_BASE_).forEach(function (nm) {
     try {
       var t = relayGReadRows_(ss, nm);
       fp[nm] = t.error ? null : relayGFpOf_(nm, t.rows);
@@ -292,7 +295,7 @@ function handleRelayPull_(body) {
     // 考勤第 4 批 A01 開關（2026-12-03 Codex 擋項 5）：只有 Google 判定為「開」（Requests.gs reqRelaxOn_）才帶 REQ_RELAX_DOC；關／沒設／認不得＝不帶這個鍵，props 跟改之前完全相同，mini 拿不到鍵＝照擋
     if (typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC')) { var rr = null; try { rr = p.getProperty('REQ_RELAX_DOC'); } catch (e) { rr = null; } if (rr !== null) out.props.REQ_RELAX_DOC = String(rr).trim(); }
   }
-  if (w.rows || w.fp) relayGRowsOut_(ss, out, !!w.rows);   // P3-1：沒帶就完全不讀這幾張
+  if (w.rows || w.fp) relayGRowsOut_(ss, out, !!w.rows, w.m_rows === true);   // P3-1：沒帶就完全不讀這幾張；with.m_rows:true（考勤正本）才多兩張打回留底
   if (w.mark === 'on' || w.mark === 'off') out.mark = relayGMarkOut_(ss, w.mark);   // P5-1：表頭註記（沒帶＝不碰）
   if (w.changes !== undefined) out.changes = relayGChangesOut_(w.changes);         // P5-1 手改提醒：Google 自己記的變動紀錄（沒帶＝不讀）
   out.config = { STORE_LAT: CONFIG.STORE_LAT, STORE_LNG: CONFIG.STORE_LNG, RADIUS_M: CONFIG.RADIUS_M,
@@ -300,7 +303,7 @@ function handleRelayPull_(body) {
                  ALTERNATION_LOOKBACK_HOURS: CONFIG.ALTERNATION_LOOKBACK_HOURS };
   // 2026-12-04 G2（考勤正本搬 mini，紅燈 3）：帶列（with.rows／with.fp）才多回「這家店的 G_LOCK_ROWS 有沒有開」與鎖月範圍，唯讀；
   // 只有光復（薪資鎖月在光復）的值有意義，其他店沒設屬性＝on:false。沒帶列的拉回、舊版 mini：回應一個字不變／多的欄位被忽略。
-  if (w.rows || w.fp) out.config.lock_rows = { on: relayGLockRowsOn_(), scope: RELAYG_LOCK_SCOPE_ === 'month' ? 'month' : 'store' };
+  if ((w.rows || w.fp) && w.m_rows === true) out.config.lock_rows = { on: relayGLockRowsOn_(), scope: RELAYG_LOCK_SCOPE_ === 'month' ? 'month' : 'store' };
   return out;
 }
 

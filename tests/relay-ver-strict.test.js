@@ -110,9 +110,6 @@ try {
   };
   const a = run(base), b = run(REPO);
   check('BS0', 'main 版確實沒有這個函式（比對對象沒拿錯）', fs.readFileSync(path.join(base, 'apps-script', 'RelayG.gs'), 'utf8').indexOf('relayGVerStrictOut_') < 0, true);
-  // 2026-12-04 WP6 G2／G3：帶列的拉回多了兩張打回留底（rows／fp 的 approved_revoked、leave_revoked）與 config.lock_rows；本節比的是「兩個屬性沒設時 props 不變」，先拿掉這三樣新欄位再比（它們自己的測試在 mm-wp6-google.test.js）
-  const strip = (x) => { const o = J(x), r = o[1]; if (r && r.rows) { delete r.rows.approved_revoked; delete r.rows.leave_revoked; } if (r && r.fp) { delete r.fp.approved_revoked; delete r.fp.leave_revoked; } if (r && r.config) delete r.config.lock_rows; return o; };
-  b.forEach((x, i) => { b[i] = strip(x); });
   a.forEach((x, i) => { const same = JSON.stringify(b[i]) === JSON.stringify(x); check('BS' + String(i + 1).padStart(2, '0'), x[0] + '：回應與屬性逐字相同（' + JSON.stringify(x).length + ' 字）', same ? '相同' : JSON.stringify(b[i]), '相同'); });
   check('BS90', '情境數相同', b.length, a.length);
 } finally { fs.rmSync(base, { recursive: true, force: true }); }

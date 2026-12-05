@@ -21,6 +21,7 @@
 | `DutyFeed.js` | `ba54e7b1abb0`（attb4 沒動它；是不是＝九店服務中＝**未確認**，要用只檢查模式比） | `13ee048ea4d7` | +3 −2 |
 | `RelayG.js` | `e4e2000a321e`（同 attb4） | `bd016e1a6072` | +19 −6 |
 允許改動的頂層名稱：`handleReqAttach_`；`dutyWbTarget_`、`DUTY_LINE_ACTIONS_`、`dutyLineWbRun_`（只改註解）；`RELAYG_ROW_SHEETS_`、`handleRelayPull_`、`relayGLockRowsIn_`、`relayGLockRowsBlock_`。
+2026-12-05 第 5 輪審查：RelayG 再加 `RELAYG_ROW_BASE_`、`relayGRowsOut_`（兩張留底與 lock_rows 改成 `with.m_rows:true` 才回）。⚠ 上表的 sha1、增減行與這份名單是 WP6 原版的值；A1（12/05，Requests／Code／DutyFeed）與第 5 輪之後都已變動，**換版前要照當時分支頭重算**（這次沒重算）。
 **這包沒有 `mm-wp6-deploy` 腳本**（attb4 的骨架綁死四檔＋`程式碼.js` 合併，沒有真的對正式環境跑過就改常數風險大）：換版前請大腦照 attb4 的 `attb4_common.py` 改 `TARGETS`（拿掉 `程式碼.js`、`AttDigest.js`，換成上表三檔）、`DEPLOY_REF`、`--expect-sha1`，先只檢查（不加 `--go`）。
 
 ## 時段

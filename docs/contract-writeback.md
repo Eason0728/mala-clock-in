@@ -259,10 +259,10 @@ wb|1|<店代碼>|req_cancel|<wb_id>|<wb_ts>|<emp_id>|<id>
 | 代號 | 改什麼 | 檔案 | 舊版 mini／沒帶新欄位時 |
 |---|---|---|---|
 | G1 | **補證明收簽名**：`req_attach` 照 `req_cancel` 的寫法收 `wb_*`。簽名對象＝`工號｜申請編號｜attach_id`（`body.emp_id`、`body.id`、`body.attach_id`）；`wb_id` 要符合 `^[A-Za-z0-9_-]{8,64}$`（不必等於申請編號，補證明可重複換附件，各用新的 `wb_id`），重送同一個 `wb_id`＝`dup:true`；認人、金鑰、節流、記號全走 `dutyLineWbRun_`（第 10 節那一套），`DUTY_AUTH=mini` 簽名不合格＝回錯、google 模式＝當沒帶（照 id_token） | `Requests.gs` `handleReqAttach_`、`DutyFeed.gs` `dutyWbTarget_`／`DUTY_LINE_ACTIONS_` | 沒帶 `wb_*`：第一行不成立，照舊只用 `id_token`（DUTY_AUTH=mini 也不擋，刻意放行同第 11 節） |
-| G2 | **帶列回報 `G_LOCK_ROWS`**：`relay_pull` 帶 `with.rows`／`with.fp` 時，`config.lock_rows＝{on, scope}`（`on`＝這家店的 `G_LOCK_ROWS` 有沒有開，判斷同鎖月那支 `relayGLockRowsOn_`；`scope`＝`month`／`store`）。唯讀；只有光復（薪資鎖月在光復）的值有意義 | `RelayG.gs` `handleRelayPull_` | 沒帶列的拉回一個字不變；多的欄位舊版 mini 不看 |
-| G3 | **帶列多帶兩張打回留底**：`rows`／`fp` 多 `approved_revoked`（日期欄 `date`）、`leave_revoked`（日期欄 `日期`）。分頁不存在＝回空表；讀不了只那張標 `rows_error`、fp 為 null | `RelayG.gs` `RELAYG_ROW_SHEETS_` | 舊版 mini 只走自己的三張表，多的兩張不看；前三張的 rows／fp／managers 逐字相同 |
+| G2 | **帶列回報 `G_LOCK_ROWS`**：`relay_pull` 帶 `with.rows`／`with.fp`、**而且帶 `with.m_rows:true`**（2026-12-05 第 5 輪：快速通道正本開關開著才帶；沒帶＝回應跟改版前逐字相同）時，`config.lock_rows＝{on, scope}`（`on`＝這家店的 `G_LOCK_ROWS` 有沒有開，判斷同鎖月那支 `relayGLockRowsOn_`；`scope`＝`month`／`store`）。唯讀；只有光復（薪資鎖月在光復）的值有意義 | `RelayG.gs` `handleRelayPull_` | 沒帶列的拉回一個字不變；多的欄位舊版 mini 不看 |
+| G3 | **帶列多帶兩張打回留底**（同 G2，只在 `with.m_rows:true` 時）：`rows`／`fp` 多 `approved_revoked`（日期欄 `date`）、`leave_revoked`（日期欄 `日期`）。分頁不存在＝回空表；讀不了只那張標 `rows_error`、fp 為 null | `RelayG.gs` `RELAYG_ROW_SHEETS_` | 舊版 mini 只走自己的三張表，多的兩張不看；前三張的 rows／fp／managers 逐字相同 |
 | G4 | **鎖月訊息**：mini 回報 `rows.src:'master'`（選填 `rows.n`＝沒對齊總筆數）的店，「沒對齊」三種擋（`g_rows_fp`／`g_rows_unwb`／`g_rows_conflict`）的字改成「考勤正本（Mac mini）和 Google 這個月還有 N 筆沒對齊，這次沒有鎖定。請找資訊部處理。」；**擋與不擋、錯誤碼都不變**，沒比完、問不到筆數、過期、沒回報照舊字 | `RelayG.gs` `relayGLockRowsIn_`／`relayGLockRowsBlock_` | 沒帶 `src`：存進 `G_RECON` 的內容與訊息逐字相同 |
 
-mini 端要配合的（不在本 repo）：`relay_mode` 的 `recon.<店>.<月>.rows` 正本店多送 `src:'master'`；`relay_pull` 的 `rows`／`fp` 多存兩張留底；紅燈 3 的自動確認＝讀 `config.lock_rows.on`（光復必須是 `true`，否則鎖月保護全失效）。
+mini 端要配合的（不在本 repo）：正本開關開著時，`relay_pull` 帶列要多帶 `with.m_rows:true`；`relay_mode` 的 `recon.<店>.<月>.rows` 正本店多送 `src:'master'`；`relay_pull` 的 `rows`／`fp` 多存兩張留底；紅燈 3 的自動確認＝讀 `config.lock_rows.on`（光復必須是 `true`，否則鎖月保護全失效）。
 LINE 申請頁（`req-line.js`，GitHub Pages）另案：補證明改走 `sendReq('attach', …)`，逐店開關預設全關，見 `tests/req-line-mini.test.js` 檔頭。
 

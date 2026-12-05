@@ -1,7 +1,7 @@
 // 考勤正本搬到 mini｜WP6 Google 端換版 G1–G4（2026-12-04；設計稿 design.md 第 9 節、10.2「WP6」）
 //   G1 補證明收簽名（req_attach，簽名對象＝工號|申請編號|attach_id）；沒帶簽名時跟改版前逐字相同
-//   G2 relay_pull 帶列時多回 config.lock_rows（G_LOCK_ROWS 開關狀態＋範圍）；沒帶列、舊版 mini：回應不變
-//   G3 relay_pull 帶列多帶兩張打回留底（approved_revoked、leave_revoked）；前三張與改版前逐字相同、舊版 mini 看不到差別
+//   G2 relay_pull 帶列＋with.m_rows:true 才多回 config.lock_rows（G_LOCK_ROWS 開關狀態＋範圍）；沒帶 m_rows（正本全關、舊版 mini）：回應逐字不變（12/05 第 5 輪）
+//   G3 relay_pull 帶列＋with.m_rows:true 才多帶兩張打回留底（approved_revoked、leave_revoked）；沒帶＝整份與改版前逐字相同
 //   G4 鎖月訊息：正本在 Mac mini 的店（recon.rows.src='master'）換確認頁的字；沒帶 src＝存的內容與訊息跟改版前逐字相同
 // 「改版前」＝git 基準（預設 79c1b0e＝origin/main 2026-12-04，可用 MM_WP6_BASE 換）；拿不到基準時只印跳過、其餘照跑。
 // 名字、金鑰都是假的。跑法：node tests/mm-wp6-google.test.js
@@ -206,23 +206,23 @@ const pull = (m, w) => JSON.parse(JSON.stringify(m.sb.handleRelayPull_({ relay_k
 
 console.log('\n══ G3 帶列多帶兩張打回留底 ══');
 {
-  const m = pullWorld({}, false, true), r = pull(m, { rows: true, fp: true });
+  const m = pullWorld({}, false, true), r = pull(m, { rows: true, fp: true, m_rows: true });
   check('B01', '帶列：rows、fp 都是五張（核定、請假、申請＋兩張留底）', [Object.keys(r.rows).sort(), Object.keys(r.fp).sort()],
     [['approved', 'approved_revoked', 'leave', 'leave_revoked', 'requests'], ['approved', 'approved_revoked', 'leave', 'leave_revoked', 'requests']]);
   check('B02', 'approved_revoked：3 列、日期用 date 欄分組（11/30 兩列、12/01 一列）、列內有 revoked_at／revoke_reason、有 __row', [r.rows.approved_revoked.total, Object.keys(r.fp.approved_revoked).sort(), r.fp.approved_revoked['2026-11-30'].split(':')[0], r.fp.approved_revoked['2026-12-01'].split(':')[0],
     r.rows.approved_revoked.headers.slice(-2), r.rows.approved_revoked.rows.map((x) => x.__row)], [3, ['2026-11-30', '2026-12-01'], '2', '1', ['revoked_at', 'revoke_reason'], [2, 3, 4]]);
   check('B03', 'leave_revoked：1 列、日期用「日期」欄分組、指紋＝同一套算法（relayGFpOf_）', [r.rows.leave_revoked.total, Object.keys(r.fp.leave_revoked), r.fp.leave_revoked['2026-11-30'] === m.sb.relayGFpOf_('leave_revoked', [{ '日期': '2026-11-30', '姓名': '測試二', '假別': '事假', '時數': '4', emp_id: 'E02', revoked_at: '2026-12-01T09:00:00+08:00', revoke_reason: '作廢申請' }])['2026-11-30']], [1, ['2026-11-30'], true]);
-  const w = pull(m, { fp: true });
+  const w = pull(m, { fp: true, m_rows: true });
   check('B04', '只帶 fp：同樣五張指紋、沒有 rows', [Object.keys(w.fp).sort().length, 'rows' in w], [5, false]);
 }
 {
-  const m = pullWorld({}, false, false), r = pull(m, { rows: true, fp: true });
+  const m = pullWorld({}, false, false), r = pull(m, { rows: true, fp: true, m_rows: true });
   check('B05', '兩張留底分頁不存在（沒人被打回過）：回空表（headers 空、0 列）、指紋空物件、不報錯', [r.ok, r.rows.approved_revoked, r.rows.leave_revoked, r.fp.approved_revoked, r.fp.leave_revoked, 'rows_error' in r], [true, { headers: [], total: 0, rows: [] }, { headers: [], total: 0, rows: [] }, {}, {}, false]);
 }
 {
   const m = pullWorld({}, false, true);
   m.self.sh.approved_revoked.getDataRange = () => { throw new Error('Exception: 服務發生錯誤 SECRET-INTERNAL'); };
-  const r = pull(m, { rows: true, fp: true });
+  const r = pull(m, { rows: true, fp: true, m_rows: true });
   check('B06', '留底分頁讀不了：只那張標失敗（rows_error 只有它、fp 為 null），核定、請假、申請與另一張留底照常；回應不含內部訊息',
     [r.ok, r.rows_error, r.fp.approved_revoked, r.rows.approved_revoked, r.rows.approved.total, r.rows.leave_revoked.total, JSON.stringify(r).indexOf('SECRET') < 0],
     [true, { approved_revoked: 'read_failed' }, null, { error: 'read_failed' }, 1, 1, true]);
@@ -230,15 +230,15 @@ console.log('\n══ G3 帶列多帶兩張打回留底 ══');
 
 console.log('\n══ G2 帶列回報 G_LOCK_ROWS 開關狀態 ══');
 for (const [v, on] of [[undefined, false], ['', false], ['0', false], ['1', true], ['yes', true], [' 1 ', true]]) {
-  const m = pullWorld(v === undefined ? {} : { G_LOCK_ROWS: v }, false, false), r = pull(m, { rows: true });
+  const m = pullWorld(v === undefined ? {} : { G_LOCK_ROWS: v }, false, false), r = pull(m, { rows: true, m_rows: true });
   check('C01', 'G_LOCK_ROWS=' + JSON.stringify(v) + ' → config.lock_rows.on＝' + on + '（範圍 month）', [r.config.lock_rows], [{ on, scope: 'month' }]);
 }
 {
   const m = pullWorld({ G_LOCK_ROWS: '1' }, false, false);
-  check('C02', '只帶 fp 也有；沒帶列（含只帶名冊、公告）＝config 沒有 lock_rows、一個字都不多', [pull(m, { fp: true }).config.lock_rows, 'lock_rows' in pull(m, {}).config, 'lock_rows' in pull(m, { roster: true, props: true, sheets: true }).config], [{ on: true, scope: 'month' }, false, false]);
+  check('C02', '只帶 fp 也有；沒帶列（含只帶名冊、公告）＝config 沒有 lock_rows、一個字都不多', [pull(m, { fp: true, m_rows: true }).config.lock_rows, 'lock_rows' in pull(m, {}).config, 'lock_rows' in pull(m, { roster: true, props: true, sheets: true }).config], [{ on: true, scope: 'month' }, false, false]);
   const p = m.sb.PropertiesService.getScriptProperties();
   const before = JSON.stringify(m.props);
-  pull(m, { rows: true });
+  pull(m, { rows: true, m_rows: true });
   check('C03', '唯讀：拉回不改指令碼屬性', JSON.stringify(m.props), before);
 }
 
@@ -248,12 +248,14 @@ if (baseSrc) {
   for (const [tag, w] of [['不帶 with', undefined], ['名冊＋屬性＋sheets', { roster: true, props: true, sheets: true }], ['帶列＋fp', { rows: true, fp: true, roster: true, props: true, sheets: true }], ['只帶 fp', { fp: true }], ['帶 mark／changes', { rows: true, mark: 'on', changes: Date.now() }]]) {
     for (const [lk, props] of [['關', {}], ['開', { G_LOCK_ROWS: '1' }]]) {
       const a = pull(pullWorld(props, true, true), w), b = pull(pullWorld(props, false, true), w);
-      check('D01', 'relay_pull（' + tag + '，G_LOCK_ROWS ' + lk + '）：拿掉新欄位後與改版前逐字相同', JSON.stringify(strip(b)), JSON.stringify(a));
-      if (!w || !(w.rows || w.fp)) check('D02', '　沒帶列：整份回應（不拿掉任何欄位）與改版前逐字相同', JSON.stringify(b), JSON.stringify(a));
+      // 2026-12-05 第 5 輪審查擋項 2：沒帶 with.m_rows（正本全關的快速通道、舊版 mini）＝整份回應不拿掉任何欄位也跟改版前逐字相同
+      check('D01', 'relay_pull（' + tag + '，G_LOCK_ROWS ' + lk + '，沒帶 m_rows）：整份回應與改版前逐字相同', JSON.stringify(b), JSON.stringify(a));
+      const wm = Object.assign({}, w || {}, { m_rows: true }), am = pull(pullWorld(props, true, true), wm), bm = pull(pullWorld(props, false, true), wm);
+      check('D02', '　帶 m_rows：拿掉新欄位（兩張留底、lock_rows）後與改版前逐字相同', JSON.stringify(strip(bm)), JSON.stringify(am));
     }
   }
-  const a = pull(pullWorld({}, true, true), { rows: true, fp: true }), b = pull(pullWorld({}, false, true), { rows: true, fp: true });
-  check('D03', '對照組有效：帶列時新版真的比舊版多（兩張留底＋lock_rows）', [Object.keys(b.rows).length - Object.keys(a.rows).length, 'lock_rows' in b.config, 'lock_rows' in a.config], [2, true, false]);
+  const a = pull(pullWorld({}, true, true), { rows: true, fp: true, m_rows: true }), b = pull(pullWorld({}, false, true), { rows: true, fp: true, m_rows: true });
+  check('D03', '對照組有效：帶 m_rows 時新版真的比舊版多（兩張留底＋lock_rows）', [Object.keys(b.rows).length - Object.keys(a.rows).length, 'lock_rows' in b.config, 'lock_rows' in a.config], [2, true, false]);
   // 舊版 mini（mala-clock-relay origin/main gstore.js／primary.js）只走它自己的 ROW_SHEETS＝['approved','leave','requests']：用同一個迴圈讀新舊兩份，結果相同
   const OLD = ['approved', 'leave', 'requests'];
   check('D04', '舊版 mini 讀法（只走自己認得的三張）：rows 與 fp 逐字相同', OLD.map((k) => [JSON.stringify(b.rows[k]), JSON.stringify(b.fp[k])]), OLD.map((k) => [JSON.stringify(a.rows[k]), JSON.stringify(a.fp[k])]));
