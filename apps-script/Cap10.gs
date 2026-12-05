@@ -282,8 +282,10 @@ function capMinus_(a, b, used) {
 }
 /** 某一天、到 t 為止已核准（dec ≤ t）的請假、出差算多少毫秒。work＝那天的打卡區間（正在上班那段算到 t）。
  *  有時段的單（照開始時間先後）：時段扣掉打卡區間、扣掉前面已算過的單（重疊不重複算，同一筆假重複建單也只算一次）；
- *  再扣那家店的不打卡休息時段（本店照本店設定、別家店照 CAP_PEER_BRK_）；最多算單上時數。只填時數的單不在這裡算（capLiveLeaves_ 已排除；傳進來就略過）。 */
-function capLeaveMs_(leaves, day, work, brk, t) {
+ *  再扣那家店的不打卡休息時段（本店照本店設定、別家店照 CAP_PEER_BRK_）；最多算單上時數。只填時數的單不在這裡算（capLiveLeaves_ 已排除；傳進來就略過）。
+ *  perMin（只有核定合計 capApproveCap8_ 給 true）：每張單算出來的量先四捨五入成整數分鐘再加（12/05 第 3 輪後擋項 2：原本先加總才取整，三張 61.8 分＝185.4→185 少算 1 分）；
+ *  鎖卡（capDayMs_ 等）不給＝跟原本一字不差。 */
+function capLeaveMs_(leaves, day, work, brk, t, perMin) {
   var list = (leaves || []).filter(function (l) { return l && l.day === day && l.ms > 0 && !(l.dec > t); });
   if (!list.length) return 0;
   list.sort(function (p, q) { return (p.a === null ? Infinity : p.a) - (q.a === null ? Infinity : q.a); });
@@ -292,7 +294,8 @@ function capLeaveMs_(leaves, day, work, brk, t) {
     if (l.a === null || l.b === null) return;
     var len = 0;
     capMinus_(l.a, l.b, used).forEach(function (f) { len += (f[1] - f[0]) - capBreakMs_(f[0], f[1], capBrkOf_(l.store, brk)); });
-    sum += Math.min(l.ms, Math.max(0, len));
+    var c = Math.min(l.ms, Math.max(0, len));
+    sum += perMin ? Math.round(c / 60000) * 60000 : c;
     used = capUnion_(used.concat([[l.a, l.b]]));
   });
   return sum;
@@ -332,10 +335,11 @@ function capLeaveItems_(rows, ids, store, days, nowMs) {
   });
   return out;
 }
-/** 一家店申請表裡、某幾天已核准的請假與出差（精簡列，快取 CAP_LEAVE_CACHE_S 秒）。沒有 requests 分頁（mini 擋卡引擎）回 []。 */
-function capReqRows_(ss, days) {
+/** 一家店申請表裡、某幾天已核准的請假與出差（精簡列，快取 CAP_LEAVE_CACHE_S 秒）。沒有 requests 分頁（mini 擋卡引擎）回 []。
+ *  fresh（只有核定檢查乙、真的要寫入時給 true）：不用快取、直接讀表（讀完照樣重寫快取）；12/05 第 3 輪後擋項 4。 */
+function capReqRows_(ss, days, fresh) {
   var cache = CacheService.getScriptCache(), ck = 'caplv1:' + String(ss.getId()).slice(-12) + ':' + days.join(',');
-  try { var hit = cache.get(ck); if (hit) return JSON.parse(hit); } catch (e) {}
+  if (!fresh) try { var hit = cache.get(ck); if (hit) return JSON.parse(hit); } catch (e) {}
   var sh = ss.getSheetByName('requests'), out = [];
   if (!sh) return out;
   readSheetAsObjects(sh).rows.forEach(function (r) {
@@ -980,12 +984,16 @@ function capRestSched_(alias, period, fresh) {
    別家店那段的系統卡寫在那家店（capWrite_ 只寫本店段落），由那家店核定時擋；這家店核定只加別家的核定時數，不讀別家的系統卡。 */
 var CAP8_APPROVE_ERR = 'cap8_over';
 var CAP8_AP_NOTE_ = null;   // 這次核定的查核標記（別家店讀不到放行＝'peer_unread'）；Requests.gs reqMgrApproveHomeIn_ 每次核定前清掉、核定後帶進回應 cap8_note（不顯示給主管）
+var CAP8_AP_DRY_ = false;   // 這次核定是不是只檢查（dry_run）：Requests.gs reqMgrApproveHomeIn_ 照 body.dry_run 設、結束歸 false。沒設（Code.gs router 直進 handleMgrApprove 等）＝當成真的寫入（乙一律重讀，寧慢不漏）
 var CAP8_AP_MEMO_ = (typeof WeakMap === 'function') ? new WeakMap() : null;   // 同一次核定（handleMgrApprove 最多叫 3 次 reqBindCheck_）共用讀到的資料；鍵＝那次讀的申請表陣列，下一次核定是新陣列＝不會沿用
 /** 核定檢查：回 null（不擋）或擋下的回應 {ok:false, error:'cap8_over', message, probs, need_doc:false, sys_hm}（乙沒有系統卡：sys_hm null）。
  *  periods：[{startMs, endMs}]（Code.gs handleMgrApprove 算好的，跨夜 end +1 天）；name：名冊姓名（讀別家店用，沒有＝要讀別家時不擋）；
  *  rows：這次核定已讀好的申請表（reqBindCheck_ 的 opt.rows；有給就不再讀 requests、也拿來當同一次核定的快取鍵；沒給＝自己讀）；
- *  tripH：核定表單出差欄的時數（reqBindCheck_ 的 opt.trip_hours＝Code.gs tripHours；沒給＝0）。 */
-function capApproveCap8_(ss, empId, date, periods, name, rows, tripH) {
+ *  tripH：核定表單出差欄的時數（reqBindCheck_ 的 opt.trip_hours＝Code.gs tripHours；沒給＝0）。
+ *  apH：這次要寫進 approved 的 approved_hours（reqBindCheck_ 第 4 個參數＝Code.gs approvedHours＝時段＋出差欄、取到 0.01）。
+ *    本次核定（時段＋出差欄）這一項就用它換分鐘：Math.round(apH × 60)，跟別家 approved_hours 換分鐘同一支算法（12/05 第 3 輪後擋項 1：
+ *    原本時段分鐘＋出差欄×60 分開取整，475 分＋0.09 小時＝480 放行、實際寫 8.01；別家讀 8.01 也是 481）。沒給或不是數字＝照原本時段＋出差欄算；兩者取較大。 */
+function capApproveCap8_(ss, empId, date, periods, name, rows, tripH, apH) {
   var v8;
   try { v8 = PropertiesService.getScriptProperties().getProperty(CAP8_PROP); } catch (e) { return null; }
   if (v8 !== '1') return null;                                         // 關：什麼表都不讀、不擋
@@ -998,7 +1006,7 @@ function capApproveCap8_(ss, empId, date, periods, name, rows, tripH) {
     var mk = String(empId) + '|' + date + '|' + st0, memo = null, d;
     if (CAP8_AP_MEMO_ && Array.isArray(rows)) { memo = CAP8_AP_MEMO_.get(rows); if (!memo) { memo = {}; CAP8_AP_MEMO_.set(rows, memo); } }
     if (memo && Object.prototype.hasOwnProperty.call(memo, mk)) d = memo[mk];
-    else { d = capApproveCard_(ss, String(empId), date, name, rows, st0); if (memo) memo[mk] = d; }
+    else { d = capApproveCard_(ss, String(empId), date, name, rows, st0, CAP8_AP_DRY_ !== true); if (memo) memo[mk] = d; }
     if (d && d.unread) { CAP8_AP_NOTE_ = 'peer_unread'; Logger.log('CAP8 核定檢查：別家店讀不到，放行（回應帶 cap8_note）'); return null; }
     if (!d) return null;                                                 // 不是休假日（沒有 8 小時日收的系統卡、乙也不成立）或拿不準
     var text = null;
@@ -1006,10 +1014,14 @@ function capApproveCap8_(ss, empId, date, periods, name, rows, tripH) {
       text = '休假日出勤上限 8 小時，核定不能超過系統下班卡 ' + capHm_(d.sys);
     } else {
       // 合計：每一項先換成整數分鐘（見節首「合計」）
-      var work = [], min = 0, lv = d.lv.filter(function (l) { return !(trip > 0 && l.kind === 'trip' && !l.store); });   // 表單出差欄有時數：本店出差單不另加
-      periods.forEach(function (p) { var a = Number(p && p.startMs), b = Number(p && p.endMs); if (b > a) { work.push([a, b]); min += Math.round((b - a) / 60000); } });
-      min += Math.round(trip * 60);
-      min += Math.round(capLeaveMs_(lv, date, work, d.brk, Infinity) / 60000);
+      var work = [], min = 0, own = 0, lv = d.lv.filter(function (l) { return !(trip > 0 && l.kind === 'trip' && !l.store); });   // 表單出差欄有時數：本店出差單不另加
+      periods.forEach(function (p) { var a = Number(p && p.startMs), b = Number(p && p.endMs); if (b > a) { work.push([a, b]); own += Math.round((b - a) / 60000); } });
+      own += Math.round(trip * 60);
+      // 照要寫進去的 approved_hours（擋項 1）。取兩者較大：正常呼叫（Code.gs approvedHours＝round2(時段＋出差欄)）較大的一定是它
+      //（窮舉 0–720 分×出差欄 0–10 小時：時段＋出差欄分開取整 > 480 而寫入值 ≤ 8.00 的組合 0 組）；沒給、不是數字或比時段還小（呼叫端傳錯）＝不比原本鬆
+      var ah = Number(apH);
+      min += (apH !== '' && apH !== null && apH !== undefined && isFinite(ah) && ah >= 0) ? Math.max(own, Math.round(ah * 60)) : own;
+      min += Math.round(capLeaveMs_(lv, date, work, d.brk, Infinity, true) / 60000);   // 每張單先換整數分鐘（擋項 2）
       lv.forEach(function (l) { if (l.day === date && (l.a === null || l.b === null) && l.ms > 0) min += Math.round(l.ms / 60000); });
       min += Math.round((d.peerWork || 0) / 60000);
       var sum = min * 60000;
@@ -1021,8 +1033,9 @@ function capApproveCap8_(ss, empId, date, periods, name, rows, tripH) {
   } catch (e) { Logger.log('CAP8 核定檢查讀不到資料（不擋）：' + e); return null; }
 }
 /** 那天是不是要擋的休假日 → {sys: 系統卡時間（乙＝null）, lv: 那天已核准請假／出差（本店＋別家，別家已核定的不含出差單）, brk, peerWork: 別家那天核定時數（毫秒，整數分鐘）}；
- *  不是或拿不準回 null；要看別家店卻讀不到回 {unread:true}。st0＝核定最早開始（乙的參考時刻用；沒有時段＝null）。讀表丟錯往外丟（呼叫端＝不擋）。 */
-function capApproveCard_(ss, emp, date, name, rows, st0) {
+ *  不是或拿不準回 null；要看別家店卻讀不到回 {unread:true}。st0＝核定最早開始（乙的參考時刻用；沒有時段＝null）。讀表丟錯往外丟（呼叫端＝不擋）。
+ *  fresh：真的要寫入（不是 dry_run）＝乙的班表、別家申請表都略過快取重讀（12/05 第 3 輪後擋項 3、4）；甲（有系統卡）不受影響。 */
+function capApproveCard_(ss, emp, date, name, rows, st0, fresh) {
   var day0 = capMs_(date + 'T00:00:00+08:00');
   if (isNaN(day0)) return null;
   var since = day0 - CAP_LOOKBACK_H * 3600000;
@@ -1053,18 +1066,19 @@ function capApproveCard_(ss, emp, date, name, rows, st0) {
   // 乙（12/05 題 2 甲）：那天沒有系統卡 → 看本店已發布班表
   var ref = st0;
   counted.forEach(function (e) { if (e.type === 'in' && capDay_(e.ms) === date && (ref === null || e.ms < ref)) ref = e.ms; });
-  if (!capApproveRestDay_(emp, date, ref === null ? day0 : ref)) return null;
+  if (!capApproveRestDay_(emp, date, ref === null ? day0 : ref, fresh)) return null;
   if (!peers) return { sys: null, lv: leaves, brk: brk, peerWork: 0 };
-  var pr = capApprovePeers_(String(name || ''), since, date, true);
+  var pr = capApprovePeers_(String(name || ''), since, date, true, fresh);
   if (pr === false) return { unread: true };
   return { sys: null, lv: leaves.concat(pr.lvSum), brk: brk, peerWork: pr.work };
 }
 /** 乙：收卡開著（REST_CAP_ON，同 capCheck_）而且本店已發布班表那天是 H／R、在 refMs 之前已穩定（跟鎖卡同一支 capMakeNeed_／capRestDayH_）。出錯＝false。
- *  先用快取判（上班日的核定大多停在這裡，不重讀班表）；快取說是 H／R 才略過快取重讀一次確認（同 capCheck_ 寫卡前那道），重讀後不是就不擋。 */
-function capApproveRestDay_(emp, date, refMs) {
+ *  fresh（真的要寫入）：直接略過快取重讀班表判（12/05 第 3 輪後擋項 3：快取還是 W、剛改發成 H 時原本直接放行）。
+ *  不是 fresh（dry_run 試算）：先用快取判（上班日停在這裡，不重讀班表）；快取說是 H／R 才略過快取重讀一次確認（同 capCheck_ 寫卡前那道），重讀後不是就不擋。 */
+function capApproveRestDay_(emp, date, refMs, fresh) {
   try {
     if (!capOnV_(capPropRead_())) return false;
-    if (capNeedH_(capMakeNeed_({ emp_id: emp }, '1'), date, refMs, '') !== CAP_REST_H) return false;
+    if (!fresh && capNeedH_(capMakeNeed_({ emp_id: emp }, '1'), date, refMs, '') !== CAP_REST_H) return false;
     return capNeedH_(capMakeNeed_({ emp_id: emp }, '1', true), date, refMs, '') === CAP_REST_H;
   } catch (e) { return false; }
 }
@@ -1081,8 +1095,8 @@ function capApproveCardH_(evs, S, date, brk, leaves) {
 }
 /** 別家店（REST_PEERS_，同名在職）這段期間的卡（ev）＋那天已核准請假／出差（lv：判卡用；lvSum：核定合計用，那家已核定就不含它的出差單）＋那天核定時數（work，毫秒）；
  *  任何一家讀不到回 false（拿不準）。有別家店卻沒有姓名也回 false。noEv：不讀別家的卡（乙只要核定時數與請假，ev 回 []）。
- *  work：每筆 approved_hours 先換成整數分鐘再加（見節首「合計」）。 */
-function capApprovePeers_(name, sinceMs, date, noEv) {
+ *  work：每筆 approved_hours 先換成整數分鐘再加（見節首「合計」）。fresh：別家申請表略過快取直接讀（乙真的要寫入時，12/05 第 3 輪後擋項 4）。 */
+function capApprovePeers_(name, sinceMs, date, noEv, fresh) {
   var selfId = '', ev = [], lv = [], lvSum = [], work = 0, bad = false;
   try { selfId = getSS().getId(); } catch (e) { selfId = ''; }
   var others = REST_PEERS_.filter(function (p) { return p && p.ss && p.ss !== selfId; });
@@ -1107,7 +1121,7 @@ function capApprovePeers_(name, sinceMs, date, noEv) {
       if (!noEv) readEventsSince(pss.getSheetByName('events'), sinceMs).rows.forEach(function (e) {
         if (ids.indexOf(String(e.emp_id)) >= 0 && !String(e.mirror_src || '')) ev.push({ ts: normCellTs(e.ts), type: String(e.type), status: String(e.status), source: String(e.source || ''), store: p.code });
       });
-      var items = capLeaveItems_(capReqRows_(pss, [date]), ids, p.code, [date], Date.now());
+      var items = capLeaveItems_(capReqRows_(pss, [date], fresh === true), ids, p.code, [date], Date.now());
       lv = lv.concat(items);
       // 核定合計用（主管 12/04「都照推薦」B：別家店同一天的核定時數也算）：那家那天最新的核定（不算總部鏡像列）approved_hours；
       // 那家已核定＝核定時數已含登記的出差，那家的出差單不再另加（同 Requests.gs reqPeerOne_）；沒核定＝出差單照假單那樣算

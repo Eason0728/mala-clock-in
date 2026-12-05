@@ -281,9 +281,82 @@ console.log('\n════ 二之三、第 3 輪（12/05 審查第 2 輪擋項 
     let nFresh = 0; const orr = m.sb.capRestSched_; m.sb.capRestSched_ = function (a, b, fresh) { if (fresh) nFresh++; return orr.apply(null, arguments); };
     check('N13', '班表改成 W（發布時間不變、快取還是 H）→ 重讀確認後不擋；重讀 1 次', [brief(approve(m, [P('10:01', '18:02')])).ok, nFresh], [true, 1]);
     const m2 = w({ ev: self2, sched: W }); let n2 = 0; const o2 = m2.sb.capRestSched_; m2.sb.capRestSched_ = function (a, b, fresh) { if (fresh) n2++; return o2.apply(null, arguments); };
-    check('N13b', '上班日 W：快取判不是 H／R 就停，不重讀班表', [brief(approve(m2, [P('10:00', '19:00')])).ok, n2], [true, 0]);
+    // 12/05 第 3 輪後擋項 3（主管選甲）：真的寫入一律略過快取重讀；只檢查（dry_run）照舊先看快取、快取不是 H／R 就停
+    const d2 = brief(approve(m2, [P('10:00', '19:00')], { dry_run: true })).ok, nDry = n2;
+    check('N13b', '上班日 W：只檢查（dry_run）快取判不是 H／R 就停、不重讀；真的寫入重讀 1 次（擋項 3）', [d2, nDry, brief(approve(m2, [P('10:00', '19:00')])).ok, n2], [true, 0, true, 1]);
   }
   check('N12', '請假 2h（08–10）＋核 10:01–16:02（6h1m）＝8 小時 1 分 → 擋「8.1」', brief(approve(w({ ev: [[D + 'T10:01:00', 'E01', 'in'], [D + 'T16:02:00', 'E01', 'out']], reqs: [['leave', D, '08:00', '10:00', 2]] }), [P('10:01', '16:02')])).message, SUM8('8.1'));
+}
+
+console.log('\n════ 二之四、第 3 輪後（12/05 審查第 3 輪擋項 1–4，主管選甲：放行用要寫進去的時數、同一口徑、寫入當下讀最新）════');
+/* 不變式：放行與否用「實際會寫進核定表的時數」、以同一個口徑（逐項換成整分鐘後加總）計算，真的寫入那一刻讀最新資料（不用快取的舊資料決定放行）。
+ * 手算對照（光復一般門市、REQ_BIND_FROM=off、休息日 H、沒有系統卡＝乙，除另註）：
+ *   R1 自己 10:00–17:55、核 10:00–17:55（475 分）＋出差欄 0.09h：寫入 approved_hours＝round2(475/60＋0.09)＝8.01 → round(8.01×60)＝481 → 擋「8.1」
+ *      （舊頭 475＋round(5.4)＝480 放行、寫 8.01）；R1b 出差欄 0.08 → round2(7.9167＋0.08)＝8.00 → 480 過、寫 8
+ *   R1c 同 R1 但有 8 小時日系統卡 18:00（甲）→ 一樣擋「8.1」
+ *   R1d 別家反推：A 核 06:00–09:55（235）＋出差欄 0.08 → 寫 4.00；B 讀 4.00＝240＋本店 240＝480 過、本店 241＝481 擋「8.1」（A 自己檢查與 B 反推同一個 round(h×60)）
+ *   R2 自己 10:00–14:55（295）＋三張已核准假 06:00–07:02、07:10–08:12、08:20–09:22（各存 1.03h＝61.8 分）：逐張換分鐘 62×3＝186 → 481 擋「8.1」
+ *      （舊頭 round(185.4)＝185 → 480 放行）；R2b 核 10:00–14:54（294）＋186＝480 過、寫 4.9
+ *   R3 12/4 14:00 只檢查 12/5 整天出差 9h（班表 W，快取熱了 W）→ 14:01 改發 12/5 為 H → 14:02 真的核 → 重讀班表 → 540 擋「9」（舊頭用 W 快取寫 9）；R3b 同流程出差 8h → 480 過、寫 8
+ *   R4 A 自己 10:00–17:30（450）；別家 B 有一張待審假 08:00–09:00（1h）。A 先只檢查（暖 B 的申請表快取，裡面只有已核准＝沒有）→ B 核准那張假 → 60 秒內 A 真的核
+ *      → 重讀 B 申請表 → 450＋60＝510 擋「8.5」（舊頭用快取寫 7.5）；R4b 同流程核 10:00–17:00（420＋60）＝480 過、寫 7 */
+{
+  const off = { REQ_BIND_FROM: 'off' };
+  const w = (o) => world(D2 + 'T12:00:00', Object.assign({ sched: H, props: off }, o || {}));
+  const rows = (m) => m.self.sh.approved.values.length;
+  const trip = (h) => ({ leaves: [{ type: '出差', hours: h }] });
+  // ①出差欄：檢查用要寫進去的 approved_hours
+  {
+    const ev = [[D + 'T10:00:00', 'E01', 'in'], [D + 'T17:55:00', 'E01', 'out']];
+    const m = w({ ev }), r = approve(m, [P('10:00', '17:55')], trip(0.09));
+    check('R1', '沒有系統卡：核 10:00–17:55＋出差欄 0.09h（會寫 8.01）→ 擋「8.1」、不寫', [brief(r), rows(m)], [{ ok: false, error: 'cap8_over', message: SUM8('8.1'), h: null }, 1]);
+    const m2 = w({ ev }), r2 = approve(m2, [P('10:00', '17:55')], trip(0.08));
+    check('R1b', '對照：出差欄 0.08h（會寫 8.00＝剛好 480 分）→ 過、寫 8', [brief(r2), rows(m2)], [{ ok: true, error: null, message: null, h: 8 }, 2]);
+    check('R1c', '有 8 小時日系統卡 18:00（甲）：核 10:00–17:55＋0.09h → 一樣擋「8.1」；0.08h → 過',
+      [brief(approve(w({ ev: [[D + 'T10:00:00', 'E01', 'in']], sys: [D + 'T18:00:00'] }), [P('10:00', '17:55')], trip(0.09))).message,
+       brief(approve(w({ ev: [[D + 'T10:00:00', 'E01', 'in']], sys: [D + 'T18:00:00'] }), [P('10:00', '17:55')], trip(0.08))).ok], [SUM8('8.1'), true]);
+    // 別家反推：A 寫的值、B 讀回來的分鐘，跟 A 自己檢查時用的同一個數
+    const a = w({ ev: [[D + 'T06:00:00', 'E01', 'in'], [D + 'T09:55:00', 'E01', 'out']] }), ra = approve(a, [P('06:00', '09:55')], trip(0.08));
+    const row = a.self.sh.approved.values[1].slice(); row[1] = 'P7';
+    const B = () => w({ ev: [[D + 'T10:00:00', 'E01', 'in'], [D + 'T14:01:00', 'E01', 'out']], peers: { PEER1: { roster: [PEER_ME], events: [], approved: [row] } } });
+    check('R1d', 'A 核 235 分＋出差欄 0.08（寫 4.00）；B 讀回 240 分：本店 240 → 480 過、本店 241 → 擋「8.1」',
+      [brief(ra).h, brief(approve(B(), [P('10:00', '14:00')])).ok, brief(approve(B(), [P('10:00', '14:01')])).message], [4, true, SUM8('8.1')]);
+  }
+  // ②有時段的假單：逐張換整數分鐘再加
+  {
+    const ev = [[D + 'T10:00:00', 'E01', 'in'], [D + 'T14:55:00', 'E01', 'out']];
+    const lv3 = [['leave', D, '06:00', '07:02', 1.03], ['leave', D, '07:10', '08:12', 1.03], ['leave', D, '08:20', '09:22', 1.03]];
+    const m = w({ ev, reqs: lv3 }), r = approve(m, [P('10:00', '14:55')]);
+    check('R2', '三張已核准假各 1.03h（61.8 分）＋核 10:00–14:55（295）：62×3＋295＝481 → 擋「8.1」、不寫', [brief(r), rows(m)], [{ ok: false, error: 'cap8_over', message: SUM8('8.1'), h: null }, 1]);
+    check('R2b', '對照：核 10:00–14:54（294）＋186＝480 → 過、寫 4.9', brief(approve(w({ ev, reqs: lv3 }), [P('10:00', '14:54')])), { ok: true, error: null, message: null, h: 4.9 });
+    const it = m.sb.capLeaveItems_(lv3.map((x) => ({ status: 'approved', kind: 'leave', emp_id: 'E01', date: D, start: x[2], end: x[3], hours: x[4], decided_at: '2026-12-04T20:00:00+08:00' })), ['E01'], '', [D], T(D2 + 'T12:00:00'));
+    check('R2c', '鎖卡用的 capLeaveMs_（不給 perMin）跟原本一字不差：185.4 分；核定合計（perMin）186 分', [m.sb.capLeaveMs_(it, D, [], null, Infinity) / 60000, m.sb.capLeaveMs_(it, D, [], null, Infinity, true) / 60000], [185.4, 186]);
+  }
+  // ③④ 真的寫入讀最新（乙）
+  const pubH = (m, at) => { const r = m.self.sh.sched_pub.values[1]; r[3] = JSON.stringify(schedOf(H)); r[5] = at; };
+  const r3 = (h) => {
+    const m = world('2026-12-04T14:00:00', { ev: [], sched: W, props: off });
+    const dry = brief(approve(m, [], Object.assign({ dry_run: true }, trip(h))));
+    pubH(m, '2026-12-04T06:01:00.000Z');                  // 14:01 改發成 H（相對 12/5 00:00 已穩定）
+    m.setNow('2026-12-04T14:02:00');
+    return { dry, real: brief(approve(m, [], trip(h))), rows: rows(m) };
+  };
+  check('R3', '12/4 14:00 只檢查（W 快取熱了）→ 14:01 改發 H → 14:02 真的核整天出差 9h → 重讀班表擋「9」、不寫', r3(9),
+    { dry: { ok: true, error: null, message: null, h: 9 }, real: { ok: false, error: 'cap8_over', message: SUM8('9'), h: null }, rows: 1 });
+  check('R3b', '對照：同流程整天出差 8h → 過、寫 8', r3(8).real, { ok: true, error: null, message: null, h: 8 });
+  const r4 = (end, h) => {
+    const m = w({ ev: [[D + 'T10:00:00', 'E01', 'in'], [D + 'T17:30:00', 'E01', 'out']], peers: { PEER1: { roster: [PEER_ME], events: [], approved: [] } } });
+    const rq = m.peers.PEER1.insertSheet('requests'); rq.appendRow(RQH);
+    rq.appendRow(['q1', '', 'P7', '測試一', 'leave', D, '特休假', '08:00', '09:00', 1, '', '', '', 'pending', '']);
+    const dry = brief(approve(m, [P('10:00', end)], { dry_run: true }));   // 暖起 B 申請表快取（只收已核准＝空）
+    const v = m.peers.PEER1.sh.requests.values[1]; v[13] = 'approved'; v[14] = '2026-12-06T12:00:20+08:00';
+    m.setNow(D2 + 'T12:00:30');                                           // 快取 60 秒內
+    return { dry, real: brief(approve(m, [P('10:00', end)])), rows: rows(m) };
+  };
+  check('R4', '別家剛核准 1h 假（快取還沒有）：A 真的核 10:00–17:30（7.5）→ 重讀別家申請表 → 合計 8.5 擋、不寫', r4('17:30'),
+    { dry: { ok: true, error: null, message: null, h: 7.5 }, real: { ok: false, error: 'cap8_over', message: SUM8('8.5'), h: null }, rows: 1 });
+  check('R4b', '對照：同流程核 10:00–17:00（7＋1＝8）→ 過、寫 7', r4('17:00').real, { ok: true, error: null, message: null, h: 7 });
+  check('R5', '只檢查（dry_run）結束後旗標歸 false（mini 全域變數跨請求不殘留）', (() => { const m = w({ ev: [] }); approve(m, [P('10:00', '12:00')], { dry_run: true }); return m.run('CAP8_AP_DRY_'); })(), false);
 }
 
 console.log('\n════ 三、邊界：國定假日、例假、班表沒排／讀不到、班表改回、跨店、讀取失敗 ════');
