@@ -21,7 +21,9 @@ var RELAYG_PROPS_ = ['REST_RULE_ON', 'REST_CAP_ON', 'REST_OT_ON', 'KUANGZHI_FROM
 // P2-B 開頁只問 mini（2026-11-21）：公告副本跟 sheets 同一趟帶。只給打卡頁要的欄（不給 created_by）；分頁不存在也回表頭（mini 才知道「這家店沒有公告」）
 var RELAYG_NOTICE_COLS_ = ['id', 'text', 'active', 'ends_on', 'created_at'];
 // P3-1 原始列副本（2026-11-21，契約 dzy-mini-playbook docs/clock-to-mini/contracts/r-line.md）：with.rows／with.fp 才回，沒帶＝回應不變。
-var RELAYG_ROW_SHEETS_ = { approved: 'date', leave: '日期', requests: 'date' };   // 分頁 → 算「哪一天」的欄
+var RELAYG_ROW_SHEETS_ = { approved: 'date', leave: '日期', requests: 'date', approved_revoked: 'date', leave_revoked: '日期' };   // 分頁 → 算「哪一天」的欄
+// 2026-12-04 G3（考勤正本搬 mini）：後兩張是作廢／撤銷認定時搬去的「打回留底」（Requests.gs reqRevokeFinal_、Code.gs 撤銷認定）。
+// 舊版 mini 只認前三張（它自己的 ROW_SHEETS），多出來的兩張 rows／fp 它不看＝不受影響；分頁不存在＝回空表（沒人被打回過）。
 var RELAYG_ROWS_MAX_ = 8000;                                                    // 單張超過就不送列（回 too_many）
 var RELAYG_MGR_COLS_ = ['name', 'active', 'allow_acting', 'emp_id'];           // 主管名單白名單：沒有 key、也不給雜湊
 var RELAYG_SECRET_COL_RE_ = /(^|_)(key|token|secret|pass|password|device_id|line_user_id)($|_)/i;   // 原始列這幾種欄一律不帶、不算指紋（mini 端同一條）
@@ -142,7 +144,7 @@ function relayGReadRows_(ss, name) {
     var o = {}; heads.forEach(function (h) { o[h] = relayGCell_(r[h]); }); o.__row = r.__rowIndex; return o;
   }) };
 }
-/** with.rows／with.fp：三張原始列＋主管名單（白名單欄）＋每天指紋。wantRows=false 只回 fp。 */
+/** with.rows／with.fp：五張原始列（核定、請假、申請＋兩張打回留底，G3）＋主管名單（白名單欄）＋每天指紋。wantRows=false 只回 fp。 */
 function relayGRowsOut_(ss, out, wantRows) {
   var rows = {}, fp = {}, rerr = null;
   Object.keys(RELAYG_ROW_SHEETS_).forEach(function (nm) {
@@ -296,6 +298,9 @@ function handleRelayPull_(body) {
   out.config = { STORE_LAT: CONFIG.STORE_LAT, STORE_LNG: CONFIG.STORE_LNG, RADIUS_M: CONFIG.RADIUS_M,
                  NO_PUNCH_BREAK_START: CONFIG.NO_PUNCH_BREAK_START || '', NO_PUNCH_BREAK_END: CONFIG.NO_PUNCH_BREAK_END || '',
                  ALTERNATION_LOOKBACK_HOURS: CONFIG.ALTERNATION_LOOKBACK_HOURS };
+  // 2026-12-04 G2（考勤正本搬 mini，紅燈 3）：帶列（with.rows／with.fp）才多回「這家店的 G_LOCK_ROWS 有沒有開」與鎖月範圍，唯讀；
+  // 只有光復（薪資鎖月在光復）的值有意義，其他店沒設屬性＝on:false。沒帶列的拉回、舊版 mini：回應一個字不變／多的欄位被忽略。
+  if (w.rows || w.fp) out.config.lock_rows = { on: relayGLockRowsOn_(), scope: RELAYG_LOCK_SCOPE_ === 'month' ? 'month' : 'store' };
   return out;
 }
 
@@ -556,10 +561,13 @@ function relayGLockNum_(v) { return typeof v === 'number' && isFinite(v) && v >=
 /** mini 送來的 rows 只留認得的欄、限長度（屬性大小）；不是物件回 null（＝不寫，鎖月時當沒回報）。 */
 function relayGLockRowsIn_(x) {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
-  return { fp: x.fp === 'ok' || x.fp === 'bad' ? x.fp : 'unknown',
+  var o = { fp: x.fp === 'ok' || x.fp === 'bad' ? x.fp : 'unknown',
     bad: (Array.isArray(x.bad) ? x.bad : []).slice(0, 3).map(function (s) { return String(s).slice(0, 24); }),
     unwb: relayGLockNum_(x.unwb), conflict: relayGLockNum_(x.conflict), unwb_all: relayGLockNum_(x.unwb_all), conflict_all: relayGLockNum_(x.conflict_all),
     at: Number(x.at) || 0, why: String(x.why || '').slice(0, 40) };
+  // 2026-12-04 G4：考勤正本在 Mac mini 的店，回報會帶 src:'master'（與 n＝「沒對齊」的總筆數，選填）；只有這時才多存這兩格，沒帶＝存的內容跟以前逐字相同
+  if (x.src === 'master') { o.src = 'master'; var n = relayGLockNum_(x.n); if (n !== null) o.n = n; }
+  return o;
 }
 /** 回 null＝三項都過；回 {error, message}＝擋。r＝這家店這個月的對帳結果（打卡那幾項已經過了）。 */
 function relayGLockRowsBlock_(r) {
@@ -567,14 +575,19 @@ function relayGLockRowsBlock_(r) {
   if (!x || typeof x !== 'object') return { error: 'g_rows_missing', message: 'Mac mini 還沒回報這個月核定、請假、申請和 Google 是否一致，' + tail };
   if (!(Number(x.at) > 0) || Date.now() - Number(x.at) > RELAYG_RECON_FRESH_MS_)
     return { error: 'g_rows_stale', message: 'Mac mini 回報的核定、請假、申請對帳結果超過 30 分鐘沒有更新，' + tail };
-  if (x.fp === 'bad') return { error: 'g_rows_fp', message: '這個月的核定、請假或申請，Mac mini 和 Google 對不上' + ((x.bad || []).length ? '（' + x.bad.join('、') + '）' : '') + '，' + tail };
+  var master = x.src === 'master';   // G4：考勤正本在 Mac mini 的店，「沒對齊」那三種擋改用確認頁的字（擋與不擋、錯誤碼都不變）
+  var mTail = function (u0, c0) {
+    var n = relayGLockNum_(x.n) !== null ? x.n : (x.bad || []).length + (relayGLockNum_(u0) || 0) + (relayGLockNum_(c0) || 0);   // mini 有給總數（n）就用它；沒給＝比不齊的天（最多列 3 個）＋還沒寫回＋衝突
+    return '考勤正本（Mac mini）和 Google 這個月還有 ' + n + ' 筆沒對齊，這次沒有鎖定。請找資訊部處理。';
+  };
+  if (x.fp === 'bad') return { error: 'g_rows_fp', message: master ? mTail(x.unwb, x.conflict) : '這個月的核定、請假或申請，Mac mini 和 Google 對不上' + ((x.bad || []).length ? '（' + x.bad.join('、') + '）' : '') + '，' + tail };
   if (x.fp !== 'ok') return { error: 'g_rows_fp_unknown', message: '這個月的核定、請假、申請還沒比對完（' + (x.why || '原因不明') + '），' + tail };
   var all = RELAYG_LOCK_SCOPE_ !== 'month';
   var u = all ? x.unwb_all : x.unwb, c = all ? x.conflict_all : x.conflict;
   u = relayGLockNum_(u); c = relayGLockNum_(c);
   if (u === null || c === null) return { error: 'g_rows_count_unknown', message: 'Mac mini 問不到「還沒寫回 Google」和「衝突待處理」的筆數，' + tail };
-  if (u > 0) return { error: 'g_rows_unwb', message: 'Mac mini 還有 ' + u + ' 筆核定、審單還沒寫回 Google，請過幾分鐘再按一次鎖定；一直這樣請找資訊部。' };
-  if (c > 0) return { error: 'g_rows_conflict', message: '還有 ' + c + ' 筆核定衝突待處理（Mac mini 和 Google 結果不同），要資訊部處理完才能鎖定。' };
+  if (u > 0) return { error: 'g_rows_unwb', message: master ? mTail(u, c) : 'Mac mini 還有 ' + u + ' 筆核定、審單還沒寫回 Google，請過幾分鐘再按一次鎖定；一直這樣請找資訊部。' };
+  if (c > 0) return { error: 'g_rows_conflict', message: master ? mTail(0, c) : '還有 ' + c + ' 筆核定衝突待處理（Mac mini 和 Google 結果不同），要資訊部處理完才能鎖定。' };
   return null;
 }
 
