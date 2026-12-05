@@ -102,7 +102,8 @@ const subOf = h => (/<div class="sub">([\s\S]*?)<\/div>/.exec(h) || [])[1];
   try { oldHtml = execFileSync('git', ['show', base + ':payroll.html'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch (e) { oldHtml = null; }
   if (!oldHtml) console.log('SKIP: 讀不到舊版 ' + base + '（淺層複本？）—— 整張逐字比對略過，抬頭的比對仍有跑');
   else {
-    const stripSub = h => h.replace(/<div class="sub">[\s\S]*?<\/div>/, '<div class="sub">@@</div>');
+    // 2026-12-05 字體大小第 2 批：畫面字級改寫成 calc(Npx * var(--fz))，標準段（--fz:1）與原本相同，所以比對前先還原成 Npx；其餘（金額、工時、扣款）仍逐字比
+    const stripSub = h => h.replace(/calc\(([0-9.]+px) \* var\(--fz\)\)/g, '$1').replace(/<div class="sub">[\s\S]*?<\/div>/, '<div class="sub">@@</div>');
     for (const u of UNITS) {
       const wn = world(html, { storeList: STORE_LIST, store: u.code, results: [RESULT], payday: 10 });
       const wo = world(oldHtml, { storeList: STORE_LIST, store: u.code, results: [RESULT], payday: 10 });
