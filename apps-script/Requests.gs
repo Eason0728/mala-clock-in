@@ -1536,7 +1536,15 @@ function reqMgrApproveHomeIn_(body, cfg) {
   if (stale) return stale;
   var hide = reqHomeHide_(body);
   if (hide && reqInList_(hide, String(body.emp_id == null ? '' : body.emp_id))) return { ok: false, error: 'home_review', message: hide[REQ_ALL_] ? REQ_LIST_BAD_MSG_ : REQ_HOME_MSG_ };
-  return handleMgrApprove(body);
+  // 休假日 8 小時核定檢查的查核標記（2026-12-04 主管「都照推薦」B，Cap10.gs CAP8_AP_NOTE_）：別家店讀不到而放行時回應多 cap8_note（營運系統不顯示，日後查用）；
+  // 開關關、沒載入 Cap10＝標記永遠是 null＝回應跟改之前逐字相同。每次核定前清掉（mini 核定引擎的全域變數跨請求不歸零）
+  if (typeof CAP8_AP_NOTE_ !== 'undefined') CAP8_AP_NOTE_ = null;
+  // 只檢查（dry_run）＝核定檢查乙可以沿用班表、別家申請表快取；其他（真的寫入）一律重讀（2026-12-05 第 3 輪後擋項 3、4）。結束一定歸 false（mini 全域變數跨請求不歸零）
+  if (typeof CAP8_AP_DRY_ !== 'undefined') CAP8_AP_DRY_ = !!(body && body.dry_run === true);
+  var res;
+  try { res = handleMgrApprove(body); } finally { if (typeof CAP8_AP_DRY_ !== 'undefined') CAP8_AP_DRY_ = false; }
+  if (typeof CAP8_AP_NOTE_ !== 'undefined' && CAP8_AP_NOTE_ && res && typeof res === 'object') res.cap8_note = CAP8_AP_NOTE_;
+  return res;
 }
 /** {action:'mgr_approve_check', mgr_key, acting_name, date, items:[{emp_id, periods, leaves, late_min, diff_reason, dup_ignore, sched_*}]}
  *  → {ok, date, results:[{emp_id, ok, error, message, approved_hours, status_text}]}（2026-11-14 考勤管理好上手第 1 項）
@@ -3329,6 +3337,11 @@ function reqOtPunchProbs_(date, otRows, segs, okRows, name, peerCards) {
 function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindow, opt) {
   opt = opt || {};
   periods = periods || [];
+  // 休假日 8 小時：核定不能超過系統下班卡（2026-12-04 外部審查擋項 4，Cap10.gs capApproveCap8_）。放在所有開關判斷之前（REQ_BIND_FROM=off 也擋）；
+  // 開關 CAP8_REST_ON 不是 '1'＝只讀那個屬性、回 null、往下逐字照舊。只檢查不寫的試算（preview：bind_revoke、approve_strict_preview）不跑，回應形狀不變
+  // 表單出差欄時數（opt.trip_hours）也算進合計、整天出差（沒有時段）也檢查（2026-12-05 外部審查第 2 輪擋項 1）
+  // 合計的本次核定一項用要寫進去的 approvedHours（2026-12-05 第 3 輪後擋項 1）
+  if (!opt.preview && typeof capApproveCap8_ === 'function') { var cap8 = capApproveCap8_(ss, empId, date, periods, String(opt.name || ''), opt.rows, opt.trip_hours, approvedHours); if (cap8) return cap8; }
   var from = reqBindFrom_(), strictFrom = reqStrictFrom_();
   var bindOn = !!(from && date >= from && periods.length);
   var strict = !!opt.force_strict || !!(from && strictFrom && date >= strictFrom);
