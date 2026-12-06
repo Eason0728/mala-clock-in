@@ -234,13 +234,15 @@ console.log('\n══ 讀不到不放行：旗標記在讀表底層（送審第�
 {
   /* 換回 Payroll.gs 原文的讀表底層（payClockRead、paySheet、payRead；payroll-vm 預設把它們換成直接讀 __CLOCK／__DATA），只把「開試算表」換成假的：
      o.cm＝打卡表分頁不存在（'店|分頁'）、o.ct＝讀這張打卡分頁丟例外、o.cn＝這家店沒連打卡（payClockSS soft 回 null）、
-     o.pm＝薪資分頁不存在（paySheet 會建）、o.pt＝讀這張薪資分頁丟例外。選舉假名單分頁照正式環境預設「還沒建」。src＝要切出底層程式的版本。 */
+     o.pm＝薪資分頁不存在（paySheet 會建）、o.pt＝讀這張薪資分頁丟例外。選舉假名單分頁照正式環境預設「還沒建」。src＝要切出底層程式的版本。
+     payHasClock 也換回原文（看門市表有沒有打卡試算表 ID；payroll-vm 預設一律 true）。 */
   const cut = (src, a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error('切不到 ' + a); return src.slice(i, j); };
   const realIO = (s, src, o) => {
     o = o || {};
     s.__CM = o.cm || {}; s.__CT = o.ct || {}; s.__CN = o.cn || {}; s.__PM = Object.assign({ hol_emp: true }, o.pm || {}); s.__PT = o.pt || {}; s.__MADE = {};
     vm.runInContext(`
-      payClockSS = function (store, soft) { var c = payStore(store); if (__CN[c]) { if (soft) return null; throw new Error('沒連打卡 ' + c); }
+      payClockSS = function (store, soft) { var c = payStore(store), row = payStoreRow(c);   // 跟原文一樣看門市表：不是預設店又沒有打卡試算表 ID＝沒連打卡
+        if (__CN[c] || (c !== PAY_DEFAULT_STORE && !(row && String(row.clock_ss_id || '')))) { if (soft) return null; throw new Error('沒連打卡 ' + c); }
         return { getSheetByName: function (n) { if (__CT[c + '|' + n]) throw new Error('讀不到 ' + c + '|' + n);
           return __CM[c + '|' + n] ? null : { __rows: ((__CLOCK[c] || {})[n] || []) }; } }; };
       var __KIND = {}; Object.keys(PAY_SHEET_NAME).forEach(function (k) { __KIND[PAY_SHEET_NAME[k]] = k; });
@@ -257,7 +259,7 @@ console.log('\n══ 讀不到不放行：旗標記在讀表底層（送審第�
       var __RA = payReplaceAll, __AP = payAppend;
       payReplaceAll = function (k, rows) { __RA(k, rows); delete PAY_READ_CACHE[k]; delete PAY_RAW_CACHE[k]; };
       payAppend = function (k, rows) { __AP(k, rows); delete PAY_READ_CACHE[k]; delete PAY_RAW_CACHE[k]; };
-    ` + cut(src, 'function payClockRead(', '/** 這張分頁是不是「試算表開得起來但分頁不存在」') + cut(src, 'function paySheet(kind) {', 'function ensurePayrollSheets()')
+    ` + cut(src, 'function payHasClock(', '/** 取該門市的打卡試算表') + cut(src, 'function payClockRead(', '/** 這張分頁是不是「試算表開得起來但分頁不存在」') + cut(src, 'function paySheet(kind) {', 'function ensurePayrollSheets()')
       + cut(src, 'function payRead(kind) {', 'function payHdrSame_('), s);
     return s;
   };
@@ -269,6 +271,7 @@ console.log('\n══ 讀不到不放行：旗標記在讀表底層（送審第�
     miss: V([['  else if (!sh) PAY_CLOCK_MISSING[key] = true;', '  else if (!sh) {}']]),
     clockerr: V([["catch (e) { PAY_SF_READ_BAD['clockerr|' + key] = true; throw e; }", 'catch (e) { throw e; }']]),
     nolink: V([["  if (!ss) PAY_SF_READ_BAD['nolink|' + payStore(store)] = true;", '  if (!ss) {}']]),
+    store: V([['var PAY_SF_NONEMPTY_ = { xmap: 1, input: 1, store: 1 };', 'var PAY_SF_NONEMPTY_ = { xmap: 1, input: 1 };']]),
     tail: V([['  if (SF_CTX && paySchedFreeReadBad_(st)) results.forEach(function (r) { if (r.ot_info && r.ot_info.sched_free) delete r.ot_info.sched_free; });\n', '']]),
   };
   const run = (sc, src, o, pre) => {
@@ -298,6 +301,8 @@ console.log('\n══ 讀不到不放行：旗標記在讀表底層（送審第�
     ['paySheet 自動建表', '支援對照 payroll_xmap 分頁不見（試算時 paySheet 建一張空表）；測試零在六張犁的帳號 L09 有 8 小時核定', norm({ xmap: XZ, lzl: LZ }), { pm: { xmap: true } }, F.pay, 'created|xmap'],
     ['payRead 整張空', '支援對照已被頁面載入重建成只有表頭的空表；L09 有 8 小時核定', norm({ xmap: [], lzl: LZ }), {}, F.pay, 'empty|xmap'],
     ['payRead 整張空', '手動工時 payroll_input 被重建成空表（測試零手填的 80 小時不見）', norm({ input: [] }), {}, F.pay, 'empty|input'],
+    ['payRead 整張空', '門市表 payroll_store 被重建成空表（本店找不到自己的列＝被當成沒連打卡；測試零 11/07 在本店核定 8 小時）',
+      (() => { const sc = norm({ js: { approved: [AP('2026-11-02', 'N01', 8), AP('2026-11-07', 'Z01', 8)] } }); sc.data.store = []; return sc; })(), {}, F.store, 'empty|store'],
     ['payRead 讀失敗（被吞）', '支援對照讀取丟例外（payXsupData_ 吞掉當成沒有對照）；L09 有 8 小時核定', norm({ xmap: XZ, lzl: LZ }), { pt: { xmap: true } }, F.readerr, 'readerr|xmap'],
     ['payClockRead 缺頁', '本店 requests 分頁不見（裡面有測試零一張已核准加班單）', norm({ js: { requests: [RQ({ kind: 'ot', hours: 2 })] } }), { cm: { 'MZTJS|requests': true } }, F.miss, 'MZTJS|requests'],
     ['payClockRead 缺頁', '本店 events 分頁不見（裡面有測試零的打卡）', norm({ js: { events: [EV('2026-11-05', 'Z01', 'in'), EV('2026-11-05', 'Z01', 'out')] } }), { cm: { 'MZTJS|events': true } }, F.miss, 'MZTJS|events'],

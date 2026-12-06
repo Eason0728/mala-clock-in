@@ -6266,7 +6266,7 @@ function paySchedFreeFor_(ctx, st, e, att, c, forms, xsup) {
  *  有＝整店誰都不放行（試算收尾清掉 sched_free、鎖定前重算收尾整份 free 不給）。旗標一律在讀表底層記，不在呼叫點記：
  *   · paySheet：分頁不存在、這次自動建出來（薪資系統分頁平常由 ensurePayrollSheets 在頁面載入時建齊，試算／鎖定時建表＝原本那張不見了）→ created|分頁
  *   · payRead：開表／讀格子丟例外 → readerr|分頁（再照樣丟）
- *   · payRead 讀到整張是空的、而且是「工時會從這裡來」的表（PAY_SF_NONEMPTY_：支援對照 xmap、手動工時 input）→ empty|分頁。
+ *   · payRead 讀到整張是空的、而且是「工時會從這裡來」的表（PAY_SF_NONEMPTY_：支援對照 xmap、手動工時 input、門市表 store）→ empty|分頁。
  *     為什麼要這條：頁面載入（handlePayrollBootstrap → ensurePayrollSheets）會把不見的分頁重建成只有表頭的空表，之後的試算／鎖定看到的是「存在但空」，
  *     created 旗標只抓得到「這一次執行自己建的」。正式環境這兩張平常都有資料（對照表同步過、各店有手動工時列），整張空＝當成讀不到
  *   · payCompXmapRows_（補休帳讀對照表，不經 payRead）：對照表不存在 → missing|xmap；整張空 → empty|xmap；丟例外 → readerr|xmap
@@ -6275,7 +6275,7 @@ function paySchedFreeFor_(ctx, st, e, att, c, forms, xsup) {
  *  不在這一關的讀取（不是放行依據）：班表 schedPubLoad_（零資料的人班表怎麼排金額都一樣）、選舉假名單 payHolEmpRows_（分頁第一次存檔才建，不存在＝沒有名單；名單不算資料）、
  *  payReadNoCreate_（只在狀態、節日表端點用，不在試算／鎖定路徑）。 */
 var PAY_SF_READ_BAD = {};
-var PAY_SF_NONEMPTY_ = { xmap: 1, input: 1 };
+var PAY_SF_NONEMPTY_ = { xmap: 1, input: 1, store: 1 };   // store：整張空時本店找不到自己的列、會被當成「沒連打卡」
 function paySchedFreeReadBad_(st) {
   if (Object.keys(PAY_CLOCK_MISSING).length) return true;
   const home = 'nolink|' + payStore(st || '');
