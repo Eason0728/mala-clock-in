@@ -2011,7 +2011,7 @@ function shortCell(r){
   return v===0?`<span title="${tip}">0 H</span>`:`<span class="bad" title="${tip}">${v} H</span>`;
 }
 /* 加班逐日判斷的提醒（2026-11 起，Eason 2026-11-06）：引擎回 ot_info，這裡只負責列出來，不另算規則。
-   ①班表查不到（不能鎖定）②有排班沒核定也沒請假（只提醒、不扣）③例假出勤（要補假、24 小時內報主管機關）
+   ①班表查不到（不能鎖定；後端標 sched_free 的人不列，只淡色提一行）②有排班沒核定也沒請假（只提醒、不扣）③例假出勤（要補假、24 小時內報主管機關）
    ④本月加班超過 54 小時（標紅、不擋）⑤手填支援沒有日期（沒算進逐日加班） */
 const OT_MONTH_CAP=54;
 /* 總監免打卡（2026-12-01 總監排班第一包）：後端認出總監、而且本月沒有任何時數的正職才帶 ot_info.dir_exempt；薪資表與 CSV／Excel 的「超時／不足」直接寫 (r.ot_info&&r.ot_info.dir_exempt) 判斷（不另包函式：既有測試會單獨抽出 renderRun／匯出函式來跑）。只改顯示，surplus_hours 數值照存 */
@@ -2068,8 +2068,11 @@ function renderOtInfo(t){
     const days=HOL_GAP.map(x=>{const nm=(x.names||[]).slice(0,5).map(esc).join('、');return `${md(x.date)}（${Number(x.n)||0} 人：${nm}${(Number(x.n)||0)>5?' 等':''}）`}).join('、');
     rows.push(`<li><b style="color:#b7791f">國定假日清單可能漏了日子</b>：<span style="color:#b7791f">班表有同仁排了「國定假日假」，但「2 參數設定」的國定假日雙薪日沒有這幾天：${days}。影響有兩種：①那天有上班的同仁，不會算國定假日加給。②排了這天國定假日假的同仁（正職；計時 2026-12 月份薪資起也一樣），系統會當成他把國定假日調到這天休，他本人在同一期（28 天）其他國定假日上班時就不再加給。請先核對雙薪日：清單漏了，請找資訊部同步後再重新計算；如果同仁本來就是把國定假日調到這天休，照現況即可。這個提醒不會擋鎖定。</span></li>`);
   }
+  const SCHED_FREE=new Set();
   RESULTS.forEach(r=>{const o=r.ot_info; if(!o||o.ot_h===undefined) return; const nm=esc(r.name);   // r8：只有請款逐筆 xsup 的 ot_info（沒有逐日資料）＝當作沒有，提醒區同正式版
-    if(o.missing&&o.missing.length) rows.push(`<li><b class="bad">${nm}</b>：${o.missing.length} 天在班表上查不到（${list(o.missing)}）——<b>補發布班表前不能鎖定</b></li>`);
+    // 後端標 sched_free（本月在這個單位完全沒有出勤資料，鎖定時不查班表，2026-12-06）：不列「補發布班表前不能鎖定」，只在區尾淡色提一行
+    if(o.missing&&o.missing.length&&o.sched_free===true) SCHED_FREE.add(String(r.name||''));
+    else if(o.missing&&o.missing.length) rows.push(`<li><b class="bad">${nm}</b>：${o.missing.length} 天在班表上查不到（${list(o.missing)}）——<b>補發布班表前不能鎖定</b></li>`);
     if(o.elec_warn) rows.push(o.elec_warn.reason==='hol_manual'
       ? `<li><b class="bad">${nm}</b>：選舉日出勤沒有自動加發（這個月手填的國定假日時數和打卡不同，分不出是不是選舉日；請確認後用自訂加薪補）</li>`
       : o.elec_warn.reason==='no_daily'
@@ -2102,6 +2105,7 @@ function renderOtInfo(t){
     if(DUPX_ON) (o.dup_xacct||[]).forEach(x=>rows.push(x.pay?`<li><b class="bad">${nm}</b>：${esc(x.line)}——<b>處理前不能鎖定</b></li>`:`<li><b style="color:#b7791f">${nm}</b>：<span style="color:#b7791f">${esc(x.line)}</span></li>`));
     if(DUPX_ON&&o.dup_xacct_err) rows.push(`<li><b class="bad">${nm}</b>：跨帳號重複出差／請假的檢查沒有做完，請按「重新計算」——<b>處理前不能鎖定</b></li>`);
   });
+  if(SCHED_FREE.size) rows.push(`<li style="color:var(--muted)">${SCHED_FREE.size} 位同仁本月沒有出勤資料，不用查班表（${[...SCHED_FREE].map(esc).join('、')}）</li>`);
   box.innerHTML=rows.length?`<div class="card" style="border-left:4px solid #b4762a"><h3 style="margin:0 0 6px">${(NOT_IN_PAY.length||ZERO_RATIO.length)?'在職狀態、工號、加班與班表提醒':(ROSTER_MISS.length||SAME_NAME.length?'工號、加班與班表提醒':'加班與班表提醒')}</h3><ul style="margin:0;padding-left:20px;line-height:1.8">${rows.join('')}</ul></div>`:'';
 }
 async function toggleLock(){
