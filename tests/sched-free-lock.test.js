@@ -6,7 +6,7 @@
  *   手填加班、國定假日時數、出勤天數、支援（手填或自動帶入，含還沒核定的天數）、已核准加班單／出差單、本店打卡表任何一筆
  *   （打卡不分狀態、核定、請假登記、待審或已核准的請假／出差／忘打卡單），就不列、不擋；只要有一筆就照舊擋。總監豁免照舊並存。
  *   加班單只看已核准：只有待審或已駁回的加班單＝不算資料、放行（金額只看核定時數與已核准加班單，S8b／S8e 固定這個行為）。
- *   讀不到不放行：放行判斷依賴的讀表（任何一家店的 approved／events／leave／requests／roster）缺頁，或吞掉例外的讀表（鏡像來源 requests、支援對照 xmap）讀失敗＝整店不放行（paySchedFreeReadBad_）。
+ *   讀不到不放行：這次執行有任何讀表缺頁、自動建表、對照表／手動工時整張空、讀失敗（含被吞的例外）、別家店沒連打卡＝整店不放行（paySchedFreeReadBad_；旗標記在讀表底層 paySheet／payRead／payClockRead）。
  *
  * 手算對照（金山 MZTJS，2026-11，正職主檔：底薪 30,000、職能 3,000、夜間 3,000、績效上限 3,000；伙食內建 0 → 月工資 39,000，加班 1 倍＝39,000÷240＝162.5）：
  *   H1 正職整月 0 資料：底薪 30,000＋績效 3,000＋職能 3,000＋夜間 3,000＝應發 39,000、實付 39,000；班表空白／全上班／全休息／全例假／全國定假日假都一樣 → 放行。
@@ -111,7 +111,8 @@ function env(sc, opt) {
     PropertiesService = { getScriptProperties: function () { return {
       getProperty: function (k) { return Object.prototype.hasOwnProperty.call(__PROPS, k) ? __PROPS[k] : null; },
       setProperty: function (k, v) { __PROPS[k] = String(v); } }; } };
-    schedPubLoad_ = function () { return JSON.parse(JSON.stringify(__PUB)); };`, s);
+    schedPubLoad_ = function () { return JSON.parse(JSON.stringify(__PUB)); };
+    getSS = function () { return { getSheetByName: function () { return {}; } }; };   // 薪資分頁都在（正式環境頁面載入就建齊）；讀格子照 payroll-vm 的 payRead 替身`, s);
   if (sc.elec) { s.__ELEC = J(sc.elec); vm.runInContext('payHolEmpRows_ = function () { return PAY_ELEC_PIN_ || JSON.parse(JSON.stringify(__ELEC)); };', s); }
   s.post = (fn, body) => J(s.call(fn, Object.assign({ admin_key: KEY }, body)));
   return s;
@@ -229,71 +230,104 @@ console.log('\n══ 已知行為：只有待審／已駁回的加班單 → �
   });
 }
 
-console.log('\n══ 讀表缺頁／讀失敗 → 整店不放行（送審第一輪擋項：正式 payClockRead 缺頁回 [] 不是零資料）══');
+console.log('\n══ 讀不到不放行：旗標記在讀表底層（送審第一～三輪：缺頁、自動建表、整張空、讀失敗、沒連打卡）══');
 {
-  /* 換回 Payroll.gs 原文的 payClockRead（payroll-vm 預設把它換成直接讀 __CLOCK），只把「開試算表」換成假的：
-     miss＝試算表開得起來、分頁不存在（正式程式記 PAY_CLOCK_MISSING、回傳 []）；thr＝讀這張分頁丟例外。 */
-  const realRead = (s, miss, thr) => {
-    const a = NEWP.indexOf('function payClockRead('), b = NEWP.indexOf('/** 這張分頁是不是「試算表開得起來但分頁不存在」', a);
-    s.__MISS = miss || {}; s.__THR = thr || {};
-    vm.runInContext(`payClockSS = function (store, soft) { var c = payStore(store);
-        return { getSheetByName: function (n) { if (__THR[c + '|' + n]) throw new Error('讀不到 ' + c + '|' + n);
-          return __MISS[c + '|' + n] ? null : { __rows: ((__CLOCK[c] || {})[n] || []) }; } }; };
-      readSheetAsObjects = function (sh) { return { rows: sh.__rows.map(function (r) { return Object.assign({}, r); }) }; };
-      ` + NEWP.slice(a, b), s);
+  /* 換回 Payroll.gs 原文的讀表底層（payClockRead、paySheet、payRead；payroll-vm 預設把它們換成直接讀 __CLOCK／__DATA），只把「開試算表」換成假的：
+     o.cm＝打卡表分頁不存在（'店|分頁'）、o.ct＝讀這張打卡分頁丟例外、o.cn＝這家店沒連打卡（payClockSS soft 回 null）、
+     o.pm＝薪資分頁不存在（paySheet 會建）、o.pt＝讀這張薪資分頁丟例外。選舉假名單分頁照正式環境預設「還沒建」。src＝要切出底層程式的版本。 */
+  const cut = (src, a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error('切不到 ' + a); return src.slice(i, j); };
+  const realIO = (s, src, o) => {
+    o = o || {};
+    s.__CM = o.cm || {}; s.__CT = o.ct || {}; s.__CN = o.cn || {}; s.__PM = Object.assign({ hol_emp: true }, o.pm || {}); s.__PT = o.pt || {}; s.__MADE = {};
+    vm.runInContext(`
+      payClockSS = function (store, soft) { var c = payStore(store); if (__CN[c]) { if (soft) return null; throw new Error('沒連打卡 ' + c); }
+        return { getSheetByName: function (n) { if (__CT[c + '|' + n]) throw new Error('讀不到 ' + c + '|' + n);
+          return __CM[c + '|' + n] ? null : { __rows: ((__CLOCK[c] || {})[n] || []) }; } }; };
+      var __KIND = {}; Object.keys(PAY_SHEET_NAME).forEach(function (k) { __KIND[PAY_SHEET_NAME[k]] = k; });
+      var __SS = { getSheetByName: function (name) { var k = __KIND[name]; if (__PT[k]) throw new Error('讀不到 ' + name);
+          if (__PM[k] && !__MADE[k]) return null; return { __kind: k }; },
+        insertSheet: function (name) { var k = __KIND[name]; __MADE[k] = true; return { __kind: k, __made: true, getRange: function () { return { setValues: function () {} }; }, setFrozenRows: function () {} }; } };
+      getSS = function () { return __SS; };
+      payEnsureCols_ = function () {};
+      readSheetAsObjects = function (sh) {
+        if (sh.__rows) return { rows: sh.__rows.map(function (r) { return Object.assign({}, r); }) };
+        var rows = (sh.__made || __MADE[sh.__kind]) ? [] : (__DATA[sh.__kind] || []);
+        return { rows: rows.map(function (r) { return Object.assign({}, r); }), headers: PAY_SHEETS[sh.__kind] };
+      };
+      var __RA = payReplaceAll, __AP = payAppend;
+      payReplaceAll = function (k, rows) { __RA(k, rows); delete PAY_READ_CACHE[k]; delete PAY_RAW_CACHE[k]; };
+      payAppend = function (k, rows) { __AP(k, rows); delete PAY_READ_CACHE[k]; delete PAY_RAW_CACHE[k]; };
+    ` + cut(src, 'function payClockRead(', '/** 這張分頁是不是「試算表開得起來但分頁不存在」') + cut(src, 'function paySheet(kind) {', 'function ensurePayrollSheets()')
+      + cut(src, 'function payRead(kind) {', 'function payHdrSame_('), s);
     return s;
   };
-  const NOGATE = NEWP.replace('function paySchedFreeReadBad_() {', 'function paySchedFreeReadBad_() { return false;');
-  const run = (sc, src, miss, thr) => {
-    const s = realRead(env(sc, { src }), miss, thr); const c = calc(s); const r = lock(s);
-    return { c, r, z: byId(c, 'Z01'), flags: J(vm.runInContext('PAY_CLOCK_MISSING', s)), bad: J(vm.runInContext('PAY_SF_READ_BAD', s)) };
+  const V = (pairs) => pairs.reduce((t, [a, b]) => { if (t.split(a).length !== 2) throw new Error('對照版本切不到：' + a); return t.replace(a, b); }, NEWP);
+  const NOGATE = V([['function paySchedFreeReadBad_(st) {', 'function paySchedFreeReadBad_(st) { return false;']]);
+  const F = {   // 「拿掉底層旗標」的對照版本（各只拿掉一種）
+    pay: V([["    PAY_SF_READ_BAD['created|' + kind] = true;", ''], ["if (!rows.length && PAY_SF_NONEMPTY_[kind]) PAY_SF_READ_BAD['empty|' + kind] = true;", '']]),
+    readerr: V([["catch (e) { PAY_SF_READ_BAD['readerr|' + kind] = true; throw e; }", 'catch (e) { throw e; }']]),
+    miss: V([['  else if (!sh) PAY_CLOCK_MISSING[key] = true;', '  else if (!sh) {}']]),
+    clockerr: V([["catch (e) { PAY_SF_READ_BAD['clockerr|' + key] = true; throw e; }", 'catch (e) { throw e; }']]),
+    nolink: V([["  if (!ss) PAY_SF_READ_BAD['nolink|' + payStore(store)] = true;", '  if (!ss) {}']]),
+    tail: V([['  if (SF_CTX && paySchedFreeReadBad_(st)) results.forEach(function (r) { if (r.ot_info && r.ot_info.sched_free) delete r.ot_info.sched_free; });\n', '']]),
   };
-  {   // 對照：正式讀表、沒有缺頁 → 跟 payroll-vm 的讀法結果相同，測試零照樣放行
-    const sc = scene();
-    const A = run(sc, NEWP), B = calcLock(sc);
-    eq([A.r.ok, A.z.ot_info.sched_free, JSON.stringify(A.c) === JSON.stringify(B.c), Object.keys(A.flags).length], [true, true, true, 0], '對照：正式 payClockRead、分頁都在 → 試算回應跟測試讀法逐位元組相同，零資料照樣放行');
+  const run = (sc, src, o, pre) => {
+    const s = realIO(env(sc, { src }), src, o);
+    if (pre) vm.runInContext(pre, s);
+    const c = calc(s), r = lock(s);
+    return { c, r, z: byId(c, 'Z01'), miss: J(vm.runInContext('PAY_CLOCK_MISSING', s)), bad: J(vm.runInContext('PAY_SF_READ_BAD', s)) };
+  };
+  const freed = (x) => x.r.ok === true || (x.z && x.z.ot_info && x.z.ot_info.sched_free === true);
+  const blocked = (x) => x.r.ok !== true && !(x.z && x.z.ot_info && x.z.ot_info.sched_free);
+  // 正式環境的樣子：對照表、手動工時都有別人的列（整張空＝讀不到）
+  const XN = { emp_no: 'DZY100', pay_store: 'MZTJS', acct_store: 'MZTJS', emp_id: 'N01', state: 'confirmed', not_support: '' };
+  const IN = { ym: '2026-10', store: 'MZTJS', emp_id: 'N01', hours: 0, support: '', custom_add_more: '', custom_add_label: '補發', custom_add_amt: 100 };
+  const XZ = [{ emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTJS', emp_id: 'Z01', state: 'confirmed', not_support: '' },
+              { emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTLZL', emp_id: 'L09', state: 'confirmed', not_support: '' }];
+  const LZ = { roster: [R0('L09', '測試零')], approved: [AP('2026-11-04', 'L09', 8)], events: [] };
+  const norm = (over) => { const sc = scene(over); if (!(over && over.xmap)) sc.data.xmap = [XN]; if (!(over && over.input)) sc.data.input = [IN]; return sc; };
+
+  {   // 分頁全在：正常試算不會誤觸旗標；正式讀法跟測試讀法結果相同
+    const sc = norm();
+    const A = run(sc, NEWP), s = env(sc), B = { c: calc(s), r: lock(s) };
+    eq([A.r.ok, A.z.ot_info.sched_free, A.bad, A.miss, JSON.stringify(A.c) === JSON.stringify(B.c), JSON.stringify(A.r) === JSON.stringify(B.r)],
+      [true, true, {}, {}, true, true], '分頁全在（選舉假名單分頁照正式環境「還沒建」）：沒有任何旗標，零資料照樣放行；試算、鎖定回應跟測試讀法逐位元組相同');
   }
   const cases = [
-    ['requests', '本店 requests 分頁不見（裡面有測試零一張已核准加班單）', { js: { requests: [RQ({ kind: 'ot', hours: 2 })] } }, { 'MZTJS|requests': true }],
-    ['events', '本店 events 分頁不見（裡面有測試零的打卡）', { js: { events: [EV('2026-11-05', 'Z01', 'in'), EV('2026-11-05', 'Z01', 'out')] } }, { 'MZTJS|events': true }],
-    ['approved', '本店 approved 分頁不見（裡面有測試零 11/07 核定 8 小時）', { js: { approved: [AP('2026-11-02', 'N01', 8), AP('2026-11-07', 'Z01', 8)] } }, { 'MZTJS|approved': true }],
-    ['leave', '本店 leave 分頁不見（裡面有測試零一筆特休登記）', { js: { leave: [{ '日期': '2026-11-05', '姓名': '測試零', '假別': '特休', '時數': 8 }] } }, { 'MZTJS|leave': true }],
-    ['roster', '本店 roster 分頁不見（名冊同名的 Z09 有核定）', { js: { roster: [R0('N01', '測試甲'), R0('Z09', '測試零')], approved: [AP('2026-11-02', 'N01', 8), AP('2026-11-06', 'Z09', 8)] } }, { 'MZTJS|roster': true }],
-    ['支援店 approved', '支援店六張犁 approved 分頁不見（支援對照：測試零在六張犁的帳號 L09 11/04 核定 8 小時）', {
-      xmap: [{ emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTJS', emp_id: 'Z01', state: 'confirmed', not_support: '' },
-             { emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTLZL', emp_id: 'L09', state: 'confirmed', not_support: '' }],
-      lzl: { roster: [R0('L09', '測試零')], approved: [AP('2026-11-04', 'L09', 8)], events: [] } }, { 'MZTLZL|approved': true }],
+    // [類別, 說明, 情境, 讀表設定, 拿掉底層旗標的版本, 應記的旗標]
+    ['paySheet 自動建表', '支援對照 payroll_xmap 分頁不見（試算時 paySheet 建一張空表）；測試零在六張犁的帳號 L09 有 8 小時核定', norm({ xmap: XZ, lzl: LZ }), { pm: { xmap: true } }, F.pay, 'created|xmap'],
+    ['payRead 整張空', '支援對照已被頁面載入重建成只有表頭的空表；L09 有 8 小時核定', norm({ xmap: [], lzl: LZ }), {}, F.pay, 'empty|xmap'],
+    ['payRead 整張空', '手動工時 payroll_input 被重建成空表（測試零手填的 80 小時不見）', norm({ input: [] }), {}, F.pay, 'empty|input'],
+    ['payRead 讀失敗（被吞）', '支援對照讀取丟例外（payXsupData_ 吞掉當成沒有對照）；L09 有 8 小時核定', norm({ xmap: XZ, lzl: LZ }), { pt: { xmap: true } }, F.readerr, 'readerr|xmap'],
+    ['payClockRead 缺頁', '本店 requests 分頁不見（裡面有測試零一張已核准加班單）', norm({ js: { requests: [RQ({ kind: 'ot', hours: 2 })] } }), { cm: { 'MZTJS|requests': true } }, F.miss, 'MZTJS|requests'],
+    ['payClockRead 缺頁', '本店 events 分頁不見（裡面有測試零的打卡）', norm({ js: { events: [EV('2026-11-05', 'Z01', 'in'), EV('2026-11-05', 'Z01', 'out')] } }), { cm: { 'MZTJS|events': true } }, F.miss, 'MZTJS|events'],
+    ['payClockRead 缺頁', '本店 approved 分頁不見（測試零 11/07 核定 8 小時）', norm({ js: { approved: [AP('2026-11-02', 'N01', 8), AP('2026-11-07', 'Z01', 8)] } }), { cm: { 'MZTJS|approved': true } }, F.miss, 'MZTJS|approved'],
+    ['payClockRead 缺頁', '本店 leave 分頁不見（測試零一筆特休登記）', norm({ js: { leave: [{ '日期': '2026-11-05', '姓名': '測試零', '假別': '特休', '時數': 8 }] } }), { cm: { 'MZTJS|leave': true } }, F.miss, 'MZTJS|leave'],
+    ['payClockRead 缺頁', '本店 roster 分頁不見（名冊同名的 Z09 有核定）', norm({ js: { roster: [R0('N01', '測試甲'), R0('Z09', '測試零')], approved: [AP('2026-11-02', 'N01', 8), AP('2026-11-06', 'Z09', 8)] } }), { cm: { 'MZTJS|roster': true } }, F.miss, 'MZTJS|roster'],
+    ['payClockRead 缺頁', '支援店六張犁 approved 分頁不見（L09 有 8 小時核定）', norm({ xmap: XZ, lzl: LZ }), { cm: { 'MZTLZL|approved': true } }, F.miss, 'MZTLZL|approved'],
+    ['payClockRead 讀失敗（被吞）', '鏡像來源六張犁 requests 讀取丟例外（payRequestsFor_ 吞掉）；測試零 10 月在六張犁打過卡、11 月只在那裡開了一張待審請假單',
+      norm({ js: { approved: [AP('2026-11-02', 'N01', 8), Object.assign(AP('2026-10-20', 'Z01', 8), { mirror_src: 'MZTLZL' })] }, lzl: { requests: [RQ({ kind: 'leave', status: 'pending', date: '2026-11-12' })] } }),
+      { ct: { 'MZTLZL|requests': true } }, F.clockerr, 'clockerr|MZTLZL|requests'],
+    ['payClockSS 沒連打卡（別的店）', '支援店六張犁沒連打卡（門市設定的打卡試算表 ID 被清掉）；對照說測試零在那裡有帳號', norm({ xmap: XZ, lzl: LZ }), { cn: { MZTLZL: true } }, F.nolink, 'nolink|MZTLZL'],
   ];
-  cases.forEach(([sh, lb, over, miss]) => {
-    const sc = scene(over);
-    const H = run(sc, NOGATE, miss), B = run(sc, NEWP, miss);
-    const k = Object.keys(miss)[0];
-    eq([H.flags[k], H.r.ok === true || H.z.ot_info.sched_free === true, B.flags[k], B.r.error, ids(B.r).indexOf('Z01') >= 0, !!B.z.ot_info.sched_free],
-      [true, true, true, 'sched_missing', true, false],
-      `缺頁（${sh}）：${lb} → 正式讀表回 [] 並記 PAY_CLOCK_MISSING；拿掉關卡會被當零資料放行，本版整店不放行、照擋`);
+  cases.forEach(([cat, lb, sc, o, srcNoFlag, key]) => {
+    const H = run(sc, NOGATE, o), U = run(sc, srcNoFlag, o), B = run(sc, NEWP, o);
+    const has = (x) => key.indexOf('|') > 0 && /^(created|empty|readerr|clockerr|nolink)\|/.test(key) ? x.bad[key] === true : x.miss[key] === true;
+    eq([freed(H), freed(U), has(B), blocked(B)], [true, true, true, true], `${cat}：${lb} → 拿掉關卡、或只拿掉這個底層旗標都會被當零資料放行；本版記 ${key}、不標 sched_free、鎖不了`);
   });
-  {   // 鏡像來源讀取例外（payRequestsFor_ 吞掉）：測試零 10 月在六張犁打過卡（金山 approved 有鏡像列）、11 月只在六張犁開了一張待審請假單
-    const sc = scene({ js: { approved: [AP('2026-11-02', 'N01', 8), Object.assign(AP('2026-10-20', 'Z01', 8), { mirror_src: 'MZTLZL' })] },
-      lzl: { requests: [RQ({ kind: 'leave', status: 'pending', date: '2026-11-12' })] } });
-    const C = run(sc, NEWP), H = run(sc, NOGATE, {}, { 'MZTLZL|requests': true }), B = run(sc, NEWP, {}, { 'MZTLZL|requests': true });
-    eq([C.r.error, !!C.z.ot_info.sched_free], ['sched_missing', false], '鏡像對照：讀得到來源店 requests → 那張待審請假單算資料，照擋');
-    eq([C.bad, H.r.ok === true || H.z.ot_info.sched_free === true, B.bad, B.r.error, ids(B.r).indexOf('Z01') >= 0, !!B.z.ot_info.sched_free],
-      [{}, true, { 'requests|MZTLZL': true }, 'sched_missing', true, false],
-      '鏡像來源 requests 讀取例外 → 拿掉關卡會被當零資料放行；本版記讀失敗、整店不放行、照擋');
+  {   // 計薪單位自己沒連打卡（手動輸入模式）：不算讀不到，零資料照樣放行
+    const sc = norm();
+    const s = realIO(env(sc), NEWP, { cn: { MZTJS: true } });
+    vm.runInContext("payHasClock = function (st) { return payStore(st) !== 'MZTJS'; };", s);
+    const c = calc(s), r = lock(s), bad = J(vm.runInContext('PAY_SF_READ_BAD', s));
+    eq([r.ok, byId(c, 'Z01').ot_info.sched_free, bad], [true, true, { 'nolink|MZTJS': true }], '計薪單位自己沒連打卡（手動輸入模式）：記 nolink 但不算讀不到，零資料照樣放行');
   }
-  {   // 支援對照 xmap 讀取例外（payXsupData_ 吞掉、當成沒有對照）：測試零在六張犁的帳號 L09 有核定，對照讀不到就帶不進來
-    const sc = scene({ xmap: [{ emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTJS', emp_id: 'Z01', state: 'confirmed', not_support: '' },
-                              { emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTLZL', emp_id: 'L09', state: 'confirmed', not_support: '' }],
-      lzl: { roster: [R0('L09', '測試零')], approved: [AP('2026-11-04', 'L09', 8)], events: [] } });
-    const xrun = (src) => {
-      const s = env(sc, { src });
-      vm.runInContext("var __PR0 = payRead; payRead = function (k) { if (k === 'xmap') throw new Error('xmap 讀不到'); return __PR0(k); };", s);
-      const c = calc(s), r = lock(s);
-      return { r, z: byId(c, 'Z01'), bad: J(vm.runInContext('PAY_SF_READ_BAD', s)) };
-    };
-    const H = xrun(NOGATE), B = xrun(NEWP);
-    eq([H.z.ot_info.sched_free, B.bad, B.r.ok === true, !!B.z.ot_info.sched_free],
-      [true, { xmap: true }, false, false], '支援對照 xmap 讀取例外 → 拿掉關卡會標成零資料；本版記讀失敗、不標 sched_free、鎖不了（這個情境先被重複帳號檢查擋下）');
+  {   // 試算收尾：逐人標完 sched_free 之後才遇到缺頁（模擬：逐人計算一結束就有一張分頁讀不到）→ 草稿也不留標記，跟鎖定判斷一致
+    const pre = "var __TM = payTmMark_; payTmMark_ = function (k) { if (k === 'calc.per_emp') PAY_CLOCK_MISSING['MZTLZL|requests'] = true; return __TM.apply(this, arguments); };";
+    const sc = norm();
+    const U = run(sc, F.tail, {}, pre), B = run(sc, NEWP, {}, pre);
+    eq([U.z.ot_info.sched_free, U.r.ok === true, B.z.ot_info.sched_free, B.r.ok === true, B.r.error], [true, false, undefined, false, 'sched_missing'],
+      '試算收尾：逐人標完之後才讀到缺頁 → 拿掉收尾清除時草稿留著 sched_free（鎖定卻擋，兩邊不一致）；本版收尾清掉，草稿與鎖定一致都擋');
   }
 }
 

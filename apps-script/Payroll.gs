@@ -282,6 +282,7 @@ function paySheet(kind) {
   const name = PAY_SHEET_NAME[kind];
   let sh = ss.getSheetByName(name);
   if (!sh) {
+    PAY_SF_READ_BAD['created|' + kind] = true;   // 班表查不到放行：這次執行讀到的是剛建的空表（原本不存在）＝讀不到，不放行（paySchedFreeReadBad_）
     sh = ss.insertSheet(name);
     payEnsureCols_(sh, PAY_SHEETS[kind].length);   // 新分頁預設只有 26 欄（A–Z），主檔已超過
     sh.getRange(1, 1, 1, PAY_SHEETS[kind].length).setValues([PAY_SHEETS[kind]]);
@@ -314,9 +315,11 @@ var PAY_RAW_CACHE = {};
 var PAY_RAW_UNLOCKED_WRITER_ = { holiday: 1, master: 1 };   // master：帶入名冊已改成鎖內追加，仍保險起見寫前當場讀（存主檔不在 06:00 路徑上，多讀一次無感）
 function payRead(kind) {
   if (PAY_READ_CACHE[kind]) return PAY_READ_CACHE[kind];
-  const shR = paySheet(kind), tmR = payTmT0_();   // 計時（PAY_TIMING）：開檔另記 open.self，這裡只算讀格子
-  const got = readSheetAsObjects(shR);
+  let shR, tmR, got;
+  try { shR = paySheet(kind); tmR = payTmT0_(); got = readSheetAsObjects(shR); }   // 計時（PAY_TIMING）：開檔另記 open.self，這裡只算讀格子
+  catch (e) { PAY_SF_READ_BAD['readerr|' + kind] = true; throw e; }   // 班表查不到放行：讀失敗先記下（呼叫端吞掉例外也擋得住），照樣丟
   const rows = got.rows.map(stripRowIndex);
+  if (!rows.length && PAY_SF_NONEMPTY_[kind]) PAY_SF_READ_BAD['empty|' + kind] = true;   // 班表查不到放行：對照表／手動工時整張是空的（頁面載入會把不見的分頁重建成空表）＝讀不到，不放行
   payTmIo_('read.' + kind, tmR, rows.length);
   PAY_READ_CACHE[kind] = rows;
   /* 只有分頁上的表頭跟 PAY_SHEETS 一模一樣（前 N 欄同名同順序、後面沒有重複的欄名）時，依欄名抄出來的值才等於格子原位；
@@ -690,12 +693,15 @@ var PAY_CLOCK_MISSING = {};   // 試算表開得起來、但這張分頁不存�
 function payClockRead(store, sheetName) {
   const key = payStore(store) + '|' + sheetName;
   if (PAY_CLOCK_CACHE[key]) return PAY_CLOCK_CACHE[key];
-  var rows = [];
-  const ss = payClockSS(store, true);          // 未連打卡的門市回 null → 視為沒有資料
-  const tmC = payTmT0_();   // 計時（PAY_TIMING）：開檔另記 open.*，這裡算找分頁＋讀格子
-  const sh = ss ? ss.getSheetByName(sheetName) : null;
-  if (sh) rows = readSheetAsObjects(sh).rows.map(stripRowIndex);
-  else if (ss) PAY_CLOCK_MISSING[key] = true;
+  var rows = [], ss, tmC, sh;
+  try {
+    ss = payClockSS(store, true);          // 未連打卡的門市回 null → 視為沒有資料
+    tmC = payTmT0_();   // 計時（PAY_TIMING）：開檔另記 open.*，這裡算找分頁＋讀格子
+    sh = ss ? ss.getSheetByName(sheetName) : null;
+    if (sh) rows = readSheetAsObjects(sh).rows.map(stripRowIndex);
+  } catch (e) { PAY_SF_READ_BAD['clockerr|' + key] = true; throw e; }   // 班表查不到放行：開表／讀表失敗先記下（呼叫端吞掉例外也擋得住），照樣丟
+  if (!ss) PAY_SF_READ_BAD['nolink|' + payStore(store)] = true;   // 班表查不到放行：沒連打卡（paySchedFreeReadBad_ 只對計薪單位以外的店算數）
+  else if (!sh) PAY_CLOCK_MISSING[key] = true;
   // events.ts 有人手貼成「2026-07-15 09:00:00」時 Sheets 會轉成 Date：先正規化，忘刷卡統計與總表才切得到日期（2026-11-04 仿試算表測試；Code.gs 每條路徑都這樣做）
   if (sheetName === 'events') rows.forEach(function (r) { r.ts = normCellTs(r.ts); });
   if (tmC != null) payTmIo_('clock.' + payTmSide_(store) + '.' + String(sheetName).toLowerCase().replace(/[^a-z0-9_]/g, ''), tmC, rows.length);
@@ -1324,7 +1330,7 @@ function payLockStale_(body, ym, st) {
   }
   /* 鎖月「班表查不到」放行（2026-12-06）：這次重算（最新資料）認定沒有出勤資料的人（ot_info.sched_free）。同一工號有一列沒標就不放行。
      這次執行有任何放行判斷依賴的讀表缺頁／讀失敗（paySchedFreeReadBad_）＝整店誰都不放行。 */
-  const free = {}, sfBad = paySchedFreeReadBad_();
+  const free = {}, sfBad = paySchedFreeReadBad_(st);
   (calc.results || []).forEach(function (r) {
     const k = String(r.emp_id).trim(), on = !sfBad && !!(r.ot_info && r.ot_info.sched_free === true);
     free[k] = (free[k] === undefined ? true : free[k]) && on;
@@ -6045,7 +6051,7 @@ function paySupportLeaveList_(entry, name, leaveBy, ym) {
 function payRequestsFor_(st) {
   const home = payClockRead(st, 'requests');
   let appr;
-  try { appr = payClockRead(st, 'approved') || []; } catch (e) { PAY_SF_READ_BAD['approved|' + payStore(st)] = true; return home; }   // 讀不到 approved＝不知道有沒有鏡像，照現行只看本店（班表查不到放行：記讀失敗）
+  try { appr = payClockRead(st, 'approved') || []; } catch (e) { return home; }   // 讀不到 approved＝不知道有沒有鏡像，照現行只看本店
   const ids = {}, srcs = [];   // 來源代號 → {工號:true}
   appr.forEach(function (r) {
     if (!payIsMirrorRow_(r)) return;
@@ -6064,7 +6070,7 @@ function payRequestsFor_(st) {
     if (mySs && String(sRow.clock_ss_id || '').trim() === mySs) return;   // 來源跟本店是同一份打卡表＝本店那份已經讀過
     let rows;
     try { rows = payClockRead(src, 'requests') || []; }
-    catch (e) { PAY_SF_READ_BAD['requests|' + src] = true; Logger.log('payRequestsFor_ 讀不到鏡像來源 ' + src + ' 的 requests（' + st + ' 只看本店）：' + (e && e.message)); return; }   // 班表查不到放行：記讀失敗
+    catch (e) { Logger.log('payRequestsFor_ 讀不到鏡像來源 ' + src + ' 的 requests（' + st + ' 只看本店）：' + (e && e.message)); return; }
     rows.forEach(function (r) {
       if (payIsMirrorRow_(r)) return;
       const id = String(r.emp_id == null ? '' : r.emp_id).trim();
@@ -6189,7 +6195,7 @@ function paySchedMissingAll_(ym, st) {
  *      曠職、手填加班、國定假日時數、支援列（手填＋自動帶入，有一列就算）、支援店遲到早退忘刷、支援店補休、支援欄壞掉；
  *   ② 已核准的加班單、出差單（payOtFormsMonth_ 的結果，引擎檢查缺單用的同一份）；有打卡表卻讀不到＝不知道＝不放行；
  *   ③ 跨店支援自動帶入這個人（paySupportAuto_ 結果）有時數、遲到早退、忘刷、還沒核定的天數，或重複帳號有時數；
- *   讀表缺頁或讀失敗（paySchedFreeReadBad_：打卡表缺頁 PAY_CLOCK_MISSING、鏡像來源／支援對照讀失敗）＝整店不放行；
+ *   這次執行有任何讀表缺頁、自動建表、開不了或讀失敗（paySchedFreeReadBad_，旗標記在讀表底層）＝整店不放行；
  *   ④ 本店打卡表這個人的任何一筆：打卡（不分狀態）、核定、請假登記、請假／出差／忘打卡單（待審或已核准、沒作廢）——曠職判斷用的同一支 payKzFacts_；
  *      工號照主檔原樣、去掉 emp_prefix，另把打卡名冊同名的人一起看（主檔工號跟打卡對不上時，用名字還是找得到那幾筆）。讀不到＝不放行。
  * 不算資料（班表不會改這些金額）：獎金、自訂加扣、手動明細、特休折算、選舉假名單、宿舍、本月時薪。
@@ -6240,7 +6246,7 @@ function paySchedFreeCtx_(st, ym, xsup, kzFacts) {
 }
 /** 一個人：e＝主檔列、att＝送進 payCalcOne 的那一包、c＝打卡歸集（support_error）、forms＝payOtFormsMonth_ 結果（null＝沒有或讀不到）。 */
 function paySchedFreeFor_(ctx, st, e, att, c, forms, xsup) {
-  if (!ctx || !ctx.ok || paySchedFreeReadBad_()) return false;
+  if (!ctx || !ctx.ok || paySchedFreeReadBad_(st)) return false;
   const id = String(e.emp_id == null ? '' : e.emp_id).trim();
   const ids = [id];
   if (ctx.prefix && id.indexOf(ctx.prefix) === 0 && id.length > ctx.prefix.length) ids.push(id.slice(ctx.prefix.length));
@@ -6256,16 +6262,24 @@ function paySchedFreeFor_(ctx, st, e, att, c, forms, xsup) {
     facts: ids.map(function (x) { return ctx.facts[x]; }),
   });
 }
-/** 單一關卡：這次執行有沒有任何「放行判斷當成零資料依據」的讀表缺頁或讀失敗（2026-12-06 送審第一輪擋項）。有＝整店誰都不放行。
- *  ① 打卡表缺頁：payClockRead 找不到分頁時記 PAY_CLOCK_MISSING 但回傳 []（看起來像零資料）；任何一家店的
- *     approved／events／leave／requests／roster 缺頁都算（本店事實、加班出差單、名冊同名、跨店支援帶入都從這幾張來）。
- *  ② 吞掉例外的讀表：鏡像來源店 requests、本店 approved（payRequestsFor_）、支援對照 xmap（payXsupData_）讀失敗時記 PAY_SF_READ_BAD。
- *  其他讀失敗會丟例外：payKzFacts_／名冊 → paySchedFreeCtx_ 回 ok:false；payOtFormsMonth_ 回 null → unknown；支援帶入丟例外 → 整次重算失敗。 */
+/** 單一關卡（2026-12-06 送審第一～三輪：「讀不到被當成空」）：這次執行有沒有任何讀表「缺頁、自動建表、開不了、讀失敗（含被呼叫端吞掉的例外）」。
+ *  有＝整店誰都不放行（試算收尾清掉 sched_free、鎖定前重算收尾整份 free 不給）。旗標一律在讀表底層記，不在呼叫點記：
+ *   · paySheet：分頁不存在、這次自動建出來（薪資系統分頁平常由 ensurePayrollSheets 在頁面載入時建齊，試算／鎖定時建表＝原本那張不見了）→ created|分頁
+ *   · payRead：開表／讀格子丟例外 → readerr|分頁（再照樣丟）
+ *   · payRead 讀到整張是空的、而且是「工時會從這裡來」的表（PAY_SF_NONEMPTY_：支援對照 xmap、手動工時 input）→ empty|分頁。
+ *     為什麼要這條：頁面載入（handlePayrollBootstrap → ensurePayrollSheets）會把不見的分頁重建成只有表頭的空表，之後的試算／鎖定看到的是「存在但空」，
+ *     created 旗標只抓得到「這一次執行自己建的」。正式環境這兩張平常都有資料（對照表同步過、各店有手動工時列），整張空＝當成讀不到
+ *   · payCompXmapRows_（補休帳讀對照表，不經 payRead）：對照表不存在 → missing|xmap；整張空 → empty|xmap；丟例外 → readerr|xmap
+ *   · payClockRead：試算表開得起來但分頁不存在 → PAY_CLOCK_MISSING（任何店、任何分頁都算）；開表／讀格子丟例外 → clockerr|店|分頁；
+ *     門市沒連打卡（payClockSS soft 回 null）→ nolink|店：計薪單位自己沒連打卡＝手動輸入模式（工時在 att 裡，照常判斷），不算；別的店（支援帳號、鏡像來源）沒連打卡卻被讀＝不放行
+ *  不在這一關的讀取（不是放行依據）：班表 schedPubLoad_（零資料的人班表怎麼排金額都一樣）、選舉假名單 payHolEmpRows_（分頁第一次存檔才建，不存在＝沒有名單；名單不算資料）、
+ *  payReadNoCreate_（只在狀態、節日表端點用，不在試算／鎖定路徑）。 */
 var PAY_SF_READ_BAD = {};
-var PAY_SF_DEP_SHEETS = ['approved', 'events', 'leave', 'requests', 'roster'];
-function paySchedFreeReadBad_() {
-  if (Object.keys(PAY_SF_READ_BAD).length) return true;
-  return Object.keys(PAY_CLOCK_MISSING).some(function (k) { return PAY_SF_DEP_SHEETS.indexOf(k.slice(k.lastIndexOf('|') + 1)) >= 0; });
+var PAY_SF_NONEMPTY_ = { xmap: 1, input: 1 };
+function paySchedFreeReadBad_(st) {
+  if (Object.keys(PAY_CLOCK_MISSING).length) return true;
+  const home = 'nolink|' + payStore(st || '');
+  return Object.keys(PAY_SF_READ_BAD).some(function (k) { return k !== home; });
 }
 /** 鎖月：從「班表查不到」名單拿掉鎖定前重算認定沒有出勤資料的人。free＝{ 工號: true }（同一工號有一列不放行就不放行）；沒有＝照舊。 */
 function paySchedFreeSkip_(miss, free) {
@@ -6939,6 +6953,9 @@ function handlePayrollCalc(body) {
     });
   }
   payTmMark_('calc.gap_xclaim');   // 國定假日缺口提示、請款逐筆
+  /* 班表查不到放行收尾（2026-12-06 送審第三輪）：逐人標 sched_free 之後才讀到的缺頁／讀失敗也算——這次執行有任何一筆（paySchedFreeReadBad_）就清掉這次所有 sched_free，
+     草稿標記跟鎖定前重算的判斷一致。沒有人查不到班表（SF_CTX 沒建）＝不做事。 */
+  if (SF_CTX && paySchedFreeReadBad_(st)) results.forEach(function (r) { if (r.ot_info && r.ot_info.sched_free) delete r.ot_info.sched_free; });
   // 保留 manual 明細（keptManual／manualByEmp，上面已讀），只重建 auto
   const now = nowTaipeiIso();
   const itemRows = [], runRows = [];
@@ -7925,15 +7942,17 @@ var PAY_COMP_XMAP_KEY_ = '__comp_xmap_ro';
 function payCompXmapRows_() {
   if (PAY_READ_CACHE.xmap) return PAY_READ_CACHE.xmap;   // 同一請求別處讀過（例：鎖月前的重算）＝不再讀
   if (PAY_READ_CACHE[PAY_COMP_XMAP_KEY_]) return PAY_READ_CACHE[PAY_COMP_XMAP_KEY_];   // 補休帳自己讀過
-  const ss = getSS();
-  let rows;
+  let ss, rows;
+  try { ss = getSS(); } catch (e) { PAY_SF_READ_BAD['readerr|xmap'] = true; throw e; }   // 班表查不到放行：讀失敗先記下，照樣丟
   if (!ss || typeof ss.getSheetByName !== 'function') rows = payRead('xmap') || [];   // 只有測試替身會走這裡
   else {
-    const sh = ss.getSheetByName(PAY_SHEET_NAME.xmap);
-    if (!sh) rows = [];
+    let sh;
+    try { sh = ss.getSheetByName(PAY_SHEET_NAME.xmap); } catch (e) { PAY_SF_READ_BAD['readerr|xmap'] = true; throw e; }
+    if (!sh) { rows = []; PAY_SF_READ_BAD['missing|xmap'] = true; }   // 班表查不到放行：對照表不存在＝讀不到，不放行
     else if (typeof sh.getDataRange !== 'function') rows = payRead('xmap') || [];   // 只有測試替身會走這裡（假分頁物件，資料在替身的 payRead）
-    else rows = readSheetAsObjects(sh).rows.map(stripRowIndex);   // 直接讀這一張（payRead 會再經 paySheet 開一次本系統試算表；Codex 第三輪：少開一次）
+    else { try { rows = readSheetAsObjects(sh).rows.map(stripRowIndex); } catch (e) { PAY_SF_READ_BAD['readerr|xmap'] = true; throw e; } }   // 直接讀這一張（payRead 會再經 paySheet 開一次本系統試算表；Codex 第三輪：少開一次）
   }
+  if (!rows.length) PAY_SF_READ_BAD['empty|xmap'] = true;   // 班表查不到放行：同 payRead（對照表整張空＝讀不到）
   PAY_READ_CACHE[PAY_COMP_XMAP_KEY_] = rows;
   return rows;
 }
@@ -8849,7 +8868,7 @@ function paySupportAuto_(ym, home, withDays, until) {
 }
 function payXsupData_(withDays) {
   let xmap = [];
-  try { xmap = payRead('xmap'); } catch (e) { xmap = []; PAY_SF_READ_BAD.xmap = true; }   // 班表查不到放行：支援對照讀失敗＝不放行
+  try { xmap = payRead('xmap'); } catch (e) { xmap = []; }
   return {
     xmap: xmap, stores: payRead('store'), master: payRead('master'),
     approvedMap: function (code) { return buildLatestApprovedMap(payClockRead(code, 'approved')); },
