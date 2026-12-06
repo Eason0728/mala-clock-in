@@ -235,7 +235,7 @@ wb|1|<店代碼>|req_cancel|<wb_id>|<wb_ts>|<emp_id>|<id>
 | `backfill_missing_groups` 的 `apply:true`（含編輯器手動跑 `backfillMissingPunchGroups(…, true)`） | approved 補一列（改 status_text） | **擋**（本節，新增） | v4.1 |
 | 05:00 排程 `dailyMonthlyRebuild` → `recheckPendingApprovalStatuses`；手動 `recheck_approvals` | approved 補一列（系統重算） | **照跑**（Eason 定案：薪資全勤要用）；手動那支呼叫同一個函式、不帶參數，範圍與排程相同 | 刻意放行 |
 | `mgr_req_proxy`（主管代開） | requests（審核中，`proxy_by`） | **照舊**：只開審核中的單，核准仍要走 `mgr_req_decide`（只收簽名）；比照沒簽名的 `req_submit` | 刻意放行 |
-| `req_attach`（補附證明） | requests.attach_id（只限本人審核中的請假） | **照舊**：不改狀態，比照 `req_cancel` | 刻意放行 |
+| `req_attach`（補附證明） | requests.attach_id（只限本人審核中的請假） | **照舊**：不改狀態，比照 `req_cancel`；2026-12-04 起另外收 mini 簽名寫回（第 12 節） | 刻意放行 |
 | `liff_punch`／`relay_append` 順手標 `seen_at` | requests.seen_at（已讀） | 照舊：只是「已告知同仁」記號 | 刻意放行 |
 | `mgr_device_decision`、`approve_device`（新裝置核准／退回） | roster、events（不寫 approved） | **照舊**（主管日常操作；events 正本在 mini，快速通道定時整批拉回（預設 10 分鐘、閒時 30 分鐘）、狀態以 Google 為準；不直接寫 approved，已核定日的狀態字由 05:00 系統重算補） | 刻意放行，見下 |
 | 總部 `mirror_run`／04:00 `mirrorFromSources`（Mirror.gs，只裝總部） | approved／leave 鏡像列（`mirror_src`） | 照舊；**總部要切 mini 前要另外設計** | 範圍外 |
@@ -252,4 +252,17 @@ wb|1|<店代碼>|req_cancel|<wb_id>|<wb_ts>|<emp_id>|<id>
 - 位置：`final_orphan_scan` 在拿到指令碼鎖之後、掃描與搬列之前（跟 `auth_cfg` 切換互斥，同第 9 節）；`backfill_missing_groups` 在日期檢查之後、讀表之前（**這支原本就沒有鎖**，見風險）。管理金鑰錯、日期錯、沒帶 `keys` 的回應照舊（先於擋）。`apply` 只認布林 `true`，其他值＝預覽，跟原本一樣。
 - 風險：`backfill_missing_groups` 套用沒有拿指令碼鎖，若正在跑的同時用 `auth_cfg` 切 mini，已開始的那一次會寫完。這支是資訊部手動跑的一次性工具，切店前確認沒有人在跑即可；要完全互斥得替它加鎖（會改 google 模式的行為，未做）。
 - 營運系統呼叫這兩個動作時要認得 `moved_to_mini`／`auth_unknown`（同第 9 節）。
+
+## 12. v5：考勤正本搬到 mini 的 Google 端換版 G1–G4（2026-12-04，mala-clock-in `feat/mm-wp6`；設計稿 `_brain_out/mini-master-1204/design.md` 第 9 節）
+九店同一包、一次換版。**都是加法**：沒帶新東西時回應、試算表、屬性讀取次數跟換版前逐字相同（`tests/mm-wp6-google.test.js` 對基準版本比）。
+
+| 代號 | 改什麼 | 檔案 | 舊版 mini／沒帶新欄位時 |
+|---|---|---|---|
+| G1 | **補證明收簽名**：`req_attach` 照 `req_cancel` 的寫法收 `wb_*`。簽名對象＝`工號｜申請編號｜attach_id`（`body.emp_id`、`body.id`、`body.attach_id`）；`wb_id` 要符合 `^[A-Za-z0-9_-]{8,64}$`（不必等於申請編號，補證明可重複換附件，各用新的 `wb_id`），重送同一個 `wb_id`＝`dup:true`；認人、金鑰、節流、記號全走 `dutyLineWbRun_`（第 10 節那一套），`DUTY_AUTH=mini` 簽名不合格＝回錯、google 模式＝當沒帶（照 id_token） | `Requests.gs` `handleReqAttach_`、`DutyFeed.gs` `dutyWbTarget_`／`DUTY_LINE_ACTIONS_` | 沒帶 `wb_*`：第一行不成立，照舊只用 `id_token`（DUTY_AUTH=mini 也不擋，刻意放行同第 11 節） |
+| G2 | **帶列回報 `G_LOCK_ROWS`**：`relay_pull` 帶 `with.rows`／`with.fp`、**而且帶 `with.m_rows:true`**（2026-12-05 第 5 輪：快速通道正本開關開著才帶；沒帶＝回應跟改版前逐字相同）時，`config.lock_rows＝{on, scope}`（`on`＝這家店的 `G_LOCK_ROWS` 有沒有開，判斷同鎖月那支 `relayGLockRowsOn_`；`scope`＝`month`／`store`）。唯讀；只有光復（薪資鎖月在光復）的值有意義 | `RelayG.gs` `handleRelayPull_` | 沒帶列的拉回一個字不變；多的欄位舊版 mini 不看 |
+| G3 | **帶列多帶兩張打回留底**（同 G2，只在 `with.m_rows:true` 時）：`rows`／`fp` 多 `approved_revoked`（日期欄 `date`）、`leave_revoked`（日期欄 `日期`）。分頁不存在＝回空表；讀不了只那張標 `rows_error`、fp 為 null | `RelayG.gs` `RELAYG_ROW_SHEETS_` | 舊版 mini 只走自己的三張表，多的兩張不看；前三張的 rows／fp／managers 逐字相同 |
+| G4 | **鎖月訊息**：mini 回報 `rows.src:'master'`（選填 `rows.n`＝沒對齊總筆數）的店，「沒對齊」三種擋（`g_rows_fp`／`g_rows_unwb`／`g_rows_conflict`）的字改成「考勤正本（Mac mini）和 Google 這個月還有 N 筆沒對齊，這次沒有鎖定。請找資訊部處理。」；**擋與不擋、錯誤碼都不變**，沒比完、問不到筆數、過期、沒回報照舊字 | `RelayG.gs` `relayGLockRowsIn_`／`relayGLockRowsBlock_` | 沒帶 `src`：存進 `G_RECON` 的內容與訊息逐字相同 |
+
+mini 端要配合的（不在本 repo）：正本開關開著時，`relay_pull` 帶列要多帶 `with.m_rows:true`；`relay_mode` 的 `recon.<店>.<月>.rows` 正本店多送 `src:'master'`；`relay_pull` 的 `rows`／`fp` 多存兩張留底；紅燈 3 的自動確認＝讀 `config.lock_rows.on`（光復必須是 `true`，否則鎖月保護全失效）。
+LINE 申請頁（`req-line.js`，GitHub Pages）另案：補證明改走 `sendReq('attach', …)`，逐店開關預設全關，見 `tests/req-line-mini.test.js` 檔頭。
 
