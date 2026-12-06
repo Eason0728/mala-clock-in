@@ -1001,7 +1001,9 @@ function payBrMerge_(S, br) {
 function payBrSaveStat_(br) {
   const st = br.st;
   let lock = null, got = false;
-  try { lock = LockService.getUserLock(); got = !!lock.tryLock(3000); } catch (e) { got = false; }   // 不用 getScriptLock：那把是薪資寫鎖
+  // 先用使用者鎖（網頁應用程式以部署者身分執行＝所有請求同一人，不跟薪資寫鎖 getScriptLock 搶）；拿不到這種鎖（丟例外）才退用指令碼鎖（handler 已結束、不在寫鎖內）
+  try { lock = LockService.getUserLock(); } catch (e) { lock = null; }
+  try { if (!lock) lock = LockService.getScriptLock(); got = !!lock.tryLock(3000); } catch (e) { got = false; }
   try {
     const P = PropertiesService.getScriptProperties();
     if (got) {

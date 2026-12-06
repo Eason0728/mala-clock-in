@@ -414,6 +414,13 @@ const stripTm = (text) => { const mm = /,"_timing":(\{.*\})\}$/.exec(text); retu
   const lostK = Object.keys(m4.props).filter((k) => /^PAY_BATCH_READ_LOST_/.test(k));
   const rep4 = JSON.parse(m4.run('JSON.stringify(payBrReport_())'));
   ok(lostK.length >= 1 && !m4.props.PAY_BATCH_READ_STAT && rep4.fail.perm >= 1 && rep4.lost_keys === lostK.length, '五 統計鎖等不到：失敗那次另存 ' + lostK.length + ' 鍵、摘要照樣看得到 fail.perm');
+  m4.run('payBatchReadReset()');
+  eq(Object.keys(m4.props).filter((k) => /^PAY_BATCH_READ_(STAT|LOST)/.test(k)), [], '五 payBatchReadReset 連另存的鍵一起清');
+  // 使用者鎖拿不到（丟例外）→ 退用指令碼鎖，紀錄照常寫
+  const m5 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare' }, (w) => { fakeApi(w); w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: () => { throw new Error('匿名請求沒有使用者鎖'); } }); });
+  const W5 = run(m5, STEPS.slice(0, 2));
+  eq(diffIdx(W5, A.slice(0, 2), (x) => x.text + x.snap), [], '五 使用者鎖丟例外：回應與格子相同');
+  ok(stat(m5).tot && stat(m5).tot.req_cmp === 2 && stat(m5).tot.cmp >= 5, '五 使用者鎖丟例外：退用指令碼鎖，紀錄照常（2 次請求、比了 ' + (stat(m5).tot || {}).cmp + ' 張）');
 }
 
 /* ── 六、寫過、失效、進寫鎖之後不用預讀那份 ── */
