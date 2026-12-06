@@ -32,7 +32,7 @@ const PAIRS = [
    ""],
 ];
 module.exports = function stripSchedFree(src) {
-  let s = String(src);
+  let s = require('./strip-run-fp')(String(src));   // 鎖完不重讀（2026-12-06，晚於本功能）一起拿掉：經過這支的舊基準比對都不含它
   const cnt = (x) => s.split(x).length - 1;
   const n = [cnt(FN_BEGIN), cnt(FN_END)].concat(PAIRS.map((p) => cnt(p[0])));
   if (n.every((x) => x === 0)) return s;

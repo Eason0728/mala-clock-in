@@ -730,6 +730,11 @@ let HOL_GAP=[];   // 班表排了國定假日假、薪資國定假日清單沒�
 let LEAVE_MM=[];   // 請假單和請假登記對不上（payroll_calc 的 leave_mismatch，1113 紅燈 a1）：鎖定前要先處理
 let NOT_IN_PAY=[];   // 主檔已停用、離職日不在本月、本月卻有時數的人（payroll_month／payroll_calc 的 not_in_payroll，2026-11-11）
 let SUPA=null;   // 跨店支援自動帶入（2026-11 起後端 payroll_month 回的 support_auto；之前的月份是 null）
+/* 鎖完不重讀（2026-12-06 主管選甲）：畫面上這份月結是 payroll_month 直接從試算表讀出來的（後端回 run.fp）時記下：
+   {key:'店|月', fp:後端指紋, res:當時的 RESULTS 陣列本身, json:當時 RESULTS 的字串, page:當時獎金／主檔／參數的字串}。
+   鎖定成功、後端回的 run_fp 跟這裡一樣，而且畫面上的東西從載入後都沒換過 → 直接改成已鎖定，不再讀一次這個月（lockNoReload）。
+   重新計算、名單存檔等任何換掉 RESULTS 的動作都會讓 res 對不上（換了一個新陣列），就照舊重讀。 */
+let RUN_FP=null;
 // 目前操作門市：階段一由門市表全部可見；階段二改讀 dzy 帳號的可見門市清單（UI 與過濾邏輯不變）
 let STORE=(new URLSearchParams(location.search).get('store')||localStorage.getItem('pay_store')||'');
 if(new URLSearchParams(location.search).get('store')) localStorage.setItem('pay_store',STORE);
@@ -1377,6 +1382,8 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     COST_SNAP=(r.run&&r.run.status==='final'&&r.run.cost_snap)||null;   // 已鎖定月份的成本快照（沒有就即時算＋標記）
     renderAtt();renderRun();renderSlipSel();
     renderBonus();
+    // 鎖完不重讀（2026-12-06）：後端帶了指紋（直接從試算表讀的那份）才記；畫好之後才抄字串（之後畫面怎麼重畫都不該改到它）
+    RUN_FP=(r.run&&typeof r.run.fp==='string'&&r.run.fp&&!ELEC_STALE&&RESULTS.length)?{key:STORE+'|'+ym(),fp:r.run.fp,res:RESULTS,json:JSON.stringify(RESULTS),page:lockPageSig()}:null;
     if($('p-punch')&&$('p-punch').classList.contains('on')) loadPunch();
     if($('p-dash')&&$('p-dash').classList.contains('on')) loadDash();
     if(wasUnsure) await monMixedRecheck(reqKey,seq);
@@ -2141,6 +2148,7 @@ async function toggleLock(){
       try{ const g=costTotals(); body.cost_snapshot=Object.assign(costStable(g),{detail:costDetail(g)}); }   // 2026-11 起請款欄位由後端從定案草稿換掉（r7），這裡照舊送
       catch(e){ console.warn('pnlPayroll 快照計算失敗，鎖定照常送出，這次不會有快照可讀：',e); }
     }
+    const seq0=(typeof LOAD_SEQ==='number')?LOAD_SEQ:NaN;   // 鎖完不重讀：等回應的這段時間有沒有開始新的月資料讀取（切過店月、排隊的重讀）。typeof：既有測試只抽 toggleLock 出來跑，沒有這個變數＝NaN＝永遠不走捷徑
     const r=await wpost('payroll_finalize',body,lock?{noToast:true,noRetry:true}:undefined);
     /* 鎖定的回應沒收到（斷線、Google 回 HTML 頁、代轉逾時）：不重送，改重讀這個月的狀態再顯示（F21，2026-11-19）。
        伺服器其實已鎖＝照已鎖定重新載入；仍是草稿＝說沒鎖成功；連狀態都讀不到＝請人重新整理，畫面不亂改。 */
@@ -2170,6 +2178,9 @@ async function toggleLock(){
     else if(r.ok&&lock&&r.already){ const ok=await loadMonth(); toast(ok?'這個月已經鎖定了':'已鎖定，但重新讀取這個月失敗：請重新整理頁面、確認金額後再匯出',!ok); }
     // 鎖定：後端寫好快照會帶回 cost_snap，成本分類頁立刻改讀；解鎖：快照已清掉，回到即時算
     // 鎖定成功：一律重讀這個月，畫面與匯出用的就是鎖進去的那份（不沿用鎖定前的 RESULTS，Codex 第五次 B2）
+    // 鎖完不重讀（2026-12-06 主管選甲）：後端回的「鎖進去那份」指紋跟畫面上這份一樣、畫面從載入後沒換過（lockNoReload 逐項檢查）→ 直接改成已鎖定；
+    // 任何一項對不上、舊後端沒帶指紋 → 照舊重讀這個月，畫面與匯出用的就是鎖進去的那份（不沿用鎖定前的 RESULTS，Codex 第五次 B2）
+    else if(r.ok&&lock&&typeof lockNoReload==='function'&&lockNoReload(r,lockKey,seq0,!!body.cost_snapshot)) toast('已鎖定');   // typeof：同上（既有測試的沙盒沒有這支＝照舊重讀）
     else if(r.ok&&lock){ if(STORE+'|'+ym()===lockKey) STATUS=r.status; const ok=await loadMonth(); toast(ok?'已鎖定':'已鎖定，但重新讀取這個月失敗：請重新整理頁面、確認金額後再匯出',!ok); }   // 重讀失敗：留著讀取錯誤、匯出與鎖定鈕先擋（Codex 第六次 13b）
     else if(r.ok){STATUS=r.status;COST_SNAP=(lock&&r.cost_snap)||null;vClear();renderRun();renderElec();toast(lock?'已鎖定':'已解鎖'); if(!lock&&STORE+'|'+ym()===lockKey) await loadMonth();}   // 解鎖成功也重讀（跟鎖定一樣以後端為準，2026-11-23）
     // 補休帳是負的不能鎖定（2026-11-01）：名單可能好幾行，用對話框列清楚
@@ -2183,6 +2194,37 @@ async function toggleLock(){
     elecBtns();
   }
 }
+/* 鎖完不重讀（2026-12-06 主管選甲；不變式：畫面上顯示的一定等於鎖進去的那份）。
+   以前鎖定成功一律再讀一次這個月（payroll_month，總部約 11 秒）。現在下面每一項都成立才不重讀，有一項不成立就回 false、照舊重讀：
+   ①後端是新版：回 status final、不是 already、帶了 run_fp（鎖好後從試算表重讀「鎖進去那份」算的指紋）
+   ②畫面還在送出鎖定的那個店月；等回應的期間沒有開始新的月資料讀取（切過店月、排隊的重讀）
+   ③畫面上的月結是 payroll_month 直接讀的那份（RUN_FP），指紋跟 run_fp 一樣，而且 RESULTS 還是同一個陣列、內容一個字都沒變
+   ④出勤表單沒有未儲存的修改、獎金／主檔／參數跟載入時一樣（重讀會把沒存的改動換回試算表的值，不重讀就要確定沒有這種改動）
+   ⑤沒有讀取失敗旗標、選舉假名單沒有待確認、不是月中草稿；這次一定要有送成本快照、後端也要回 cost_snap（沒送成＝試算表可能留著舊快照，不重讀會顯示「沒有快照」、重讀會顯示舊快照，兩者不同；快照沒寫成功也一樣 → 一律重讀，看試算表上實際是什麼）
+   成立時只改「鎖定才會變」的東西，跟重讀之後一樣：狀態＝已鎖定、成本快照、總監名單提醒拿掉（已鎖定月份後端不回）、
+   分頁快取清掉（儀表板趨勢、集團總覽、打卡紀錄改讀新的）、假別額度快取清掉，再重畫出勤、月結、薪資單、獎金、選舉假名單；儀表板或打卡紀錄開著就重抓（重讀時也會）。 */
+function lockNoReload(r,key,seq0,sentSnap){
+  if(!(r&&r.ok&&r.status==='final'&&!r.already&&typeof r.run_fp==='string'&&r.run_fp)) return false;   // ①（放第一行：舊後端在這裡就回去，不碰下面的變數）
+  const F=RUN_FP;
+  if(STORE+'|'+ym()!==key||LOAD_SEQ!==seq0||LOAD_INFLIGHT) return false;   // ②
+  if(!F||F.key!==key||F.fp!==r.run_fp||F.res!==RESULTS||!RESULTS.length) return false;   // ③
+  let js=null; try{ js=JSON.stringify(RESULTS); }catch(e){ js=null; }
+  if(js===null||js!==F.json) return false;
+  const pg=lockPageSig(); if(pg===null||pg!==F.page) return false;   // ④
+  if(ATT_DIRTY||attForeign()||bonusForeign()) return false;
+  if(monUnsure()||elecPending()||ELEC_STALE||ASOF) return false;   // ⑤
+  if(!sentSnap||!r.cost_snap) return false;   // 任何不確定一律重讀：沒送快照（costStable 出錯）也重讀
+  STATUS='final'; COST_SNAP=r.cost_snap||null; DIR_WARN=[]; ELEC_STALE=false; RUN_FP=null;
+  vClear(); QUOTA=null; QUOTA_KEY=''; closeQuota();
+  try{
+    renderAtt();renderRun();renderSlipSel();renderBonus();renderElec();
+    if($('p-punch')&&$('p-punch').classList.contains('on')) loadPunch();
+    if($('p-dash')&&$('p-dash').classList.contains('on')) loadDash();
+  }catch(e){ console.warn('鎖完更新畫面失敗，改成重讀這個月：',e); return false; }   // 畫到一半出錯：交給重讀（呼叫端照舊 loadMonth）
+  return true;
+}
+/* 鎖完不重讀用：載入當下的獎金、主檔、參數（重讀會換回試算表的值；不重讀時要確定畫面上沒有沒存的改動）。抄不出來回 null＝當作有改動。 */
+function lockPageSig(){ try{ return JSON.stringify([BONUS,MASTER,CFG]); }catch(e){ return null; } }
 /* 鎖定被擋的視窗（5A）：後端的字句照原樣顯示；「核定衝突」「Mac mini 和 Google 對不上」「Mac mini 還沒回報」三種後面加一句（Eason 選 5A 時定的）。
    只有按「知道了」才關（不接受按外圍、Esc），免得還沒看清楚就不見。 */
 const LOCK_SHOT_ERR={g_rows_conflict:1,g_rows_fp:1,g_rows_missing:1};
