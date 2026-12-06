@@ -325,6 +325,10 @@ const snapState = (c) => clone({ STATUS: c.STATUS, COST_SNAP: c.COST_SNAP, RESUL
   { const t = await flow({}, async (t) => { t.ctx.costStable = () => { throw new Error('boom'); }; });
     eq(t.after, ['payroll_finalize', 'payroll_month'], 'F6b 成本快照算出例外、這次沒送 cost_snapshot（試算表可能留著舊快照）→ 照舊重讀');
   }
+  { // F6c 同上，但回應仍帶 cost_snap（現行後端沒送就不回；這裡模擬回了試算表上的舊快照）：只靠「沒送就重讀」擋
+    const t = await flow({ fin: (body, srv) => { srv.status = 'final'; return { ok: true, status: 'final', count: 1, cost_snap: clone(SNAP), run_fp: srv.fp }; } }, async (t) => { t.ctx.costStable = () => { throw new Error('boom'); }; });
+    eq(t.after, ['payroll_finalize', 'payroll_month'], 'F6c 沒送 cost_snapshot、回應卻帶 cost_snap（舊快照）→ 仍照舊重讀（任何不確定一律重讀）');
+  }
   for (const [lab, fn] of [
     ['ASOF（月中草稿）', t => { t.ctx.ASOF = { as_of: '2026-10-15' }; }],
     ['elecPending（選舉假名單待確認）', t => { t.ctx.ELEC_PEND['S|2026-10'] = 1; }],
