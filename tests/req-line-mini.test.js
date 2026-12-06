@@ -25,8 +25,8 @@ function load(opts) {
   let code = opts.flag === undefined ? src : src.replace(/var SUBMIT_MINI = (true|false);/, 'var SUBMIT_MINI = ' + opts.flag + ';');
   assert(opts.flag === undefined || /var SUBMIT_MINI = (true|false);/.test(src), '找不到 var SUBMIT_MINI = …;');
   if (opts.stores !== undefined) {   // 2026-12-04 逐店開關：測試時換掉預設的空清單
-    assert(/\n  var SUBMIT_MINI_STORES = \[\];\n/.test(code), '找不到 var SUBMIT_MINI_STORES = [];');
-    code = code.replace(/var SUBMIT_MINI_STORES = \[\];/, 'var SUBMIT_MINI_STORES = ' + JSON.stringify(opts.stores) + ';');
+    assert(/\n  var SUBMIT_MINI_STORES = \[[^\]]*\];.*\n/.test(code), '找不到 var SUBMIT_MINI_STORES = […];');
+    code = code.replace(/var SUBMIT_MINI_STORES = \[[^\]]*\];/, 'var SUBMIT_MINI_STORES = ' + JSON.stringify(opts.stores) + ';');
   }
   const calls = [], beacons = [];
   const E = { MINI_REQ_API: opts.mini === undefined ? MINI : opts.mini,
@@ -339,10 +339,12 @@ const ok = async (name, fn) => { await fn(); n++; console.log('✓ ' + name); };
 
   /* ───────── 2026-12-04 考勤正本搬 Mac mini（WP6）：逐店開關、瑞光文心 1/1 才開、補證明先送 mini ───────── */
   const TZ = (t) => Date.parse(t + '+08:00');   // 台北時間字串 → 毫秒
-  await ok('逐店開關預設全關：SUBMIT_MINI_STORES 是空清單、瑞光 mztrg／文心 mztwx 1/1 前不開（上線檔案）', () => {
-    assert(/\n  var SUBMIT_MINI_STORES = \[\];\n/.test(src));
+  await ok('逐店開關（上線檔案）：SUBMIT_MINI_STORES 只有美村 mztmc、總開關關、瑞光 mztrg／文心 mztwx 1/1 前不開', () => {
+    assert(/\n  var SUBMIT_MINI_STORES = \['mztmc'\];/.test(src));
+    assert(/\n  var SUBMIT_MINI = false;\n/.test(src));
     assert(/\n  var SUBMIT_MINI_NOT_BEFORE = \{ mztrg: '2027-01-01', mztwx: '2027-01-01' \};\n/.test(src));
-    for (const code of [null, '', 'cf', 'hq', 'mztjs', 'mztgf', 'mztlzl', 'mztmc', 'mztrg', 'mztwx']) assert.strictEqual(load({ store: code, post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), false, String(code));
+    for (const code of [null, '', 'cf', 'hq', 'mztjs', 'mztgf', 'mztlzl', 'mztrg', 'mztwx']) assert.strictEqual(load({ store: code, post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), false, String(code));
+    assert.strictEqual(load({ store: 'mztmc', post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), true, 'mztmc');
   });
   await ok('逐店開關：只開 mztmc → 美村先送 mini、其他店（含還沒選店）照舊直接送 Google（一個 mini 請求都沒有）', async () => {
     for (const [code, want] of [['mztmc', true], ['mztgf', false], ['', false], ['cf', false], ['mztrg', false], [null, false]]) {
