@@ -7126,6 +7126,23 @@ function payBuildRunResults(ym, store) {
   if (ao) out.as_of = ao;
   return out;
 }
+/* 鎖完不重讀（2026-12-06 主管選甲）：某店某月「從 run＋item 重建出來、畫面上顯示的那份」(payBuildRunResults 的 results) 的指紋。
+ *  - 輸入就是回應裡 run.results 的同一份物件，用 JSON.stringify 串起來（＝送到瀏覽器的那串字）：任何一個金額差一分、明細多一列少一列、
+ *    提醒欄（ot_info）任何一個字不同，字串就不同；status 不在 results 裡（鎖定只改 status），所以鎖定前後同一份草稿的指紋相同。
+ *  - 前面加版本、月份、計薪單位：別的店／別的月份不會撞到同一個指紋。
+ *  - 沒有 Utilities.computeDigest（本機測試沙盒）或算失敗 → 回 ''＝不帶指紋，前端照舊鎖完重讀（不會因為少了指紋而跳過重讀）。 */
+function payRunFpOn_() { return typeof Utilities !== 'undefined' && !!Utilities && typeof Utilities.computeDigest === 'function'; }
+function payRunFp_(ym, st, results) {
+  try {
+    if (!payRunFpOn_()) return '';
+    const s = 'runfp1|' + String(ym) + '|' + payStore(st) + '|' + JSON.stringify(results || []);
+    const b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8);
+    if (!b || !b.length) return '';
+    let hex = '';
+    for (let i = 0; i < b.length; i++) hex += ('0' + ((b[i] + 256) % 256).toString(16)).slice(-2);
+    return 'v1:' + hex;
+  } catch (e) { return ''; }
+}
 
 /** 切月份一次到位：一個請求回 工時(inputs)＋月結(run)；沒算過且該月有紅字天數就自動算一次。
  *  取代前端「payroll_inputs→payroll_get→payroll_calc」三次往返，切月份大幅變快。 */
@@ -7136,6 +7153,7 @@ function handlePayrollMonth(body) {
   const stM = payStore(body.store);
   payTmMark_('month.auth');   // 分段計時（PAY_TIMING；沒開＝什麼都不做）：守門＋驗金鑰
   let run = payBuildRunResults(ym, stM);
+  const runRead = run;   // 鎖完不重讀：只有「直接從 run＋item 重建」的那份才帶指紋（中間自動重算過＝畫面拿到的是試算結果的形狀，不帶）
   payTmMark_('month.run_load');   // 讀 run／item 組草稿
   /* 月中草稿（2026-11-17）：本月的出勤資料也只算到昨天，跟薪資計算同一個範圍（不然兩頁時數對不起來，
      而且「別家門市核定有沒有變」會拿算到今天的值去比算到昨天的草稿，每次開頁都重算）。已鎖定、其他月份 CUT＝''，照舊。 */
@@ -7255,6 +7273,9 @@ function handlePayrollMonth(body) {
   if (heM && payElecOn_(ym)) { const od = payElecOtherDates_(payHolEmpRows_(), ym, stM); if (od.length) resM.hol_emp_other_dates = od; }   // 直接編表多出的日期（畫面提醒，Codex 複審 S3）
   if (FW && payAttFwOn_(ym) && payXsupOn_(ym)) { resM.att_fmt = 2; resM.att_ver = attVer; }   // 新版薪資頁才帶（2026-12-01）：後端看得懂逐欄手填；att_ver 存檔時帶回來比
   payTmMark_('month.elec_tail');   // 選舉假名單、其他提示
+  /* 鎖完不重讀（2026-12-06）：run.fp＝這次回給畫面的 results 的指紋（最後才算，前面任何處理過 results 都算在內）。
+     鎖定成功時後端回「鎖進去那份」的指紋（handlePayrollFinalize 的 run_fp），前端兩個一樣才不重讀。舊前端不看這欄。 */
+  if (run && run === runRead) { const fpM = payRunFp_(ym, stM, run.results); if (fpM) run.fp = fpM; }
   payTmCnt_('month.emp', masterM.length);
   return resM;
 }
@@ -7610,6 +7631,21 @@ function handlePayrollFinalize(body) {
   /* cost_snap（2026-11-13）：鎖定且快照寫成功才帶，前端鎖完不用重整就改讀快照；沒寫成功前端照舊標「即時值」。 */
   const out = { ok: true, ym: ym, status: lock ? 'final' : 'draft', count: n };
   if (lock && savedSnap) out.cost_snap = savedSnap;
+  /* 鎖完不重讀（2026-12-06 主管選甲）：鎖好之後，用跟 payroll_month 同一支 payBuildRunResults 從試算表重新讀出「鎖進去的那份」，回它的指紋 run_fp。
+     兩張表都先作廢本次請求的讀取快取（run 剛寫過、item 可能是鎖定前試算時讀的），讀到的就是重新整理頁面會看到的內容。
+     前端拿它跟畫面上那份的指紋（payroll_month 的 run.fp）比，一樣才不重讀；不一樣、沒帶、讀失敗 → 照舊重讀整頁。
+     讀到的不是每一列都 final（極少見：剛好有人解鎖）＝不帶。這段丟例外也不影響鎖定本身（已經鎖好了）。算不出指紋（沒有 computeDigest）就不讀。 */
+  if (lock && payRunFpOn_()) {
+    try {
+      payInvalidate('run'); payInvalidate('item');
+      if (payMonthAllFinal_(payRead('run'), ym, stF)) {
+        const builtF = payBuildRunResults(ym, stF);
+        const fpF = builtF ? payRunFp_(ym, stF, builtF.results) : '';
+        if (fpF) out.run_fp = fpF;
+      }
+    } catch (fpErr) { /* 不帶指紋＝前端照舊重讀 */ }
+    payTmMark_('fin.run_fp');   // 鎖好後重讀 run／item 算指紋
+  }
   return out;
   } finally { PAY_ELEC_PIN_ = null; }   // 名單快照只在這次定案內有效
 }
