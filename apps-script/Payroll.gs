@@ -283,6 +283,7 @@ function paySheet(kind) {
   let sh = ss.getSheetByName(name);
   if (!sh) {
     PAY_SF_READ_BAD['created|' + kind] = true;   // 班表查不到放行：這次執行讀到的是剛建的空表（原本不存在）＝讀不到，不放行（paySchedFreeReadBad_）
+    if (typeof PAY_BR_ !== 'undefined' && PAY_BR_) payBrKill_('');   // 一次讀回多張：建了分頁之後照舊一張一張讀
     sh = ss.insertSheet(name);
     payEnsureCols_(sh, PAY_SHEETS[kind].length);   // 新分頁預設只有 26 欄（A–Z），主檔已超過
     sh.getRange(1, 1, 1, PAY_SHEETS[kind].length).setValues([PAY_SHEETS[kind]]);
@@ -316,7 +317,7 @@ var PAY_RAW_UNLOCKED_WRITER_ = { holiday: 1, master: 1 };   // master：帶入�
 function payRead(kind) {
   if (PAY_READ_CACHE[kind]) return PAY_READ_CACHE[kind];
   let shR, tmR, got;
-  try { shR = paySheet(kind); tmR = payTmT0_(); got = readSheetAsObjects(shR); }   // 計時（PAY_TIMING）：開檔另記 open.self，這裡只算讀格子
+  try { shR = paySheet(kind); tmR = payTmT0_(); got = (typeof PAY_BR_ !== 'undefined' && PAY_BR_) ? payBrGot_(shR, 'p|' + kind) : readSheetAsObjects(shR); }   // 計時（PAY_TIMING）：開檔另記 open.self，這裡只算讀格子
   catch (e) { PAY_SF_READ_BAD['readerr|' + kind] = true; throw e; }   // 班表查不到放行：讀失敗先記下（呼叫端吞掉例外也擋得住），照樣丟
   const rows = got.rows.map(stripRowIndex);
   if (!rows.length && PAY_SF_NONEMPTY_[kind]) PAY_SF_READ_BAD['empty|' + kind] = true;   // 班表查不到放行：對照表／手動工時整張是空的（頁面載入會把不見的分頁重建成空表）＝讀不到，不放行
@@ -333,7 +334,7 @@ function payHdrSame_(hdr, cols) {
   for (let j = cols.length; j < hdr.length; j++) if (cols.indexOf(String(hdr[j])) >= 0) return false;
   return true;
 }
-function payInvalidate(kind) { delete PAY_READ_CACHE[kind]; delete PAY_RAW_CACHE[kind]; }
+function payInvalidate(kind) { delete PAY_READ_CACHE[kind]; delete PAY_RAW_CACHE[kind]; if (typeof PAY_BR_ !== 'undefined' && PAY_BR_) payBrKill_('p|' + kind); }
 /** 選舉假名單（payroll_hol_emp）：分頁不存在就回空陣列、不建分頁（計算是唯讀路徑，不能因為讀一次就多一張分頁）。 */
 var PAY_ELEC_PIN_ = null;   // 定案流程固定的名單快照（Codex 複審 K1a）：設了就一律回這一份，試算與補休檢查用同一版
 function payHolEmpRows_() {
@@ -566,6 +567,7 @@ function payWriteLocked_(kinds, fn) {
   if (tmL != null) payTmIo_('lock.wait', tmL, 0);
   const prevLock = PAY_IN_LOCK_;
   PAY_IN_LOCK_ = ++PAY_LOCK_GEN_;   // 這把鎖的編號：鎖內 payRead 讀的那份才給 payReplaceAll 還原用
+  if (typeof PAY_BR_ !== 'undefined' && PAY_BR_) payBrKill_('');   // 一次讀回多張（PAY_BATCH_READ）：進過寫鎖之後這次請求一律照舊一張一張讀
   try {
     kinds.forEach(payInvalidate);
     fn();
@@ -698,7 +700,7 @@ function payClockRead(store, sheetName) {
     ss = payClockSS(store, true);          // 未連打卡的門市回 null → 視為沒有資料
     tmC = payTmT0_();   // 計時（PAY_TIMING）：開檔另記 open.*，這裡算找分頁＋讀格子
     sh = ss ? ss.getSheetByName(sheetName) : null;
-    if (sh) rows = readSheetAsObjects(sh).rows.map(stripRowIndex);
+    if (sh) rows = ((typeof PAY_BR_ !== 'undefined' && PAY_BR_) ? payBrGot_(sh, 'c|' + key) : readSheetAsObjects(sh)).rows.map(stripRowIndex);
   } catch (e) { PAY_SF_READ_BAD['clockerr|' + key] = true; throw e; }   // 班表查不到放行：開表／讀表失敗先記下（呼叫端吞掉例外也擋得住），照樣丟
   if (!ss) PAY_SF_READ_BAD['nolink|' + payStore(store)] = true;   // 班表查不到放行：沒連打卡（paySchedFreeReadBad_ 只對計薪單位以外的店算數）
   else if (!sh) PAY_CLOCK_MISSING[key] = true;
@@ -711,6 +713,403 @@ function payClockRead(store, sheetName) {
 
 /** 這張分頁是不是「試算表開得起來但分頁不存在」（要先 payClockRead 過）。舊路徑不看它，行為不變。 */
 function payClockMissing_(store, sheetName) { return !!PAY_CLOCK_MISSING[payStore(store) + '|' + sheetName]; }
+/* ═══════════════════ 一次讀回多張（2026-12-06，指令碼屬性 PAY_BATCH_READ）BEGIN ═══════════════════
+ * 為什麼：鎖定、重算、開頁的時間 8 成花在讀試算表，每讀一張約 0.2–0.3 秒、慢在「一張接一張」（總部鎖定要讀 6 家別店打卡表、25 張分頁）。
+ *         Apps Script 唯一能同時送的方法是 UrlFetchApp.fetchAll：請求一開始用 Sheets API（spreadsheets.get）每份試算表一個呼叫、全部同時送，
+ *         之後 payRead／payClockRead 第一次讀那張表時直接用讀回來的格子，不再一張一張讀。
+ * 三段開關＝指令碼屬性 PAY_BATCH_READ（去頭尾空白、不分大小寫）：
+ *   沒設、off、空白、其他任何值、讀屬性失敗 → 關：完全照現行讀法（只多讀這一個屬性），不送任何 Sheets API、不碰快取、不寫紀錄。
+ *   compare → 比對：計算一律用現行讀法讀到的值（回應、寫入跟關一模一樣）；另外在請求開頭用新讀法同時讀一份，
+ *             現行讀法每讀一張就跟新讀法那份逐格比，次數、不同格數、哪張表哪一格、兩邊型別代碼記進比對紀錄（不記任何格子的值）。
+ *   on      → 開：用新讀法讀到的格子；新讀法沒讀到、讀失敗、這張不支援、已經寫過或進過寫鎖 → 那張照現行讀法讀（只會變慢，不會用錯）。
+ * 只包 payroll_month／payroll_calc／payroll_finalize／payroll_input_set 四支（同 PAY_TIMING）；06:00 每日重算等排程不經這層 → 照舊讀。
+ * 要讀哪些表：上一次同一計薪單位的請求「實際讀過」的清單（快取 PAY_BR_PLAN|<單位>，6 小時）；沒有清單＝這次照舊讀、只記清單。
+ *   清單只決定先讀哪幾張；用不用一律看這次請求當下的條件（同一份試算表、同一張分頁編號與名稱、沒寫過、不在寫鎖內），清單錯了只會少省或白讀。
+ * 什麼時候不用新讀法那份（照現行讀法）：
+ *   進過寫鎖（payWriteLocked_）、建過分頁、要寫打卡表（ot_month）之後：這次請求剩下的全部；payInvalidate(某張)：那一張。
+ *   同一張第二次以後的讀（現行本來就有請求內快取；失效後重讀一律現行讀法）。
+ *   試算表時區不是 Asia/Taipei、分頁有錯誤值格（#N/A 等）、範圍不是從 A1 開始、回應形狀不對 → 那張（或那份）不支援。
+ * 型別對照（spreadsheets.get 的 effectiveValue＋effectiveFormat.numberFormat.type，目標＝getDataRange().getValues()）：
+ *   stringValue → 字串（含 '001' 這種文字數字）；boolValue → 布林；numberValue → 數字（含百分比、貨幣、文字格式裡的數字）；
+ *   numberValue 且格式 DATE／TIME／DATE_TIME → Date（序號以 1899-12-30 台北時間起算，四捨五入到毫秒）；
+ *   沒有 effectiveValue：有公式＝''（算進範圍）、沒公式＝空白格；範圍＝有內容的最後一列、最後一欄；整張沒內容＝[['']]。
+ *   還原後交給原本的 readSheetAsObjects 組物件（表頭、各列、__rowIndex 都同一支函式產生）。
+ * 比對紀錄：指令碼屬性 PAY_BATCH_READ_STAT（每次請求結束更新一次；只有次數、型別代碼、分頁代號，沒有值、姓名、金額、試算表 ID）。
+ *   看法：payroll_status 帶 batch_read:true（回應多 batch_read 摘要），或在編輯器執行 payBatchReadReport()。重新開始計算：payBatchReadReset()。
+ * 需要：光復 Apps Script 專案的 Google Cloud 專案啟用 Google Sheets API（編輯器「服務」加 Google Sheets API）。沒啟用＝API 回 403，
+ *   compare／on 都自動照現行讀法，紀錄 fail.perm 會一直加。授權範圍不變（試算表、對外連線本來就有）。
+ * 任何一步出錯一律吞掉、照現行讀法；不改任何金額規則。 */
+var PAY_BR_ = null;   // 這個請求的一次讀回狀態（關＝null；payRead／payClockRead 先看它，null 就走原本那行）
+const PAY_BR_PROP_ = 'PAY_BATCH_READ';
+const PAY_BR_STAT_ = 'PAY_BATCH_READ_STAT';
+const PAY_BR_LOST_ = 'PAY_BATCH_READ_LOST_';   // 統計鎖等不到時，這次的摘要另存一鍵（兩個請求同時結束也不會漏掉差異）
+const PAY_BR_API_ = 'https://sheets.googleapis.com/v4/spreadsheets/';
+const PAY_BR_FIELDS_ = 'properties.timeZone,sheets(properties(sheetId,title),data(startRow,startColumn,rowData.values(effectiveValue,userEnteredValue.formulaValue,effectiveFormat.numberFormat.type)))';
+const PAY_BR_TZ_ = 'Asia/Taipei', PAY_BR_TZ_MS_ = 8 * 3600000;
+const PAY_BR_PLAN_TTL_ = 21600, PAY_BR_PLAN_MAX_ = 80, PAY_BR_LAST_MAX_ = 20, PAY_BR_DAYS_ = 40;
+const PAY_BR_UNS_ = { uns: 'err' };   // 有錯誤值格（或認不得的值）＝這張不支援
+/** 1＝比對、2＝開；認不得的值一律當關（0） */
+function payBrMode_() {
+  let v = '';
+  try { v = String(PropertiesService.getScriptProperties().getProperty(PAY_BR_PROP_) || '').trim().toLowerCase(); } catch (e) { v = ''; }
+  return v === 'compare' ? 1 : (v === 'on' ? 2 : 0);
+}
+function payBrNew_(mode, action, store) {
+  return { mode: mode, action: String(action), store: String(store), pre: {}, seen: {}, reads: [], dead: false, deadLab: {}, drop: {}, plan: [],
+           st: { calls: 0, ok: 0, sheets: 0, ms: 0, used: 0, fb: {}, fail: {}, uns: {}, cmp: 0, same: 0, diff: 0, cells: 0, ty: {}, det: [] } };
+}
+function payBrCnt_(o, k, n) { o[k] = (o[k] || 0) + (n === undefined ? 1 : n); }
+/** 寫入或失效：lab 空字串＝這次請求剩下的全部不用；'p|<kind>'＝那一張 */
+function payBrKill_(lab) {
+  const br = PAY_BR_;
+  if (!br) return;
+  if (!lab) br.dead = true; else br.deadLab[lab] = true;
+}
+function payBrA1_(title) { return "'" + String(title).replace(/'/g, "''") + "'"; }
+/** 一格 → getValues 會給的值；PAY_BR_UNS_＝錯誤值或認不得；null＝沒有內容（算範圍用） */
+function payBrCell_(cell) {
+  if (!cell || typeof cell !== 'object') return null;
+  const ev = cell.effectiveValue;
+  const hasF = !!(cell.userEnteredValue && typeof cell.userEnteredValue === 'object' && cell.userEnteredValue.formulaValue !== undefined);
+  if (!ev || typeof ev !== 'object') return hasF ? '' : null;
+  if (ev.errorValue !== undefined) return PAY_BR_UNS_;
+  if (ev.stringValue !== undefined) return String(ev.stringValue);
+  if (ev.boolValue !== undefined) return ev.boolValue === true;
+  if (ev.numberValue !== undefined) {
+    const n = Number(ev.numberValue);
+    if (!isFinite(n)) return PAY_BR_UNS_;
+    const nf = cell.effectiveFormat && cell.effectiveFormat.numberFormat, ty = nf ? String(nf.type || '') : '';
+    if (ty === 'DATE' || ty === 'TIME' || ty === 'DATE_TIME') return new Date(Math.round((n - 25569) * 86400000) - PAY_BR_TZ_MS_);
+    return n;
+  }
+  return PAY_BR_UNS_;
+}
+/** GridData → 跟 getDataRange().getValues() 同形狀的二維陣列；不支援回 { uns: 原因 } */
+function payBrGrid_(data) {
+  if (!data || typeof data !== 'object') return { uns: 'shape' };
+  if ((data.startRow || 0) !== 0 || (data.startColumn || 0) !== 0) return { uns: 'shape' };
+  const rd = Array.isArray(data.rowData) ? data.rowData : [];
+  const raw = [];
+  let lastR = -1, lastC = -1, bad = false;
+  for (let i = 0; i < rd.length && !bad; i++) {
+    const vals = (rd[i] && Array.isArray(rd[i].values)) ? rd[i].values : [];
+    const row = raw[i] = [];
+    for (let j = 0; j < vals.length; j++) {
+      const v = payBrCell_(vals[j]);
+      if (v === PAY_BR_UNS_) { bad = true; break; }
+      row[j] = v;
+      if (v !== null) { if (i > lastR) lastR = i; if (j > lastC) lastC = j; }
+    }
+  }
+  if (bad) return { uns: 'err' };
+  if (lastR < 0) return [['']];
+  const out = [];
+  for (let i = 0; i <= lastR; i++) {
+    const src = raw[i] || [], row = [];
+    for (let j = 0; j <= lastC; j++) row.push(src[j] === null || src[j] === undefined ? '' : src[j]);
+    out.push(row);
+  }
+  return out;
+}
+/** 給 readSheetAsObjects 的假分頁：只有 getDataRange().getValues() 與 getName()；刻意沒有 getSheetId（不進 READ_MEMO_） */
+function payBrFake_(title, grid) {
+  return { getDataRange: function () { return { getValues: function () { return grid; } }; }, getName: function () { return String(title); } };
+}
+/** 請求開頭：照清單每份試算表送一個 spreadsheets.get，全部同時送；結果放 br.pre['<試算表ID>|<分頁編號>'] */
+function payBrPrefetch_(br, plan) {
+  const byId = {}, ids = [];
+  (plan || []).forEach(function (e) {
+    if (!Array.isArray(e) || !e[0] || e[2] === undefined) return;
+    const id = String(e[0]);
+    if (!byId[id]) { byId[id] = {}; ids.push(id); }
+    byId[id][String(e[2])] = 1;
+  });
+  if (!ids.length) return;
+  const st = br.st, t0 = Date.now(), tm = (typeof payTmT0_ === 'function') ? payTmT0_() : null;
+  let tok = '';
+  try { tok = String(ScriptApp.getOAuthToken() || ''); } catch (e) { tok = ''; }
+  if (!tok) { payBrCnt_(st.fail, 'tok', ids.length); return; }
+  const reqs = ids.map(function (id) {
+    return { url: PAY_BR_API_ + encodeURIComponent(id) + '?includeGridData=true&fields=' + encodeURIComponent(PAY_BR_FIELDS_) +
+                  Object.keys(byId[id]).map(function (t) { return '&ranges=' + encodeURIComponent(payBrA1_(t)); }).join(''),
+             method: 'get', headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true };
+  });
+  st.calls += reqs.length;
+  let resps = null;
+  try { resps = UrlFetchApp.fetchAll(reqs); } catch (e) { resps = null; }
+  ids.forEach(function (id, i) {
+    const resp = resps && resps[i];
+    if (!resp) { payBrCnt_(st.fail, 'ex'); return; }
+    let code = 0;
+    try { code = Number(resp.getResponseCode()); } catch (e) { code = 0; }
+    if (code !== 200) {
+      payBrCnt_(st.fail, code === 429 ? 'quota' : (code === 401 || code === 403) ? 'perm' : code === 400 ? 'bad_req' : 'http');
+      if (code === 400 || code === 404) br.drop[id] = true;   // 清單裡有已經不存在的分頁／試算表：這份從清單拿掉，下次重新學
+      return;
+    }
+    let j = null;
+    try { j = JSON.parse(resp.getContentText()); } catch (e) { j = null; }
+    if (!j || typeof j !== 'object' || !Array.isArray(j.sheets)) { payBrCnt_(st.fail, 'json'); return; }
+    st.ok++;
+    const tz = j.properties && j.properties.timeZone;
+    j.sheets.forEach(function (sh) {
+      const p = sh && sh.properties;
+      if (!p || p.sheetId === undefined || p.title === undefined) { payBrCnt_(st.uns, 'shape'); return; }
+      let grid;
+      if (tz !== PAY_BR_TZ_) grid = { uns: 'tz' };
+      else if (!Array.isArray(sh.data) || sh.data.length !== 1) grid = { uns: 'shape' };
+      else grid = payBrGrid_(sh.data[0]);
+      if (Array.isArray(grid)) st.sheets++; else payBrCnt_(st.uns, grid.uns);
+      br.pre[id + '|' + String(p.sheetId)] = { t: String(p.title), grid: Array.isArray(grid) ? grid : null, uns: Array.isArray(grid) ? '' : grid.uns };
+    });
+  });
+  st.ms += Date.now() - t0;
+  if (tm != null && typeof payTmIo_ === 'function') payTmIo_('br.fetch', tm, st.sheets);
+}
+/** 型別代碼（只記代碼不記值）：1 字串 2 空字串 3 數字 4 布林 5 日期 6 沒有這格／這列 7 null 8 其他 */
+function payBrTy_(v) {
+  if (v === undefined) return 6;
+  if (v === null) return 7;
+  if (v instanceof Date) return 5;
+  if (typeof v === 'string') return v === '' ? 2 : 1;
+  if (typeof v === 'number') return 3;
+  if (typeof v === 'boolean') return 4;
+  return 8;
+}
+function payBrEq_(a, b) {
+  if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  return typeof a === typeof b && a === b;
+}
+/** 逐格比兩份 readSheetAsObjects 的結果（表頭算第 1 列；各列依欄名比，欄號＝表頭裡那個名字最後出現的位置）。型別配對記成「現行_新」 */
+function payBrCmp_(cur, bat) {
+  const r = { rc: cur.rows.length, rb: bat.rows.length, d: 0, r: 0, c: 0, tc: 0, tb: 0, ty: {} };
+  const note = function (row, col, a, b) {
+    r.d++;
+    const k = 't' + payBrTy_(a) + '_' + payBrTy_(b);
+    r.ty[k] = (r.ty[k] || 0) + 1;
+    if (!r.r) { r.r = row; r.c = col; r.tc = payBrTy_(a); r.tb = payBrTy_(b); }
+  };
+  const hc = cur.headers || [], hb = bat.headers || [];
+  for (let j = 0; j < Math.max(hc.length, hb.length); j++) if (!payBrEq_(hc[j], hb[j])) note(1, j + 1, hc[j], hb[j]);
+  const names = hc.map(String);
+  for (let i = 0; i < Math.max(cur.rows.length, bat.rows.length); i++) {
+    const a = cur.rows[i], b = bat.rows[i];
+    if (!a || !b) { note(i + 2, 0, a, b); continue; }
+    const keys = {};
+    Object.keys(a).forEach(function (k) { keys[k] = 1; });
+    Object.keys(b).forEach(function (k) { keys[k] = 1; });
+    Object.keys(keys).forEach(function (k) { if (!payBrEq_(a[k], b[k])) note(i + 2, names.lastIndexOf(k) + 1, a[k], b[k]); });
+  }
+  return r;
+}
+/** 分頁代號（紀錄用）：p.<薪資表種類>、c.<門市代碼小寫>.<分頁名>；只留 a-z0-9_. */
+function payBrKey_(lab) {
+  const p = String(lab).split('|');
+  const k = p[0] === 'p' ? 'p.' + p[1] : 'c.' + String(p[1] || '').toLowerCase() + '.' + String(p.slice(2).join('_')).toLowerCase();
+  return k.replace(/[^a-z0-9_.]/g, '').slice(0, 50) || 'x';
+}
+/** payRead／payClockRead 第一次讀某張表（PAY_BR_ 不是 null 才會叫到這裡）。回傳跟 readSheetAsObjects(sh) 同形狀。 */
+function payBrGot_(sh, lab) {
+  const br = PAY_BR_;
+  let id = '', gid = '', title = '';
+  try { id = String(sh.getParent().getId()); gid = String(sh.getSheetId()); title = String(sh.getName()); } catch (e) { id = ''; }
+  const k = id + '|' + gid;
+  const ent = id ? br.pre[k] : null;
+  if (ent) delete br.pre[k];   // 只用一次：之後同一張的讀取有請求內快取，失效後重讀一律現行讀法
+  const inLock = typeof PAY_IN_LOCK_ !== 'undefined' && !!PAY_IN_LOCK_;
+  if (id && !br.seen[k]) { br.seen[k] = 1; br.reads.push([id, gid, title]); }   // 學清單：這次請求第一次讀的每一張都記（同一單位別支動作可能在寫入前就讀到它）
+  let why = '';
+  if (!id) why = 'id';
+  else if (inLock) why = 'lock';
+  else if (br.dead || br.deadLab[lab]) why = 'dead';
+  else if (!ent) why = 'none';
+  else if (ent.uns) why = 'uns';
+  else if (ent.t !== title) why = 'title';
+  if (br.mode === 2) {
+    if (!why) {
+      let got = null;
+      try { got = readSheetAsObjects(payBrFake_(title, ent.grid)); } catch (e) { got = null; }
+      if (got && Array.isArray(got.rows)) { br.st.used++; return got; }
+      why = 'conv';
+    }
+    payBrCnt_(br.st.fb, why);
+    return readSheetAsObjects(sh);
+  }
+  const cur = readSheetAsObjects(sh);   // 比對：計算一律用現行讀法這份；讀失敗照樣往外丟（跟關一樣）
+  if (why) { payBrCnt_(br.st.fb, why); return cur; }
+  try {
+    const bat = readSheetAsObjects(payBrFake_(title, ent.grid));
+    const c = payBrCmp_({ headers: cur.headers || [], rows: cur.rows || [] }, { headers: bat.headers || [], rows: bat.rows || [] });
+    const st = br.st;
+    st.cmp++;
+    if (!c.d) st.same++;
+    else {
+      st.diff++; st.cells += c.d;
+      Object.keys(c.ty).forEach(function (t) { payBrCnt_(st.ty, t, c.ty[t]); });
+      if (st.det.length < 8) st.det.push({ k: payBrKey_(lab), rc: c.rc, rb: c.rb, d: c.d, r: c.r, c: c.c, tc: c.tc, tb: c.tb });
+    }
+  } catch (e) { payBrCnt_(br.st.fb, 'cmp_err'); }
+  return cur;
+}
+function payBrPlanKey_(store) { return 'PAY_BR_PLAN|' + String(store).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40); }
+function payBrPlanGet_(store) {
+  try {
+    const s = CacheService.getScriptCache().get(payBrPlanKey_(store));
+    const a = s ? JSON.parse(s) : null;
+    return Array.isArray(a) ? a : [];
+  } catch (e) { return []; }
+}
+/** 清單＝這次實際讀的＋舊清單（拿掉這次 400／404 的試算表）；有變才寫回 */
+function payBrPlanSave_(br) {
+  try {
+    const old = br.plan || [], seen = {}, out = [];
+    const add = function (e) {
+      if (!Array.isArray(e) || !e[0] || br.drop[String(e[0])]) return;
+      const k = String(e[0]) + '|' + String(e[1]);
+      if (seen[k] || out.length >= PAY_BR_PLAN_MAX_) return;
+      seen[k] = 1; out.push([String(e[0]), String(e[1]), String(e[2])]);
+    };
+    br.reads.forEach(add);
+    old.forEach(add);
+    const key = function (a) { return a.map(function (e) { return e.join('|'); }).sort().join('\n'); };
+    if (key(out) !== key(old)) CacheService.getScriptCache().put(payBrPlanKey_(br.store), JSON.stringify(out), PAY_BR_PLAN_TTL_);
+  } catch (e) { /* 清單存不了：下次照舊讀 */ }
+}
+function payBrDay_() { try { return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd'); } catch (e) { return ''; } }
+function payBrSum_(o) { let n = 0; Object.keys(o || {}).forEach(function (k) { n += Number(o[k]) || 0; }); return n; }
+/** 這次請求的摘要併進比對紀錄 S（只有次數與代碼） */
+function payBrMerge_(S, br) {
+  const st = br.st, day = payBrDay_(), now = (typeof nowTaipeiIso === 'function') ? nowTaipeiIso() : '';
+  S.v = 1;
+  if (!S.from) S.from = now;
+  S.last = now;
+  const T = S.tot = S.tot || {};
+  payBrCnt_(T, br.mode === 2 ? 'req_on' : 'req_cmp');
+  payBrCnt_(T, 'calls', st.calls); payBrCnt_(T, 'calls_ok', st.ok); payBrCnt_(T, 'pre_sheets', st.sheets); payBrCnt_(T, 'pre_ms', st.ms);
+  payBrCnt_(T, 'used', st.used); payBrCnt_(T, 'cmp', st.cmp); payBrCnt_(T, 'same', st.same); payBrCnt_(T, 'diff', st.diff); payBrCnt_(T, 'cells', st.cells);
+  ['fb', 'fail', 'uns', 'ty'].forEach(function (g) { S[g] = S[g] || {}; Object.keys(st[g]).forEach(function (k) { payBrCnt_(S[g], k, st[g][k]); }); });
+  S.day = S.day || {};
+  const d = S.day[day] = S.day[day] || [0, 0, 0, 0, 0, 0, 0, 0];   // [請求, 比了幾張, 不同幾張, 不同幾格, 用新讀法幾張, 照舊讀幾張, 讀失敗幾次, 相同幾張]
+  d[0]++; d[1] += st.cmp; d[2] += st.diff; d[3] += st.cells; d[4] += st.used; d[5] += payBrSum_(st.fb); d[6] += payBrSum_(st.fail); d[7] += st.same;
+  const days = Object.keys(S.day).sort();
+  while (days.length > PAY_BR_DAYS_) delete S.day[days.shift()];
+  S.diffs = S.diffs || [];
+  st.det.forEach(function (x) { S.diffs.push(Object.assign({ at: now, a: br.action.replace(/^payroll_/, ''), m: br.mode }, x)); });
+  while (S.diffs.length > PAY_BR_LAST_MAX_) S.diffs.shift();
+  return S;
+}
+function payBrSaveStat_(br) {
+  const st = br.st;
+  let lock = null, got = false;
+  try { lock = LockService.getUserLock(); got = !!lock.tryLock(3000); } catch (e) { got = false; }   // 不用 getScriptLock：那把是薪資寫鎖
+  try {
+    const P = PropertiesService.getScriptProperties();
+    if (got) {
+      let S = {};
+      try { S = JSON.parse(P.getProperty(PAY_BR_STAT_) || '{}') || {}; } catch (e) { S = {}; }
+      payBrMerge_(S, br);
+      let s = JSON.stringify(S);
+      while (s.length > 8500 && S.diffs && S.diffs.length) { S.diffs.shift(); s = JSON.stringify(S); }
+      P.setProperty(PAY_BR_STAT_, s);
+    } else if (st.diff || payBrSum_(st.fail) || payBrSum_(st.uns)) {
+      P.setProperty(PAY_BR_LOST_ + Date.now() + '_' + Math.floor(Math.random() * 1e6), JSON.stringify(payBrMerge_({}, br)).slice(0, 8500));
+    }
+  } catch (e) { /* 紀錄寫不了：不影響薪資動作 */ }
+  finally { try { if (got) lock.releaseLock(); } catch (e) { /* 不影響 */ } }
+}
+function payBrBegin_(action, body) {
+  if (PAY_BR_) return null;
+  const mode = payBrMode_();
+  if (!mode) return null;
+  try {
+    if (!body || typeof body !== 'object' || typeof checkAdmin !== 'function' || !checkAdmin(body)) return null;   // 沒過金鑰的請求不送 Sheets API
+    const br = payBrNew_(mode, action, payStore(body.store));
+    br.plan = payBrPlanGet_(br.store);
+    PAY_BR_ = br;
+    try { payBrPrefetch_(br, br.plan); } catch (e) { payBrCnt_(br.st.fail, 'ex'); br.pre = {}; }
+    return br;
+  } catch (e) { PAY_BR_ = null; return null; }
+}
+function payBrEnd_(br) {
+  if (PAY_BR_ === br) PAY_BR_ = null;
+  if (!br) return;
+  try {
+    const st = br.st;
+    if (typeof payTmCnt_ === 'function') {
+      payTmCnt_('br_mode', br.mode); payTmCnt_('br_used', st.used); payTmCnt_('br_cmp', st.cmp); payTmCnt_('br_diff_cells', st.cells);
+      payTmCnt_('br_fb', payBrSum_(st.fb)); payTmCnt_('br_fail', payBrSum_(st.fail));
+    }
+  } catch (e) { /* 計時欄位不影響 */ }
+  payBrPlanSave_(br);
+  payBrSaveStat_(br);
+}
+/** 比對紀錄摘要（唯讀；沒有值、姓名、金額、試算表 ID） */
+function payBrReport_() {
+  const P = PropertiesService.getScriptProperties();
+  let S = {};
+  try { S = JSON.parse(P.getProperty(PAY_BR_STAT_) || '{}') || {}; } catch (e) { S = {}; }
+  let lost = 0;
+  try {
+    const all = P.getProperties();
+    Object.keys(all).forEach(function (k) {
+      if (k.indexOf(PAY_BR_LOST_) !== 0) return;
+      lost++;
+      let x = null;
+      try { x = JSON.parse(all[k]); } catch (e) { x = null; }
+      if (!x || !x.tot) return;
+      S.tot = S.tot || {};
+      Object.keys(x.tot).forEach(function (t) { payBrCnt_(S.tot, t, x.tot[t]); });
+      ['fb', 'fail', 'uns', 'ty'].forEach(function (g) { S[g] = S[g] || {}; Object.keys(x[g] || {}).forEach(function (t) { payBrCnt_(S[g], t, x[g][t]); }); });
+      S.day = S.day || {};
+      Object.keys(x.day || {}).forEach(function (d) { const a = S.day[d] = S.day[d] || [0, 0, 0, 0, 0, 0, 0, 0]; (x.day[d] || []).forEach(function (v, i) { a[i] = (a[i] || 0) + (Number(v) || 0); }); });
+      S.diffs = (S.diffs || []).concat(x.diffs || []);
+    });
+  } catch (e) { /* 讀不到另存的那幾鍵：照主紀錄回 */ }
+  const T = S.tot || {}, nReq = (T.req_cmp || 0) + (T.req_on || 0);
+  const days = Object.keys(S.day || {}).sort().map(function (d) {
+    const a = S.day[d];
+    return { date: d, req: a[0], compared: a[1], diff_sheets: a[2], diff_cells: a[3], used: a[4], fallback: a[5], fail: a[6], same: a[7] };
+  });
+  const mode = payBrMode_();
+  return { mode: mode === 2 ? 'on' : mode === 1 ? 'compare' : 'off', from: S.from || '', last: S.last || '',
+           requests: nReq, req_compare: T.req_cmp || 0, req_on: T.req_on || 0,
+           compared_sheets: T.cmp || 0, same_sheets: T.same || 0, diff_sheets: T.diff || 0, diff_cells: T.cells || 0,
+           used_sheets: T.used || 0, prefetch_calls: T.calls || 0, prefetch_ok: T.calls_ok || 0,
+           prefetch_ms_avg: nReq ? Math.round((T.pre_ms || 0) / nReq) : 0,
+           fallback: S.fb || {}, fail: S.fail || {}, unsupported: S.uns || {}, type_pairs: S.ty || {},
+           days: days, last_diffs: (S.diffs || []).slice(-PAY_BR_LAST_MAX_), lost_keys: lost,
+           verdict: !(T.cmp) ? 'no_data' : (T.diff || 0) > 0 ? 'has_diff' : 'zero_diff_so_far' };
+}
+/** 編輯器手動執行：印出比對紀錄摘要（唯讀） */
+function payBatchReadReport() { const r = payBrReport_(); console.log('PAY_BATCH_READ ' + JSON.stringify(r)); return r; }
+/** 編輯器手動執行：清掉比對紀錄，重新開始算（不改開關） */
+function payBatchReadReset() {
+  const P = PropertiesService.getScriptProperties();
+  P.deleteProperty(PAY_BR_STAT_);
+  Object.keys(P.getProperties()).forEach(function (k) { if (k.indexOf(PAY_BR_LOST_) === 0) P.deleteProperty(k); });
+  return { ok: true };
+}
+/** 包四支會讀大量表的動作；payroll_status 帶 batch_read:true 且金鑰正確（回 ok）時附上比對紀錄摘要。關＝直接呼叫原 handler。 */
+function payBrWrap_(handlers) {
+  PAY_TM_ACTIONS_.forEach(function (action) {
+    const inner = handlers[action];
+    if (typeof inner !== 'function') return;
+    handlers[action] = function (body) {
+      const br = payBrBegin_(action, body);
+      if (!br) return inner(body);
+      try { return inner(body); }
+      finally { payBrEnd_(br); }
+    };
+  });
+  const innerS = handlers.payroll_status;
+  if (typeof innerS === 'function') handlers.payroll_status = function (body) {
+    const res = innerS(body);
+    if (!body || typeof body !== 'object' || body.batch_read !== true || !res || typeof res !== 'object' || res.ok !== true) return res;
+    try { const o = {}; Object.keys(res).forEach(function (k) { o[k] = res[k]; }); o.batch_read = payBrReport_(); return o; }
+    catch (e) { return res; }
+  };
+}
+/* ═══════════════════ 一次讀回多張 END ═══════════════════ */
 /** 啟用中的門市清單；門市表是空的就回一個預設店（單店期間） */
 function payStoreList() {
   const rows = payRead('store').filter(function (s) { return String(s.active).toLowerCase() !== 'false'; });
@@ -6144,6 +6543,7 @@ function payOtMonthSync_() {
   stores.forEach(function (s) {
     try {
       const ss = payClockSS(s.code);
+      if (typeof PAY_BR_ !== 'undefined' && PAY_BR_) payBrKill_('');   // 一次讀回多張：要寫打卡表了，之後照舊一張一張讀
       const sh = ss.getSheetByName('ot_month') || ss.insertSheet('ot_month');
       /* 寫入防壞（2026-11-22）：以前先 clearContents 整張再寫，寫入失敗＝這家店的 36／46 小時檢查整張沒資料。
          現在跟 payReplaceAll 同一套（paySafePut_）：一次寫完「表頭＋新列＋要清掉的舊格（補空字串）」，失敗就寫回舊內容、記進 write_errors。
@@ -10123,6 +10523,7 @@ const PAYROLL_HANDLERS = {
   pnlLaborEstimate:        handlePnlLaborEstimate_,
 };
 payScopeWrap_(PAYROLL_HANDLERS);
+payBrWrap_(PAYROLL_HANDLERS);   // 一次讀回多張（PAY_BATCH_READ，2026-12-06）：只包 payroll_month／calc／finalize／input_set（＋payroll_status 帶 batch_read 時附比對紀錄）；關＝直接呼叫原 handler
 payTmWrap_(PAYROLL_HANDLERS);   // 分段計時（PAY_TIMING，2026-11-29）：只包 payroll_month／calc／finalize／input_set；沒開＝直接呼叫原 handler
 
 // ---------- 損益系統唯讀端點（T14，mala-pnl-auto#15） ----------
