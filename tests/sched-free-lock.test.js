@@ -6,6 +6,7 @@
  *   手填加班、國定假日時數、出勤天數、支援（手填或自動帶入，含還沒核定的天數）、已核准加班單／出差單、本店打卡表任何一筆
  *   （打卡不分狀態、核定、請假登記、待審或已核准的請假／出差／忘打卡單），就不列、不擋；只要有一筆就照舊擋。總監豁免照舊並存。
  *   加班單只看已核准：只有待審或已駁回的加班單＝不算資料、放行（金額只看核定時數與已核准加班單，S8b／S8e 固定這個行為）。
+ *   讀不到不放行：放行判斷依賴的讀表（任何一家店的 approved／events／leave／requests／roster）缺頁，或吞掉例外的讀表（鏡像來源 requests、支援對照 xmap）讀失敗＝整店不放行（paySchedFreeReadBad_）。
  *
  * 手算對照（金山 MZTJS，2026-11，正職主檔：底薪 30,000、職能 3,000、夜間 3,000、績效上限 3,000；伙食內建 0 → 月工資 39,000，加班 1 倍＝39,000÷240＝162.5）：
  *   H1 正職整月 0 資料：底薪 30,000＋績效 3,000＋職能 3,000＋夜間 3,000＝應發 39,000、實付 39,000；班表空白／全上班／全休息／全例假／全國定假日假都一樣 → 放行。
@@ -226,6 +227,74 @@ console.log('\n══ 已知行為：只有待審／已駁回的加班單 → �
       [true, undefined, true, 39000, true, true],
       `${tag} ${lb} → 放行、鎖定成功；${modes7.length} 種班表（空、全上班、全休息、全例假、全國定假日假、隨機、預設）金額逐項相同，也跟沒有這張單時相同（應發 39,000）`);
   });
+}
+
+console.log('\n══ 讀表缺頁／讀失敗 → 整店不放行（送審第一輪擋項：正式 payClockRead 缺頁回 [] 不是零資料）══');
+{
+  /* 換回 Payroll.gs 原文的 payClockRead（payroll-vm 預設把它換成直接讀 __CLOCK），只把「開試算表」換成假的：
+     miss＝試算表開得起來、分頁不存在（正式程式記 PAY_CLOCK_MISSING、回傳 []）；thr＝讀這張分頁丟例外。 */
+  const realRead = (s, miss, thr) => {
+    const a = NEWP.indexOf('function payClockRead('), b = NEWP.indexOf('/** 這張分頁是不是「試算表開得起來但分頁不存在」', a);
+    s.__MISS = miss || {}; s.__THR = thr || {};
+    vm.runInContext(`payClockSS = function (store, soft) { var c = payStore(store);
+        return { getSheetByName: function (n) { if (__THR[c + '|' + n]) throw new Error('讀不到 ' + c + '|' + n);
+          return __MISS[c + '|' + n] ? null : { __rows: ((__CLOCK[c] || {})[n] || []) }; } }; };
+      readSheetAsObjects = function (sh) { return { rows: sh.__rows.map(function (r) { return Object.assign({}, r); }) }; };
+      ` + NEWP.slice(a, b), s);
+    return s;
+  };
+  const NOGATE = NEWP.replace('function paySchedFreeReadBad_() {', 'function paySchedFreeReadBad_() { return false;');
+  const run = (sc, src, miss, thr) => {
+    const s = realRead(env(sc, { src }), miss, thr); const c = calc(s); const r = lock(s);
+    return { c, r, z: byId(c, 'Z01'), flags: J(vm.runInContext('PAY_CLOCK_MISSING', s)), bad: J(vm.runInContext('PAY_SF_READ_BAD', s)) };
+  };
+  {   // 對照：正式讀表、沒有缺頁 → 跟 payroll-vm 的讀法結果相同，測試零照樣放行
+    const sc = scene();
+    const A = run(sc, NEWP), B = calcLock(sc);
+    eq([A.r.ok, A.z.ot_info.sched_free, JSON.stringify(A.c) === JSON.stringify(B.c), Object.keys(A.flags).length], [true, true, true, 0], '對照：正式 payClockRead、分頁都在 → 試算回應跟測試讀法逐位元組相同，零資料照樣放行');
+  }
+  const cases = [
+    ['requests', '本店 requests 分頁不見（裡面有測試零一張已核准加班單）', { js: { requests: [RQ({ kind: 'ot', hours: 2 })] } }, { 'MZTJS|requests': true }],
+    ['events', '本店 events 分頁不見（裡面有測試零的打卡）', { js: { events: [EV('2026-11-05', 'Z01', 'in'), EV('2026-11-05', 'Z01', 'out')] } }, { 'MZTJS|events': true }],
+    ['approved', '本店 approved 分頁不見（裡面有測試零 11/07 核定 8 小時）', { js: { approved: [AP('2026-11-02', 'N01', 8), AP('2026-11-07', 'Z01', 8)] } }, { 'MZTJS|approved': true }],
+    ['leave', '本店 leave 分頁不見（裡面有測試零一筆特休登記）', { js: { leave: [{ '日期': '2026-11-05', '姓名': '測試零', '假別': '特休', '時數': 8 }] } }, { 'MZTJS|leave': true }],
+    ['roster', '本店 roster 分頁不見（名冊同名的 Z09 有核定）', { js: { roster: [R0('N01', '測試甲'), R0('Z09', '測試零')], approved: [AP('2026-11-02', 'N01', 8), AP('2026-11-06', 'Z09', 8)] } }, { 'MZTJS|roster': true }],
+    ['支援店 approved', '支援店六張犁 approved 分頁不見（支援對照：測試零在六張犁的帳號 L09 11/04 核定 8 小時）', {
+      xmap: [{ emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTJS', emp_id: 'Z01', state: 'confirmed', not_support: '' },
+             { emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTLZL', emp_id: 'L09', state: 'confirmed', not_support: '' }],
+      lzl: { roster: [R0('L09', '測試零')], approved: [AP('2026-11-04', 'L09', 8)], events: [] } }, { 'MZTLZL|approved': true }],
+  ];
+  cases.forEach(([sh, lb, over, miss]) => {
+    const sc = scene(over);
+    const H = run(sc, NOGATE, miss), B = run(sc, NEWP, miss);
+    const k = Object.keys(miss)[0];
+    eq([H.flags[k], H.r.ok === true || H.z.ot_info.sched_free === true, B.flags[k], B.r.error, ids(B.r).indexOf('Z01') >= 0, !!B.z.ot_info.sched_free],
+      [true, true, true, 'sched_missing', true, false],
+      `缺頁（${sh}）：${lb} → 正式讀表回 [] 並記 PAY_CLOCK_MISSING；拿掉關卡會被當零資料放行，本版整店不放行、照擋`);
+  });
+  {   // 鏡像來源讀取例外（payRequestsFor_ 吞掉）：測試零 10 月在六張犁打過卡（金山 approved 有鏡像列）、11 月只在六張犁開了一張待審請假單
+    const sc = scene({ js: { approved: [AP('2026-11-02', 'N01', 8), Object.assign(AP('2026-10-20', 'Z01', 8), { mirror_src: 'MZTLZL' })] },
+      lzl: { requests: [RQ({ kind: 'leave', status: 'pending', date: '2026-11-12' })] } });
+    const C = run(sc, NEWP), H = run(sc, NOGATE, {}, { 'MZTLZL|requests': true }), B = run(sc, NEWP, {}, { 'MZTLZL|requests': true });
+    eq([C.r.error, !!C.z.ot_info.sched_free], ['sched_missing', false], '鏡像對照：讀得到來源店 requests → 那張待審請假單算資料，照擋');
+    eq([C.bad, H.r.ok === true || H.z.ot_info.sched_free === true, B.bad, B.r.error, ids(B.r).indexOf('Z01') >= 0, !!B.z.ot_info.sched_free],
+      [{}, true, { 'requests|MZTLZL': true }, 'sched_missing', true, false],
+      '鏡像來源 requests 讀取例外 → 拿掉關卡會被當零資料放行；本版記讀失敗、整店不放行、照擋');
+  }
+  {   // 支援對照 xmap 讀取例外（payXsupData_ 吞掉、當成沒有對照）：測試零在六張犁的帳號 L09 有核定，對照讀不到就帶不進來
+    const sc = scene({ xmap: [{ emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTJS', emp_id: 'Z01', state: 'confirmed', not_support: '' },
+                              { emp_no: 'DZY900', pay_store: 'MZTJS', acct_store: 'MZTLZL', emp_id: 'L09', state: 'confirmed', not_support: '' }],
+      lzl: { roster: [R0('L09', '測試零')], approved: [AP('2026-11-04', 'L09', 8)], events: [] } });
+    const xrun = (src) => {
+      const s = env(sc, { src });
+      vm.runInContext("var __PR0 = payRead; payRead = function (k) { if (k === 'xmap') throw new Error('xmap 讀不到'); return __PR0(k); };", s);
+      const c = calc(s), r = lock(s);
+      return { r, z: byId(c, 'Z01'), bad: J(vm.runInContext('PAY_SF_READ_BAD', s)) };
+    };
+    const H = xrun(NOGATE), B = xrun(NEWP);
+    eq([H.z.ot_info.sched_free, B.bad, B.r.ok === true, !!B.z.ot_info.sched_free],
+      [true, { xmap: true }, false, false], '支援對照 xmap 讀取例外 → 拿掉關卡會標成零資料；本版記讀失敗、不標 sched_free、鎖不了（這個情境先被重複帳號檢查擋下）');
+  }
 }
 
 console.log('\n══ ③ 跨店 ══');

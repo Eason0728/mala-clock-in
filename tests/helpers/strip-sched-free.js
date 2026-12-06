@@ -6,7 +6,7 @@
 const FN_BEGIN = '/* ═══ 鎖月「班表查不到」：當月在這個計薪單位沒有任何出勤資料的人不查班表';
 const FN_END = "  return miss.filter(function (x) { return free[String(x.emp_id).trim()] !== true; });\n}\n";
 const PAIRS = [
-  ["  /* 鎖月「班表查不到」放行（2026-12-06）：這次重算（最新資料）認定沒有出勤資料的人（ot_info.sched_free）。同一工號有一列沒標就不放行。 */\n  const free = {};\n  (calc.results || []).forEach(function (r) {\n    const k = String(r.emp_id).trim(), on = !!(r.ot_info && r.ot_info.sched_free === true);\n    free[k] = (free[k] === undefined ? true : free[k]) && on;\n  });\n  return { list: list, claim: claim, sup_rows: supRows, sup_err: supErr, sup_legacy: supLegacy, sup_unknown: supUnknown, free: free };\n",
+  ["  /* 鎖月「班表查不到」放行（2026-12-06）：這次重算（最新資料）認定沒有出勤資料的人（ot_info.sched_free）。同一工號有一列沒標就不放行。\n     這次執行有任何放行判斷依賴的讀表缺頁／讀失敗（paySchedFreeReadBad_）＝整店誰都不放行。 */\n  const free = {}, sfBad = paySchedFreeReadBad_();\n  (calc.results || []).forEach(function (r) {\n    const k = String(r.emp_id).trim(), on = !sfBad && !!(r.ot_info && r.ot_info.sched_free === true);\n    free[k] = (free[k] === undefined ? true : free[k]) && on;\n  });\n  return { list: list, claim: claim, sup_rows: supRows, sup_err: supErr, sup_legacy: supLegacy, sup_unknown: supUnknown, free: free };\n",
    "  return { list: list, claim: claim, sup_rows: supRows, sup_err: supErr, sup_legacy: supLegacy, sup_unknown: supUnknown };\n"],
   ["\n  let SF_CTX = null;   // 班表查不到放行（paySchedFreeCtx_）：第一次有人查不到班表才建", ''],
   ["    /* 鎖月「班表查不到」放行（paySchedFree_，2026-12-06）：只看本月有日子查不到班表的人；沒有出勤資料才標 sched_free（其他人 ot_info 不變） */\n    if (DAILY && one.ot_info && (one.ot_info.missing || []).length) {\n      if (!SF_CTX) SF_CTX = paySchedFreeCtx_(st, ym, XSUP, KZ_FACTS);\n      if (paySchedFreeFor_(SF_CTX, st, e, att, c, OT_FORMS, XSUP)) one.ot_info.sched_free = true;\n    }\n", ''],
@@ -14,6 +14,12 @@ const PAIRS = [
   ["    LOCK_FREE = stale.free || null;\n", ''],
   ["    /* 名單上的正職總監不檢查班表（2026-12-02 主管「都照推薦」甲）；本月在這個單位沒有任何出勤資料的人也不檢查（2026-12-06 主管「照推薦：自動判斷」，paySchedFree_） */\n    const miss = payDirSchedSkip_(ym, stF, paySchedFreeSkip_(paySchedMissingAll_(ym, stF), LOCK_FREE));\n",
    "    const miss = payDirSchedSkip_(ym, stF, paySchedMissingAll_(ym, stF));   // 名單上的正職總監不檢查班表（2026-12-02 主管「都照推薦」甲）\n"],
+  ["  try { appr = payClockRead(st, 'approved') || []; } catch (e) { PAY_SF_READ_BAD['approved|' + payStore(st)] = true; return home; }   // 讀不到 approved＝不知道有沒有鏡像，照現行只看本店（班表查不到放行：記讀失敗）\n",
+   "  try { appr = payClockRead(st, 'approved') || []; } catch (e) { return home; }   // 讀不到 approved＝不知道有沒有鏡像，照現行只看本店\n"],
+  ["    catch (e) { PAY_SF_READ_BAD['requests|' + src] = true; Logger.log('payRequestsFor_ 讀不到鏡像來源 ' + src + ' 的 requests（' + st + ' 只看本店）：' + (e && e.message)); return; }   // 班表查不到放行：記讀失敗\n",
+   "    catch (e) { Logger.log('payRequestsFor_ 讀不到鏡像來源 ' + src + ' 的 requests（' + st + ' 只看本店）：' + (e && e.message)); return; }\n"],
+  ["  try { xmap = payRead('xmap'); } catch (e) { xmap = []; PAY_SF_READ_BAD.xmap = true; }   // 班表查不到放行：支援對照讀失敗＝不放行\n",
+   "  try { xmap = payRead('xmap'); } catch (e) { xmap = []; }\n"],
 ];
 module.exports = function stripSchedFree(src) {
   let s = String(src);
@@ -22,9 +28,9 @@ module.exports = function stripSchedFree(src) {
   if (n.every((x) => x === 0)) return s;
   if (!n.every((x) => x === 1)) throw new Error('strip-sched-free：函式段落與各處改動出現次數 ' + n.join('/') + '（要各剛好 1 次，或都 0 次）');
   const a = s.indexOf(FN_BEGIN), b = s.indexOf(FN_END, a);
-  if (b < 0 || b - a > 12000) throw new Error('strip-sched-free：函式段落對不上');
+  if (b < 0 || b - a > 16000) throw new Error('strip-sched-free：函式段落對不上');
   s = s.slice(0, a) + s.slice(b + FN_END.length);
   PAIRS.forEach((p) => { s = s.replace(p[0], () => p[1]); });
-  if (/paySchedFree|sched_free|LOCK_FREE|SF_CTX/.test(s)) throw new Error('strip-sched-free：還有沒拿乾淨的地方');
+  if (/paySchedFree|sched_free|LOCK_FREE|SF_CTX|PAY_SF_/.test(s)) throw new Error('strip-sched-free：還有沒拿乾淨的地方');
   return s;
 };

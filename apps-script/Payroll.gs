@@ -1322,10 +1322,11 @@ function payLockStale_(body, ym, st) {
       runs.forEach(function (rw) { supRows = supRows.concat(perEmp[String(rw.emp_id)] || []); });
     } catch (e) { supRows = null; supErr = String((e && e.message) || e); }
   }
-  /* 鎖月「班表查不到」放行（2026-12-06）：這次重算（最新資料）認定沒有出勤資料的人（ot_info.sched_free）。同一工號有一列沒標就不放行。 */
-  const free = {};
+  /* 鎖月「班表查不到」放行（2026-12-06）：這次重算（最新資料）認定沒有出勤資料的人（ot_info.sched_free）。同一工號有一列沒標就不放行。
+     這次執行有任何放行判斷依賴的讀表缺頁／讀失敗（paySchedFreeReadBad_）＝整店誰都不放行。 */
+  const free = {}, sfBad = paySchedFreeReadBad_();
   (calc.results || []).forEach(function (r) {
-    const k = String(r.emp_id).trim(), on = !!(r.ot_info && r.ot_info.sched_free === true);
+    const k = String(r.emp_id).trim(), on = !sfBad && !!(r.ot_info && r.ot_info.sched_free === true);
     free[k] = (free[k] === undefined ? true : free[k]) && on;
   });
   return { list: list, claim: claim, sup_rows: supRows, sup_err: supErr, sup_legacy: supLegacy, sup_unknown: supUnknown, free: free };
@@ -6044,7 +6045,7 @@ function paySupportLeaveList_(entry, name, leaveBy, ym) {
 function payRequestsFor_(st) {
   const home = payClockRead(st, 'requests');
   let appr;
-  try { appr = payClockRead(st, 'approved') || []; } catch (e) { return home; }   // 讀不到 approved＝不知道有沒有鏡像，照現行只看本店
+  try { appr = payClockRead(st, 'approved') || []; } catch (e) { PAY_SF_READ_BAD['approved|' + payStore(st)] = true; return home; }   // 讀不到 approved＝不知道有沒有鏡像，照現行只看本店（班表查不到放行：記讀失敗）
   const ids = {}, srcs = [];   // 來源代號 → {工號:true}
   appr.forEach(function (r) {
     if (!payIsMirrorRow_(r)) return;
@@ -6063,7 +6064,7 @@ function payRequestsFor_(st) {
     if (mySs && String(sRow.clock_ss_id || '').trim() === mySs) return;   // 來源跟本店是同一份打卡表＝本店那份已經讀過
     let rows;
     try { rows = payClockRead(src, 'requests') || []; }
-    catch (e) { Logger.log('payRequestsFor_ 讀不到鏡像來源 ' + src + ' 的 requests（' + st + ' 只看本店）：' + (e && e.message)); return; }
+    catch (e) { PAY_SF_READ_BAD['requests|' + src] = true; Logger.log('payRequestsFor_ 讀不到鏡像來源 ' + src + ' 的 requests（' + st + ' 只看本店）：' + (e && e.message)); return; }   // 班表查不到放行：記讀失敗
     rows.forEach(function (r) {
       if (payIsMirrorRow_(r)) return;
       const id = String(r.emp_id == null ? '' : r.emp_id).trim();
@@ -6188,6 +6189,7 @@ function paySchedMissingAll_(ym, st) {
  *      曠職、手填加班、國定假日時數、支援列（手填＋自動帶入，有一列就算）、支援店遲到早退忘刷、支援店補休、支援欄壞掉；
  *   ② 已核准的加班單、出差單（payOtFormsMonth_ 的結果，引擎檢查缺單用的同一份）；有打卡表卻讀不到＝不知道＝不放行；
  *   ③ 跨店支援自動帶入這個人（paySupportAuto_ 結果）有時數、遲到早退、忘刷、還沒核定的天數，或重複帳號有時數；
+ *   讀表缺頁或讀失敗（paySchedFreeReadBad_：打卡表缺頁 PAY_CLOCK_MISSING、鏡像來源／支援對照讀失敗）＝整店不放行；
  *   ④ 本店打卡表這個人的任何一筆：打卡（不分狀態）、核定、請假登記、請假／出差／忘打卡單（待審或已核准、沒作廢）——曠職判斷用的同一支 payKzFacts_；
  *      工號照主檔原樣、去掉 emp_prefix，另把打卡名冊同名的人一起看（主檔工號跟打卡對不上時，用名字還是找得到那幾筆）。讀不到＝不放行。
  * 不算資料（班表不會改這些金額）：獎金、自訂加扣、手動明細、特休折算、選舉假名單、宿舍、本月時薪。
@@ -6238,7 +6240,7 @@ function paySchedFreeCtx_(st, ym, xsup, kzFacts) {
 }
 /** 一個人：e＝主檔列、att＝送進 payCalcOne 的那一包、c＝打卡歸集（support_error）、forms＝payOtFormsMonth_ 結果（null＝沒有或讀不到）。 */
 function paySchedFreeFor_(ctx, st, e, att, c, forms, xsup) {
-  if (!ctx || !ctx.ok) return false;
+  if (!ctx || !ctx.ok || paySchedFreeReadBad_()) return false;
   const id = String(e.emp_id == null ? '' : e.emp_id).trim();
   const ids = [id];
   if (ctx.prefix && id.indexOf(ctx.prefix) === 0 && id.length > ctx.prefix.length) ids.push(id.slice(ctx.prefix.length));
@@ -6253,6 +6255,17 @@ function paySchedFreeFor_(ctx, st, e, att, c, forms, xsup) {
     xsup_pending: !!ctx.pend[id], xsup_dup: !!ctx.dup[id],
     facts: ids.map(function (x) { return ctx.facts[x]; }),
   });
+}
+/** 單一關卡：這次執行有沒有任何「放行判斷當成零資料依據」的讀表缺頁或讀失敗（2026-12-06 送審第一輪擋項）。有＝整店誰都不放行。
+ *  ① 打卡表缺頁：payClockRead 找不到分頁時記 PAY_CLOCK_MISSING 但回傳 []（看起來像零資料）；任何一家店的
+ *     approved／events／leave／requests／roster 缺頁都算（本店事實、加班出差單、名冊同名、跨店支援帶入都從這幾張來）。
+ *  ② 吞掉例外的讀表：鏡像來源店 requests、本店 approved（payRequestsFor_）、支援對照 xmap（payXsupData_）讀失敗時記 PAY_SF_READ_BAD。
+ *  其他讀失敗會丟例外：payKzFacts_／名冊 → paySchedFreeCtx_ 回 ok:false；payOtFormsMonth_ 回 null → unknown；支援帶入丟例外 → 整次重算失敗。 */
+var PAY_SF_READ_BAD = {};
+var PAY_SF_DEP_SHEETS = ['approved', 'events', 'leave', 'requests', 'roster'];
+function paySchedFreeReadBad_() {
+  if (Object.keys(PAY_SF_READ_BAD).length) return true;
+  return Object.keys(PAY_CLOCK_MISSING).some(function (k) { return PAY_SF_DEP_SHEETS.indexOf(k.slice(k.lastIndexOf('|') + 1)) >= 0; });
 }
 /** 鎖月：從「班表查不到」名單拿掉鎖定前重算認定沒有出勤資料的人。free＝{ 工號: true }（同一工號有一列不放行就不放行）；沒有＝照舊。 */
 function paySchedFreeSkip_(miss, free) {
@@ -8836,7 +8849,7 @@ function paySupportAuto_(ym, home, withDays, until) {
 }
 function payXsupData_(withDays) {
   let xmap = [];
-  try { xmap = payRead('xmap'); } catch (e) { xmap = []; }
+  try { xmap = payRead('xmap'); } catch (e) { xmap = []; PAY_SF_READ_BAD.xmap = true; }   // 班表查不到放行：支援對照讀失敗＝不放行
   return {
     xmap: xmap, stores: payRead('store'), master: payRead('master'),
     approvedMap: function (code) { return buildLatestApprovedMap(payClockRead(code, 'approved')); },
