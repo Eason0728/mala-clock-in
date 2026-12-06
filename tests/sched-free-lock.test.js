@@ -4,7 +4,8 @@
  *
  * 規則白話：鎖定時「班表查不到」的名單裡，這個人本月在這個單位如果「完全沒有」核定／手填時數、逐日時數、請假、忘刷、遲到早退、曠職、
  *   手填加班、國定假日時數、出勤天數、支援（手填或自動帶入，含還沒核定的天數）、已核准加班單／出差單、本店打卡表任何一筆
- *   （打卡不分狀態、核定、請假登記、請假／出差／忘打卡單），就不列、不擋；只要有一筆就照舊擋。總監豁免照舊並存。
+ *   （打卡不分狀態、核定、請假登記、待審或已核准的請假／出差／忘打卡單），就不列、不擋；只要有一筆就照舊擋。總監豁免照舊並存。
+ *   加班單只看已核准：只有待審或已駁回的加班單＝不算資料、放行（金額只看核定時數與已核准加班單，S8b／S8e 固定這個行為）。
  *
  * 手算對照（金山 MZTJS，2026-11，正職主檔：底薪 30,000、職能 3,000、夜間 3,000、績效上限 3,000；伙食內建 0 → 月工資 39,000，加班 1 倍＝39,000÷240＝162.5）：
  *   H1 正職整月 0 資料：底薪 30,000＋績效 3,000＋職能 3,000＋夜間 3,000＝應發 39,000、實付 39,000；班表空白／全上班／全休息／全例假／全國定假日假都一樣 → 放行。
@@ -209,6 +210,22 @@ console.log('\n══ ② 只要有一筆資料 → 照擋 ══');
   const sc = scene({ master: m, js: { roster: [R0('N01', '測試甲'), R0('Z01', '測試零'), R0('Z77', '測試舊')], events: [EV('2026-11-03', 'Z77', 'in', 'blocked')] } });
   const B = calcLock(sc);
   eq([B.r.error, ids(B.r)], ['sched_missing', ['Z01', 'Z01']], '②同工號兩列、其中一列有資料（名冊同名帳號有打卡）→ 兩列都照擋');
+}
+
+console.log('\n══ 已知行為：只有待審／已駁回的加班單 → 不算資料、放行（金額只看核定時數與已核准加班單）══');
+{
+  const z0 = (sc0, md) => { const sc = J(sc0); sc.pub = pub([{ code: 'mztjs', id: 'N01', name: '測試甲' }, { code: 'mztjs', id: 'Z01', name: '測試零', mode: md }]); return byId(calc(env(sc), ST, { dry_run: true }), 'Z01'); };
+  const modes7 = ['NONE', 'W', 'H', 'R', 'G', 'X', 'D'];
+  const ref = JSON.stringify(money(z0(scene(), 'NONE')));   // 同一個人完全沒有單據時的金額
+  [['S8b', '只有一張待審加班單（11/07 2 小時）', 'pending'], ['S8e', '只有一張已駁回加班單（11/07 2 小時）', 'rejected']].forEach(([tag, lb, stt]) => {
+    const sc0 = scene({ js: { requests: [RQ({ kind: 'ot', status: stt, date: '2026-11-07', hours: 2 })] } });
+    const B = calcLock(sc0);
+    const z = byId(B.c, 'Z01');
+    const outs = modes7.map((md) => JSON.stringify(money(z0(sc0, md))));
+    eq([B.r.ok, B.r.error, z.ot_info.sched_free, z.gross, outs.every((m) => m === outs[0]), outs[0] === ref],
+      [true, undefined, true, 39000, true, true],
+      `${tag} ${lb} → 放行、鎖定成功；${modes7.length} 種班表（空、全上班、全休息、全例假、全國定假日假、隨機、預設）金額逐項相同，也跟沒有這張單時相同（應發 39,000）`);
+  });
 }
 
 console.log('\n══ ③ 跨店 ══');
