@@ -2200,7 +2200,7 @@ async function toggleLock(){
    ②畫面還在送出鎖定的那個店月；等回應的期間沒有開始新的月資料讀取（切過店月、排隊的重讀）
    ③畫面上的月結是 payroll_month 直接讀的那份（RUN_FP），指紋跟 run_fp 一樣，而且 RESULTS 還是同一個陣列、內容一個字都沒變
    ④出勤表單沒有未儲存的修改、獎金／主檔／參數跟載入時一樣（重讀會把沒存的改動換回試算表的值，不重讀就要確定沒有這種改動）
-   ⑤沒有讀取失敗旗標、選舉假名單沒有待確認、不是月中草稿；有送成本快照的話後端要回 cost_snap（快照沒寫成功就重讀，看試算表上實際是什麼）
+   ⑤沒有讀取失敗旗標、選舉假名單沒有待確認、不是月中草稿；這次一定要有送成本快照、後端也要回 cost_snap（沒送成＝試算表可能留著舊快照，不重讀會顯示「沒有快照」、重讀會顯示舊快照，兩者不同；快照沒寫成功也一樣 → 一律重讀，看試算表上實際是什麼）
    成立時只改「鎖定才會變」的東西，跟重讀之後一樣：狀態＝已鎖定、成本快照、總監名單提醒拿掉（已鎖定月份後端不回）、
    分頁快取清掉（儀表板趨勢、集團總覽、打卡紀錄改讀新的）、假別額度快取清掉，再重畫出勤、月結、薪資單、獎金、選舉假名單；儀表板或打卡紀錄開著就重抓（重讀時也會）。 */
 function lockNoReload(r,key,seq0,sentSnap){
@@ -2213,7 +2213,7 @@ function lockNoReload(r,key,seq0,sentSnap){
   const pg=lockPageSig(); if(pg===null||pg!==F.page) return false;   // ④
   if(ATT_DIRTY||attForeign()||bonusForeign()) return false;
   if(monUnsure()||elecPending()||ELEC_STALE||ASOF) return false;   // ⑤
-  if(sentSnap&&!r.cost_snap) return false;
+  if(!sentSnap||!r.cost_snap) return false;   // 任何不確定一律重讀：沒送快照（costStable 出錯）也重讀
   STATUS='final'; COST_SNAP=r.cost_snap||null; DIR_WARN=[]; ELEC_STALE=false; RUN_FP=null;
   vClear(); QUOTA=null; QUOTA_KEY=''; closeQuota();
   try{

@@ -33,9 +33,16 @@ const eq = (got, want, m) => {
 const ok = (c, m, extra) => { c ? pass++ : fail++; console.log((c ? '✓ ' : '✗ ') + m + (c || extra === undefined ? '' : '  ' + JSON.stringify(extra))); };
 const ROOT = path.join(__dirname, '..');
 const H = fs.readFileSync(path.join(ROOT, 'payroll.html'), 'utf8');
-let OLD = null;   // 改版前的 payroll.html（鎖定失敗的請求序列要跟它一樣）
-try { OLD = cp.execFileSync('git', ['-C', ROOT, 'show', 'origin/main:payroll.html'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { OLD = null; }
-if (OLD && /function lockNoReload\(/.test(OLD)) OLD = null;   // 合併後 origin/main 已含本功能：那段對照改用寫死的舊序列
+/* 改版前基準＝固定 commit 907da49（main 合併 #312 之後、本 PR 之前的版本；用 `git show 907da49:<檔>` 取出）。
+   不用 origin/main：複製下來的 origin/main 可能過舊或已含本功能，會假紅／假綠。取不到就直接失敗（請 git fetch）。 */
+const BASE_COMMIT = '907da4947c6f2cdfee4bb8a6f38ee058c88e3d20';
+const baseShow = (f) => {
+  try { return cp.execFileSync('git', ['-C', ROOT, 'show', BASE_COMMIT + ':' + f], { encoding: 'utf8', maxBuffer: 1 << 27, stdio: ['ignore', 'pipe', 'pipe'] }); }
+  catch (e) { throw new Error('取不到比對基準 ' + BASE_COMMIT.slice(0, 7) + ':' + f + '（淺層複製或沒抓到？請 git fetch --unshallow 或 git fetch origin）：' + String(e.message).split('\n')[0]); }
+};
+const OLD = baseShow('payroll.html');   // 改版前的 payroll.html（鎖定失敗的請求序列要跟它一樣）
+const OLDGS = baseShow('apps-script/Payroll.gs');   // 改版前的 Payroll.gs
+if (/function lockNoReload\(/.test(OLD) || /function payRunFp_\(/.test(OLDGS)) throw new Error('基準 ' + BASE_COMMIT.slice(0, 7) + ' 竟含本功能：基準設錯');
 
 /* ══════════ 後端 ══════════ */
 const KEY = 'test-admin-key', ST = 'SSLGF';
@@ -154,10 +161,7 @@ let FP0 = '';
   eq([L.ok, L.status, 'run_fp' in L, s.__DATA.run.every(r => r.status === 'final')], [true, 'final', false, true], 'B9 鎖好後重讀丟例外 → 鎖定成功、不帶 run_fp（前端重讀）');
 }
 { // B10 讀取次數：鎖定請求比改版前多讀 run、item 各一次（鎖好後重讀「鎖進去那份」）；payroll_month 讀取次數不變
-  let OLDGS = null;
-  try { OLDGS = cp.execFileSync('git', ['-C', ROOT, 'show', 'origin/main:apps-script/Payroll.gs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { OLDGS = null; }
-  if (OLDGS && /function payRunFp_\(/.test(OLDGS)) OLDGS = null;
-  if (OLDGS) {
+  {
     const cnt = (src) => {
       const s = load({ data: fresh(), clock: clock(), today: '2026-11-19', payrollSrc: src }); digest(s);
       vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)}; currentYmTaipei = function () { return __TODAY.slice(0, 7); }; payHolidaySync = function () { return {}; };`, s);
@@ -170,15 +174,12 @@ let FP0 = '';
     };
     const a = cnt(OLDGS), b = cnt(undefined);
     eq([a.ok, b.ok, b.run - a.run, b.item - a.item, b.mRun - a.mRun, b.mItem - a.mItem], [true, true, 2, 1, 0, 0], 'B10 鎖定請求比改版前多讀 run 2 次（確認全部已鎖＋重建；正式環境第 2 次走請求內快取）、item 1 次；payroll_month 讀取次數不變');
-  } else console.log('（沒有 origin/main 改版前的 Payroll.gs 可比：B10 略過）');
+  }
 }
 { // B11 拿掉本功能（tests/helpers/strip-run-fp.js）＝改版前的 Payroll.gs 逐位元組相同：其他「跟舊基準逐字比」的測試靠它
-  let OLDGS = null;
-  try { OLDGS = cp.execFileSync('git', ['-C', ROOT, 'show', 'origin/main:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 1 << 27, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { OLDGS = null; }
   const NOW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
   const strip = require('./helpers/strip-run-fp');
-  if (OLDGS && !/function payRunFp_\(/.test(OLDGS)) eq(strip(NOW) === OLDGS, true, 'B11 拿掉鎖完不重讀的改動 → 跟改版前（origin/main）的 Payroll.gs 逐位元組相同（改動只有這幾段）');
-  else ok(/function payRunFp_\(/.test(NOW) && !/function payRunFp_\(/.test(strip(NOW)), 'B11 拿掉後沒有 payRunFp_（origin/main 已含本功能，改比函式有無）');
+  eq(strip(NOW) === OLDGS, true, 'B11 拿掉鎖完不重讀的改動 → 跟改版前（907da49）的 Payroll.gs 逐位元組相同（改動只有這幾段）');
 }
 
 /* ══════════ 前端 ══════════ */
@@ -321,6 +322,17 @@ const snapState = (c) => clone({ STATUS: c.STATUS, COST_SNAP: c.COST_SNAP, RESUL
   { const t = await flow({ fin: (body, srv) => { srv.status = 'final'; return { ok: true, status: 'final', count: 1, already: true, run_fp: srv.fp }; } });
     eq(t.after, ['payroll_finalize', 'payroll_month'], 'F7 already（先前已鎖）→ 照舊重讀');
   }
+  { const t = await flow({}, async (t) => { t.ctx.costStable = () => { throw new Error('boom'); }; });
+    eq(t.after, ['payroll_finalize', 'payroll_month'], 'F6b 成本快照算出例外、這次沒送 cost_snapshot（試算表可能留著舊快照）→ 照舊重讀');
+  }
+  for (const [lab, fn] of [
+    ['ASOF（月中草稿）', t => { t.ctx.ASOF = { as_of: '2026-10-15' }; }],
+    ['elecPending（選舉假名單待確認）', t => { t.ctx.ELEC_PEND['S|2026-10'] = 1; }],
+    ['monUnsure（讀取失敗旗標）', t => { t.ctx.MON_UNSURE['S|2026-10'] = 1; }],
+  ]) {   // 鎖定鈕一開始就擋這三種；這裡在鎖定請求在途時才出現，只剩 lockNoReload 的 ⑤ 擋得到
+    const t = await flow({ lockHold: true, during: async (t) => { fn(t); } });
+    eq(t.after, ['payroll_finalize', 'payroll_month'], 'F7b 鎖定在途時出現 ' + lab + ' → 照舊重讀');
+  }
   { const t = await flow({ renderThrow: true });
     eq([t.after, t.ctx.STATUS], [['payroll_finalize', 'payroll_month'], 'final'], 'F8 不重讀那條路重畫時出錯 → 改走重讀');
   }
@@ -342,25 +354,23 @@ const snapState = (c) => clone({ STATUS: c.STATUS, COST_SNAP: c.COST_SNAP, RESUL
     ['busy', { ok: false, error: 'busy', message: '忙碌' }], ['recheck_failed', { ok: false, error: 'recheck_failed', message: 'm' }], ['g_rows_fp', { ok: false, error: 'g_rows_fp', message: 'm' }],
     ['no_run', { ok: false, error: 'no_run', message: 'm' }], ['month_not_over', { ok: false, error: 'month_not_over', message: 'm' }], ['unauthorized', { ok: false, error: 'unauthorized' }],
   ];
-  const OLD_SEQ = { stale_run: 'payroll_finalize,payroll_calc' };   // origin/main 已含本功能時的寫死對照（其他失敗都只有 payroll_finalize）
   for (const [lab, resp] of FAILS) {
     const run = async (T) => { const t = mk(T, { fin: () => clone(resp) }); await t.ctx.loadMonth(); await settle(); const n0 = t.log.posts.length; await t.ctx.toggleLock(); await settle();
       return JSON.stringify([t.log.posts.slice(n0), t.ctx.STATUS, t.log.alerts, t.log.toasts.slice(-1)]); };
     const now = await run(H);
-    const old = OLD ? await run(OLD) : JSON.stringify([(OLD_SEQ[lab] || 'payroll_finalize').split(','), 'draft']);
-    ok(OLD ? now === old : now.startsWith(old.slice(0, -1)), 'F11 鎖定失敗（' + lab + '）：請求、狀態、對話框、提示跟改版前相同', [now, old]);
+    const old = await run(OLD);
+    ok(now === old, 'F11 鎖定失敗（' + lab + '）：請求、狀態、對話框、提示跟改版前相同', [now, old]);
   }
   { const run = async (T) => { const t = mk(T, { netFail: true }); t.srv.status = 'final'; await t.ctx.loadMonth(); t.ctx.STATUS = 'draft'; await settle(); const n0 = t.log.posts.length; await t.ctx.toggleLock(); await settle(); return JSON.stringify([t.log.posts.slice(n0), t.ctx.STATUS]); };
     const now = await run(H);
-    ok(!OLD || now === await run(OLD), 'F12 鎖定斷線（network）→ 先問 payroll_status、已鎖才重讀：跟改版前相同', now);
+    ok(now === await run(OLD), 'F12 鎖定斷線（network）→ 先問 payroll_status、已鎖才重讀：跟改版前相同', now);
     eq(JSON.parse(now), [['payroll_finalize', 'payroll_status', 'payroll_month'], 'final'], 'F12 序列＝鎖定、查狀態、重讀');
   }
   { const run = async (T) => { const t = mk(T, { fin: (b, srv) => { srv.status = 'draft'; return { ok: true, status: 'draft', count: 1, run_fp: 'v1:aaa' }; } }); t.srv.status = 'final'; await t.ctx.loadMonth(); await settle(); const n0 = t.log.posts.length; await t.ctx.toggleLock(); await settle(); return JSON.stringify([t.log.posts.slice(n0), t.ctx.STATUS]); };
     const now = await run(H);
-    ok(!OLD || now === await run(OLD), 'F13 解鎖：照舊重讀（解鎖不走這次的捷徑）', now);
+    ok(now === await run(OLD), 'F13 解鎖：照舊重讀（解鎖不走這次的捷徑）', now);
     eq(JSON.parse(now), [['payroll_finalize', 'payroll_month'], 'draft'], 'F13 解鎖序列＝解鎖、重讀');
   }
-  if (!OLD) console.log('（沒有 origin/main 的改版前 payroll.html 可比：F11–F13 用寫死的舊序列）');
 
   console.log('══ 原文檢查 ══');
   { const tl = fnSrcFrom(H, 'toggleLock');
