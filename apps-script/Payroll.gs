@@ -742,12 +742,18 @@ function payClockMissing_(store, sheetName) { return !!PAY_CLOCK_MISSING[payStor
 var PAY_BR_ = null;   // 這個請求的一次讀回狀態（關＝null；payRead／payClockRead 先看它，null 就走原本那行）
 const PAY_BR_PROP_ = 'PAY_BATCH_READ';
 const PAY_BR_STAT_ = 'PAY_BATCH_READ_STAT';
-const PAY_BR_LOST_ = 'PAY_BATCH_READ_LOST_';   // 統計鎖等不到時，這次的摘要另存一鍵（兩個請求同時結束也不會漏掉差異）
+const PAY_BR_LOST_ = 'PAY_BATCH_READ_LOST_';   // 統計鎖拿不到時的暫存格：鍵名＝這個字首＋0..3（固定 4 格），丟棄計數＝字首＋DROP
 const PAY_BR_API_ = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const PAY_BR_FIELDS_ = 'properties.timeZone,sheets(properties(sheetId,title),data(startRow,startColumn,rowData.values(effectiveValue,userEnteredValue.formulaValue,effectiveFormat.numberFormat.type)))';
 const PAY_BR_TZ_ = 'Asia/Taipei', PAY_BR_TZ_MS_ = 8 * 3600000;
 const PAY_BR_PLAN_TTL_ = 21600, PAY_BR_PLAN_MAX_ = 80, PAY_BR_LAST_MAX_ = 20, PAY_BR_DAYS_ = 40;
 const PAY_BR_UNS_ = { uns: 'err' };   // 有錯誤值格（或認不得的值）＝這張不支援
+const PAY_BR_OLD_ = { uns: 'old' };   // 日期／時間格早於 1980-01-01（台北 1974–75 有夏令時間，固定 +8 會差 1 小時）＝這張照舊讀；純時間格（序號 0–1，1899-12-30）除外
+const PAY_BR_FMT_ = { uns: 'fmt' };   // 認不得的數字格式種類（例如將來出現 DURATION）＝這張照舊讀
+const PAY_BR_D1980_ = 29221;          // 1980-01-01 的試算表日期序號
+const PAY_BR_NUMTY_ = { '': 1, NUMBER_FORMAT_TYPE_UNSPECIFIED: 1, TEXT: 1, NUMBER: 1, PERCENT: 1, CURRENCY: 1, SCIENTIFIC: 1 };   // 這幾種＝getValues 給數字
+const PAY_BR_SLOTS_ = 4, PAY_BR_SLOT_MAX_ = 2000, PAY_BR_LOCK_MS_ = 10;   // 統計鎖拿不到：最多 4 格暫存、每格 ≤2000 字；鎖只試 10 毫秒（不讓請求結尾多等）
+const PAY_BR_DROP_ = 'PAY_BATCH_READ_LOST_DROP';   // 暫存格滿了丟掉的次數（只有數字）
 /** 1＝比對、2＝開；認不得的值一律當關（0） */
 function payBrMode_() {
   let v = '';
@@ -779,7 +785,12 @@ function payBrCell_(cell) {
     const n = Number(ev.numberValue);
     if (!isFinite(n)) return PAY_BR_UNS_;
     const nf = cell.effectiveFormat && cell.effectiveFormat.numberFormat, ty = nf ? String(nf.type || '') : '';
-    if (ty === 'DATE' || ty === 'TIME' || ty === 'DATE_TIME') return new Date(Math.round((n - 25569) * 86400000) - PAY_BR_TZ_MS_);
+    if (ty === 'DATE' || ty === 'TIME' || ty === 'DATE_TIME') {
+      if (n < PAY_BR_D1980_ && !(n >= 0 && n < 1)) return PAY_BR_OLD_;
+      // 四捨五入到毫秒（不是無條件捨去：整秒時間有約三成在浮點運算後差 1 毫秒，捨去會錯）
+      return new Date(Math.round((n - 25569) * 86400000) - PAY_BR_TZ_MS_);
+    }
+    if (!PAY_BR_NUMTY_[ty]) return PAY_BR_FMT_;
     return n;
   }
   return PAY_BR_UNS_;
@@ -790,18 +801,18 @@ function payBrGrid_(data) {
   if ((data.startRow || 0) !== 0 || (data.startColumn || 0) !== 0) return { uns: 'shape' };
   const rd = Array.isArray(data.rowData) ? data.rowData : [];
   const raw = [];
-  let lastR = -1, lastC = -1, bad = false;
+  let lastR = -1, lastC = -1, bad = '';
   for (let i = 0; i < rd.length && !bad; i++) {
     const vals = (rd[i] && Array.isArray(rd[i].values)) ? rd[i].values : [];
     const row = raw[i] = [];
     for (let j = 0; j < vals.length; j++) {
       const v = payBrCell_(vals[j]);
-      if (v === PAY_BR_UNS_) { bad = true; break; }
+      if (v === PAY_BR_UNS_ || v === PAY_BR_OLD_ || v === PAY_BR_FMT_) { bad = v.uns; break; }
       row[j] = v;
       if (v !== null) { if (i > lastR) lastR = i; if (j > lastC) lastC = j; }
     }
   }
-  if (bad) return { uns: 'err' };
+  if (bad) return { uns: bad };
   if (lastR < 0) return [['']];
   const out = [];
   for (let i = 0; i <= lastR; i++) {
@@ -998,24 +1009,62 @@ function payBrMerge_(S, br) {
   while (S.diffs.length > PAY_BR_LAST_MAX_) S.diffs.shift();
   return S;
 }
+/** 另一份摘要 x（暫存格）的次數併進 S */
+function payBrAdd_(S, x) {
+  S.tot = S.tot || {};
+  Object.keys(x.tot || {}).forEach(function (t) { payBrCnt_(S.tot, t, Number(x.tot[t]) || 0); });
+  ['fb', 'fail', 'uns', 'ty'].forEach(function (g) { S[g] = S[g] || {}; Object.keys(x[g] || {}).forEach(function (t) { payBrCnt_(S[g], t, Number(x[g][t]) || 0); }); });
+  S.day = S.day || {};
+  Object.keys(x.day || {}).forEach(function (d) { const a = S.day[d] = S.day[d] || [0, 0, 0, 0, 0, 0, 0, 0]; (x.day[d] || []).forEach(function (v, i) { a[i] = (a[i] || 0) + (Number(v) || 0); }); });
+  if (x.cut) payBrCnt_(S, 'cut', Number(x.cut) || 0);
+  S.diffs = (S.diffs || []).concat(x.diffs || []);
+  while (S.diffs.length > PAY_BR_LAST_MAX_) S.diffs.shift();
+  if (x.from && (!S.from || x.from < S.from)) S.from = x.from;
+  if (x.last && (!S.last || x.last > S.last)) S.last = x.last;
+  return S;
+}
+/** 存比對紀錄：統計鎖只試 PAY_BR_LOCK_MS_（不讓請求結尾多等）。
+ *  拿到鎖：主紀錄＋把暫存格併進來（併完才清格）。拿不到：放進第一個空的暫存格（共 PAY_BR_SLOTS_ 格、每格 ≤ PAY_BR_SLOT_MAX_ 字，超過先砍差異明細並計數）；
+ *  格子全滿就丟掉，只在 PAY_BATCH_READ_LOST_DROP 記丟了幾次、其中幾張不同。指令碼屬性最多多用約 8.5K＋4×2K＋幾十字。 */
 function payBrSaveStat_(br) {
-  const st = br.st;
   let lock = null, got = false;
-  // 先用使用者鎖（網頁應用程式以部署者身分執行＝所有請求同一人，不跟薪資寫鎖 getScriptLock 搶）；拿不到這種鎖（丟例外）才退用指令碼鎖（handler 已結束、不在寫鎖內）
+  // 先用使用者鎖（網頁應用程式以部署者身分執行＝所有請求同一人，不跟薪資寫鎖 getScriptLock 搶）；拿不到這種鎖（丟例外）才退用指令碼鎖
   try { lock = LockService.getUserLock(); } catch (e) { lock = null; }
-  try { if (!lock) lock = LockService.getScriptLock(); got = !!lock.tryLock(3000); } catch (e) { got = false; }
+  try { if (!lock) lock = LockService.getScriptLock(); got = !!lock.tryLock(PAY_BR_LOCK_MS_); } catch (e) { got = false; }
   try {
     const P = PropertiesService.getScriptProperties();
     if (got) {
       let S = {};
       try { S = JSON.parse(P.getProperty(PAY_BR_STAT_) || '{}') || {}; } catch (e) { S = {}; }
       payBrMerge_(S, br);
+      const drained = [];
+      for (let i = 0; i < PAY_BR_SLOTS_; i++) {
+        let x = null, raw = null;
+        try { raw = P.getProperty(PAY_BR_LOST_ + i); x = raw ? JSON.parse(raw) : null; } catch (e) { x = null; }
+        if (raw !== null && raw !== undefined) drained.push(i);
+        if (x && x.tot) payBrAdd_(S, x);
+      }
       let s = JSON.stringify(S);
-      while (s.length > 8500 && S.diffs && S.diffs.length) { S.diffs.shift(); s = JSON.stringify(S); }
+      while (s.length > 8500 && S.diffs && S.diffs.length) { S.diffs.shift(); payBrCnt_(S, 'cut'); s = JSON.stringify(S); }
       P.setProperty(PAY_BR_STAT_, s);
-    } else if (st.diff || payBrSum_(st.fail) || payBrSum_(st.uns)) {
-      P.setProperty(PAY_BR_LOST_ + Date.now() + '_' + Math.floor(Math.random() * 1e6), JSON.stringify(payBrMerge_({}, br)).slice(0, 8500));
+      drained.forEach(function (i) { try { P.deleteProperty(PAY_BR_LOST_ + i); } catch (e) { /* 下次再併 */ } });
+      return;
     }
+    const x = payBrMerge_({}, br);
+    let s = JSON.stringify(x);
+    while (s.length > PAY_BR_SLOT_MAX_ && x.diffs && x.diffs.length) { x.diffs.pop(); payBrCnt_(x, 'cut'); s = JSON.stringify(x); }
+    if (s.length > PAY_BR_SLOT_MAX_) { x.ty = {}; x.day = {}; s = JSON.stringify(x); }   // 還是太長（類型組合很多）：只留總數
+    const start = Math.floor(Math.random() * PAY_BR_SLOTS_);
+    for (let k = 0; k < PAY_BR_SLOTS_ && s.length <= PAY_BR_SLOT_MAX_; k++) {
+      const key = PAY_BR_LOST_ + ((start + k) % PAY_BR_SLOTS_);
+      if (P.getProperty(key)) continue;
+      P.setProperty(key, s);
+      return;
+    }
+    let d = {};
+    try { d = JSON.parse(P.getProperty(PAY_BR_DROP_) || '{}') || {}; } catch (e) { d = {}; }
+    d = { n: (Number(d.n) || 0) + 1, diff: (Number(d.diff) || 0) + (Number(br.st.diff) || 0) };
+    P.setProperty(PAY_BR_DROP_, JSON.stringify(d));
   } catch (e) { /* 紀錄寫不了：不影響薪資動作 */ }
   finally { try { if (got) lock.releaseLock(); } catch (e) { /* 不影響 */ } }
 }
@@ -1051,22 +1100,13 @@ function payBrReport_() {
   let S = {};
   try { S = JSON.parse(P.getProperty(PAY_BR_STAT_) || '{}') || {}; } catch (e) { S = {}; }
   let lost = 0;
-  try {
-    const all = P.getProperties();
-    Object.keys(all).forEach(function (k) {
-      if (k.indexOf(PAY_BR_LOST_) !== 0) return;
-      lost++;
-      let x = null;
-      try { x = JSON.parse(all[k]); } catch (e) { x = null; }
-      if (!x || !x.tot) return;
-      S.tot = S.tot || {};
-      Object.keys(x.tot).forEach(function (t) { payBrCnt_(S.tot, t, x.tot[t]); });
-      ['fb', 'fail', 'uns', 'ty'].forEach(function (g) { S[g] = S[g] || {}; Object.keys(x[g] || {}).forEach(function (t) { payBrCnt_(S[g], t, x[g][t]); }); });
-      S.day = S.day || {};
-      Object.keys(x.day || {}).forEach(function (d) { const a = S.day[d] = S.day[d] || [0, 0, 0, 0, 0, 0, 0, 0]; (x.day[d] || []).forEach(function (v, i) { a[i] = (a[i] || 0) + (Number(v) || 0); }); });
-      S.diffs = (S.diffs || []).concat(x.diffs || []);
-    });
-  } catch (e) { /* 讀不到另存的那幾鍵：照主紀錄回 */ }
+  for (let i = 0; i < PAY_BR_SLOTS_; i++) {   // 鎖拿不到時暫存的那幾格（還沒併進主紀錄的）
+    let x = null;
+    try { x = JSON.parse(P.getProperty(PAY_BR_LOST_ + i) || 'null'); } catch (e) { x = null; }
+    if (x && x.tot) { lost++; payBrAdd_(S, x); }
+  }
+  let drop = {};
+  try { drop = JSON.parse(P.getProperty(PAY_BR_DROP_) || '{}') || {}; } catch (e) { drop = {}; }
   const T = S.tot || {}, nReq = (T.req_cmp || 0) + (T.req_on || 0);
   const days = Object.keys(S.day || {}).sort().map(function (d) {
     const a = S.day[d];
@@ -1080,7 +1120,8 @@ function payBrReport_() {
            prefetch_ms_avg: nReq ? Math.round((T.pre_ms || 0) / nReq) : 0,
            fallback: S.fb || {}, fail: S.fail || {}, unsupported: S.uns || {}, type_pairs: S.ty || {},
            days: days, last_diffs: (S.diffs || []).slice(-PAY_BR_LAST_MAX_), lost_keys: lost,
-           verdict: !(T.cmp) ? 'no_data' : (T.diff || 0) > 0 ? 'has_diff' : 'zero_diff_so_far' };
+           lost_dropped: Number(drop.n) || 0, lost_dropped_diff: Number(drop.diff) || 0, diff_detail_cut: Number(S.cut) || 0,
+           verdict: !(T.cmp) ? 'no_data' : ((T.diff || 0) > 0 || (Number(drop.diff) || 0) > 0) ? 'has_diff' : 'zero_diff_so_far' };
 }
 /** 編輯器手動執行：印出比對紀錄摘要（唯讀） */
 function payBatchReadReport() { const r = payBrReport_(); console.log('PAY_BATCH_READ ' + JSON.stringify(r)); return r; }

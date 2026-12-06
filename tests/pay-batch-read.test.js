@@ -6,10 +6,11 @@
  *       找分頁與開試算表的順序與次數，跟基準逐位元組相同；沒送任何 Sheets API、沒寫快取、沒寫比對紀錄。拿掉本包（strip-batch-read）＝基準逐字。
  *   二、比對（compare）：回應、格子、找分頁順序跟基準相同（計算用現行讀法）；新讀法轉出來的值逐格相同（0 差異）；紀錄看得到比了幾張。
  *   三、開（on）：回應與格子跟基準相同；真的有分頁改用新讀法（實際 getDataRange 次數變少）。
- *   四、各種格子型別（數字、日期、日期時間、只有時間、空白、布林、字串數字、前導零、公式結果、尾端空白列欄、錯誤值、不是 A1 起）轉換對照。
+ *   四、各種格子型別（數字、日期、日期時間、只有時間、空白、布林、字串數字、前導零、公式結果、尾端空白列欄、錯誤值、不是 A1 起）轉換對照；
+ *       整秒時間四捨五入到毫秒（捨去／進位反證會錯）；時長超過一天、1980 年以前的日期、認不得的格式種類＝那張照舊讀。
  *   五、新讀法失敗（沒權杖、fetchAll 丟例外、403、429、500、400、回應不是 JSON、時區不是台北）：自動照現行讀法、結果相同、記失敗次數。
  *   六、寫過、失效、進寫鎖之後不用新讀法那份（不會拿到寫入前的舊值）。
- *   七、比對紀錄：造差異抓得到（哪張表哪一格、兩邊型別代碼），不含值、姓名、試算表 ID、權杖；payroll_status 帶 batch_read 才附摘要。
+ *   七、比對紀錄：（統計鎖只試 10 毫秒；拿不到放固定 4 格暫存、滿了丟掉並計數）造差異抓得到（哪張表哪一格、兩邊型別代碼），不含值、姓名、試算表 ID、權杖；payroll_status 帶 batch_read 才附摘要。
  * 假 Apps Script＝tests/helpers/gs-sandbox.js；getDataRange 改成跟真的一樣只到有內容的最後一列／欄。全部虛構資料。
  */
 'use strict';
@@ -381,6 +382,54 @@ const stripTm = (text) => { const mm = /,"_timing":(\{.*\})\}$/.exec(text); retu
   const res = JSON.parse(w.run('(function(){ var sh = getSS().getSheetByName("typetest"); var cur = readSheetAsObjects(sh); PAY_BR_ = payBrNew_(2, "t", "SSLGF"); payBrPrefetch_(PAY_BR_, [["SELF", "' + gid + '", "typetest"]]); var got = payBrGot_(sh, "p|typetest"); var used = PAY_BR_.st.used; PAY_BR_ = null; ' +
     'var enc = function (o) { return JSON.stringify(o, function (k, v) { var x = this[k]; return x instanceof Date ? "D" + x.getTime() : v; }); }; return JSON.stringify({ same: enc(cur) === enc(got), used: used, types: got.rows.map(function (r) { return Object.keys(r).map(function (k) { return payBrTy_(r[k]); }).join(""); }) }); })()'));
   eq(res, { same: true, used: 1, types: ['13114531213', '13214532223'] }, '四 端到端：數字、字串、空白、前導零、布林、日期時間、只有時間、百分比、JSON 字串、尾端空白列——on 讀到的跟現行逐格相同（含型別）');
+  // 時間換算釘住「四捨五入到毫秒」：整秒時間（純時間、日期時間）逐秒對；換成無條件捨去／進位會錯（反證）
+  {
+    const conv = (mm, sers) => JSON.parse(mm.run('JSON.stringify(' + JSON.stringify(sers) + '.map(function (a) { var v = payBrCell_({ effectiveValue: { numberValue: a[0] }, effectiveFormat: { numberFormat: { type: a[1] } } }); return v instanceof Date ? v.getTime() : "X"; }))'));
+    const sers = [], want = [];
+    for (let s = 0; s < 86400; s += 7) { sers.push([s / 86400, 'TIME']); want.push(tpe(1899, 12, 30) + s * 1000); }   // 純時間（0–1），每 7 秒一個
+    const d0 = ser(tpe(2026, 11, 30));
+    for (let s = 0; s < 86400; s += 13) { sers.push([d0 + s / 86400, 'DATE_TIME']); want.push(tpe(2026, 11, 30) + s * 1000); }   // 日期＋整秒時間
+    for (let s = 0; s < 86400; s += 61) { const ms = tpe(2026, 12, 1) + s * 1000; sers.push([ser(ms), 'DATE_TIME']); want.push(ms); }
+    const got = conv(m, sers);
+    eq(got.filter((x, i) => x !== want[i]).length, 0, '四 整秒時間 ' + sers.length + ' 個（純時間、日期時間兩種序號算法）：換回的毫秒全部剛好');
+    [['floor', 'Math.floor'], ['ceil', 'Math.ceil'], ['trunc', 'Math.trunc']].forEach(([nm, fn]) => {
+      const mut = NEW_SRC.replace('Math.round((n - 25569) * 86400000)', fn + '((n - 25569) * 86400000)');
+      if (mut === NEW_SRC) { eq('沒換到', '換到', '四 反證 ' + nm + '：程式文字對不上'); return; }
+      const bad = conv(mkWorld(mut, {}), sers).filter((x, i) => x !== want[i]).length;
+      ok(bad > sers.length * 0.05, '四 反證：四捨五入換成 ' + nm + ' 會錯 ' + bad + '/' + sers.length + ' 個（測試抓得到）');
+    });
+  }
+  // 時長（[h]:mm，API 報成 TIME）、認不得的格式種類、1980 年以前的日期：照現行讀法（不支援）
+  const more = [
+    ['時長未滿一天（[h]:mm 8:30＝TIME 0.354…）→ 1899-12-30 08:30（同 getValues）', [{ values: [nv(8.5 / 24, 'TIME')] }], [[{ D: tpe(1899, 12, 30, 8, 30, 0) }]]],
+    ['純時間 0（00:00）→ 1899-12-30 00:00', [{ values: [nv(0, 'TIME')] }], [[{ D: tpe(1899, 12, 30) }]]],
+    ['時長超過一天（[h]:mm 36:00＝TIME 1.5）→ 不支援 old', [{ values: [nv(1.5, 'TIME')] }], 'UNS:old'],
+    ['負的時間（TIME −0.5）→ 不支援 old', [{ values: [nv(-0.5, 'TIME')] }], 'UNS:old'],
+    ['格式種類 DURATION（API 目前沒有、將來若出現）→ 不支援 fmt', [{ values: [nv(1.5, 'DURATION')] }], 'UNS:fmt'],
+    ['格式種類認不得（FOO）→ 不支援 fmt', [{ values: [sv('h'), nv(3, 'FOO')] }], 'UNS:fmt'],
+    ['格式種類 NUMBER_FORMAT_TYPE_UNSPECIFIED → 數字', [{ values: [nv(3, 'NUMBER_FORMAT_TYPE_UNSPECIFIED')] }], [[3]]],
+    ['1975-06-01（台北夏令時間那年）DATE → 不支援 old', [{ values: [nv(ser(tpe(1975, 6, 1)), 'DATE')] }], 'UNS:old'],
+    ['1979-07-15 DATE_TIME（1979 也有夏令時間）→ 不支援 old', [{ values: [nv(ser(tpe(1979, 7, 15, 12)), 'DATE_TIME')] }], 'UNS:old'],
+    ['1979-12-31 23:59:59 → 不支援 old', [{ values: [nv(ser(tpe(1979, 12, 31, 23, 59, 59)), 'DATE_TIME')] }], 'UNS:old'],
+    ['1980-01-01 00:00 → 日期（界線含）', [{ values: [nv(29221, 'DATE')] }], [[{ D: tpe(1980, 1, 1) }]]],
+    ['1900-01-01（序號 2）DATE → 不支援 old', [{ values: [nv(2, 'DATE')] }], 'UNS:old'],
+    ['同一張有一格 1975 日期 → 整張不支援', [{ values: [sv('h'), nv(ser(tpe(2026, 11, 30)), 'DATE')] }, { values: [sv('x'), nv(ser(tpe(1975, 1, 1)), 'DATE')] }], 'UNS:old'],
+    ['1975 年的序號但格式是數字 → 照樣是數字（只看日期類格式）', [{ values: [nv(27395, 'NUMBER')] }], [[27395]]],
+  ];
+  more.forEach(([nm, rd, want]) => eq(g({ startRow: 0, startColumn: 0, rowData: rd }), want, '四 ' + nm));
+  // 端到端：一張有 1975 年日期的分頁 → on 照現行讀法讀那張（uns.old、fb.uns），讀到的跟現行相同；別張照用新讀法
+  {
+    const w2 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'on' }, (x) => fakeApi(x));
+    const osh = w2.self.insertSheet('oldtest');
+    osh.values.push(['id', 'born']);
+    osh.values.push(['E1', new w2.sb.Date(tpe(1975, 6, 1, 0, 0, 0))]);
+    const okSh = w2.self.insertSheet('newtest');
+    okSh.values.push(['id', 'when']);
+    okSh.values.push(['E1', new w2.sb.Date(tpe(2026, 11, 3, 9, 0, 5))]);
+    const r2 = JSON.parse(w2.run('(function(){ var ss = getSS(); var a = ss.getSheetByName("oldtest"), b = ss.getSheetByName("newtest"); var ca = readSheetAsObjects(a), cb = readSheetAsObjects(b); PAY_BR_ = payBrNew_(2, "t", "SSLGF"); payBrPrefetch_(PAY_BR_, [["SELF", "' + osh.getSheetId() + '", "oldtest"], ["SELF", "' + okSh.getSheetId() + '", "newtest"]]); var ga = payBrGot_(a, "p|oldtest"), gb = payBrGot_(b, "p|newtest"); var st = PAY_BR_.st; PAY_BR_ = null; ' +
+      'var enc = function (o) { return JSON.stringify(o, function (k, v) { var x = this[k]; return x instanceof Date ? "D" + x.getTime() : v; }); }; return JSON.stringify({ sameA: enc(ca) === enc(ga), sameB: enc(cb) === enc(gb), used: st.used, uns: st.uns, fb: st.fb }); })()'));
+    eq(r2, { sameA: true, sameB: true, used: 1, uns: { old: 1 }, fb: { uns: 1 } }, '四 端到端：有 1975 年日期那張照現行讀法（uns.old、fb.uns）、讀到的相同；另一張照用新讀法');
+  }
 }
 
 /* ── 五、新讀法失敗：自動照現行讀法、結果相同、記失敗次數 ── */
@@ -408,14 +457,46 @@ const stripTm = (text) => { const mm = /,"_timing":(\{.*\})\}$/.exec(text); retu
   const W3 = run(m3);
   eq(diffIdx(W3, A, (x) => x.text + x.snap), [], '五 某份 400 一次：回應與格子相同');
   ok(stat(m3).fail.bad_req === 1 && stat(m3).tot.used >= 30, '五 某份 400：只失敗一次，清單拿掉那份後重新學、之後照常用新讀法');
-  // 統計鎖等不到：有差異或失敗的那次另存一鍵，摘要照樣算得到
-  const m4 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'on' }, (w) => { fakeApi(w, { code: 403 }); w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: () => ({ tryLock: () => false, releaseLock: () => {} }) }); });
-  run(m4, STEPS.slice(0, 3));
-  const lostK = Object.keys(m4.props).filter((k) => /^PAY_BATCH_READ_LOST_/.test(k));
-  const rep4 = JSON.parse(m4.run('JSON.stringify(payBrReport_())'));
-  ok(lostK.length >= 1 && !m4.props.PAY_BATCH_READ_STAT && rep4.fail.perm >= 1 && rep4.lost_keys === lostK.length, '五 統計鎖等不到：失敗那次另存 ' + lostK.length + ' 鍵、摘要照樣看得到 fail.perm');
-  m4.run('payBatchReadReset()');
-  eq(Object.keys(m4.props).filter((k) => /^PAY_BATCH_READ_(STAT|LOST)/.test(k)), [], '五 payBatchReadReset 連另存的鍵一起清');
+  // 統計鎖拿不到（B1／B2）：鎖只試極短時間、不多等；暫存最多 4 格、每格 ≤2000 字；滿了丟掉並計數；拿到鎖時併回主紀錄
+  {
+    const waits = [];
+    let lockOk = false;
+    const lk = () => ({ tryLock: (ms) => { waits.push(ms); return lockOk; }, releaseLock: () => {} });
+    const m4 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'on' }, (w) => { fakeApi(w, { code: 403 }); w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: lk }); });   // 只換統計用的使用者鎖（薪資寫鎖照常）
+    const W4 = [];
+    for (let k = 0; k < 3; k++) { m4.setNow('2026-11-29T10:00:00'); W4.push.apply(W4, run(m4)); }   // 3 輪 × 17 步，全部 403、鎖全拿不到
+    const brKeys = () => Object.keys(m4.props).filter((k) => /^PAY_BATCH_READ_(STAT|LOST)/.test(k)).sort();
+    const brSize = () => brKeys().reduce((a, k) => a + k.length + String(m4.props[k]).length, 0);
+    const nReq = W4.filter((x) => TM.indexOf(x.action) >= 0 && x.label !== '錯的金鑰').length;
+    const rep4 = JSON.parse(m4.run('JSON.stringify(payBrReport_())'));
+    eq(brKeys(), ['PAY_BATCH_READ_LOST_0', 'PAY_BATCH_READ_LOST_1', 'PAY_BATCH_READ_LOST_2', 'PAY_BATCH_READ_LOST_3', 'PAY_BATCH_READ_LOST_DROP'], '五 B1 鎖 3 輪都拿不到（' + nReq + ' 次請求）：只用固定 4 格暫存＋1 個丟棄計數，不會一直長新鍵');
+    ok(brKeys().slice(0, 4).every((k) => String(m4.props[k]).length <= 2000) && brSize() <= 4 * 2100 + 200, '五 B1 每格 ≤2000 字、合計 ' + brSize() + ' 字（上限約 8.6K）');
+    eq([rep4.lost_keys, rep4.requests + rep4.lost_dropped, rep4.lost_dropped > 0, (rep4.fail.perm || 0) >= 1], [4, nReq, true, true], '五 B1 摘要：暫存 4 格的次數照算、丟掉的 ' + rep4.lost_dropped + ' 次有計數（暫存＋丟掉＝全部 ' + nReq + ' 次請求）');
+    ok(waits.length >= nReq && waits.every((ms) => typeof ms === 'number' && ms <= 50), '五 B2 每次只試鎖 ' + Array.from(new Set(waits)).join('/') + ' 毫秒（≤50，不讓請求結尾多等；舊版 3000）');
+    eq(diffIdx(W4.slice(0, STEPS.length - 1), A.slice(0, STEPS.length - 1), (x) => x.text + x.snap), [], '五 B1 鎖拿不到、暫存滿了：第一輪回應與格子照樣跟基準相同');
+    // 鎖又拿得到：暫存格併回主紀錄、格子清掉，總次數不變（多了這一次）
+    lockOk = true;
+    m4.setNow('2026-11-29T10:00:00');
+    run(m4, STEPS.slice(0, 1));
+    const rep4b = JSON.parse(m4.run('JSON.stringify(payBrReport_())'));
+    eq([brKeys(), rep4b.lost_keys, rep4b.requests, rep4b.lost_dropped], [['PAY_BATCH_READ_LOST_DROP', 'PAY_BATCH_READ_STAT'], 0, rep4.requests + 1, rep4.lost_dropped], '五 B1 鎖拿到時：4 格併進主紀錄並清掉、請求數＝之前＋1、丟棄計數保留');
+    m4.run('payBatchReadReset()');
+    eq(brKeys(), [], '五 payBatchReadReset 連暫存格、丟棄計數一起清');
+    // 有差異的請求被丟掉：丟棄計數記「其中幾張不同」，判定照樣 has_diff
+    const m6 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare', PAY_BATCH_READ_LOST_0: '{"tot":{"req_cmp":1}}', PAY_BATCH_READ_LOST_1: '{"tot":{"req_cmp":1}}', PAY_BATCH_READ_LOST_2: '{"tot":{"req_cmp":1}}', PAY_BATCH_READ_LOST_3: '{"tot":{"req_cmp":1,"cmp":1}}' }, (w) => {
+      fakeApi(w, { tweak: (id, t, rd) => { if (id === 'SELF' && /master/.test(t) && rd[2]) rd[2].values[1] = { effectiveValue: { numberValue: 777 } }; } });
+      w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: () => ({ tryLock: () => false, releaseLock: () => {} }) });
+    });
+    run(m6, STEPS.slice(0, 2));
+    const rep6 = JSON.parse(m6.run('JSON.stringify(payBrReport_())'));
+    eq([rep6.lost_dropped, rep6.lost_dropped_diff >= 1, rep6.verdict], [2, true, 'has_diff'], '五 B1 暫存滿時有差異的請求被丟：丟棄計數記到不同張數、判定 has_diff（不會漏報）');
+    // 單格太長（差異明細很多、很長）：先砍明細並計數，次數照留
+    const m7 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare' }, (w) => { w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: () => ({ tryLock: () => false, releaseLock: () => {} }) }); });
+    m7.run('(function(){ var br = payBrNew_(1, "payroll_calc", "SSLGF"); br.st.cmp = 20; br.st.diff = 20; br.st.cells = 20; for (var i = 0; i < 20; i++) br.st.det.push({ k: "p." + new Array(120).join("y") + i, r: i, c: 1 }); payBrSaveStat_(br); })()');
+    const rep7 = JSON.parse(m7.run('JSON.stringify(payBrReport_())'));
+    const slotLens = [0, 1, 2, 3].map((i) => String(m7.props['PAY_BATCH_READ_LOST_' + i] || '').length);
+    ok(Math.max.apply(null, slotLens) > 1000 && slotLens.every((n) => n <= 2000) && rep7.diff_sheets === 20 && rep7.diff_detail_cut >= 1 && rep7.lost_keys === 1, '五 B1 差異明細很長：那格仍 ≤2000（' + Math.max.apply(null, slotLens) + ' 字）、砍掉的明細 ' + rep7.diff_detail_cut + ' 筆有計數、不同張數 20 照算');
+  }
   // 使用者鎖拿不到（丟例外）→ 退用指令碼鎖，紀錄照常寫
   const m5 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare' }, (w) => { fakeApi(w); w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: () => { throw new Error('匿名請求沒有使用者鎖'); } }); });
   const W5 = run(m5, STEPS.slice(0, 2));
