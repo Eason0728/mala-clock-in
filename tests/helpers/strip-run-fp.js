@@ -12,7 +12,7 @@ const PAIRS = [
 const FIN_BEGIN = '  /* 鎖完不重讀（2026-12-06 主管選甲）：鎖好之後，用跟 payroll_month 同一支 payBuildRunResults 從試算表重新讀出「鎖進去的那份」';
 const FIN_END = "    payTmMark_('fin.run_fp');   // 鎖好後重讀 run／item 算指紋\n  }\n";
 module.exports = function stripRunFp(src) {
-  let s = String(src);
+  let s = require('./strip-batch-read')(String(src));   // 一次讀回多張（2026-12-06）一起拿掉
   const cnt = (x) => s.split(x).length - 1;
   const n = [cnt(FN_BEGIN), cnt(FN_END), cnt(FIN_BEGIN), cnt(FIN_END)].concat(PAIRS.map((p) => cnt(p[0])));
   if (n.every((x) => x === 0)) return s;
