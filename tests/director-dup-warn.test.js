@@ -18,7 +18,7 @@ const eq = (got, want, m) => {
 const J = (x) => JSON.parse(JSON.stringify(x));
 const KEY = 'test-admin-key';
 const AS = path.join(__dirname, '..', 'apps-script');
-const NEWP = fs.readFileSync(path.join(AS, 'Payroll.gs'), 'utf8');
+const NEWP = require('./helpers/strip-sched-free')(fs.readFileSync(path.join(AS, 'Payroll.gs'), 'utf8'));   // 鎖月班表查不到放行零資料的人（2026-12-06，tests/sched-free-lock.test.js 守）先換回：這支只守 dir_warn
 const SP = fs.readFileSync(path.join(AS, 'SchedPub.gs'), 'utf8');
 
 // 改版前的基準：固定 commit 3d357ce（2026-12-03 gf@359 上線版的 origin/main，含 #278 #280 #282 #283 #285）。不用 origin/main（會跟著變）。

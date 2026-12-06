@@ -9,7 +9,7 @@ const CONST = "/* 支援門市的「上班忘刷卡／下班忘刷卡／第N段�
 const LINE_NEW = "          const g = payXsupForgetCards_(rec.status_text, ym);   // 無打卡、整段沒打、2026-11 起含「…忘刷卡」（判斷只在這一支）\n";
 const LINE_OLD = "          let g = payMissingCards(rec.status_text);\n          // 整段沒打卡也算忘刷（同 payNoPunchSeg_；那支在測試抽取範圍外，這裡就地判斷）\n          if (!g && String(rec.status_text || '').split('、').some(function (x) { return x.trim() === '該段無打卡'; })) g = 2;\n";
 module.exports = function stripXsupForgetCard(src) {
-  let s = String(src);
+  let s = require('./strip-sched-free')(String(src));   // 鎖月班表查不到放行零資料的人（2026-12-06）也先換回
   const cnt = (x) => s.split(x).length - 1;
   const n = [cnt(FN_BEGIN), cnt(FN_END), cnt(CONST), cnt(LINE_NEW)];
   if (n.every((x) => x === 0)) return s;
