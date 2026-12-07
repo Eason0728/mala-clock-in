@@ -93,11 +93,20 @@ try:
             pg.evaluate("$('ym').value='2026-11'; $('ym').dispatchEvent(new Event('change'))"); pg.wait_for_timeout(2500)
             pg.evaluate("window.__ls=[]; const _s=localStorage.setItem.bind(localStorage); localStorage.setItem=function(k,v){ window.__ls.push(k); return _s(k,v); }; 0")
             pg.click('button[data-p="run"]'); pg.wait_for_timeout(300)
+            pg.evaluate("window.__pr=0; window.print=function(){ window.__pr++; }; window.open=function(){ window.__pr++; return null; }; 0")
+            dls = []; pg.on('download', lambda d: dls.append(d.suggested_filename))
+            # 夾具（第 2 輪）：薪資計算頁放一組同名 radio（勾 a）＋同名欄位，記進複本——覆蓋層若留著 name，放進畫面時會把真正那組的勾選搶走
+            pg.evaluate("""()=>{ const c=document.querySelector('#p-run .card'); const d=document.createElement('div'); d.id='fxr';
+                d.innerHTML='<input type="radio" name="fxgrp" value="a" checked><input type="radio" name="fxgrp" value="b"><input type="text" name="fxname" value="x">';
+                c.appendChild(d); snapTake(['run']); return 0; }""")
             ok(bname + ' 前提：SSLGF 2026-11 讀好、薪資計算有表格', pg.evaluate("STORE==='SSLGF'&&RESULTS.length>0&&!LOAD_INFLIGHT"), pg.evaluate("[STORE,RESULTS.length]"))
             # 第一次去 TESTB：沒有覆蓋層
             cfg['hold'] = (('TESTB', '2026-11'),)
             pg.evaluate("window.__sw=switchStore('TESTB'); 0"); pg.wait_for_timeout(500)
             ok(bname + ' E 第一次去 TESTB（沒看過）：沒有覆蓋層', pg.evaluate("!document.getElementById('snapOv')&&!OV_ON"))
+            ok(bname + ' G 切換當下左上品牌名就換成測試二店（月資料還沒回來）', pg.inner_text('#brandName') == '測試二店' and pg.evaluate('!!LOAD_INFLIGHT'), pg.inner_text('#brandName'))
+            pg.evaluate("$('msg').textContent=''; window.__ex=[]; ['exportCSV','exportExcel','exportPDF','printSlip'].forEach(n=>{ try{ window[n](); }catch(e){ window.__ex.push(n+':'+e.message); } }); 0"); pg.wait_for_timeout(800)
+            ok(bname + ' F 第一次去 TESTB、新資料還沒回來：匯出 Excel／CSV／PDF、列印都不出（不會出上一家店的金額）、提示「讀取中…」', pg.evaluate('window.__pr') == 0 and not dls and pg.inner_text('#msg') == '讀取中…' and not pg.evaluate('window.__ex'), (pg.evaluate('window.__pr'), dls, pg.inner_text('#msg'), pg.evaluate('window.__ex')))
             release(); pg.wait_for_timeout(2500)
             # 切回 SSLGF：覆蓋層
             cfg['hold'] = (('SSLGF', '2026-11'),)
@@ -115,6 +124,11 @@ try:
             ok(bname + ' E 覆蓋層是上次的薪資表（有同仁姓名）', '測試甲' in ov['text'], ov['text'][:200])
             ok(bname + ' E 提示列「這是 HH:MM 看過的資料（灰色、不能操作）。正在讀取最新資料，讀好會自動換上。」', re.search(r'這是 \d{2}:\d{2} 看過的資料（灰色、不能操作）。正在讀取最新資料，讀好會自動換上。', ov['bar']) is not None, ov['bar'])
             ok(bname + ' E 覆蓋層消毒：沒有 id、沒有 on* 事件、沒有 name；欄位按鈕 %d 個全停用' % ov['ctl'], ov['ids'] == 0 and ov['on'] == 0 and ov['names'] == 0 and ov['ctl'] > 0 and ov['enabled'] == 0, ov)
+            ok(bname + ' E 夾具：覆蓋層裡的同名 radio／欄位沒有 name，真正那組 radio 的勾選沒被搶走（仍勾 a）', pg.evaluate("document.querySelectorAll('#snapOv [name]').length===0 && document.querySelectorAll('#snapOv input[type=radio]').length===2 && document.querySelector('#p-run input[name=fxgrp][value=a]').checked===true"),
+               pg.evaluate("[document.querySelectorAll('#snapOv [name]').length, document.querySelector('#p-run input[name=fxgrp][value=a]').checked]"))
+            ok(bname + ' G 覆蓋層期間左上品牌名是切到的測試店', pg.inner_text('#brandName') == '測試店', pg.inner_text('#brandName'))
+            pg.evaluate("$('msg').textContent=''; window.__ex=[]; ['exportCSV','exportExcel','exportPDF','printSlip'].forEach(n=>{ try{ window[n](); }catch(e){ window.__ex.push(n+':'+e.message); } }); 0"); pg.wait_for_timeout(800)
+            ok(bname + ' F 覆蓋層顯示中：匯出、列印都不出、提示「讀取中…」', pg.evaluate('window.__pr') == 0 and not dls and pg.inner_text('#msg') == '讀取中…', (pg.evaluate('window.__pr'), dls, pg.inner_text('#msg')))
             ok(bname + ' E 灰底（grayscale）＋真正的鎖定鈕只有一顆且看不到', 'grayscale' in ov['filter'] and ov['dupLock'] == 1 and not ov['lockVisible'], ov)
             # 點覆蓋層裡的按鈕：什麼都不送
             k2 = len(seen)
@@ -145,6 +159,8 @@ try:
             release(); pg.wait_for_timeout(3000)
             st = pg.evaluate("""()=>({ ov: !!document.getElementById('snapOv'), main: getComputedStyle(document.querySelector('main')).display, inert: document.querySelector('main').hasAttribute('inert'),
                 bar: !!document.getElementById('loadBar'), loading: document.body.classList.contains('loading'), key: STORE+'|'+ym(), att: ATT_KEY, lockOk: !!document.getElementById('lockBtn').offsetParent })""")
+            pg.evaluate("printSlip(); 0"); pg.wait_for_timeout(300)
+            ok(bname + ' F 對照：新資料到了之後列印照常', pg.evaluate('window.__pr') == 1, pg.evaluate('window.__pr'))
             ok(bname + ' E 新資料到了：覆蓋層、提示列收掉，真正畫面回來可以按', not st['ov'] and st['main'] != 'none' and not st['inert'] and not st['bar'] and not st['loading'] and st['att'] == 'SSLGF|2026-11' and st['lockOk'], st)
             # D：讀取過久＋重試
             pg.evaluate("SLOW_MS=1500; 0")

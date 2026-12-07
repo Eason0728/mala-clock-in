@@ -1352,12 +1352,12 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
      結束時只有清掉 LOAD_INFLIGHT 的那支（＝最新那支）才放開。以前每支各加一格，被取代的舊讀取卡在 Google 117 秒，整頁就灰 117 秒。 */
   const busyTaken=!!LOAD_INFLIGHT;
   const t0=(LOAD_INFLIGHT&&LOAD_INFLIGHT.key===reqKey&&LOAD_INFLIGHT.t0)||Date.now();   // 讀取過久提示從哪時開始算（同一個店月接手＝沿用；重試會自己歸零）
-  LOAD_INFLIGHT={seq,key:reqKey,t0};
+  const inf={seq,key:reqKey,t0,waitW:false}; LOAD_INFLIGHT=inf;   // waitW＝正在排隊等寫入（名單同步、存檔）結束：這時按重試也一樣要等，提示列改說在等什麼、不給重試（第 2 輪）
   const stale=()=>seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey;   // 被新的切換／重讀取代
   try{
     if(!busyTaken) setBusy(true);   // 放在 try 裡：它丟例外時 finally 也會清旗標、喚醒排隊的重算
     if(typeof ovLoadEvt==='function') ovLoadEvt('start',reqKey,seq);
-    if(WRITING>0){ await writeIdle(reqKey.slice(0,reqKey.lastIndexOf('|'))); if(stale()) return true; if(!(pre&&preGen!=null)) g0=RES_GEN[reqKey]||0; }   // 規則二：有寫入在途就先排隊，寫入結束才發讀取（等的期間切了店月＝新的載入接手）；別家店的名單自動同步不用等（切換順暢包 B，見 writeBlocks）
+    if(WRITING>0){ inf.waitW=true; try{ await writeIdle(reqKey.slice(0,reqKey.lastIndexOf('|'))); } finally{ inf.waitW=false; } if(stale()) return true; if(!(pre&&preGen!=null)) g0=RES_GEN[reqKey]||0; }   // 規則二：有寫入在途就先排隊，寫入結束才發讀取（等的期間切了店月＝新的載入接手）；別家店的名單自動同步不用等（切換順暢包 B，見 writeBlocks）
     if(opts&&opts.invalidate==='att') ATT_KEY='';   // 規則三：這次讀取是為了讀回後端剛被改過的內容；讀到之前出勤表單視同沒讀到
     vClear();
     const r=await (pre||post('payroll_month',{ym:ym(),inputs:{},att_fmt:2},{stale}));   // stale：還在本頁排隊、沒送出前就被取代＝不送（切換順暢包 A）
@@ -2854,13 +2854,14 @@ function ovLoadEvt(ev,key,seq){
 /** 提示列要講什麼（純判斷，不碰畫面）：{h: HTML（空字串＝不顯示）, retry: 要不要有「重試」} */
 function loadBarInfo(){
   const key=STORE+'|'+ym(), L=LOAD_INFLIGHT, s=OV_ON?ovWant():null;
-  const ms=(L&&L.key===key&&L.t0)?Date.now()-L.t0:0, waited=Math.floor(ms/1000), slow=!!L&&ms>=SLOW_MS, fail=!L&&OV_FAIL===key;
+  const ms=(L&&L.key===key&&L.t0)?Date.now()-L.t0:0, waited=Math.floor(ms/1000), slow=!!L&&ms>=SLOW_MS, fail=!L&&OV_FAIL===key, waitW=!!(L&&L.waitW);
   let h='', retry=false;
   if(s&&fail) h='最新資料沒有讀取成功，下面是 <span class="lb-time">'+esc(snapTime(s.at))+'</span> 看過的資料（灰色、不能操作）。可以按「重試」，或切到別的門市／月份。';
   else if(fail) h='最新資料沒有讀取成功，可以按「重試」再讀一次。';
   else if(s) h='這是 <span class="lb-time">'+esc(snapTime(s.at))+'</span> 看過的資料（灰色、不能操作）。正在讀取最新資料，讀好會自動換上。';
-  if(slow) h+=(h?'<br>':'')+'還在讀取（已等 '+waited+' 秒），Google 回應比較慢。可以繼續等、按「重試」，或先切到別的門市／月份。';
-  retry=fail||slow;
+  if(slow&&waitW) h+=(h?'<br>':'')+'正在等同仁名單同步或剛才的儲存完成（已等 '+waited+' 秒），完成後會自動讀取最新資料，不用按重試；也可以先切到別的門市／月份。';   // 排隊等寫入時重試沒有用：不給重試鈕（第 2 輪）
+  else if(slow) h+=(h?'<br>':'')+'還在讀取（已等 '+waited+' 秒），Google 回應比較慢。可以繼續等、按「重試」，或先切到別的門市／月份。';
+  retry=fail||(slow&&!waitW);
   return {h,retry};
 }
 /** 畫面上方的提示列：覆蓋層的時間、讀取過久、讀取失敗＋重試。沒有要講的就收起來。 */
@@ -2907,6 +2908,7 @@ async function switchStore(code){
   // 原本只有切月份會問，切門市是靜默丟掉）
   if(!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
   STORE=String(code); localStorage.setItem('pay_store',STORE); vClear();
+  if(typeof applyBrand==='function') applyBrand();   // 左上品牌名／標誌切換當下就換成新店（只換畫面，第 2 輪）；以前要等月資料回來，覆蓋層期間還寫著上一家店
   attFollowTop();   // 出勤紀錄表跟著最上方的門市：舊表立刻清掉（不等 loadMonth），在出勤分頁就同時載新的（代轉自己排隊，同時最多 3 件）
   if(typeof ovSwitch==='function') ovSwitch();   // 先顯示這家店上次看過的結果（唯讀覆蓋層，切換順暢包 E）
   /* 月資料先發、目前開著的分頁同時讀（切換順暢包 C）：以前等月資料回來（約 12 秒）才發打卡紀錄／儀表板／集團總覽。
@@ -3989,8 +3991,11 @@ function monUnsure(){ return !!MON_UNSURE[STORE+'|'+ym()]; }
 /* 匯出前：畫面上的月資料剛才沒讀成功 → 講清楚是「不確定」不是「沒算」（字句是草稿，Eason 尚未確認，2026-11-22）。回 true＝已擋下 */
 const MON_UNSURE_MSG='這個月的資料剛才沒有讀取成功，請重新整理頁面、確認金額後再匯出';
 function monUnsureStop(){ if(!monUnsure()) return false; toast(MON_UNSURE_MSG,true); return true; }
+/* 匯出／列印的第二道（2026-12-07 切換順暢包第 2 輪）：月資料正在讀（切門市／月份後新資料還沒回來、開頁載入中）或正顯示上次結果的覆蓋層時，
+   畫面上的 RESULTS 還是上一個店月的——一律不匯出、不列印，提示沿用「讀取中…」。monUnsureStop 仍是第一行（讀取失敗旗標的唯一判斷不變）。 */
+function readExportStop(){ if(!(LOAD_INFLIGHT||BOOT_BUSY||(typeof OV_ON!=='undefined'&&OV_ON))) return false; toast('讀取中…',true); return true; }
 /* 薪資單頁「列印 / 存成 PDF」：讀取失敗時畫面上可能還是上一個月的薪資單，同匯出一樣先擋（Codex 複審 2026-11-22 SHOULD-FIX 1） */
-function printSlip(){ if(monUnsureStop()) return; window.print(); }
+function printSlip(){ if(monUnsureStop()) return; if(readExportStop()) return; window.print(); }
 function elecBtns(){ const p=elecPending(), lb=$('lockBtn'), cb=$('calcBtn'); if(lb&&!LOCK_BUSY) lb.disabled=monBlocked(); if(cb) cb.disabled=p; }   // 重新計算鈕不看讀取失敗旗標：重算成功後會重新載入，載入成功才解開（doCalc）
 /* 同後端 payInRosterYm_（防漂移測試 election-day-emp 會拿兩邊比）：主檔 active 是 true；或已停用但離職日（YYYY-MM-DD）在這個月或之後。 */
 function elecLeaveYmd(v){ const t=String(v==null?'':v).trim();
@@ -4143,7 +4148,7 @@ function renderSlip(){
 
 /* ═════ 匯出 ═════ */
 function exportCSV(){
-  if(monUnsureStop()) return;
+  if(monUnsureStop()) return; if(readExportStop()) return;   // 讀取中不匯出上一個店月的數字（第 2 輪）
   if(!RESULTS.length||elecPending()){toast('請先計算',true);return}
   const head=['姓名','型態','核定時數','基本工時','超時/不足','計薪加班','應付','應收','實付'];
   const rows=RESULTS.map(r=>[r.name,r.is_full_time?'正職':'計時',r.total_hours,r.base_hours??'',
@@ -4186,7 +4191,7 @@ function renderExport(){
   w.innerHTML=h+'</div>';
 }
 function exportExcel(){
-  if(monUnsureStop()) return;
+  if(monUnsureStop()) return; if(readExportStop()) return;   // 讀取中不匯出上一個店月的數字（第 2 輪）
   if(!RESULTS.length||elecPending()){toast('此月份尚無資料，請先計算',true);return}
   const esc=xlsText;
   let sum=`<table border="1"><tr><th>姓名</th><th>型態</th><th>核定時數</th><th>支援時數</th><th>基本工時</th><th>超時/不足</th><th>計薪加班</th><th>應收</th><th>應付</th><th>實付</th></tr>`;
@@ -4215,7 +4220,7 @@ function exportExcel(){
   toast('已匯出 Excel');
 }
 function exportPDF(){
-  if(monUnsureStop()) return;
+  if(monUnsureStop()) return; if(readExportStop()) return;   // 讀取中不匯出上一個店月的數字（第 2 輪）
   if(!RESULTS.length||elecPending()){toast('此月份尚無資料，請先計算',true);return}
   renderExport();
   window.print();   // @media print 只印目前(匯出)面板的明細；.noprint 控制列自動隱藏

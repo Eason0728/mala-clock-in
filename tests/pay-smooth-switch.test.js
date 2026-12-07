@@ -29,7 +29,7 @@ const noop = () => {};
 
 const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeBlocks', 'writeIdle', 'writeFence', 'doCalcAfterLoad', 'doCalc', 'loadMonth', 'setBusy', 'monUnsure', 'dataStop', 'bonusForeign', 'attForeign', 'saveFX',
   'saveBonus', 'saveMaster', 'saveMasterAfterSync', 'masterEditLock', 'autoSyncMaster', 'autoSyncMaster1', 'syncCurStore', 'switchStore', 'tabLoadsNow', 'loadDash', 'loadPunch', 'loadGroup', 'vKey', 'vGet', 'vSet', 'vClear', 'vDrop',
-  'ovLoadEvt', 'ovSwitch', 'ovWant', 'loadBarInfo', 'loadRetry', 'snapTime', 'saveAtt', 'clearAtt', 'toggleLock', 'saveCfg', 'saveStores', 'saveLeaveTypes', 'saveLeaveEvents', 'saveElec', 'bootstrapFromRoster'];
+  'ovLoadEvt', 'ovSwitch', 'ovWant', 'loadBarInfo', 'loadRetry', 'snapTime', 'monUnsureStop', 'readExportStop', 'exportCSV', 'exportExcel', 'exportPDF', 'printSlip', 'saveAtt', 'clearAtt', 'toggleLock', 'saveCfg', 'saveStores', 'saveLeaveTypes', 'saveLeaveEvents', 'saveElec', 'bootstrapFromRoster'];
 
 /* 假後端＋假畫面。
  *   hold：這些動作先不回（payroll_month 的回應內容＝「發出當下」的後端，最壞情況）；release(a,i) 放行第 i 支還沒回的。
@@ -59,6 +59,7 @@ function mk(opt) {
     confirmLeaveAtt: () => true, attFollowTop: noop, localStorage: { setItem: (k, v) => log.ls.push([k, v]) }, setResults: (l) => { ctx.RESULTS = l; }, elecBtns: noop, renderElec: noop, showLoadError: noop, renderStoreSel: noop, hideLoadError: noop, showClockMode: noop, clearAttDirty: () => { ctx.ATT_DIRTY = false; },
     closeQuota: noop, renderEmp: noop, renderAtt: noop, renderCfg: noop, renderRun: noop, renderSlipSel: noop, renderBonus: noop, applyHol: noop, attFmtFrom: noop, cfgShown: () => false, monMixedRecheck: async (k) => { log.mixed = (log.mixed || []).concat(k); }, attGuardUi: noop, lockPageSig: () => 'pg', asofFromCalc: noop, renderStaffSync: noop,
     loadStaffSync: () => { log.staffSync++; }, renderDash: () => { log.renderDash++; }, renderPunch: () => { log.renderPunch++; }, renderGroup: () => { log.renderGroup++; },
+    MON_UNSURE_MSG: 'MU', window: { print: () => { log.printed = (log.printed || 0) + 1; } }, applyBrand: () => { log.brand = (log.brand || []).concat(ctx.STORE + (ctx.LOAD_INFLIGHT ? ':讀取中' : ':讀完')); },
     loadBarRender: noop, ovPanel: () => ctx._panel, ovSync: () => { ctx.OV_ON = !!ctx.ovWant(); },   // 只有畫面那一半換成假的（OV_ON＝要不要顯示），判斷用真的 ovWant
     snapTake: (pids, key) => { const cur = ctx.STORE + '|' + ctx._ym; key = key || cur; if (key !== cur) return; const ent = ctx.SNAP.get(key) || {}; pids.forEach(p => { ent[p] = { html: 'snap:' + key + ':' + p + ':' + JSON.stringify(ctx.RESULTS), at: Date.now() }; }); ctx.SNAP.set(key, ent); log.snaps.push(key + ':' + pids.join(',')); },
     loadRetryBtn: null,
@@ -113,6 +114,16 @@ const isWrite = (a) => /_set$|_finalize$|payroll_calc$|_decide$|payroll_bootstra
     await E.release('payroll_month', 0);
     ok(c.MASTER_ST === 'U' && c.MASTER[0].emp_id === 'U1' && c.ATT_KEY === 'U|2026-11' && c.BONUS.length === 0, 'A1-6 T 晚回來（舊請求比新請求晚回）：不套用、畫面仍是 U');
     ok(E.body.classList._on === false && c.BUSY_N === 0, 'A1-7 T 晚回來不會讓忙碌計數變負或亂掉', c.BUSY_N);
+  }
+  {
+    // 被取代的舊讀取先回來（新的還在路上）：不可以放開忙碌（第 2 輪：防線要有測試守著）
+    const E = mk({ hold: ['payroll_month'] });
+    const c = E.ctx;
+    c.switchStore('T'); await settle(); c.switchStore('U'); await settle();
+    await E.release('payroll_month', 0);
+    ok(c.BUSY_N === 1 && E.body.classList._on === true && c.LOAD_INFLIGHT && c.LOAD_INFLIGHT.key === 'U|2026-11', 'A1-8 被取代的 T 先回來、U 還在讀：畫面仍是讀取中（舊讀取結束不放開忙碌）', { n: c.BUSY_N, on: E.body.classList._on });
+    await E.release('payroll_month');
+    ok(c.BUSY_N === 0 && E.body.classList._on === false && c.MASTER_ST === 'U', 'A1-9 U 回來才放開');
   }
   {
     // A→B→A：第一次 A 的回應是舊版本（後端之後改過），切回 A 的新讀取先回來
@@ -369,6 +380,66 @@ const isWrite = (a) => /_set$|_finalize$|payroll_calc$|_decide$|payroll_bootstra
     await c.switchStore('T');
     const info = c.loadBarInfo();
     ok(c.OV_FAIL === 'T|2026-11' && info.retry === true && /沒有讀取成功/.test(info.h) && c.MON_UNSURE['T|2026-11'] === 1, 'D6 讀取失敗：提示「沒有讀取成功」＋重試；讀取失敗旗標照舊設', info);
+  }
+
+  {
+    // 同一個店月接手（例：等回應時這個店月重算過、自動重讀；或程式又叫一次 loadMonth）：計秒起點沿用，不從 0 重算；換店月才重算；重試另外歸零（D2-1）
+    const E = mk({ hold: ['payroll_month'] });
+    const c = E.ctx;
+    c.loadMonth(); await settle();
+    const old = Date.now() - 25000; c.LOAD_INFLIGHT.t0 = old;
+    c.loadMonth(); await settle();
+    ok(c.LOAD_INFLIGHT.t0 === old && c.loadBarInfo().retry === true, 'D7-1 同一個店月接手：沿用計秒起點（已等 25 秒的提示不會被歸零藏起來）', c.LOAD_INFLIGHT.t0 - old);
+    c.switchStore('T'); await settle();
+    ok(c.LOAD_INFLIGHT.t0 > old + 20000 && c.loadBarInfo().h === '', 'D7-2 換到別家店：從 0 開始算');
+    await E.release('payroll_month');
+  }
+  {
+    // 讀取在排隊等名單同步：重試沒有用 → 提示講在等什麼、不給重試鈕
+    const E = mk({ hold: ['payroll_master_set'] });
+    const c = E.ctx;
+    await c.loadMonth(); c.MASTER_ST = 'S';
+    const as = c.autoSyncMaster('S', { store: 'S', staff: [] }); await settle();
+    const lm = c.loadMonth(); await settle();
+    c.LOAD_INFLIGHT.t0 = Date.now() - 25000;
+    const info = c.loadBarInfo();
+    ok(c.LOAD_INFLIGHT.waitW === true && /正在等同仁名單同步或剛才的儲存完成（已等 25 秒），完成後會自動讀取最新資料，不用按重試/.test(info.h) && info.retry === false && !/Google 回應比較慢/.test(info.h), 'D8-1 同店讀取在等名單同步：提示「正在等同仁名單同步或剛才的儲存完成…不用按重試」、不給重試鈕', info);
+    await E.release('payroll_master_set'); await as; await settle();
+    ok(!c.LOAD_INFLIGHT || c.LOAD_INFLIGHT.waitW === false, 'D8-2 同步結束：不再標等待');
+    await lm;
+    ok(c.LOAD_INFLIGHT === null && c.MASTER.some(e => e.emp_id === 'SN'), 'D8-3 同步完自動讀好（讀到新人）');
+  }
+
+  /* ═════ F 匯出／列印（第 2 輪）═════ */
+  console.log('══ F 讀取中不匯出、不列印 ══');
+  {
+    const E = mk({ hold: ['payroll_month'] });
+    const c = E.ctx;
+    c.loadMonth(); await E.release('payroll_month');
+    const tryAll = () => { const went = []; ['exportCSV', 'exportExcel', 'exportPDF', 'printSlip'].forEach(n => { const p0 = E.log.printed || 0; try { c[n](); if ((E.log.printed || 0) > p0) went.push(n); } catch (e) { went.push(n + '(往下跑了)'); } }); return went; };
+    c.switchStore('T'); await settle();
+    E.log.toasts.length = 0;
+    let went = tryAll();
+    ok(went.length === 0 && E.log.toasts.length === 4 && E.log.toasts.every(t => t === '讀取中…'), 'F1 切店後新資料還沒回來：Excel／CSV／PDF／薪資單列印都不送（不會匯出上一家店的金額），提示「讀取中…」', { went, t: E.log.toasts });
+    await E.release('payroll_month');
+    c.switchStore('S'); await settle();   // 看過的 S：覆蓋層
+    c.LOAD_INFLIGHT = null;               // 模擬：讀取已結束但覆蓋層還在（讀取失敗留著）
+    ok(c.OV_ON === true, 'F2-0 覆蓋層顯示中');
+    went = tryAll();
+    ok(went.length === 0, 'F2 覆蓋層顯示中（讀取已結束）：一樣不匯出、不列印', went);
+    c.OV_ON = false;
+    const p0 = E.log.printed || 0; c.printSlip();
+    ok((E.log.printed || 0) === p0 + 1 && c.readExportStop() === false, 'F3 讀完、沒有覆蓋層：照常列印（對照組）');
+    ok(/function printSlip\(\)\{ if\(monUnsureStop\(\)\) return; if\(readExportStop\(\)\) return;/.test(H) && ['exportCSV', 'exportExcel', 'exportPDF'].every(n => new RegExp('function ' + n + '\\(\\)\\{\\n  if\\(monUnsureStop\\(\\)\\) return; if\\(readExportStop\\(\\)\\) return;').test(H)), 'F4 四個出口：第一行讀取失敗旗標（原規則不變）、第二行讀取中');
+    await E.release('payroll_month');
+  }
+  {
+    // 品牌名切換當下就換
+    const E = mk({ hold: ['payroll_month'] });
+    const c = E.ctx;
+    c.switchStore('T'); await settle();
+    ok((E.log.brand || [])[0] === 'T:讀完' && E.open('payroll_month') === 1, 'G1 切到 T：月資料還沒發出前就把左上品牌名換成 T（只換畫面）', E.log.brand);
+    await E.release('payroll_month');
   }
 
   /* ═════ E ═════ */
