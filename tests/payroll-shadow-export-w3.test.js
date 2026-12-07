@@ -192,8 +192,8 @@ const WL3 = JSON.parse(W.F('JSON.stringify(PAY_SHADOW_W3_)'));
 {
   chk('  w3 成功', [R.ok, R.format, R.whitelist_version, R.ym], [true, 'payshadow-v1', 'w3', '2026-11']);
   chk('  分頁集合＝w3 白名單（沒有 leave_event、audit、cost_snapshot）', Object.keys(R.tables), Object.keys(WL3));
-  chk('  w3＝w2＋這幾樣（逐一列）', [WL3.master.slice(-1), WL3.store.slice(-1), Object.keys(WL3).slice(-4), WL3.run_hist, WL3.payout_hist, WL3.emp_stores, WL3.props],
-    [['job_allow'], ['clock_h'], ['run_hist', 'payout_hist', 'emp_stores', 'props'], ['ym', 'emp_id', 'store', 'status', 'total_hours', 'support_hours'], ['ym', 'emp_id', 'store'], ['emp_id', 'store'], ['key', 'value']]);
+  chk('  w3＝w2＋這幾樣（逐一列）', [WL3.master.slice(-1), WL3.store.slice(-1), Object.keys(WL3).slice(-5), WL3.run_hist, WL3.payout_hist, WL3.emp_stores, WL3.marriage_event, WL3.props],
+    [['job_allow'], ['clock_h'], ['run_hist', 'payout_hist', 'emp_stores', 'marriage_event', 'props'], ['ym', 'emp_id', 'store', 'status', 'total_hours', 'support_hours'], ['ym', 'emp_id', 'store'], ['emp_id', 'store'], ['emp_id', 'store', 'event_date'], ['key', 'value']]);
   let extra = [];
   for (const t of Object.keys(R.tables)) R.tables[t].forEach((row) => Object.keys(row).forEach((k) => { if (WL3[t].indexOf(k) < 0) extra.push(t + '.' + k); }));
   chk('  每列欄位 ⊆ 白名單', extra, []);
@@ -302,6 +302,42 @@ const CHECKS = {
     return { ok: JSON.stringify(z) === JSON.stringify([{ emp_id: 'Z1', store: 'SSLGF' }, { emp_id: 'Z2', store: '7' }]) && JSON.stringify(want.Z1) === '["SSLGF"]' && JSON.stringify(want.Z2) === '["7"]', got };
   },
 };
+/* marriage_event（主管 12/07「甲，帶」）：只帶婚假事件日；每人一列的挑法＝payLeaveEventMap；不帶姓名、事由、其他種類 */
+const MAR_ROWS = (s) => {
+  const t = s[PS.N.leave_event]; t.length = 1;
+  const add = (o) => t.push(PS.S.leave_event.map((c) => (o[c] === undefined ? '' : o[c])));
+  add({ emp_id: 'E1', name: 'SECRET-NAME-1', store: 'SSLGF', code: 'marriage', event_date: '2026-03-01', memo: 'SECRET-MEMO-1', updated_at: '2026-03-02T10:00:00+08:00' });
+  add({ emp_id: 'E1', name: 'SECRET-NAME-1', store: 'SSLGF', code: 'marriage', event_date: '2026-05-20', memo: 'SECRET-MEMO-2', updated_at: '2026-05-21T10:00:00+08:00' });   // 同人較新那列贏
+  add({ emp_id: ' E2 ', name: 'SECRET-NAME-2', store: '', code: 'marriage', event_date: '__DATE__', memo: '', updated_at: '' });   // 工號前後空白、門市空白、日期格是 Date（建好世界後換成沙盒自己的 Date，見 marWorld）
+  add({ emp_id: 'E3', name: 'SECRET-NAME-3', store: 'CF', code: 'funeral', event_date: '2026-10-01', memo: 'SECRET-MEMO-3', updated_at: '' });   // 喪假：計算路徑不讀 → 不帶
+  add({ emp_id: 'E4', name: 'SECRET-NAME-4', store: 'CF', code: 'paternity', event_date: '2026-10-05', memo: 'SECRET-MEMO-4', updated_at: '' });   // 陪產：只有這一列 → 也不帶
+  add({ emp_id: 'E3', name: 'SECRET-NAME-3', store: 'CF', code: 'marriage', event_date: 'SECRET-壞日期', memo: '', updated_at: '' });   // 日期壞掉：計算端也略過
+  add({ emp_id: 'E3', name: 'SECRET-NAME-3', store: 'CF', code: 'marriage', event_date: '2026-11-30', memo: '', updated_at: 'b' });
+  add({ emp_id: 'E3', name: 'SECRET-NAME-3', store: 'CF', code: 'marriage', event_date: '2026-12-31', memo: '', updated_at: 'b' });   // updated_at 相同 → 後面那列贏
+};
+/* 日期格要是沙盒那個 realm 的 Date（Payroll.gs 用 instanceof Date）；取台北中午，CI 在 UTC 跑也是同一天 */
+const marWorld = (P) => { const w = world(baseSheets(MAR_ROWS), P ? srcW(P) : undefined); const t = w.sheets[PS.N.leave_event]; t.forEach((row, i) => row.forEach((c, j) => { if (c === '__DATE__') t[i][j] = w.F("new Date('2026-09-10T04:00:00Z')"); })); return w; };
+CHECKS.marriage = (P) => {
+  const w = marWorld(P);
+  const r = ask(w);
+  const got = r.tables.marriage_event;
+  const want = [{ emp_id: 'E3', store: 'CF', event_date: '2026-12-31' }, { emp_id: 'E1', store: 'SSLGF', event_date: '2026-05-20' }, { emp_id: 'E2', store: 'SSLGF', event_date: '2026-09-10' }];
+  return { ok: JSON.stringify(got) === JSON.stringify(want) && !/SECRET|funeral/.test(JSON.stringify(r.tables.marriage_event)), got };
+};
+CHECKS.marriage_equiv = (P) => {   // 計算端看到的結婚日：原分頁 vs 只用匯出列重建的分頁，payLeaveEventMap 每店每人的 marriage 相同
+  const w = marWorld(P);
+  const r = ask(w);
+  const rebuilt = baseSheets((s) => { const t = s[PS.N.leave_event]; t.length = 1; r.tables.marriage_event.forEach((m) => t.push(PS.S.leave_event.map((c) => (c === 'code' ? 'marriage' : (m[c] === undefined ? '' : m[c]))))); });
+  const pick = (x) => ['SSLGF', 'CF'].map((st) => { const m = JSON.parse(x.F('JSON.stringify(payLeaveEventMap(' + JSON.stringify(st) + '))')); return Object.keys(m).sort().filter((e) => m[e].marriage !== undefined).map((e) => st + ':' + e + '=' + m[e].marriage); }).flat();   // 計算端只讀 .marriage
+  const a = pick(marWorld()), b = pick(world(rebuilt));
+  return { ok: JSON.stringify(a) === JSON.stringify(b) && a.length === 3, got: [a, b] };
+};
+CHECKS.marriage_cap = (P) => {   // 超過 5,000 人 → too_many_rows（不截斷）
+  const w = world(baseSheets((s) => { const t = s[PS.N.leave_event]; for (let i = 0; i < 5001; i++) t.push(PS.S.leave_event.map((c) => ({ emp_id: 'M' + i, store: 'SSLGF', code: 'marriage', event_date: '2026-01-01' })[c] || '')); }), srcW(P));
+  const r = ask(w);
+  const got = r.ok ? 'ok' : r.error + ':' + r.table;
+  return { ok: got === 'too_many_rows:marriage_event', got };
+};
 for (const k of Object.keys(CHECKS)) { const r = CHECKS[k](GS); chk('  ' + k, r.ok ? 'ok' : r.got, 'ok'); }
 
 console.log('══ 6) 變異：把對應的那一行拿掉或改壞，第 5 節的檢查要紅 ══');
@@ -318,7 +354,11 @@ console.log('══ 6) 變異：把對應的那一行拿掉或改壞，第 5 節
     ['cell_budget', 'w3 的格數預算改成無限', mut('const budget = { left: PAY_SHADOW_CELL_BUDGET_ };', 'const budget = { left: Infinity };')],
     ['read_failed_quiet', 'read_failed 夾帶例外訊息', mut("  } catch (e) {\n    return { ok: false, error: 'read_failed' };\n  }\n  const flags", "  } catch (e) {\n    return { ok: false, error: 'read_failed', detail: String(e && e.message) };\n  }\n  const flags")],
     ['props_string', 'props 值不轉字串', mut('value: v === null || v === undefined ? null : String(v)', 'value: v === null || v === undefined ? null : v')],
-    ['emp_stores_norm', 'emp_stores 門市不正規化', mut('st = payStore(r.store)', 'st = String(r.store)')],
+    ['marriage', 'marriage_event 不篩事件種類（喪假也帶出去）', mut("if (!emp || code !== 'marriage' || !d) return;", 'if (!emp || !d) return;')],
+    ['marriage', 'marriage_event 同人多列不照 updated_at 挑（先到先贏）', mut('if (!mar[k] || u >= mar[k].u)', 'if (!mar[k])')],
+    ['marriage', 'marriage_event 工號不去空白', mut("const emp = String(r.emp_id || '').trim(), code", "const emp = String(r.emp_id || ''), code")],
+    ['marriage_cap', '拿掉 marriage_event 筆數上限', GS.replace("emp_stores: 20000, marriage_event: 5000 }", 'emp_stores: 20000, marriage_event: 1e9 }')],
+    ['emp_stores_norm', 'emp_stores 門市不正規化', mut('const id = String(r.emp_id), st = payStore(r.store)', 'const id = String(r.emp_id), st = String(r.store)')],
   ];
   for (const [k, lab, P] of MUTS) { const r = CHECKS[k](P); chk('  變異「' + lab + '」→ ' + k + ' 檢查變紅', r.ok, false); }
 }

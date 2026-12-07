@@ -306,7 +306,7 @@ console.log('══ 3) 唯讀 ══');
   const BUILTIN = new Set(['String', 'Number', 'Object', 'Array', 'JSON', 'isFinite', 'Boolean', 'Date', 'isNaN']);
   const called = new Set();
   code.replace(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g, (m, id) => { if (!KW.has(id) && !BUILTIN.has(id) && !own.has(id)) called.add(id); return m; });
-  chk('  靜態：呼叫到的外部函式只有這幾支唯讀的', [...called].sort(), ['checkAdmin', 'getSS', 'nowTaipeiIso', 'payNum', 'payStore', 'payTaipeiYmd_', 'todayTaipeiStr']);   // payStore：w3 的 emp_stores（同 payEmpStoresMap 的門市正規化，純函式）   // r2 起不再用整張讀的 readSheetAsObjects（擋項三）
+  chk('  靜態：呼叫到的外部函式只有這幾支唯讀的', [...called].sort(), ['checkAdmin', 'getSS', 'nowTaipeiIso', 'payDateStr', 'payNum', 'payStore', 'payTaipeiYmd_', 'todayTaipeiStr']);   // payStore：w3 的 emp_stores；payDateStr：w3 的 marriage_event（同 payLeaveEventMap 的日期讀法，純函式）   // r2 起不再用整張讀的 readSheetAsObjects（擋項三）
 }
 
 console.log('══ 4) 月份、空月份、不存在的分頁 ══');

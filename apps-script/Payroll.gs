@@ -11530,7 +11530,12 @@ const PAY_SHADOW_W2_ = {
  *     用途：paidBefore（離職當月特休折算只發一次：更早已鎖定月份發過就不再發）；計算只看「金額 > 0」。
  *   emp_stores：每位同仁待過哪些計薪單位（工號＋門市，全期間去重；＝payEmpStoresMap 的結果：master、run、input 全部月份）。沒有月份、沒有金額。
  *   props：指令碼屬性，只出 PAY_SHADOW_PROPS_ 白名單逐一列名的鍵（值＝字串或 null）；不是白名單的鍵一律不讀、不出。
- * 不帶（要主管另外決定）：leave_event（婚假事件日）。w1／w2 的回應與改版前逐位元組相同（tests/payroll-shadow-export-w3.test.js 第 1 節）。 */
+ *   marriage_event（主管 12/07「甲，帶」：只帶婚假事件日）：emp_id、store、event_date。來源 payroll_leave_event 裡 code＝marriage 的列；
+ *     計算端只有 payLeaveUsedBefore 讀它（payLeaveEventMap(store) 只取 .marriage，Payroll.gs 約 3736、3814）：有結婚日＝那次結婚的期限內跨月累計，
+ *     沒有＝預設回看 365 天＋黃字提醒。結婚日不論早晚都會改變結果（有沒有這一列本身就不同），所以整張帶、不切期間。
+ *     匯出端先照 payLeaveEventMap 同一個規則挑好每人一列（同店同人多列＝updated_at 最大的、相同取後面那列；工號或日期壞掉的列略過），
+ *     所以不用帶 updated_at；不帶 name、memo（事由文字）、其他種類的事件日（喪假、陪產等：計算路徑不讀）。
+ * w1／w2 的回應與改版前逐位元組相同（tests/payroll-shadow-export-w3.test.js 第 1 節）。 */
 const PAY_SHADOW_W3_ = (function () {
   const o = {};
   Object.keys(PAY_SHADOW_W2_).forEach(function (t) { o[t] = PAY_SHADOW_W2_[t].slice(); });
@@ -11539,6 +11544,7 @@ const PAY_SHADOW_W3_ = (function () {
   o.run_hist = ['ym', 'emp_id', 'store', 'status', 'total_hours', 'support_hours'];
   o.payout_hist = ['ym', 'emp_id', 'store'];
   o.emp_stores = ['emp_id', 'store'];
+  o.marriage_event = ['emp_id', 'store', 'event_date'];
   o.props = ['key', 'value'];
   return o;
 })();
@@ -11665,8 +11671,9 @@ const PAY_SHADOW_W3_READ_ = [
   { out: 'emp_stores:master', sheet: 'master', spec: { month: false, need: false, max: 2000 }, cols: ['emp_id', 'store'] },
   { out: 'emp_stores:run', sheet: 'run', spec: { month: false, need: false, max: 200000 }, cols: ['emp_id', 'store'] },
   { out: 'emp_stores:input', sheet: 'input', spec: { month: false, need: false, max: 200000 }, cols: ['emp_id', 'store'] },
+  { out: 'marriage_event', sheet: 'leave_event', spec: { month: false, need: false, max: 20000 }, cols: ['emp_id', 'store', 'code', 'event_date', 'updated_at'] },
 ];
-const PAY_SHADOW_W3_MAX_ = { run_hist: 30000, payout_hist: 20000, emp_stores: 20000 };
+const PAY_SHADOW_W3_MAX_ = { run_hist: 30000, payout_hist: 20000, emp_stores: 20000, marriage_event: 5000 };
 
 function payShadowExportW3_(ym, curYm) {
   const wl = PAY_SHADOW_W3_;
@@ -11758,6 +11765,17 @@ function payShadowExportW3_(ym, curYm) {
   });
   pairs.sort(function (a, b) { return a.emp_id.localeCompare(b.emp_id) || a.store.localeCompare(b.store); });
   tables.emp_stores = pairs;
+  /* marriage_event：payLeaveEventMap 同一個挑法（code＝marriage；工號、日期壞掉略過；同店同人 updated_at 大的、相同取後面那列），每人一列 */
+  const mar = {}, marKeys = [];
+  raw.marriage_event.forEach(function (r) {
+    const emp = String(r.emp_id || '').trim(), code = String(r.code || '').trim(), d = payDateStr(r.event_date);
+    if (!emp || code !== 'marriage' || !d) return;
+    const st = payStore(r.store), k = st + '|' + emp, u = String(r.updated_at || '');
+    if (!mar[k]) marKeys.push(k);
+    if (!mar[k] || u >= mar[k].u) mar[k] = { emp_id: emp, store: st, event_date: d, u: u };
+  });
+  marKeys.sort();
+  tables.marriage_event = marKeys.map(function (k) { return { emp_id: mar[k].emp_id, store: mar[k].store, event_date: mar[k].event_date }; });
   /* props：只讀白名單上的鍵（逐一 getProperty，不用 getProperties） */
   try {
     const P = PropertiesService.getScriptProperties();
@@ -11765,7 +11783,7 @@ function payShadowExportW3_(ym, curYm) {
   } catch (e) {
     return { ok: false, error: 'read_failed' };
   }
-  const extra = ['run_hist', 'payout_hist', 'emp_stores'];
+  const extra = ['run_hist', 'payout_hist', 'emp_stores', 'marriage_event'];
   for (let i = 0; i < extra.length; i++) {
     if (tables[extra[i]].length > PAY_SHADOW_W3_MAX_[extra[i]]) return { ok: false, error: 'too_many_rows', table: extra[i], limit: 'rows' };
   }
