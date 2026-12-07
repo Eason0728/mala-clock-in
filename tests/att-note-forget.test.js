@@ -103,7 +103,7 @@ if (OLD) {
 if (OLD) {
   const gs = f => cp.execFileSync('git', ['show', '1651e50:apps-script/' + f], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const strip = require('./helpers/strip-att-note');
-  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(require('./helpers/strip-dir-dup-warn')(read('apps-script/Payroll.gs'))) === gs('Payroll.gs'), true);   // PR 274 的 dup_id 三行也在 Payroll.gs 裡：先換回舊寫法
+  chk('Payroll.gs 拿掉本功能（helpers/strip-att-note）後跟 1651e50 逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）', strip(require('./helpers/strip-dir-dup-warn')(require('./helpers/strip-health-dep')(read('apps-script/Payroll.gs')))) === gs('Payroll.gs'), true);   // PR 274 的 dup_id 三行也在 Payroll.gs 裡：先換回舊寫法
   chk('strip-att-note 對已經是舊寫法的原始碼原樣回傳', strip(gs('Payroll.gs')) === gs('Payroll.gs'), true);
   // 2026-12-04 併回主線：考勤第 4 批（PR 279 頭 58899b0，12/04 九店上線）之後 Code.gs 有改，但不是本功能動的；本功能仍沒動 Code.gs＝跟 1651e50 或 58899b0 其中一份相同
   chk('Code.gs 本功能沒動（跟 1651e50 逐位元組相同，或＝考勤第 4 批 58899b0 那份）', [gs('Code.gs'), cp.execFileSync('git', ['show', '58899b0:apps-script/Code.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })].includes(require('./helpers/strip-mm-a1')(read('apps-script/Code.gs'))), true);   // 2026-12-05 考勤正本 A1 在 Code.gs 加了四處（防重複）：先換回舊寫法再比
