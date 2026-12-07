@@ -35,7 +35,7 @@
      SUBMIT_MINI_STORES：只開這幾家（店代碼，見 clock-line.html 的 STORES；小辛辣光復是 ''）；SUBMIT_MINI 是整個一起開。哪一個都沒開＝這家店照舊直接送 Google。
      SUBMIT_MINI_NOT_BEFORE：瑞光 mztrg、文心 mztwx 照主管 3乙 1/1 才開——這個日期（台北，含當天）以前，不管上面怎麼開都不先送 Mac mini（只擋正式開關；本機 ?submit_mini=1 測試不受影響）。
      Mac mini 那邊另有一道：不是「mini 正本」的店一律回 mini_off，手機照舊改送 Google；這裡的開關是讓沒切的店連那一趟都不走。 */
-  var SUBMIT_MINI_STORES = [];
+  var SUBMIT_MINI_STORES = ['mztmc'];   // 2026-12-07 美村（考勤正本搬 mini 第一家）：只在美村 ops/duty-master.sh on mztmc --go 成功後才合併；退回美村要先改回 [] 再合併
   var SUBMIT_MINI_NOT_BEFORE = { mztrg: '2027-01-01', mztwx: '2027-01-01' };
   var E, $root, st = { init: null, store: null, info: null, tab: 'leave', busy: false,
                       quotaReady: false, quota: null, infoErr: false, touched: false, storeManual: false,
