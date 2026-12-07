@@ -10,7 +10,11 @@
  *       整秒時間四捨五入到毫秒（捨去／進位反證會錯）；時長超過一天、1980 年以前的日期、認不得的格式種類＝那張照舊讀。
  *   五、新讀法失敗（沒權杖、fetchAll 丟例外、403、429、500、400、回應不是 JSON、時區不是台北）：自動照現行讀法、結果相同、記失敗次數。
  *   六、寫過、失效、進寫鎖之後不用新讀法那份（不會拿到寫入前的舊值）。
- *   七、比對紀錄：（統計鎖只試 10 毫秒；拿不到放固定 4 格暫存、滿了丟掉並計數）造差異抓得到（哪張表哪一格、兩邊型別代碼），不含值、姓名、試算表 ID、權杖；payroll_status 帶 batch_read 才附摘要。
+ *   七、比對紀錄：只用一個屬性 PAY_BATCH_READ_STAT（≤8500 位元組，超過丟最舊並計數；統計鎖只試 10 毫秒，拿不到放快取固定 4 格、滿了丟掉並計數；
+ *       舊版 PAY_BATCH_READ_LOST_* 照算、重設時清）；造差異抓得到（哪張表哪一格、兩邊型別代碼），不含值、姓名、試算表 ID、權杖；payroll_status 帶 batch_read 才附摘要。
+ *   八、管理動作 payroll_batch_read_set（2026-12-07）：只設 PAY_BATCH_READ、off＝刪掉、其他值 bad_mode 不寫、帶範圍擋、夾帶欄位無效；屬性數 關 +0／compare +2。
+ *   九、關（沒設、off、填錯值）跟 27810c3（PR 314 合併、光復 @371）逐步等價：回應、格子、找分頁、讀格子、指令碼屬性與快取每一次讀寫都相同；
+ *       兩版各拿掉段落（strip-batch-read）都＝37f27c5；關的路徑函式一字不差。
  * 假 Apps Script＝tests/helpers/gs-sandbox.js；getDataRange 改成跟真的一樣只到有內容的最後一列／欄。全部虛構資料。
  */
 'use strict';
@@ -238,8 +242,8 @@ function sameAsBase(W, tag, opt) {
   });
   const W = run(m);
   sameAsBase(W, tag, { sameReads: true });
-  eq([fetched, W.some((x) => x.log.some((l) => /^cache\.put:PAY_BR_PLAN/.test(l))), Object.keys(m.props).filter((k) => /^PAY_BATCH_READ_(STAT|LOST)/.test(k))], [0, false, []],
-    tag + '：沒送 Sheets API、沒寫清單快取、沒寫比對紀錄');
+  eq([fetched, W.some((x) => x.log.some((l) => /^cache\.put:PAY_BR_/.test(l))), Object.keys(m.props).filter((k) => /^PAY_BATCH_READ_/.test(k))], [0, false, []],
+    tag + '：沒送 Sheets API、沒寫清單快取與暫存快取、沒寫比對紀錄（屬性一個都沒多）');
 });
 /* 全部薪資動作＋觸發器（關／開）：回應、格子、找分頁跟基準相同 */
 const ALL = JSON.parse(mkWorld(BASE_SRC).run('JSON.stringify(Object.keys(PAYROLL_HANDLERS).sort())'));
@@ -457,45 +461,96 @@ const stripTm = (text) => { const mm = /,"_timing":(\{.*\})\}$/.exec(text); retu
   const W3 = run(m3);
   eq(diffIdx(W3, A, (x) => x.text + x.snap), [], '五 某份 400 一次：回應與格子相同');
   ok(stat(m3).fail.bad_req === 1 && stat(m3).tot.used >= 30, '五 某份 400：只失敗一次，清單拿掉那份後重新學、之後照常用新讀法');
-  // 統計鎖拿不到（B1／B2）：鎖只試極短時間、不多等；暫存最多 4 格、每格 ≤2000 字；滿了丟掉並計數；拿到鎖時併回主紀錄
+  // 統計鎖拿不到（B1／B2）：鎖只試極短時間、不多等；暫存放指令碼快取固定 4 格（不佔指令碼屬性）、每格 ≤2000 字；滿了丟掉並計數；拿到鎖時併回主紀錄（PAY_BATCH_READ_STAT 一個屬性）
   {
     const waits = [];
     let lockOk = false;
     const lk = () => ({ tryLock: (ms) => { waits.push(ms); return lockOk; }, releaseLock: () => {} });
     const m4 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'on' }, (w) => { fakeApi(w, { code: 403 }); w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: lk }); });   // 只換統計用的使用者鎖（薪資寫鎖照常）
+    const DAY1 = STEPS.filter(([l]) => l[0] !== '@'), AT = STEPS.findIndex(([l]) => l[0] === '@');   // 同一天跑（快取暫存 6 小時內）
     const W4 = [];
-    for (let k = 0; k < 3; k++) { m4.setNow('2026-11-29T10:00:00'); W4.push.apply(W4, run(m4)); }   // 3 輪 × 17 步，全部 403、鎖全拿不到
-    const brKeys = () => Object.keys(m4.props).filter((k) => /^PAY_BATCH_READ_(STAT|LOST)/.test(k)).sort();
-    const brSize = () => brKeys().reduce((a, k) => a + k.length + String(m4.props[k]).length, 0);
+    for (let k = 0; k < 3; k++) { m4.setNow('2026-11-29T10:00:00'); W4.push.apply(W4, run(m4, DAY1)); }   // 3 輪 × 16 步，全部 403、鎖全拿不到
+    const brKeys = () => Object.keys(m4.props).filter((k) => /^PAY_BATCH_READ_/.test(k)).sort();
+    const pendKeys = () => Object.keys(m4.cache).filter((k) => /^PAY_BR_PEND\|/.test(k)).sort();
     const nReq = W4.filter((x) => TM.indexOf(x.action) >= 0 && x.label !== '錯的金鑰').length;
     const rep4 = JSON.parse(m4.run('JSON.stringify(payBrReport_())'));
-    eq(brKeys(), ['PAY_BATCH_READ_LOST_0', 'PAY_BATCH_READ_LOST_1', 'PAY_BATCH_READ_LOST_2', 'PAY_BATCH_READ_LOST_3', 'PAY_BATCH_READ_LOST_DROP'], '五 B1 鎖 3 輪都拿不到（' + nReq + ' 次請求）：只用固定 4 格暫存＋1 個丟棄計數，不會一直長新鍵');
-    ok(brKeys().slice(0, 4).every((k) => String(m4.props[k]).length <= 2000) && brSize() <= 4 * 2100 + 200, '五 B1 每格 ≤2000 字、合計 ' + brSize() + ' 字（上限約 8.6K）');
+    eq(brKeys(), [], '五 B1 鎖 3 輪都拿不到（' + nReq + ' 次請求）：指令碼屬性一個都沒多（不碰拿著鎖那個請求正在改的屬性）');
+    eq(pendKeys(), ['PAY_BR_PEND|0', 'PAY_BR_PEND|1', 'PAY_BR_PEND|2', 'PAY_BR_PEND|3', 'PAY_BR_PEND|drop'], '五 B1 只用快取固定 4 格暫存＋1 個丟棄計數，不會一直長新鍵');
+    ok(pendKeys().slice(0, 4).every((k) => String(m4.cache[k].v).length <= 2000), '五 B1 每格 ≤2000 字');
     eq([rep4.lost_keys, rep4.requests + rep4.lost_dropped, rep4.lost_dropped > 0, (rep4.fail.perm || 0) >= 1], [4, nReq, true, true], '五 B1 摘要：暫存 4 格的次數照算、丟掉的 ' + rep4.lost_dropped + ' 次有計數（暫存＋丟掉＝全部 ' + nReq + ' 次請求）');
     ok(waits.length >= nReq && waits.every((ms) => typeof ms === 'number' && ms <= 50), '五 B2 每次只試鎖 ' + Array.from(new Set(waits)).join('/') + ' 毫秒（≤50，不讓請求結尾多等；舊版 3000）');
-    eq(diffIdx(W4.slice(0, STEPS.length - 1), A.slice(0, STEPS.length - 1), (x) => x.text + x.snap), [], '五 B1 鎖拿不到、暫存滿了：第一輪回應與格子照樣跟基準相同');
-    // 鎖又拿得到：暫存格併回主紀錄、格子清掉，總次數不變（多了這一次）
+    eq(diffIdx(W4.slice(0, AT), A.slice(0, AT), (x) => x.text + x.snap), [], '五 B1 鎖拿不到、暫存滿了：回應與格子照樣跟基準相同');
+    // 鎖又拿得到：快取暫存格與丟棄計數併回主紀錄、快取清掉，總次數不變（多了這一次）
     lockOk = true;
     m4.setNow('2026-11-29T10:00:00');
     run(m4, STEPS.slice(0, 1));
     const rep4b = JSON.parse(m4.run('JSON.stringify(payBrReport_())'));
-    eq([brKeys(), rep4b.lost_keys, rep4b.requests, rep4b.lost_dropped], [['PAY_BATCH_READ_LOST_DROP', 'PAY_BATCH_READ_STAT'], 0, rep4.requests + 1, rep4.lost_dropped], '五 B1 鎖拿到時：4 格併進主紀錄並清掉、請求數＝之前＋1、丟棄計數保留');
+    eq([brKeys(), pendKeys(), rep4b.lost_keys, rep4b.requests, rep4b.lost_dropped], [['PAY_BATCH_READ_STAT'], [], 0, rep4.requests + 1, rep4.lost_dropped], '五 B1 鎖拿到時：4 格與丟棄計數併進主紀錄（唯一一個屬性）並清掉快取、請求數＝之前＋1、丟棄計數保留');
     m4.run('payBatchReadReset()');
-    eq(brKeys(), [], '五 payBatchReadReset 連暫存格、丟棄計數一起清');
-    // 有差異的請求被丟掉：丟棄計數記「其中幾張不同」，判定照樣 has_diff
-    const m6 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare', PAY_BATCH_READ_LOST_0: '{"tot":{"req_cmp":1}}', PAY_BATCH_READ_LOST_1: '{"tot":{"req_cmp":1}}', PAY_BATCH_READ_LOST_2: '{"tot":{"req_cmp":1}}', PAY_BATCH_READ_LOST_3: '{"tot":{"req_cmp":1,"cmp":1}}' }, (w) => {
+    eq([brKeys(), pendKeys()], [[], []], '五 payBatchReadReset 連快取暫存格、丟棄計數一起清');
+    // 有差異的請求被丟：丟棄計數記「其中幾張不同」，判定照樣 has_diff
+    const m6 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare' }, (w) => {
       fakeApi(w, { tweak: (id, t, rd) => { if (id === 'SELF' && /master/.test(t) && rd[2]) rd[2].values[1] = { effectiveValue: { numberValue: 777 } }; } });
       w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: () => ({ tryLock: () => false, releaseLock: () => {} }) });
+      const c = w.sb.CacheService.getScriptCache();
+      [0, 1, 2, 3].forEach((i) => c.put('PAY_BR_PEND|' + i, i === 3 ? '{"tot":{"req_cmp":1,"cmp":1}}' : '{"tot":{"req_cmp":1}}', 21600));
     });
     run(m6, STEPS.slice(0, 2));
     const rep6 = JSON.parse(m6.run('JSON.stringify(payBrReport_())'));
-    eq([rep6.lost_dropped, rep6.lost_dropped_diff >= 1, rep6.verdict], [2, true, 'has_diff'], '五 B1 暫存滿時有差異的請求被丟：丟棄計數記到不同張數、判定 has_diff（不會漏報）');
+    eq([rep6.lost_dropped, rep6.lost_dropped_diff >= 1, rep6.verdict, Object.keys(m6.props).filter((k) => /^PAY_BATCH_READ_/.test(k))], [2, true, 'has_diff', []], '五 B1 暫存滿時有差異的請求被丟：丟棄計數記到不同張數、判定 has_diff（不會漏報）、屬性沒多');
     // 單格太長（差異明細很多、很長）：先砍明細並計數，次數照留
     const m7 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare' }, (w) => { w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: () => ({ tryLock: () => false, releaseLock: () => {} }) }); });
     m7.run('(function(){ var br = payBrNew_(1, "payroll_calc", "SSLGF"); br.st.cmp = 20; br.st.diff = 20; br.st.cells = 20; for (var i = 0; i < 20; i++) br.st.det.push({ k: "p." + new Array(120).join("y") + i, r: i, c: 1 }); payBrSaveStat_(br); })()');
     const rep7 = JSON.parse(m7.run('JSON.stringify(payBrReport_())'));
-    const slotLens = [0, 1, 2, 3].map((i) => String(m7.props['PAY_BATCH_READ_LOST_' + i] || '').length);
+    const slotLens = [0, 1, 2, 3].map((i) => String((m7.cache['PAY_BR_PEND|' + i] || {}).v || '').length);
     ok(Math.max.apply(null, slotLens) > 1000 && slotLens.every((n) => n <= 2000) && rep7.diff_sheets === 20 && rep7.diff_detail_cut >= 1 && rep7.lost_keys === 1, '五 B1 差異明細很長：那格仍 ≤2000（' + Math.max.apply(null, slotLens) + ' 字）、砍掉的明細 ' + rep7.diff_detail_cut + ' 筆有計數、不同張數 20 照算');
+    // 已知限制：快取暫存 6 小時內沒有任何一次拿到鎖的請求來併 → 那幾次漏算（不計數）。只會發生在「鎖拿不到」之後整整 6 小時沒人用這四支動作。
+    m7.setNow('2026-11-29T16:30:00');
+    eq(JSON.parse(m7.run('JSON.stringify(payBrReport_())')).lost_keys, 0, '五 B1 已知限制：快取暫存超過 6 小時沒併就不見（文件化；鎖拿不到本來就少見）');
+  }
+  // 舊版（2026-12-06）留下的暫存屬性 PAY_BATCH_READ_LOST_0..3／_DROP：摘要照算、本版不再寫也不自己刪、重設時清掉
+  {
+    const OLD = { PAY_BATCH_READ_LOST_0: '{"tot":{"req_cmp":1,"cmp":2,"same":2}}', PAY_BATCH_READ_LOST_2: '{"tot":{"req_cmp":1,"cmp":1,"diff":1,"cells":1}}', PAY_BATCH_READ_LOST_DROP: '{"n":3,"diff":0}' };
+    const m8 = mkWorld(NEW_SRC, Object.assign({ PAY_BATCH_READ: 'compare', PAY_TIMING: 'x' }, OLD), (w) => fakeApi(w));
+    const r0 = JSON.parse(m8.run('JSON.stringify(payBrReport_())'));
+    eq([r0.lost_keys, r0.legacy_keys, r0.requests, r0.lost_dropped, r0.diff_sheets, r0.verdict], [2, 3, 2, 3, 1, 'has_diff'], '五 舊版暫存屬性還在：摘要照算（2 格、丟棄 3 次、1 張不同）');
+    run(m8, STEPS.slice(0, 2));
+    eq(Object.keys(m8.props).filter((k) => /^PAY_BATCH_READ_/.test(k)).sort(), ['PAY_BATCH_READ_LOST_0', 'PAY_BATCH_READ_LOST_2', 'PAY_BATCH_READ_LOST_DROP', 'PAY_BATCH_READ_STAT'], '五 舊版暫存屬性：請求結束不再寫新的、也不自己動舊的（只多主紀錄一個）');
+    m8.run('payBatchReadReset()');
+    eq(Object.keys(m8.props).sort(), ['PAY_BATCH_READ', 'PAY_TIMING'], '五 payBatchReadReset：主紀錄＋舊版 PAY_BATCH_READ_LOST_* 一起清；開關與其他屬性不動');
+  }
+  // 單值上限：主紀錄超過 PAY_BR_STAT_MAX_（8500 位元組，UTF-8 算）→ 先丟最舊的差異明細、再丟最舊的日子，都計數
+  {
+    const m9 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare' });
+    const big = { v: 1, from: '2026-10-01T00:00:00+08:00', last: '', tot: { req_cmp: 500, cmp: 900, same: 899, diff: 1, cells: 1 }, day: {}, diffs: [] };
+    for (let d = 0; d < 40; d++) big.day['2026-' + (d < 30 ? '10-' + ('0' + (d + 1)).slice(-2) : '11-' + ('0' + (d - 29)).slice(-2))] = [12345, 23456, 34567, 45678, 56789, 67890, 78901, 89012];
+    for (let i = 0; i < 20; i++) big.diffs.push({ at: '2026-11-0' + (i % 9 + 1), a: 'calc', m: 1, k: 'p.中文分頁代號' + '很長'.repeat(50) + i, rc: 1, rb: 1, d: 1, r: i, c: 1, tc: 1, tb: 3 });
+    m9.props.PAY_BATCH_READ_STAT = JSON.stringify(big);
+    const len0 = Buffer.byteLength(m9.props.PAY_BATCH_READ_STAT);
+    m9.run('(function(){ var br = payBrNew_(1, "payroll_calc", "SSLGF"); br.st.cmp = 1; br.st.same = 1; payBrSaveStat_(br); })()');
+    const S9 = JSON.parse(m9.props.PAY_BATCH_READ_STAT), len9 = Buffer.byteLength(m9.props.PAY_BATCH_READ_STAT);
+    const days9 = Object.keys(S9.day).sort();
+    ok(len0 > 8500 && len9 <= 8500, '五 單值上限：原本 ' + len0 + ' 位元組 → 存成 ' + len9 + '（≤8500，UTF-8 算；Apps Script 每值 9 KB）');
+    ok(S9.cut >= 1 && S9.tot.req_cmp === 501 && S9.tot.diff === 1 && (S9.diffs.length === 0 || S9.diffs[S9.diffs.length - 1].r === 19), '五 單值上限：丟最舊的差異明細（cut ' + S9.cut + '）、留最新的；總數照加（請求 501、不同 1 張不會因為砍明細不見）');
+    ok(!S9.days_cut || (days9[days9.length - 1] === '2026-11-29' && days9[0] > '2026-10-01'), '五 單值上限：日子不夠時丟最舊的、留今天（days_cut ' + (S9.days_cut || 0) + '）');
+    const rep9 = JSON.parse(m9.run('JSON.stringify(payBrReport_())'));
+    eq([rep9.diff_detail_cut === S9.cut, rep9.days_cut === (S9.days_cut || 0), rep9.stat_bytes === len9, rep9.verdict], [true, true, true, 'has_diff'], '五 單值上限：摘要看得到砍了幾筆、主紀錄多大，判定照樣 has_diff');
+    // 明細全砍了還太長 → 丟最舊的日子（留今天），計數 days_cut
+    {
+      const m9b = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare' });
+      const bg = { v: 1, from: '2026-10-01T00:00:00+08:00', tot: { req_cmp: 10, cmp: 10, same: 10 }, fb: {}, day: {}, diffs: [{ at: '2026-11-01', k: 'p.x', r: 1, c: 1 }] };
+      for (let i = 0; i < 700; i++) bg.fb['c' + ('00' + i).slice(-3)] = 1;
+      for (let d = 1; d <= 40; d++) bg.day['2026-' + (d <= 30 ? '10-' + ('0' + d).slice(-2) : '11-' + ('0' + (d - 30)).slice(-2))] = [12345, 23456, 34567, 45678, 56789, 67890, 78901, 89012];
+      m9b.props.PAY_BATCH_READ_STAT = JSON.stringify(bg);
+      m9b.run('(function(){ var br = payBrNew_(1, "payroll_calc", "SSLGF"); br.st.cmp = 1; br.st.same = 1; payBrSaveStat_(br); })()');
+      const Sb = JSON.parse(m9b.props.PAY_BATCH_READ_STAT), db = Object.keys(Sb.day).sort();
+      ok(Buffer.byteLength(m9b.props.PAY_BATCH_READ_STAT) <= 8500 && Sb.cut === 1 && Sb.days_cut >= 1 && db[db.length - 1] === '2026-11-29' && db[0] > '2026-10-01' && db.length === 40 - Sb.days_cut && Sb.tot.req_cmp === 11,
+        '五 單值上限：明細全砍還太長 → 丟最舊的 ' + Sb.days_cut + ' 天（留到今天 ' + db[db.length - 1] + '）、計數 days_cut，總數照加');
+    }
+    // 硬塞到只留總數（不該發生的極端：fb 的代碼很多）
+    m9.run('(function(){ var br = payBrNew_(1, "payroll_calc", "SSLGF"); for (var i = 0; i < 900; i++) br.st.fb["code" + i] = 1; payBrSaveStat_(br); })()');
+    const S10 = JSON.parse(m9.props.PAY_BATCH_READ_STAT);
+    ok(Buffer.byteLength(m9.props.PAY_BATCH_READ_STAT) <= 8500 && S10.trunc === 1 && S10.tot.req_cmp === 502, '五 單值上限：極端情況只留總數（trunc 1、請求 502 照算），永遠不超過上限');
   }
   // 使用者鎖拿不到（丟例外）→ 退用指令碼鎖，紀錄照常寫
   const m5 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'compare' }, (w) => { fakeApi(w); w.sb.LockService = Object.assign({}, w.sb.LockService, { getUserLock: () => { throw new Error('匿名請求沒有使用者鎖'); } }); });
@@ -578,6 +633,106 @@ const leakOf = (o) => { const s = JSON.stringify(o); return LEAK.filter((x) => s
   ok(rep2.verdict === 'has_diff' && rep2.diff_sheets >= 1, '七 列數不同也算差異（has_diff），要人看是時間差還是轉錯');
   const rep3 = JSON.parse(m2.run('JSON.stringify(payBrReport_())'));
   eq(rep3, rep2, '七 摘要是唯讀（連查兩次一樣）');
+}
+
+/* ── 八、切開關的管理動作 payroll_batch_read_set（2026-12-07：光復指令碼屬性滿 50 個，編輯器加不了 PAY_BATCH_READ） ── */
+{
+  const m = mkWorld(NEW_SRC, { PAY_TIMING: 'resp', ZZ_OTHER: 'keep' }, (w) => fakeApi(w));
+  const call = (b) => JSON.parse(m.sb.doPost({ postData: { contents: JSON.stringify(Object.assign({ action: 'payroll_batch_read_set', admin_key: K }, b)) } }).text);
+  const propsNow = () => JSON.stringify(Object.keys(m.props).sort().map((k) => [k, m.props[k]]));
+  const p0 = propsNow();
+  ok(JSON.parse(m.run('JSON.stringify(typeof PAYROLL_HANDLERS.payroll_batch_read_set === "function")')), '八 PAYROLL_HANDLERS 有 payroll_batch_read_set（doPost 走得到）');
+  eq([call({ mode: 'compare', admin_key: 'WRONG' }), call({ mode: 'compare', admin_key: undefined }), propsNow() === p0], [{ ok: false, error: 'unauthorized' }, { ok: false, error: 'unauthorized' }, true], '八 金鑰錯／沒帶金鑰：unauthorized、屬性不動');
+  eq([call({ mode: 'compare', scope: ['SSLGF'] }), call({ mode: 'compare', scope: 'SSLGF' }), propsNow() === p0], [{ ok: false, error: 'scope_forbidden', detail: '集團功能，限系統管理者' }, { ok: false, error: 'scope_forbidden', detail: '集團功能，限系統管理者' }, true], '八 帶門市範圍（店長／會計的範圍金鑰）：scope_forbidden、屬性不動');
+  const BAD = ['ON', 'Compare', ' compare', 'compare ', 'OFF', 'yes', 'true', '1', '', 'PAY_TIMING', null, 1, true, ['on'], { mode: 'on' }, undefined];
+  const badRes = BAD.map((x) => call({ mode: x }).error);
+  eq([badRes.every((e) => e === 'bad_mode'), propsNow() === p0], [true, true], '八 mode 不是 off／compare／on 原字（大小寫、空白、其他字、非字串、沒帶）共 ' + BAD.length + ' 種：一律 bad_mode、不寫');
+  eq(call({ mode: 'compare' }), { ok: true, mode_before: 'off', mode_after: 'compare' }, '八 設 compare：回 {ok, mode_before:off, mode_after:compare}');
+  const diffKeys = (before) => { const a = new Map(JSON.parse(before)), b = new Map(JSON.parse(propsNow())); return Array.from(new Set([...a.keys(), ...b.keys()])).filter((k) => a.get(k) !== b.get(k)).sort(); };
+  eq([diffKeys(p0), m.props.PAY_BATCH_READ], [['PAY_BATCH_READ'], 'compare'], '八 只動了 PAY_BATCH_READ 這一個屬性（其他屬性原樣）');
+  m.props.PAY_BATCH_READ = 'compare';
+  const p1 = propsNow();
+  eq([BAD.map((x) => call({ mode: x }).error).every((e) => e === 'bad_mode'), propsNow() === p1], [true, true], '八 已經是 compare 時送錯的值：照樣 bad_mode、不會被改成關');
+  eq(call({ mode: 'compare', key: 'PAY_TIMING', name: 'PAY_TIMING', prop: 'PAY_TIMING', value: 'x' }), { ok: true, mode_before: 'compare', mode_after: 'compare' }, '八 夾帶 key／name／prop／value 也只設 PAY_BATCH_READ');
+  eq([m.props.PAY_TIMING, m.props.ZZ_OTHER, propsNow() === p1], ['resp', 'keep', true], '八 夾帶欄位沒有作用：PAY_TIMING 與其他屬性不動（不是通用屬性設定器）');
+  const st = JSON.parse(m.sb.doPost({ postData: { contents: JSON.stringify({ action: 'payroll_status', admin_key: K, ym: '2026-10', store: 'SSLGF', batch_read: true }) } }).text);
+  eq(st.batch_read && st.batch_read.mode, 'compare', '八 設完 payroll_status 帶 batch_read 看到 mode compare（verify_br.py status 讀得到）');
+  eq(call({ mode: 'on' }), { ok: true, mode_before: 'compare', mode_after: 'on' }, '八 設 on：compare → on');
+  eq([call({ mode: 'off' }), 'PAY_BATCH_READ' in m.props, propsNow() === p0], [{ ok: true, mode_before: 'on', mode_after: 'off' }, false, true], '八 設 off：on → off、屬性刪掉，屬性回到原本一模一樣');
+  eq(call({ mode: 'off' }), { ok: true, mode_before: 'off', mode_after: 'off' }, '八 已經關再設 off：不出錯');
+  m.props.PAY_BATCH_READ = 'ON1';
+  eq([call({ mode: 'off' }), 'PAY_BATCH_READ' in m.props], [{ ok: true, mode_before: 'off', mode_after: 'off' }, false], '八 原本是填錯的值（等於關）：設 off 也刪掉');
+  // 寫不進去（屬性服務壞了）：回 set_failed，不假裝成功
+  const mx = mkWorld(NEW_SRC, {}, (w) => {
+    const gp = w.sb.PropertiesService.getScriptProperties;
+    w.sb.PropertiesService.getScriptProperties = () => Object.assign({}, gp(), { setProperty: () => { throw new Error('屬性滿了'); } });
+  });
+  eq(JSON.parse(mx.sb.doPost({ postData: { contents: JSON.stringify({ action: 'payroll_batch_read_set', admin_key: K, mode: 'compare' }) } }).text), { ok: false, error: 'set_failed', mode_before: 'off' }, '八 寫入丟例外：回 set_failed（不假裝成功）');
+  const my = mkWorld(NEW_SRC, {}, (w) => {
+    const gp = w.sb.PropertiesService.getScriptProperties;
+    w.sb.PropertiesService.getScriptProperties = () => Object.assign({}, gp(), { setProperty: () => {} });
+  });
+  eq(JSON.parse(my.sb.doPost({ postData: { contents: JSON.stringify({ action: 'payroll_batch_read_set', admin_key: K, mode: 'compare' }) } }).text), { ok: false, error: 'not_applied', mode_before: 'off', mode_after: 'off' }, '八 寫了讀回來不對：回 not_applied（以讀回來的實際模式為準）');
+  // 屬性數：關 +0；compare（開關＋紀錄）+2；切回 off 剩紀錄 +1；payBatchReadReset 後 +0
+  const mc = mkWorld(NEW_SRC, { PAY_TIMING: 'resp' }, (w) => fakeApi(w));
+  const n0 = Object.keys(mc.props).length;
+  const callc = (b) => JSON.parse(mc.sb.doPost({ postData: { contents: JSON.stringify(Object.assign({ action: 'payroll_batch_read_set', admin_key: K }, b)) } }).text);
+  run(mc, STEPS.slice(0, 3));
+  const nOff = Object.keys(mc.props).length - n0;
+  callc({ mode: 'compare' });
+  const nSet = Object.keys(mc.props).length - n0;
+  run(mc, STEPS.slice(0, 3));
+  const nCmp = Object.keys(mc.props).length - n0;
+  callc({ mode: 'off' });
+  const nBack = Object.keys(mc.props).length - n0;
+  run(mc, STEPS.slice(0, 2));
+  const nBack2 = Object.keys(mc.props).length - n0;
+  mc.run('payBatchReadReset()');
+  eq([nOff, nSet, nCmp, nBack, nBack2, Object.keys(mc.props).length - n0], [0, 1, 2, 1, 1, 0], '八 指令碼屬性數：關跑請求 +0、設 compare +1、compare 跑請求 +2（開關＋紀錄）、切回 off +1（紀錄留著、關的請求不再寫）、重設後 +0');
+}
+
+/* ── 九、關的時候跟 27810c3（PR 314 合併、光復 @371 服務中那份）逐步等價：連指令碼屬性與快取的每一次讀寫都一樣 ── */
+{
+  const PREV_REF = process.env.PAY_BR_PREV || '27810c3', PREV_SHA1 = '730e429951f1';
+  const PREV_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', PREV_REF + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (!process.env.PAY_BR_PREV && crypto.createHash('sha1').update(PREV_SRC).digest('hex').slice(0, 12) !== PREV_SHA1) throw new Error('27810c3 基準內容不對');
+  eq(stripBR(PREV_SRC) === BASE_SRC, true, '九 27810c3 拿掉一次讀回多張（strip-batch-read）＝37f27c5 逐位元組（helper 對兩版都成立）');
+  eq(stripBR(NEW_SRC) === stripBR(PREV_SRC), true, '九 本版拿掉一次讀回多張段落＝27810c3 拿掉同一段落，逐位元組相同（段落外一個字都沒改、掛勾 7 處原樣）');
+  const blk = (src) => { const a = src.indexOf('/* ═══════════════════ 一次讀回多張（2026-12-06'), b = src.indexOf('/* ═══════════════════ 一次讀回多張 END'); return src.slice(a, b); };
+  const fnSrc = (src, name) => { const s = blk(src), a = s.indexOf('function ' + name + '('); const b = s.indexOf('\nfunction ', a + 1); return a < 0 ? null : s.slice(a, b < 0 ? undefined : b); };
+  const OFF_PATH = ['payBrMode_', 'payBrBegin_', 'payBrNew_', 'payBrKill_', 'payBrGot_'];
+  eq(OFF_PATH.filter((f) => fnSrc(NEW_SRC, f) !== fnSrc(PREV_SRC, f)), [], '九 關的時候會走到的函式（' + OFF_PATH.join('、') + '）跟 27810c3 一字不差');
+  const trace = (w) => {
+    const gp = w.sb.PropertiesService.getScriptProperties;
+    w.sb.PropertiesService.getScriptProperties = () => {
+      const p = gp();
+      return Object.assign({}, p, {
+        getProperty: (k) => { w.LOG.push('prop.get:' + k); return p.getProperty(k); },
+        setProperty: (k, v) => { w.LOG.push('prop.set:' + k); return p.setProperty(k, v); },
+        deleteProperty: (k) => { w.LOG.push('prop.del:' + k); return p.deleteProperty(k); },
+        getProperties: () => { w.LOG.push('prop.all'); return p.getProperties(); },
+      });
+    };
+    const gc = w.sb.CacheService.getScriptCache;
+    w.sb.CacheService = { getScriptCache: () => {
+      const c = gc();
+      return Object.assign({}, c, {
+        get: (k) => { w.LOG.push('cache.get:' + k); return c.get(k); },
+        getAll: (ks) => { w.LOG.push('cache.getAll:' + ks.join(',')); return c.getAll(ks); },
+        remove: (k) => { w.LOG.push('cache.remove:' + k); return c.remove(k); },
+        removeAll: (ks) => { w.LOG.push('cache.removeAll:' + ks.join(',')); return c.removeAll(ks); },
+      });
+    } };
+  };
+  [[{}, '沒設'], [{ PAY_BATCH_READ: 'off', PAY_TIMING: 'resp' }, 'off＋PAY_TIMING'], [{ PAY_BATCH_READ: 'Yes' }, '填錯值']].forEach(([props, tag]) => {
+    const P = runAll(mkWorld(PREV_SRC, props, trace)), N = runAll(mkWorld(NEW_SRC, props, trace));
+    const propLog = (x) => JSON.stringify(x.log.filter((l) => /^prop\.|^cache\./.test(l)));
+    eq(diffIdx(N, P, (x) => x.text + x.snap), [], '九 關（' + tag + '）：全部 ' + P.length + ' 步回應與格子跟 27810c3 逐字相同');
+    eq(diffIdx(N, P, (x) => JSON.stringify(x.log)), [], '九 關（' + tag + '）：找分頁、開試算表、讀格子、指令碼屬性與快取的每一次讀寫，順序與次數都跟 27810c3 相同');
+    const touched = Array.from(new Set([].concat(...N.map((x) => x.log.filter((l) => /^prop\.(set|del)|^prop\.get:PAY_BATCH_READ_|^cache\..*PAY_BR_/.test(l))))));
+    eq(touched, [], '九 關（' + tag + '）：沒讀也沒寫任何新屬性（PAY_BATCH_READ_*）或暫存快取（PAY_BR_*）');
+    ok(N.some((x) => x.log.indexOf('prop.get:PAY_BATCH_READ') >= 0) && propLog(N[0]) === propLog(P[0]), '九 關（' + tag + '）：跟 27810c3 一樣每個被包的請求只多讀開關這一個屬性');
+  });
 }
 
 console.log('\n' + (fail ? '❌' : '✅') + ' 一次讀回多張：' + pass + ' 過、' + fail + ' 失敗');
