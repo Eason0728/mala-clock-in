@@ -21,8 +21,8 @@ catch (e) { console.error('讀不到舊版 ' + BASE + ' 的 Requests.gs（淺複
 assert.ok(!/tripCoverLeft_/.test(oldSrc), 'TRIPCOVER_BASE 指錯版本（舊版不應該已經有 tripCoverLeft_）');
 
 // ── 共用純函式：區塊逐字相同、sha256 釘住 ──
-const TRIP_COVER_SHA = '2345856061159def4fad1e45fa38a59eb2c8a3546b9d405004f611ee9da71ae7';
-const blockOf = (src) => { const i = src.indexOf('/* <trip-cover v1>'), j = src.indexOf('</trip-cover v1> */'); assert.ok(i >= 0 && j > i, '找不到 trip-cover 區塊'); return src.slice(i, j + '</trip-cover v1> */'.length); };
+const TRIP_COVER_SHA = '5f6e3a60c8139231d58b121f88f36064438c22e50b6a8ef6ffbf51ebd8ab99d5';
+const blockOf = (src) => { const i = src.indexOf('/* <trip-cover v2>'), j = src.indexOf('</trip-cover v2> */'); assert.ok(i >= 0 && j > i, '找不到 trip-cover 區塊'); return src.slice(i, j + '</trip-cover v2> */'.length); };
 const sha = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 const SO = process.env.STOREOPS_ROOT;
 const frozenPath = path.join(__dirname, 'fixtures', 'storeops-trip-cover.js');
@@ -275,7 +275,7 @@ ok('T18 前後端對照（隨機 4000 組：一或兩段核定、一或兩段打
     const trips = [];
     const nT = R(0, 3);
     for (let k = 0; k < nT; k++) {
-      const anchor = rnd() < 0.5 ? pin : pout;
+      const anchor = rnd() < 0.5 ? pin : pout;      // pin 可能是負的（前一天晚上）：hm() 取時鐘時間
       let a = anchor + R(-40, 20), b = a + R(5, 120);
       if (rnd() < 0.4) { const lo = anchor === pin ? Math.min(pin, st) : Math.min(pout, last), hi = anchor === pin ? Math.max(pin, st) : Math.max(pout, last); a = lo - R(0, 2) * 10; b = hi + R(-1, 2) * 5; if (b <= a) b = a + 5; }   // 剛好蓋住、差一點蓋住
       trips.push({ s: a, e: b, st: rnd() < 0.8 ? 'approved' : rnd() < 0.5 ? 'pending' : 'void', where: rnd() < 0.5 ? 'own' : 'hq' });
@@ -283,14 +283,17 @@ ok('T18 前後端對照（隨機 4000 組：一或兩段核定、一或兩段打
     const dayOf = (m) => (m >= 1440 ? '2026-12-06' : D);
     const Pms = periods.map(([a, b]) => ({ startMs: ms(hm(a), dayOf(a)), endMs: ms(hm(b), dayOf(b)) }));
     const Sms = segs.map(([a, b]) => ({ inMs: a == null ? null : ms(hm(a), dayOf(a)), outMs: b == null ? null : ms(hm(b), dayOf(b)) }));
-    const g0 = J(sbOn.reqCardDiffs_(Pms, Sms, null));
-    const own = trips.filter((t) => t.where === 'own').map((t) => ({ kind: 'trip', status: t.st, start: hm(t.s), end: hm(t.e) }));
+    const g0 = J(sbOn.reqCardDiffs_(Pms, Sms, null)), gPos = [];
+    sbOn.reqCardDiffs_(Pms, Sms, null, gPos, ms('00:00'));
+    if (rnd() < 0.15) trips.push({ s: R(1290, 1410), e: R(30, 200), st: 'approved', where: 'prev' });      // 前一天晚上的跨夜單（本店）
+    const own = trips.filter((t) => t.where === 'own').map((t) => ({ kind: 'trip', status: t.st, date: D, start: hm(t.s), end: hm(t.e) }));
+    const prevRows = trips.filter((t) => t.where === 'prev').map((t) => ({ kind: 'trip', status: 'approved', date: '2026-12-04', start: hm(t.s), end: hm(t.e) }));
     const hqReqs = trips.filter((t) => t.where === 'hq').map((t, k) => trip(hm(t.s), hm(t.e), { id: 'h' + k, status: t.st, hours: Math.round((t.e - t.s) / 60 * 100) / 100 }));
     const sb = NEW(books({ hqReqs }), ON);
-    const g = J(sb.reqTripCoverCards_(g0, own.filter((x) => x.status === 'approved'), NM, D));
+    const g = J(sb.reqTripCoverCards_(g0, J(gPos), own.filter((x) => x.status === 'approved'), prevRows, NM, D));
     const fSegs = segs.map(([a, b]) => ({ in: a == null ? null : hm(a), out: b == null ? null : hm(b), cross: a != null && b != null && b >= 1440 && a < 1440 }));
     const f0 = J(CC.cardDiffs(fSegs, periods.map(([a, b]) => ({ start: hm(a), end: hm(b) })), null));
-    const f = J(TC.tripCoverLeft(f0, own.concat(hqReqs.map((r) => ({ kind: r.kind, status: r.status, start: r.start, end: r.end })))));
+    const f = J(TC.tripCoverCards(fSegs, f0, own.concat(prevRows, hqReqs.map((r) => ({ kind: r.kind, status: r.status, date: r.date, start: r.start, end: r.end }))), D));
     cov.n++;
     if (g.length < g0.length) cov.cut++;
     if (g0.length && !g.length) cov.all++;
@@ -303,6 +306,27 @@ ok('T18 前後端對照（隨機 4000 組：一或兩段核定、一或兩段打
   diff.slice(0, 3).forEach((d) => console.log('   ✗ ' + JSON.stringify(d)));
   assert.strictEqual(diff.length, 0);
   assert.ok(cov.cut > 400 && cov.all > 200 && cov.peer > 1000, '涵蓋不夠：' + JSON.stringify(cov));
+});
+ok('T20 跨午夜不分日期的誤放（驗收員 2026-12-07）：這天 23:30–隔天 01:00 的出差單不蓋這天凌晨 00:20 的上班卡（核定 01:00）→ 要原因；前一天晚上 23:30–01:00 的本店跨夜單蓋得住 → 不要；前一天的別家單讀不到 → 照舊要原因', () => {
+  const periods = [P('01:00', '05:00')], segs = [S('00:20', '05:00')];
+  const sameDay = mcCheck(NEW(books({ hqReqs: [trip('23:30', '01:00', { hours: 1.5 })] }), ON), null, periods, segs, 4);
+  assert.deepStrictEqual(needCards(sameDay), ['in 00:20/01:00']);
+  assert.strictEqual(JSON.stringify(sameDay), JSON.stringify(mcCheck(OLD(books({ hqReqs: [trip('23:30', '01:00', { hours: 1.5 })] })), null, periods, segs, 4)));
+  const ownSame = Object.assign(trip('23:30', '01:00', { hours: 1.5 }), { emp_id: 'MC-01' });
+  assert.deepStrictEqual(needCards(mcCheck(NEW(books({ mcReqs: [ownSame] }), ON), { leaves: [{ type: '出差', hours: 1.5 }], trip_hours: 1.5 }, periods, segs, 4)), ['in 00:20/01:00'], '本店同一天的跨夜單也不蓋這天凌晨');
+  const ownPrev = Object.assign(trip('23:30', '01:00', { hours: 1.5, date: '2026-12-04' }), { emp_id: 'MC-01' });
+  assert.strictEqual(mcCheck(NEW(books({ mcReqs: [ownPrev] }), ON), null, periods, segs, 4), null, '前一天的跨夜單蓋住這天 00:20–01:00');
+  assert.deepStrictEqual(needCards(mcCheck(NEW(books({ hqReqs: [trip('23:30', '01:00', { hours: 1.5, date: '2026-12-04' })] }), ON), null, periods, segs, 4)), ['in 00:20/01:00'], '別家前一天的單沒讀＝要原因');
+  const ownPrevShort = Object.assign(trip('23:30', '00:50', { hours: 1.33, date: '2026-12-04' }), { emp_id: 'MC-01' });
+  assert.deepStrictEqual(needCards(mcCheck(NEW(books({ mcReqs: [ownPrevShort] }), ON), null, periods, segs, 4)), ['in 00:20/01:00'], '前一天的單只到 00:50＝要');
+});
+ok('T21 本店自己的已核准出差單＋開關關（沒設、\'0\'、\'true\'）→ 回應跟舊版逐字相同（要原因）；開關開 → 不要', () => {
+  const ownT = Object.assign(trip('17:00', '17:45'), { emp_id: 'MC-01' });
+  const ex = { leaves: [{ type: '出差', hours: 0.75 }], trip_hours: 0.75 };
+  const o = mcCheck(OLD(books({ mcReqs: [ownT] })), ex);
+  assert.deepStrictEqual(needCards(o), ['in 17:00/17:45']);
+  [undefined, '0', 'true'].forEach((v) => assert.strictEqual(JSON.stringify(mcCheck(NEW(books({ mcReqs: [ownT] }), v === undefined ? {} : { REQ_CARD_TRIP_COVER: v }), ex)), JSON.stringify(o), String(v)));
+  assert.strictEqual(mcCheck(NEW(books({ mcReqs: [ownT] }), ON), ex), null);
 });
 ok('T19 mini 核定引擎拿得到同一個開關：relay_pull 的 props 只有剛好 \'1\' 才帶 REQ_CARD_TRIP_COVER（其他值／沒設＝不帶，回應跟改之前一樣）', () => {
   const { make, R: RD } = require('./helpers/gs-sandbox');

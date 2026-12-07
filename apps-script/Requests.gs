@@ -3408,7 +3408,8 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   var ft8On = !!(reqFt8From_() && date >= reqFt8From_() && opt.sched_ft === true);   // 滿 8 小時不跟綁單／加嚴的開關走（2026-11-13 審查 4、11）
   var otPunchOn = !!opt.force_ot_punch || !!(from && reqOtPunchFrom_() && date >= reqOtPunchFrom_());   // REQ_BIND_FROM off＝全關，這條也關
   if (!bindOn && !strict && !ft8On && !otPunchOn) return null;
-  var rows = (opt.rows || reqRows_(ss)).filter(function (r) { return String(r.emp_id) === String(empId) && String(r.date) === date; });
+  var allRows = opt.rows || reqRows_(ss);   // 出差單蓋住卡差（2026-12-07）也要看前一天的單，留著整份
+  var rows = allRows.filter(function (r) { return String(r.emp_id) === String(empId) && String(r.date) === date; });
   var ok = rows.filter(function (r) { return r.status === 'approved'; });
   var pend = rows.filter(function (r) { return r.status === 'pending' && (r.kind === 'ot' || r.kind === 'miss' || r.kind === 'trip' || (strict && r.kind === 'leave')); });
   var otRows = ok.filter(function (r) { return r.kind === 'ot'; });
@@ -3529,7 +3530,10 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
     var cards = reqCardDiffs_(periods, segs || [], reqLateGiven_(opt.late_min)), tripCut = false;
     // 出差單蓋住卡差（2026-12-07 主管）：差距整段落在已核准出差單（本店或別家）時段裡的卡不用原因；只免選原因，核定時數、遲到早退、加班、滿 8 小時一概不動
     if (cards.length && !reqCleanDiffReason_(opt.diff_reason) && reqTripCoverOn_()) {
-      var tcLeft = reqTripCoverCards_(cards, ok, String(opt.name || (rows[0] || {}).name || ''), date);
+      var tcPos = [], tcDay = Date.parse(date + 'T00:00:00+08:00'), tcPrev = new Date(tcDay + 8 * 3600000 - 86400000).toISOString().slice(0, 10);
+      var tcCards = reqCardDiffs_(periods, segs || [], reqLateGiven_(opt.late_min), tcPos, tcDay);      // 同一份卡，多算實際位置
+      var tcPrevRows = allRows.filter(function (r) { return String(r.emp_id) === String(empId) && String(r.date) === tcPrev && r.status === 'approved' && r.kind === 'trip'; });
+      var tcLeft = reqTripCoverCards_(tcCards, tcPos, ok, tcPrevRows, String(opt.name || (rows[0] || {}).name || ''), date);
       tripCut = tcLeft.length < cards.length;
       cards = tcLeft;
     }
@@ -3559,12 +3563,15 @@ function reqCardReasonFrom_() {
    上班卡晚於對到的核定開始（computeApprovalStatus 照記「遲到N分」）、下班卡早於對到的核定結束（照記「早退N分」）不算卡差；
    主管自己填遲到分鐘（lateGiven）時，只有他認的分鐘算已涵蓋（依卡片順序用掉），沒涵蓋的部分超過 30 分仍要原因。
    仍然要原因：上班卡比核定早很多（早到不認列）、下班卡比核定晚很多（多打的不認列）、那段打卡完全沒被核定（沒有遲到早退可記）。 */
-function reqCardDiffs_(periods, segs, lateGiven) {
+// posOut／dayMs（2026-12-07 出差單蓋住卡差用，只有開關開時才帶）：posOut 是陣列時，每推一張卡就同時推 [卡的分鐘, 核定邊界的分鐘]（從 dayMs＝那天台北 00:00 起算，
+// 卡照畫面顯示取到分、跟 hm() 一樣）；沒帶＝跟以前一模一樣。
+function reqCardDiffs_(periods, segs, lateGiven, posOut, dayMs) {
   var ps = (periods || []).filter(function (p) { return p && p.startMs != null && p.endMs != null && p.endMs > p.startMs; });
   if (!ps.length) return [];
   var hm = function (t) { var d = new Date(t + 8 * 3600000), p = function (n) { return (n < 10 ? '0' : '') + n; }; return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()); };      // 台北時間（不靠 Utilities，測試沙盒也能跑）
   var near = function (t, key) { return ps.reduce(function (a, p) { return a == null || Math.abs(p[key] - t) < Math.abs(a - t) ? p[key] : a; }, null); };
   var out = [], lateLeft = lateGiven == null ? null : Math.max(0, Number(lateGiven) || 0);
+  var cardPos = function (t, core) { return [Math.floor((t - dayMs) / 60000), Math.round((core - dayMs) / 60000)]; };
   (segs || []).forEach(function (s) {
     if (!s) return;
     var a = s.inMs, b = s.outMs, st = null, en = null;
@@ -3575,36 +3582,42 @@ function reqCardDiffs_(periods, segs, lateGiven) {
     if (a != null) {
       var cs = st != null ? st : near(a, 'startMs'), d1 = Math.round(Math.abs(a - cs) / 60000), left1 = d1;
       if (st != null && a > cs) { var cov = lateLeft == null ? d1 : Math.min(d1, lateLeft); if (lateLeft != null) lateLeft -= cov; left1 = d1 - cov; }      // 晚到＝記成遲到的部分不算
-      if (left1 > REQ_CARD_DIFF_MIN) out.push({ side: 'in', card: hm(a), core: hm(cs), min: d1 });
+      if (left1 > REQ_CARD_DIFF_MIN) { out.push({ side: 'in', card: hm(a), core: hm(cs), min: d1 }); if (posOut) posOut.push(cardPos(a, cs)); }
     }
     if (b != null) {
       var ce = en != null ? en : near(b, 'endMs'), d2 = Math.round(Math.abs(b - ce) / 60000);
-      if (!(en != null && b < ce) && d2 > REQ_CARD_DIFF_MIN) out.push({ side: 'out', card: hm(b), core: hm(ce), min: d2 });      // 早走＝記成早退，不算
+      if (!(en != null && b < ce) && d2 > REQ_CARD_DIFF_MIN) { out.push({ side: 'out', card: hm(b), core: hm(ce), min: d2 }); if (posOut) posOut.push(cardPos(b, ce)); }      // 早走＝記成早退，不算
     }
   });
   return out;
 }
-/* <trip-cover v1> 出差單蓋住卡差（2026-12-07 主管：打卡跟核定的差距整段落在這位同仁已核准的出差單時段裡＝已說明，不用選原因）。
+/* <trip-cover v2> 出差單蓋住卡差（2026-12-07 主管：打卡跟核定的差距整段落在這位同仁已核准的出差單時段裡＝已說明，不用選原因）。
    這一段在打卡端 apps-script/Requests.gs 與營運系統 web/modules/duty/trip-cover.js 逐字相同，兩邊測試都釘同一個 sha256；改一邊要同步另一邊。
-   cards：reqCardDiffs_／cardDiffs 算出來的卡 [{side, card:'HH:MM', core:'HH:MM', min}]。
-   reqs：這位同仁這天的申請 [{kind, status, start:'HH:MM', end:'HH:MM'}]（本店＋別家都可以放）；只認 kind＝trip、status＝approved、起訖都有而且不一樣。
-   差距＝卡和核定邊界之間那一段（取近的方向，同 cardLabel 的早／晚）；整段落在出差時段裡才拿掉那張卡，多張出差單相連可以接起來（剛好相接也算）。
-   出差單結束比開始早＝跨午夜（加一天）；每段出差另放前一天、後一天各一份比，跨夜班的卡也對得到。
-   卡的分鐘數（min）跟卡與核定兩個時間對不起來（差超過 1 分，例：差超過 12 小時）＝照舊要原因。只拿掉卡，不改卡的內容；回新的陣列，照原順序。 */
-function tripCoverLeft_(cards, reqs) {
+   day：核定的那一天（'YYYY-MM-DD'，台北時間）；以下「分鐘」都從 day 的 00:00 起算（隔天凌晨＝1440 以上，前一天晚上＝負數）。
+   cards：reqCardDiffs_／cardDiffs 算出來的卡 [{side, card:'HH:MM', core:'HH:MM', min}]；pos：跟 cards 一一對應的 [卡的分鐘, 核定邊界的分鐘]（實際日期時間，呼叫端算）。
+   reqs：這位同仁的申請 [{kind, status, date:'YYYY-MM-DD', start:'HH:MM', end:'HH:MM'}]（本店＋別家都可以放）；只認 kind＝trip、status＝approved、日期與起訖都有、起訖不一樣。
+   出差單只蓋它那一天的實際時段（結束比開始早＝跨到隔天）；前一天的跨夜單只有呼叫端放進來才算（2026-12-07 驗收：不可只比時分）。
+   差距＝卡和核定邊界之間那一段；整段落在出差時段裡才拿掉那張卡，多張出差單相連可以接起來（剛好相接也算）。
+   pos 缺、不是數字、或兩點的差跟卡的分鐘數（min）差超過 1 分＝照舊要原因。只拿掉卡，不改卡的內容；回新的陣列，照原順序。 */
+function tripCoverLeft_(cards, reqs, pos, day) {
   var mm = function (s) {
     var m = /^(\d{1,2}):(\d{2})$/.exec(String(s == null ? '' : s).trim());
     if (!m) return null;
     var h = Number(m[1]), n = Number(m[2]);
     return h < 24 && n < 60 ? h * 60 + n : null;
   };
-  var sp = [];
+  var dn = function (d) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d == null ? '' : d));
+    return m ? Math.round(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000) : null;
+  };
+  var d0 = dn(day), sp = [];
   (reqs || []).forEach(function (r) {
-    if (!r || r.kind !== 'trip' || r.status !== 'approved') return;
-    var a = mm(r.start), b = mm(r.end);
-    if (a == null || b == null || a === b) return;
+    if (d0 == null || !r || r.kind !== 'trip' || r.status !== 'approved') return;
+    var a = mm(r.start), b = mm(r.end), rd = dn(r.date);
+    if (a == null || b == null || a === b || rd == null) return;
     if (b < a) b += 1440;
-    [-1440, 0, 1440].forEach(function (k) { sp.push([a + k, b + k]); });
+    var off = (rd - d0) * 1440;
+    sp.push([a + off, b + off]);
   });
   var list = (cards || []).slice();
   if (!sp.length) return list;
@@ -3614,16 +3627,15 @@ function tripCoverLeft_(cards, reqs) {
     var l = un.length ? un[un.length - 1] : null;
     if (l && x[0] <= l[1]) { if (x[1] > l[1]) l[1] = x[1]; } else un.push([x[0], x[1]]);
   });
-  return list.filter(function (c) {
-    var k = c ? mm(c.card) : null, e = c ? mm(c.core) : null;
-    if (k == null || e == null) return true;
-    var d = ((k - e + 720) % 1440 + 1440) % 1440 - 720, len = Math.abs(d), n = Number(c.min);
-    if (!(len > 0) || !isFinite(n) || Math.abs(n - len) > 1) return true;
-    var lo = d < 0 ? k : e, hi = lo + len;
+  return list.filter(function (c, i) {
+    var p = pos && pos[i], k = p ? Number(p[0]) : NaN, e = p ? Number(p[1]) : NaN, n = c ? Number(c.min) : NaN;
+    if (!c || !isFinite(k) || !isFinite(e) || !isFinite(n)) return true;
+    var lo = Math.min(k, e), hi = Math.max(k, e);
+    if (!(hi > lo) || Math.abs(n - (hi - lo)) > 1) return true;
     return !un.some(function (u) { return u[0] <= lo && hi <= u[1]; });
   });
 }
-/* </trip-cover v1> */
+/* </trip-cover v2> */
 /* 開關（2026-12-07）：指令碼屬性 REQ_CARD_TRIP_COVER 恰為 '1' 才開；沒設、其他值＝關＝跟改之前逐位元組一樣（照舊每張卡都要原因）。
    這是放寬規則，所以填錯一律當關。mini 核定引擎經 relay_pull 的 props 拿同一個值（RelayG.gs，只有開才帶）。
    開著時 mgr_approve_check 回應最上層多 trip_cover:true（關＝沒有這欄），營運系統記下各店最後看到的值放進 /store/health 的 dutyTripCover。 */
@@ -3633,21 +3645,22 @@ function reqTripCoverOn_() {
   try { v = reqProp_(REQ_TRIP_COVER_PROP_); } catch (e) { v = null; }
   return v === '1';
 }
-/** 卡差原因：拿掉被已核准出差單整段蓋住的卡（只在開關開、沒填原因、真的有卡時才叫）。
- *  先看本店已核准的出差單（okRows）；還有卡沒蓋住才讀別家（reqPeerDay_ 的 tsp：別家已核准出差單的起訖，同 reqPeerOne_ 的讀法與單位規則），
- *  本店＋別家一起再比一次（兩家的出差單相連也接得起來）。讀不到別家／沒有名字＝只看本店（照舊要原因，不誤放）。 */
-function reqTripCoverCards_(cards, okRows, name, date) {
-  var own = (okRows || []).filter(function (r) { return r && r.kind === 'trip'; })
-    .map(function (r) { return { kind: 'trip', status: String(r.status), start: reqHm_(r.start), end: reqHm_(r.end) }; });
-  var left = tripCoverLeft_(cards, own);
+/** 卡差原因：拿掉被已核准出差單整段蓋住的卡（只在開關開、沒填原因、真的有卡時才叫）。pos＝reqCardDiffs_ 帶 posOut 算的實際位置（跟 cards 一一對應）。
+ *  先看本店已核准的出差單（okRows＝這天；prevRows＝前一天，只拿來蓋前一天晚上跨夜到這天凌晨那段）；還有卡沒蓋住才讀別家（reqPeerDay_ 的 tsp：
+ *  別家這天已核准出差單的起訖，同 reqPeerOne_ 的讀法與單位規則；別家前一天的單讀不到＝照舊要原因），本店＋別家一起再比一次（兩家的出差單相連也接得起來）。
+ *  讀不到別家／沒有名字＝只看本店（照舊要原因，不誤放）。 */
+function reqTripCoverCards_(cards, pos, okRows, prevRows, name, date) {
+  var trip = function (r) { return { kind: 'trip', status: String(r.status), date: String(r.date), start: reqHm_(r.start), end: reqHm_(r.end) }; };
+  var own = (okRows || []).concat(prevRows || []).filter(function (r) { return r && r.kind === 'trip'; }).map(trip);
+  var left = tripCoverLeft_(cards, own, pos, date);
   if (!left.length || !name || typeof reqPeerDay_ !== 'function') return left;
   var pd = null;
   try { pd = reqPeerDay_(name, date); } catch (e) { pd = null; }
   var peer = (pd && Array.isArray(pd.tsp) ? pd.tsp : []).map(function (x) {
     var m = /^(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(String(x));
-    return m ? { kind: 'trip', status: 'approved', start: m[1], end: m[2] } : null;
+    return m ? { kind: 'trip', status: 'approved', date: date, start: m[1], end: m[2] } : null;
   }).filter(function (x) { return !!x; });
-  return peer.length ? tripCoverLeft_(cards, own.concat(peer)) : left;
+  return peer.length ? tripCoverLeft_(cards, own.concat(peer), pos, date) : left;
 }
 
 /* ── 已核定但缺單的日子打回待核定（2026-11-13 Eason：11/1–11/5 也要有單，已核定的要重新核定）──
