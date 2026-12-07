@@ -176,7 +176,7 @@ function relayGRowsOut_(ss, out, wantRows, wantM) {
  * {action:'relay_pull', relay_key, from_row?:資料第幾列起（1＝第一張卡）, with?:{roster,sheets,props,rows,fp}}
  * → {ok, v, now, total, from_row, events:[…], last:{row, ts, emp_id, type}, roster?, sheets?, props?, rows?, managers?, fp?, config}
  * rows／fp（P3-1）：approved、leave、requests 全部列＋主管名單白名單欄＋每天指紋；fp 只回指紋。格式見 r-line.md。
- * props：REST_* 三個與 KUANGZHI_FROM 的原值（有設才帶）＋DUTY_VER_STRICT:'1'（Google 實際採用 strict 時才帶，見 relayGVerStrictOut_；不帶 DUTY_AUTH）。
+ * props：REST_* 三個與 KUANGZHI_FROM 的原值（有設才帶）；CAP8_REST_ON、REQ_CARD_TRIP_COVER 剛好是 '1' 才帶＋DUTY_VER_STRICT:'1'（Google 實際採用 strict 時才帶，見 relayGVerStrictOut_；不帶 DUTY_AUTH）。
  * 唯讀。金鑰、裝置碼、LINE 帳號一律回 HMAC（'h:'＋十六進位），mini 拿不到原文。
  */
 /* P5-1 標示（2026-11-21，設計 6.2 的 5-1；不改分頁名、不改表頭文字＝只在第一格加「註記」）：
@@ -291,6 +291,8 @@ function handleRelayPull_(body) {
     out.props = {};
     // 休息日 8 小時（2026-12-03，Cap10.gs）：只有剛好是 '1'（開）才帶給 mini；其他值＝關＝不帶（relay_pull 回應跟改版前一樣，審查第 1 輪）
     try { if (PropertiesService.getScriptProperties().getProperty('CAP8_REST_ON') === '1') out.props.CAP8_REST_ON = '1'; } catch (e) {}
+    // 出差單蓋住卡差（2026-12-07，Requests.gs reqTripCoverOn_）：同上，只有剛好是 '1' 才帶給 mini 核定引擎；關／沒設／填錯＝不帶（回應跟改版前一樣）
+    try { if (PropertiesService.getScriptProperties().getProperty('REQ_CARD_TRIP_COVER') === '1') out.props.REQ_CARD_TRIP_COVER = '1'; } catch (e) {}
     var p = PropertiesService.getScriptProperties();
     RELAYG_PROPS_.forEach(function (k) { var v = p.getProperty(k); if (v !== null) out.props[k] = v; });
     relayGVerStrictOut_(p, out.props);   // 審查第 10 項：Google 實際採用的「版本讀不到就擋」（關＝不帶，回應不變）

@@ -1623,6 +1623,7 @@ function reqMgrApproveCheck_(body) {
     if (r && r.error === 'unauthorized') return { emp_id: String(it.emp_id == null ? '' : it.emp_id), ok: false, error: 'unauthorized' };
     var out = { emp_id: String(it.emp_id == null ? '' : it.emp_id), ok: !!(r && r.ok) };
     ['error', 'message', 'approved_hours', 'status_text', 'need', 'diff_min', 'probs', 'need_doc', 'hint', 'relaxed', 'doc_flags'].forEach(function (k) { if (r && r[k] !== undefined) out[k] = r[k]; });      // probs／need_doc／hint：營運系統逐條顯示要補的單（2026-11-14）；relaxed／doc_flags：第 4 批 A01 先放行的（有才帶）
+    if (r && r.trip_cover === 1 && Array.isArray(r.cards)) { out.cards = r.cards; out.trip_cover = 1; }      // 出差單蓋掉部分的卡（2026-12-07）：剩下要選原因的卡照打卡端算的給營運系統（沒蓋掉＝跟改之前一樣不帶）
     return out;
     } finally { perEmp.push(Date.now() - tE); }
   });
@@ -1633,7 +1634,9 @@ function reqMgrApproveCheck_(body) {
     if (typeof CHECK_T_ !== 'undefined') CHECK_T_ = null;
   }
   if (results.length && results.every(function (x) { return x.error === 'unauthorized'; })) return { ok: false, error: 'unauthorized' };
-  return { ok: true, date: String(body.date || ''), results: results, timing: timing };
+  var chkOut = { ok: true, date: String(body.date || ''), results: results, timing: timing };
+  if (reqTripCoverOn_()) chkOut.trip_cover = true;      // 出差單蓋住卡差開關開著（2026-12-07；關＝沒有這欄，回應跟改之前一樣）：營運系統記到 /store/health
+  return chkOut;
 }
 /** 為什麼這筆申請不能由本店值班主管處理：'mgr'＝值班主管本人、'dept'＝部門同仁、''＝可以處理 */
 function reqUpperWhy_(empId, ss, cache) {
@@ -3103,12 +3106,16 @@ function reqPeerOne_(ids, date, events, day, reqs) {
     return ids.indexOf(String(e.emp_id)) >= 0 && reqPeerMine_(e) && e.status === 'ok' && t < dayEnd && (String(e.type) === 'in' ? t >= dayStart : t >= dayStart + 6 * 3600000);
   });
   var recs = ids.map(function (id) { return day[id]; }).filter(Boolean);
-  var lv = 0, ot = 0, work = 0, tp = 0;
+  var lv = 0, ot = 0, work = 0, tp = 0, tsp = [];
   reqs.forEach(function (r) {
     if (ids.indexOf(String(r.emp_id)) < 0 || String(r.date) !== date || r.status !== 'approved' || !reqPeerMine_(r)) return;
     if (r.kind === 'ot') ot += Number(r.hours) || 0;
     else if (r.kind === 'leave') lv += Number(r.hours) || 0;
-    else if (r.kind === 'trip') tp += Number(r.hours) || 0;   // 只認已核准（待審、退回、作廢、本人取消都不算）
+    else if (r.kind === 'trip') {
+      tp += Number(r.hours) || 0;   // 只認已核准（待審、退回、作廢、本人取消都不算）
+      var ta = reqHm_(r.start), tb = reqHm_(r.end);
+      if (ta && tb && ta !== tb) tsp.push(ta + '-' + tb);   // 出差單起訖（卡差原因用，2026-12-07；不管這家核定了沒）
+    }
   });
   if (recs.length) tp = 0;   // 這家已核定：核定時數已含登記的出差，不再另加出差單
   if (!worked && !recs.length && !lv && !tp) return null;
@@ -3120,6 +3127,7 @@ function reqPeerOne_(ids, date, events, day, reqs) {
   });
   var res = { w: worked, r: recs.length, work: work, lv: lv, ot: ot, fs: fs };   // fs：這家核定最早的開始（分鐘），支援兩家時數一樣算後上班那家（2026-11-18）
   if (tp > 0) res.tp = tp;
+  if (tsp.length && reqTripCoverOn_()) res.tsp = tsp;   // 出差單蓋住卡差（2026-12-07）：開關開、有起訖才多這欄（關＝回傳跟以前逐字相同）；不參與滿 8 小時任何合計
   return res;
 }
 /* 別家還沒核定時，算它已核准的出差單（2026-11-23 Eason 定案）：別家這天沒核定、也沒打卡，只有已核准出差單（可另有假單）
@@ -3139,6 +3147,7 @@ function reqPeerAdd_(out, code, c) {
   if (c.r > 0) { out.worked = true; out.work += Number(c.work) || 0; }
   else if (tp > 0) { out.worked = true; out.work += tp; }
   else if (c.w) { out.worked = true; out.pending = true; }
+  if (Array.isArray(c.tsp) && c.tsp.length) out.tsp = (out.tsp || []).concat(c.tsp);   // 別家已核准出差單的起訖（只給卡差原因用，2026-12-07）
 }
 /* ── 別家店摘要由 Mac mini 帶來（2026-11-15 Eason「核定前檢查加快」A）──
    原本只檢查時每位正職要一家家打開別家店的試算表（平均 5 秒）。改成：每家店自己算好「這天每位同仁在本店的情形」（peer_day_digest），
@@ -3162,6 +3171,7 @@ function reqPeerGivenParse_(raw, date) {
       if (!c || typeof c !== 'object') return;
       people[nm] = { w: c.w === true, r: Math.max(0, Math.floor(Number(c.r) || 0)), work: Number(c.work) || 0, lv: Number(c.lv) || 0, ot: Number(c.ot) || 0, fs: c.fs == null || c.fs === '' || !isFinite(Number(c.fs)) ? null : Number(c.fs) };
       if (Number(c.tp) > 0 && isFinite(Number(c.tp))) people[nm].tp = Number(c.tp);   // 別家還沒核定的已核准出差單（2026-11-23）；沒有就不加這欄
+      if (Array.isArray(c.tsp)) { var tsp = c.tsp.filter(function (x) { return typeof x === 'string' && /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(x); }).slice(0, 8); if (tsp.length) people[nm].tsp = tsp; }   // 出差單起訖（卡差原因用，2026-12-07）
     });
     by[String(code)] = people; n++;
   });
@@ -3516,11 +3526,19 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   // 取代 11/14「不再寫原因」：缺單照上面擋（寫原因不能代替補單），單都齊了才看這條。原因存 approved 的 diff_reason
   var cardFrom = reqCardReasonFrom_();
   if (from && cardFrom && date >= cardFrom && periods.length) {
-    var cards = reqCardDiffs_(periods, segs || [], reqLateGiven_(opt.late_min));
+    var cards = reqCardDiffs_(periods, segs || [], reqLateGiven_(opt.late_min)), tripCut = false;
+    // 出差單蓋住卡差（2026-12-07 主管）：差距整段落在已核准出差單（本店或別家）時段裡的卡不用原因；只免選原因，核定時數、遲到早退、加班、滿 8 小時一概不動
+    if (cards.length && !reqCleanDiffReason_(opt.diff_reason) && reqTripCoverOn_()) {
+      var tcLeft = reqTripCoverCards_(cards, ok, String(opt.name || (rows[0] || {}).name || ''), date);
+      tripCut = tcLeft.length < cards.length;
+      cards = tcLeft;
+    }
     if (cards.length && !reqCleanDiffReason_(opt.diff_reason)) {
-      return relOut({ ok: false, error: 'need_diff_reason', cards: cards, diff_min: cards.reduce(function (a, c) { return Math.max(a, c.min); }, 0),
+      var ndr = { ok: false, error: 'need_diff_reason', cards: cards, diff_min: cards.reduce(function (a, c) { return Math.max(a, c.min); }, 0),
                message: '核定和打卡差超過 ' + REQ_CARD_DIFF_MIN + ' 分鐘：' + cards.map(function (c) { return (c.side === 'in' ? '上班卡 ' : '下班卡 ') + c.card + '（核定 ' + c.core + '，差 ' + c.min + ' 分）'; }).join('、') +
-                 '，每張卡要選原因才能送出。' + (opt.acting === false ? '舊的值班核定頁不能填原因，請到管理系統「考勤管理」核定。' : '') });
+                 '，每張卡要選原因才能送出。' + (opt.acting === false ? '舊的值班核定頁不能填原因，請到管理系統「考勤管理」核定。' : '') };
+      if (tripCut) ndr.trip_cover = 1;      // 有卡被出差單蓋掉：mgr_approve_check 照這個把剩下的卡（cards）帶給營運系統，畫面只問剩下的（沒蓋掉任何卡＝回應跟改之前一樣）
+      return relOut(ndr);
     }
   }
   return null;
@@ -3565,6 +3583,71 @@ function reqCardDiffs_(periods, segs, lateGiven) {
     }
   });
   return out;
+}
+/* <trip-cover v1> 出差單蓋住卡差（2026-12-07 主管：打卡跟核定的差距整段落在這位同仁已核准的出差單時段裡＝已說明，不用選原因）。
+   這一段在打卡端 apps-script/Requests.gs 與營運系統 web/modules/duty/trip-cover.js 逐字相同，兩邊測試都釘同一個 sha256；改一邊要同步另一邊。
+   cards：reqCardDiffs_／cardDiffs 算出來的卡 [{side, card:'HH:MM', core:'HH:MM', min}]。
+   reqs：這位同仁這天的申請 [{kind, status, start:'HH:MM', end:'HH:MM'}]（本店＋別家都可以放）；只認 kind＝trip、status＝approved、起訖都有而且不一樣。
+   差距＝卡和核定邊界之間那一段（取近的方向，同 cardLabel 的早／晚）；整段落在出差時段裡才拿掉那張卡，多張出差單相連可以接起來（剛好相接也算）。
+   出差單結束比開始早＝跨午夜（加一天）；每段出差另放前一天、後一天各一份比，跨夜班的卡也對得到。
+   卡的分鐘數（min）跟卡與核定兩個時間對不起來（差超過 1 分，例：差超過 12 小時）＝照舊要原因。只拿掉卡，不改卡的內容；回新的陣列，照原順序。 */
+function tripCoverLeft_(cards, reqs) {
+  var mm = function (s) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(s == null ? '' : s).trim());
+    if (!m) return null;
+    var h = Number(m[1]), n = Number(m[2]);
+    return h < 24 && n < 60 ? h * 60 + n : null;
+  };
+  var sp = [];
+  (reqs || []).forEach(function (r) {
+    if (!r || r.kind !== 'trip' || r.status !== 'approved') return;
+    var a = mm(r.start), b = mm(r.end);
+    if (a == null || b == null || a === b) return;
+    if (b < a) b += 1440;
+    [-1440, 0, 1440].forEach(function (k) { sp.push([a + k, b + k]); });
+  });
+  var list = (cards || []).slice();
+  if (!sp.length) return list;
+  sp.sort(function (x, y) { return x[0] - y[0] || x[1] - y[1]; });
+  var un = [];
+  sp.forEach(function (x) {
+    var l = un.length ? un[un.length - 1] : null;
+    if (l && x[0] <= l[1]) { if (x[1] > l[1]) l[1] = x[1]; } else un.push([x[0], x[1]]);
+  });
+  return list.filter(function (c) {
+    var k = c ? mm(c.card) : null, e = c ? mm(c.core) : null;
+    if (k == null || e == null) return true;
+    var d = ((k - e + 720) % 1440 + 1440) % 1440 - 720, len = Math.abs(d), n = Number(c.min);
+    if (!(len > 0) || !isFinite(n) || Math.abs(n - len) > 1) return true;
+    var lo = d < 0 ? k : e, hi = lo + len;
+    return !un.some(function (u) { return u[0] <= lo && hi <= u[1]; });
+  });
+}
+/* </trip-cover v1> */
+/* 開關（2026-12-07）：指令碼屬性 REQ_CARD_TRIP_COVER 恰為 '1' 才開；沒設、其他值＝關＝跟改之前逐位元組一樣（照舊每張卡都要原因）。
+   這是放寬規則，所以填錯一律當關。mini 核定引擎經 relay_pull 的 props 拿同一個值（RelayG.gs，只有開才帶）。
+   開著時 mgr_approve_check 回應最上層多 trip_cover:true（關＝沒有這欄），營運系統記下各店最後看到的值放進 /store/health 的 dutyTripCover。 */
+var REQ_TRIP_COVER_PROP_ = 'REQ_CARD_TRIP_COVER';
+function reqTripCoverOn_() {
+  var v = null;
+  try { v = reqProp_(REQ_TRIP_COVER_PROP_); } catch (e) { v = null; }
+  return v === '1';
+}
+/** 卡差原因：拿掉被已核准出差單整段蓋住的卡（只在開關開、沒填原因、真的有卡時才叫）。
+ *  先看本店已核准的出差單（okRows）；還有卡沒蓋住才讀別家（reqPeerDay_ 的 tsp：別家已核准出差單的起訖，同 reqPeerOne_ 的讀法與單位規則），
+ *  本店＋別家一起再比一次（兩家的出差單相連也接得起來）。讀不到別家／沒有名字＝只看本店（照舊要原因，不誤放）。 */
+function reqTripCoverCards_(cards, okRows, name, date) {
+  var own = (okRows || []).filter(function (r) { return r && r.kind === 'trip'; })
+    .map(function (r) { return { kind: 'trip', status: String(r.status), start: reqHm_(r.start), end: reqHm_(r.end) }; });
+  var left = tripCoverLeft_(cards, own);
+  if (!left.length || !name || typeof reqPeerDay_ !== 'function') return left;
+  var pd = null;
+  try { pd = reqPeerDay_(name, date); } catch (e) { pd = null; }
+  var peer = (pd && Array.isArray(pd.tsp) ? pd.tsp : []).map(function (x) {
+    var m = /^(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(String(x));
+    return m ? { kind: 'trip', status: 'approved', start: m[1], end: m[2] } : null;
+  }).filter(function (x) { return !!x; });
+  return peer.length ? tripCoverLeft_(cards, own.concat(peer)) : left;
 }
 
 /* ── 已核定但缺單的日子打回待核定（2026-11-13 Eason：11/1–11/5 也要有單，已核定的要重新核定）──
