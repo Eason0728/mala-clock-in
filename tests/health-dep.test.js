@@ -122,7 +122,7 @@ const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
   const S2 = (rows) => { const r = J(rows); const bad = S.call('payMasterDepBad_', r); return [bad, r.map((x) => x.health_dep)]; };
   chk('V1 合格值：空白、0、「0」、3、「３」（全形）、「 2 」、null → 存成 \'\'／0～3', S2([{ emp_id: 'E1', health_dep: '' }, { emp_id: 'E2', health_dep: 0 }, { emp_id: 'E3', health_dep: '0' }, { emp_id: 'E4', health_dep: 3 },
     { emp_id: 'E5', health_dep: '３' }, { emp_id: 'E6', health_dep: ' 2 ' }, { emp_id: 'E7', health_dep: null }]), [[], ['', 0, 0, 3, 3, 2, '']]);
-  const BADV = [4, '4', 5, '10', -1, '-1', 1.5, '1.5', '1.0', 'abc', '二', '+1', true, '3人'];
+  const BADV = [4, '4', 5, '10', -1, '-1', 1.5, '1.5', '1.0', 'abc', '二', '+1', true, '3人', '  30'];
   chk('V2 不合格值逐一擋下：' + BADV.map((v) => JSON.stringify(v)).join(' '), BADV.map((v) => S.call('payMasterDepBad_', [{ emp_id: 'E9', health_dep: v }]).length), BADV.map(() => 1));
   chk('V3 一格不合整批不改（合格的那格也維持原字串）', S2([{ emp_id: 'E1', health_dep: '３' }, { emp_id: 'E2', health_dep: 4 }]), [['E2 健保眷屬人數'], ['３', 4]]);
   chk('V4 沒帶這個鍵＝不檢查', S.call('payMasterDepBad_', [{ emp_id: 'E1' }]), []);
@@ -404,11 +404,12 @@ const sliceHtml = (src, a, b) => { const i = src.indexOf(a); const j = src.index
     sliceHtml(NEW_HTML, 'function renderEmp(){', "\n  }).join('');\n}"), sliceHtml(NEW_HTML, 'async function saveMaster(btn){', '\n  });\n}')].join('\n'), sb);
   vm.runInContext('renderEmp()', sb);
   chk('員工設定：「健保費（本人）」與「健保眷屬人數」正職、計時都有（3 人各一格）', [(html.match(/<label>健保費（本人）<\/label>/g) || []).length, (html.match(/<label>健保眷屬人數<\/label>/g) || []).length], [3, 3]);
+  chk('員工設定：眷屬人數欄沒有 maxlength（不截斷貼上的「  30」，存檔前驗原字串；Codex 第一輪殘餘 C）', [/健保眷屬人數<\/label>\s*<input[^>]*maxlength/.test(html), /maxlength/.test(sliceHtml(NEW_HTML, 'function renderEmp(){', "\n  }).join('');\n}"))], [false, false]);
   chk('員工設定：眷屬人數是文字框（inputmode numeric），onchange 原字串存進 MASTER＋更新小字', /type="text" inputmode="numeric"[^>]*value="3"\s*onchange="MASTER\[0\]\['health_dep'\]=this\.value;hdepNoteUpd\(0\)"/.test(html), true);
   chk('員工設定小字：500 × 4 口 ＝ 2,000；健保費空白填眷屬 → 紅字', [/500 × 4 口 ＝ 2,000/.test(html), /填了健保眷屬人數，但健保費（本人）是空白/.test(html)], [true, true]);
   chk('hdepVal：0～3、空白、全形照收；4、-1、1.5、abc 回 null', ['', '0', 3, '３', '4', '-1', '1.5', 'abc', 4, 1.5].map((v) => vm.runInContext('hdepVal', sb)(v)), ['', 0, 3, 3, null, null, null, null, null, null]);
   (async () => {
-    for (const v of ['4', '-1', '1.5', 'abc']) {
+    for (const v of ['4', '-1', '1.5', 'abc', '  30']) {
       sb.MASTER[2].health_dep = v; sent = null; toasts.length = 0;
       const r = await vm.runInContext('saveMaster', sb)(null);
       chk('存主檔前擋下 ' + JSON.stringify(v) + '：不送出、提示「眷屬最多 3 人」並指出哪一位、填了什麼（測丙（T03）健保眷屬人數不合格：' + v + '）',
@@ -482,11 +483,28 @@ console.log('\n══ 10) 試算表裡的不合格眷屬值 ══');
     return box.innerHTML;
   };
   const hm = render([{ emp_id: 'T01', name: '測甲', is_full_time: 'true', base: 30000, health_dep: 4 }, { emp_id: 'T02', name: '測乙<b>', is_full_time: 'false', wage: 200, health_dep: '1.5' },
-    { emp_id: 'T03', name: '測丙', is_full_time: 'true', base: 30000, health_dep: 2 }, { emp_id: 'T04', name: '測丁', is_full_time: 'true', base: 30000 }]);
+    { emp_id: 'T03', name: '測丙', is_full_time: 'true', base: 30000, health_ins: 500, health_dep: 2 }, { emp_id: 'T04', name: '測丁', is_full_time: 'true', base: 30000 }]);
   chk('X12 畫面提醒區：T01「健保眷屬人數不合格：4」、T02「…：1.5」紅字（姓名過 esc）；合格 T03、沒填 T04 不列',
     [/<li class="bad"><b class="bad">測甲<\/b>（T01）：健保眷屬人數不合格：4（/.test(hm), /測乙&lt;b&gt;<\/b>（T02）：健保眷屬人數不合格：1\.5（/.test(hm), /T03|T04/.test(hm), (hm.match(/健保眷屬人數不合格/g) || []).length],
     [true, true, false, 2]);
   chk('X13 畫面提醒區：大家都沒填眷屬、金額也都有 → 提醒區空白（跟改版前一樣）', render([{ emp_id: 'T04', name: '測丁', is_full_time: 'true', base: 30000 }]), '');
+  /* 有填眷屬、本人健保費空白（Codex 第一輪擋項 1）：引擎不出健保列＝整列少扣（本人 500、眷屬 2 → 應扣 1,500，實扣 0）→ 跟「金額沒填」同一套：
+     存主檔不擋（員工設定小字紅字），算薪提醒區紅字、2026-12 起鎖定擋。 */
+  chk('Y0 手算：眷屬 2、健保費空白 → 沒有健保列（應扣 1,500 的整列少扣，所以要擋）', [HL(FT5(2, { health_ins: '' }), '2026-12'), HL(FT5(2), '2026-12')], [null, ['健保費', 3, 500, 1500]]);
+  const fi = (dep, ins, o) => Object.assign(fe(dep), { health_ins: ins }, o || {});
+  chk('Y1 payMasterAmountMissing_：眷屬 2／「１」／3 且健保費空白、0 → 列 health_ins_dep；健保費 500、眷屬 0／空白／沒有鍵 → 不列',
+    [miss(S, fi(2, '')), miss(S, fi('１', 0)).map((x) => x.field), miss(S, fi(3, '0')).map((x) => x.field), miss(S, fi(2, 500)), miss(S, fi(0, '')), miss(S, fi('', '')), miss(S, Object.assign(fe(undefined), { health_ins: '' }))],
+    [[{ emp_id: 'E1', name: '測試甲', field: 'health_ins_dep' }], ['health_ins_dep'], ['health_ins_dep'], [], [], [], []]);
+  chk('Y2 2026-11（早於起算月）眷屬 2、健保費空白 → 不列', miss(S, fi(2, ''), '2026-11'), []);
+  chk('Y3 底薪也沒填 → 兩條都列（金額那條在前）', miss(S, fi(2, '', { base: '' })).map((x) => x.field), ['base', 'health_ins_dep']);
+  const ry = fin(NEW_GS, ftm({ health_ins: '', health_dep: 2 }));
+  chk('Y4 鎖定 2026-12：眷屬 2、健保費空白 → master_amount_missing、訊息「測試甲（E1）：有填健保眷屬人數但健保費（本人）空白」',
+    [ry.ok, ry.error, (ry.message || '').split('\n').slice(1), J(ry.list || [])], [false, 'master_amount_missing', ['測試甲（E1）：有填健保眷屬人數但健保費（本人）空白'], [{ emp_id: 'E1', name: '測試甲', field: 'health_ins_dep' }]]);
+  chk('Y5 鎖定：健保費空白但眷屬 0 → 不是這個錯（跟改版前一樣不擋健保費空白）', fin(NEW_GS, ftm({ health_ins: '', health_dep: 0 })).error !== 'master_amount_missing', true);
+  const yh = render([{ emp_id: 'T05', name: '測戊', is_full_time: 'true', base: 30000, health_ins: '', health_dep: 2 }, { emp_id: 'T06', name: '測己', is_full_time: 'true', base: 30000, health_ins: 500, health_dep: 2 },
+    { emp_id: 'T07', name: '測庚', is_full_time: 'true', base: 30000, health_ins: '' }]);
+  chk('Y6 畫面提醒區：T05 紅字「有填健保眷屬人數但健保費（本人）空白」；健保費有填的 T06、沒填眷屬的 T07 不列',
+    [/<li class="bad"><b class="bad">測戊<\/b>（T05）：有填健保眷屬人數但健保費（本人）空白/.test(yh), /T06|T07/.test(yh), (yh.match(/<li/g) || []).length], [true, false, 1]);
 }
 
 /* ═════ 11. 兩道防線的行為測試（驗收 M11、M16）═════ */

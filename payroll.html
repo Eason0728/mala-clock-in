@@ -2048,6 +2048,7 @@ function amtMissing(results,master,att){
     if(ft){ if(!(n(e.base)>0)) out.push({emp_id:id,name:e.name||'',field:'base'}); }
     else if(!(n(e.wage)>0)&&!(n(((att||{})[id]||{}).wage_override)>0)&&n(r.total_hours)>0) out.push({emp_id:id,name:e.name||'',field:'wage'});
     if(typeof hdepVal==='function'&&Object.prototype.hasOwnProperty.call(e,'health_dep')&&hdepVal(e.health_dep)===null) out.push({emp_id:id,name:e.name||'',field:'health_dep',value:String(e.health_dep)});
+    else if(typeof hdepVal==='function'&&Object.prototype.hasOwnProperty.call(e,'health_dep')&&hdepVal(e.health_dep)>0&&!(n(e.health_ins)>0)) out.push({emp_id:id,name:e.name||'',field:'health_ins_dep'});   // 有眷屬、本人健保費空白（Codex 第一輪擋項 1）
   });
   return out;
 }
@@ -2065,6 +2066,8 @@ function renderOtInfo(t){
   // 主檔金額沒填（同仁名單自動帶入的新人金額是空白，2026-12-02）：算出來是 0 元；2026-12 起鎖定會擋（後端 payMasterAmountMissing_）
   (typeof amtMissing==='function'?amtMissing(RESULTS,MASTER,ATT):[]).forEach(x=>rows.push(x.field==='health_dep'
     ?`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：健保眷屬人數不合格：${esc(x.value)}（只能留空或填 0、1、2、3）。請到「員工設定」改好、儲存後重新計算（2026-12 起不改不能鎖定）</li>`
+    :x.field==='health_ins_dep'
+    ?`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：有填健保眷屬人數但健保費（本人）空白，這個月不會扣健保。請到「員工設定」填好、儲存後重新計算（2026-12 起不填不能鎖定）</li>`
     :`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：薪資主檔的${x.field==='base'?'正職底薪':'計時時薪'}沒填，這個月算出來是 0 元。請到「員工設定」填好、儲存後重新計算（沒填不能鎖定）</li>`));
   // 主檔已停用、離職日不在本月、本月卻有時數：沒有進薪資（薪酬挑錯第 2 項，2026-11-11）
   NOT_IN_PAY.forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>：本月有 ${esc(r2(Number(x.hours)||0))} 小時，但主檔已取消在職、離職日沒填或早於這個月，沒有算進薪資。這個月還有上班的話，請到員工設定填正確的離職日</li>`));
@@ -3228,7 +3231,7 @@ function renderEmp(){
       EF.filter(([k])=>!( (!ft&&['base','ot_rate','attend_cap','meal_allow','skill_allow','job_allow','night_allow','mgr_allow'].includes(k))
                         || (ft&&k==='wage') ))
         .map(([k,lb,ty])=>`<div class="fld"><label>${lb}</label>
-          <input type="${ty==='dep'?'text':(ty||'number')}"${ty==='dep'?' inputmode="numeric" maxlength="3" placeholder="0～3"':''} value="${esc(e[k]??'')}"
+          <input type="${ty==='dep'?'text':(ty||'number')}"${ty==='dep'?' inputmode="numeric" placeholder="0～3"':''} value="${esc(e[k]??'')}"
             onchange="MASTER[${i}]['${k}']=${ty==='text'||ty==='date'||ty==='dep'?'this.value':'n(this.value)'}${k==='health_dep'||k==='health_ins'?`;hdepNoteUpd(${i})`:''}"></div>`).join('')+
       `</div><div id="hdepNote${i}" style="font-size:calc(12.5px * var(--fz));color:var(--muted);margin-top:6px">${typeof hdepNote==='function'?hdepNote(e):''}</div>`+(typeof empBankHtml==='function'?empBankHtml(e,i):'')+'</div>';
   }).join('');

@@ -5118,7 +5118,9 @@ function handlePayrollMasterAutosync(body) {
  *  PAY_MSYNC_FROM 以前的月份一律回 []（不改舊月份的行為）。
  *  健保眷屬人數不合格（2026-12-07 驗收補修；主管 12/02「會影響薪資金額的都要擋」）：試算表被直接改成存檔擋得下的值
  *  （4 以上、負數、小數、「03」、文字）→ 另列 {field:'health_dep', value:原值}，鎖定前擋。判斷跟存檔 payMasterDepBad_ 同一支 payHdepParse_，不另寫。
- *  PAY_HDEP_FROM 以前的月份不看（那些月份不乘眷屬）；沒有這個鍵、空白、0～3 不列（沒填眷屬的人回傳跟改版前相同）。 */
+ *  PAY_HDEP_FROM 以前的月份不看（那些月份不乘眷屬）；沒有這個鍵、空白、0～3 不列（沒填眷屬的人回傳跟改版前相同）。
+ *  有填眷屬（1～3）但本人健保費沒填（≤ 0）（Codex 第一輪擋項 1）：引擎不出健保列＝整列少扣 → 列 {field:'health_ins_dep'}，鎖定前擋。
+ *  跟「金額沒填」同一種處理：存主檔不擋（員工設定小字紅字），算薪提醒區紅字、鎖定擋。 */
 function payMasterAmountMissing_(masterRows, rows, ym, st, wageOvr) {
   if (String(ym) < PAY_MSYNC_FROM) return [];
   const by = {};
@@ -5131,6 +5133,8 @@ function payMasterAmountMissing_(masterRows, rows, ym, st, wageOvr) {
     else if (!(payNum(m.wage) > 0) && !(payNum(wageOvr ? wageOvr(id) : 0) > 0) && payNum(r.total_hours) > 0) out.push({ emp_id: id, name: String(m.name || ''), field: 'wage' });
     if (String(ym) >= PAY_HDEP_FROM && Object.prototype.hasOwnProperty.call(m, 'health_dep') && payHdepParse_(m.health_dep) === null)
       out.push({ emp_id: id, name: String(m.name || ''), field: 'health_dep', value: String(m.health_dep) });
+    else if (String(ym) >= PAY_HDEP_FROM && Object.prototype.hasOwnProperty.call(m, 'health_dep') && payHdepParse_(m.health_dep) > 0 && !(payNum(m.health_ins) > 0))
+      out.push({ emp_id: id, name: String(m.name || ''), field: 'health_ins_dep' });
   });
   return out;
 }
@@ -8019,10 +8023,10 @@ function handlePayrollFinalize(body) {
     const missA = payMasterAmountMissing_(payRead('master'), runsA, ym, stF, ovrA);
     // 只有金額沒填＝訊息跟改版前一字不差；有健保眷屬人數不合格才換開頭那句（error 代碼不變，畫面照舊顯示 message）
     if (missA.length) return { ok: false, error: 'master_amount_missing', list: missA,
-      message: (missA.some(function (x) { return x.field === 'health_dep'; })
+      message: (missA.some(function (x) { return x.field === 'health_dep' || x.field === 'health_ins_dep'; })
         ? '下面這幾位薪資主檔有金額沒填、或健保眷屬人數不合格，不能鎖定。請到「員工設定」改好、儲存，重新計算後再鎖定：\n'
         : '下面這幾位薪資主檔的金額還沒填，算出來會是 0 元，不能鎖定。請到「員工設定」填好、儲存，重新計算後再鎖定：\n')
-        + missA.map(function (x) { return x.name + '（' + x.emp_id + '）：' + (x.field === 'health_dep' ? '健保眷屬人數不合格：' + x.value : x.field === 'base' ? '正職底薪' : '計時時薪'); }).join('\n') };
+        + missA.map(function (x) { return x.name + '（' + x.emp_id + '）：' + (x.field === 'health_dep' ? '健保眷屬人數不合格：' + x.value : x.field === 'health_ins_dep' ? '有填健保眷屬人數但健保費（本人）空白' : x.field === 'base' ? '正職底薪' : '計時時薪'); }).join('\n') };
   }
   // 選舉假名單：在草稿比對之前固定一份快照（後面的試算、補休檢查都用這一份），寫鎖內再跟表上現況比一次（Codex B1、複審 K1a）
   PAY_ELEC_PIN_ = null;
