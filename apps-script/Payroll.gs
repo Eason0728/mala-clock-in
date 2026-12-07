@@ -1208,7 +1208,8 @@ function payBrWrap_(handlers) {
     if (!body || typeof body !== 'object' || body.batch_read !== true || !res || typeof res !== 'object' || res.ok !== true) return res;
     try { const o = {}; Object.keys(res).forEach(function (k) { o[k] = res[k]; }); o.batch_read = payBrReport_(); return o; }
     catch (e) { return res; }
-  };  handlers.payroll_batch_read_set = handlePayrollBatchReadSet_;   // 切開關（2026-12-07；光復指令碼屬性滿 50 個，編輯器加不了）
+  };
+  handlers.payroll_batch_read_set = handlePayrollBatchReadSet_;   // 切開關（2026-12-07；光復指令碼屬性滿 50 個，編輯器加不了）
 }
 /* ═══════════════════ 一次讀回多張 END ═══════════════════ */
 /** 啟用中的門市清單；門市表是空的就回一個預設店（單店期間） */
