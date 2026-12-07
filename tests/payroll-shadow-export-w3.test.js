@@ -245,6 +245,84 @@ console.log('══ 4) 唯讀 ══');
   chk('  靜態：w3 那一段沒有寫入類／建分頁／重算／其他服務', (code.match(/setValue|appendRow|insertSheet|deleteRow|clear\(|paySheet\(|payRead\(|payWrite|payReplace|LockService|CacheService|UrlFetchApp|ScriptApp|getProperties|setProperty|deleteProperty|handlePayrollCalc|handlePayrollMonth/) || [null])[0], null);
 }
 
+console.log('══ 5) 補測試（驗收 322 第 1 項）══');
+/* 每一條「檢查」都是 (Payroll.gs 原始碼) → { ok, got }：正式版要 ok，第 6 節的變異版要不 ok。 */
+const srcW = (P) => ({ P: P, C, DF });
+const CHECKS = {
+  run_hist_nonstd: (P) => {   // run_hist／payout_hist：月份格前後有空白、或是 Date → 不出，計入 rows_ym_nonstandard
+    const w = world(baseSheets((s) => {
+      const t = s[PS.N.run]; const h = t[0];
+      const row = t[1].slice(); row[h.indexOf('ym')] = ' 2026-09'; row[h.indexOf('emp_id')] = 'NS1'; t.push(row);
+      const row2 = t[1].slice(); row2[h.indexOf('ym')] = D('2026-08-14T16:00:00Z'); row2[h.indexOf('emp_id')] = 'NS2'; t.push(row2);
+      const it = s[PS.N.item]; const ih = it[0];
+      const r3 = new Array(ih.length).fill(''); r3[ih.indexOf('ym')] = '2026-09 '; r3[ih.indexOf('emp_id')] = 'NS3'; r3[ih.indexOf('item_key')] = 'annual_payout'; r3[ih.indexOf('amount')] = 900; r3[ih.indexOf('store')] = 'SSLGF'; it.push(r3);
+    }), srcW(P));
+    const r = ask(w);
+    const got = [r.tables.run_hist.some((x) => /^NS/.test(x.emp_id)), r.tables.payout_hist.some((x) => x.emp_id === 'NS3'), r.flags.rows_ym_nonstandard];
+    return { ok: JSON.stringify(got) === JSON.stringify([false, false, 3]), got };
+  },
+  extra_caps: (P) => {   // payout_hist、emp_stores 超過 20,000 筆 → too_many_rows（不截斷）
+    const a = world(baseSheets((s) => { const it = s[PS.N.item], ih = it[0]; for (let i = 0; i < 20001; i++) { const r = new Array(ih.length).fill(''); r[ih.indexOf('ym')] = '2026-09'; r[ih.indexOf('emp_id')] = 'P' + i; r[ih.indexOf('item_key')] = 'annual_payout'; r[ih.indexOf('amount')] = 1; r[ih.indexOf('store')] = 'SSLGF'; it.push(r); } }), srcW(P));
+    const b = world(baseSheets((s) => { const t = s[PS.N.input], h = t[0]; for (let i = 0; i < 20001; i++) { const r = new Array(h.length).fill(''); r[h.indexOf('ym')] = '2020-01'; r[h.indexOf('emp_id')] = 'Q' + i; r[h.indexOf('store')] = 'SSLGF'; t.push(r); } }), srcW(P));
+    const ra = ask(a), rb = ask(b);
+    const got = [ra.ok ? 'ok' : ra.error + ':' + ra.table, rb.ok ? 'ok' : rb.error + ':' + rb.table];
+    return { ok: JSON.stringify(got) === JSON.stringify(['too_many_rows:payout_hist', 'too_many_rows:emp_stores']), got };
+  },
+  cell_budget: (P) => {   // 累計取值超過 3,000,000 格 → too_many_rows（limit:'cells'），不回半套
+    const w = world(baseSheets((s) => { const t = s[PS.N.run], h = t[0]; const base = t[1].slice(); base[h.indexOf('ym')] = '2019-01'; for (let i = 0; i < 199000; i++) { const r = base.slice(); r[h.indexOf('emp_id')] = 'B' + (i % 50); t.push(r); } }), srcW(P));
+    const r = ask(w);
+    const got = r.ok ? 'ok' : [r.error, r.limit, 'tables' in r].join('|');
+    return { ok: got === 'too_many_rows|cells|false', got };
+  },
+  read_failed_quiet: (P) => {   // 讀分頁、讀屬性丟例外 → 逐字 {ok:false,error:'read_failed'}（不夾帶例外訊息）
+    const w = world(baseSheets(), srcW(P));
+    const real = w.ss.getSheetByName;
+    let n = 0;
+    w.sb.SpreadsheetApp.openById = () => new Proxy({}, { get: (_, m) => (m === 'getSheetByName' ? (x) => { if (++n === 14) throw new Error('SECRET-EXC-MSG'); return real(x); } : w.ss[m]) });
+    const r1 = ask(w);
+    const w2 = world(baseSheets(), srcW(P));
+    w2.sb.PropertiesService.getScriptProperties = () => ({ getProperty: () => { throw new Error('SECRET-PROP-EXC'); } });
+    const r2 = ask(w2);
+    const got = [r1, r2];
+    return { ok: JSON.stringify(got) === JSON.stringify([{ ok: false, error: 'read_failed' }, { ok: false, error: 'read_failed' }]), got };
+  },
+  props_string: (P) => {   // 屬性值不是字串（數字、布林）→ 一律轉字串；沒設＝null
+    const w = world(baseSheets(), srcW(P));
+    w.props.KUANGZHI_FROM = 20261101; w.props.PAY_HOL_SOURCE = true;
+    const got = ask(w).tables.props;
+    return { ok: JSON.stringify(got) === JSON.stringify([{ key: 'KUANGZHI_FROM', value: '20261101' }, { key: 'PAY_HOL_SOURCE', value: 'true' }]), got };
+  },
+  emp_stores_norm: (P) => {   // 門市正規化＝payStore：空白 → SSLGF（預設店）、數字 → 字串；跟 payEmpStoresMap 相同
+    const mut = (s) => { const t = s[PS.N.run], h = t[0]; const a = t[1].slice(); a[h.indexOf('emp_id')] = 'Z1'; a[h.indexOf('store')] = ''; a[h.indexOf('ym')] = '2019-01'; t.push(a);
+      const b = t[1].slice(); b[h.indexOf('emp_id')] = 'Z2'; b[h.indexOf('store')] = 7; b[h.indexOf('ym')] = '2019-01'; t.push(b); };
+    const r = ask(world(baseSheets(mut), srcW(P)));
+    const z = r.tables.emp_stores.filter((p) => /^Z/.test(p.emp_id));
+    const want = JSON.parse(world(baseSheets(mut)).F('JSON.stringify(payEmpStoresMap())'));
+    const got = z;
+    return { ok: JSON.stringify(z) === JSON.stringify([{ emp_id: 'Z1', store: 'SSLGF' }, { emp_id: 'Z2', store: '7' }]) && JSON.stringify(want.Z1) === '["SSLGF"]' && JSON.stringify(want.Z2) === '["7"]', got };
+  },
+};
+for (const k of Object.keys(CHECKS)) { const r = CHECKS[k](GS); chk('  ' + k, r.ok ? 'ok' : r.got, 'ok'); }
+
+console.log('══ 6) 變異：把對應的那一行拿掉或改壞，第 5 節的檢查要紅 ══');
+{
+  const W3A = GS.indexOf('function payShadowExportW3_('), W3B = GS.indexOf('/* 讀取上限（Codex 217 r1 擋項三', W3A);
+  const mut = (from, to) => {   // 只在 w3 那一段裡替換，而且要剛好一處
+    const seg = GS.slice(W3A, W3B);
+    if (seg.split(from).length !== 2) throw new Error('變異目標不是剛好一處：' + from.slice(0, 60));
+    return GS.slice(0, W3A) + seg.replace(from, to) + GS.slice(W3B);
+  };
+  const MUTS = [
+    ['run_hist_nonstd', 'run_hist／payout_hist 不過濾非標準月份', mut("    if (String(r.ym) !== norm) { flags.rows_ym_nonstandard++; return false; }\n    return true;\n  }", '    return true;\n  }')],
+    ['extra_caps', '拿掉 extra 三表筆數上限', mut('if (tables[extra[i]].length > PAY_SHADOW_W3_MAX_[extra[i]])', 'if (false)')],
+    ['cell_budget', 'w3 的格數預算改成無限', mut('const budget = { left: PAY_SHADOW_CELL_BUDGET_ };', 'const budget = { left: Infinity };')],
+    ['read_failed_quiet', 'read_failed 夾帶例外訊息', mut("  } catch (e) {\n    return { ok: false, error: 'read_failed' };\n  }\n  const flags", "  } catch (e) {\n    return { ok: false, error: 'read_failed', detail: String(e && e.message) };\n  }\n  const flags")],
+    ['props_string', 'props 值不轉字串', mut('value: v === null || v === undefined ? null : String(v)', 'value: v === null || v === undefined ? null : v')],
+    ['emp_stores_norm', 'emp_stores 門市不正規化', mut('st = payStore(r.store)', 'st = String(r.store)')],
+  ];
+  for (const [k, lab, P] of MUTS) { const r = CHECKS[k](P); chk('  變異「' + lab + '」→ ' + k + ' 檢查變紅', r.ok, false); }
+}
+
 console.log('\n── 小計：相符 ' + pass + '、不符 ' + fail + ' ──');
 console.log((fail ? '❌' : '✅') + ' payroll-shadow-export-w3：' + pass + ' 過、' + fail + ' 失敗');
 process.exit(fail ? 1 : 0);
