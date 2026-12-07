@@ -18,7 +18,8 @@ const path = require('path'), fs = require('fs');
 const T = fs.readFileSync(path.join(process.argv[1], 'tests/election-day-emp.test.js'), 'utf8');
 const cut = T.indexOf("const BASE_REF");
 const mod = { exports: {} };
-new Function('require', 'module', '__dirname', T.slice(0, cut).replace("'use strict';", '') + '\nmodule.exports = { world };')(require, mod, path.join(process.argv[1], 'tests'));
+const req = require('module').createRequire(path.join(process.argv[1], 'tests', 'election-day-emp.test.js'));   // 讓那支測試裡的 require('./helpers/…') 找得到（直接傳 require 會從目前目錄找）
+new Function('require', 'module', '__dirname', T.slice(0, cut).replace("'use strict';", '') + '\nmodule.exports = { world };')(req, mod, path.join(process.argv[1], 'tests'));
 const w = mod.exports.world({ elec: ['a', 'b', 'g'], only: ['a', 'b', 'e', 'g'] });
 const res = w.F('handlePayrollCalc')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF' });
 const names = ['測試甲', '測試乙', '測試丙', '測試丁'];
@@ -159,7 +160,7 @@ try:
             release(); pg.wait_for_timeout(3000)
             ok(bname + ' D 原請求與重試都回來：畫面是 TESTB、提示收掉、整段沒有送任何寫入', pg.evaluate("ATT_KEY==='TESTB|2026-11'&&!document.getElementById('loadBar')&&!LOAD_INFLIGHT") and not [x for x in seen[k4:] if WRITE.search(x.get('action') or '') and not (x.get('action') == 'payroll_master_set' and x.get('mode') == 'autosync')],
                [x.get('action') for x in seen[k4:]])
-            pg.evaluate("SLOW_MS=20000; 0")
+            pg.evaluate("SLOW_MS=20000; 0"); cfg['hold'] = ()
             # 讀取失敗：覆蓋層留著＋重試
             pg.evaluate("switchStore('SSLGF')"); pg.wait_for_timeout(3000)
             cfg['fail_store'] = ('TESTB',)
@@ -168,7 +169,8 @@ try:
             ok(bname + ' E 讀取失敗：覆蓋層留著、「最新資料沒有讀取成功，下面是 HH:MM 看過的資料（灰色、不能操作）…」＋重試、讀取失敗旗標照舊', f['ov'] and re.search(r'最新資料沒有讀取成功，下面是 \d{2}:\d{2} 看過的資料（灰色、不能操作）。', f['t']) and f['r'] and f['mu'], f)
             cfg['fail_store'] = ()
             pg.click('#loadRetryBtn'); pg.wait_for_timeout(3000)
-            ok(bname + ' E 重試讀成功：覆蓋層收掉、畫面是 TESTB', pg.evaluate("!document.getElementById('snapOv')&&ATT_KEY==='TESTB|2026-11'&&!OV_ON"))
+            ok(bname + ' E 重試讀成功：覆蓋層收掉、畫面是 TESTB', pg.evaluate("!document.getElementById('snapOv')&&ATT_KEY==='TESTB|2026-11'&&!OV_ON"),
+               pg.evaluate("[!!document.getElementById('snapOv'),ATT_KEY,OV_ON,OV_KEY,OV_FAIL,!!LOAD_INFLIGHT,STORE]") + [x.get('action') + ':' + str(x.get('store')) for x in seen[-6:]])
             ok(bname + ' E 整段沒有把資料寫進 localStorage（只有原本的 pay_store）', all(x == 'pay_store' for x in pg.evaluate('window.__ls')), pg.evaluate('window.__ls'))
             ok(bname + ' 整段沒有頁面錯誤', not errs, errs[:3])
             # 手機寬度：覆蓋層不撐破
