@@ -65,9 +65,17 @@ body{font-family:"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);co
 @keyframes mspin{to{transform:rotate(360deg)}}
 body.loading .mspin{display:inline-block}
 body.loading .mload-txt{display:inline}
-body.loading .mstep{opacity:.35;pointer-events:none}
-body.loading .monthbar input[type=month]{opacity:.4}
+/* 讀取中仍可切門市／月份（2026-12-07 切換順暢包 A）：上／下個月按鈕與月份欄不再擋，舊的讀取由 loadMonth 作廢 */
 body.loading main{opacity:.5;transition:opacity .12s ease;pointer-events:none}
+/* 先顯示上次結果（2026-12-07 切換順暢包 E）：唯讀覆蓋層顯示時真正的畫面整塊收起來（main.snap-hide＋inert） */
+main.snap-hide{display:none}
+#loadBar{margin:0 30px 12px;padding:10px 14px;border-radius:10px;background:#fff8e6;border:1px solid #f0d58a;font-size:calc(14px * var(--fz));line-height:1.6;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#loadBar .lb-txt{flex:1;min-width:220px}
+#loadBar .lb-time{font-weight:900}
+#snapOv{padding:14px 30px 72px}
+#snapOv .snap-body{background:#ecebea;border-radius:16px;padding:12px;filter:grayscale(.7);opacity:.8;user-select:none}
+#snapOv .snap-body .panel{display:block}
+@media print{#snapOv,#loadBar{display:none!important}}
 main{padding:14px 30px 72px;transition:opacity .2s ease}
 .panel{display:none}.panel.on{display:block}
 
@@ -211,6 +219,7 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px;borde
  .brand{padding:14px 16px}.nav-label{display:none}.side-user{display:none}
  #nav{flex-direction:row;padding:0 10px;gap:4px}#nav button{white-space:nowrap;padding:9px 13px}
  .topbar{padding:16px 16px 6px}main{padding:12px 16px 60px}
+ #snapOv{padding:12px 16px 60px}#loadBar{margin:0 16px 12px}
  .slipcols{grid-template-columns:1fr}
  /* 手機版面（2026-10-26 巡檢）：body 有 zoom:1.25（字體放大，保留），窄螢幕要讓寬元素自己收縮，不可撐破整頁 */
  .monthbar .mcur{flex-wrap:wrap;justify-content:center;min-width:0;max-width:100%}
@@ -700,9 +709,11 @@ let BR_BUSY_WAIT_MS=5000, BR_RUN=0;
 const BR_Q=[];
 function brSlot(){ return new Promise(res=>{ if(BR_RUN<BR_MAX){ BR_RUN++; res(); } else BR_Q.push(res); }); }
 function brFree(){ const next=BR_Q.shift(); if(next) next(); else BR_RUN--; }   // 有人在等就直接把名額交給他
-async function bridgeCallQueued(action,body){
+const SUPERSEDED={ok:false,error:'superseded'};   // 讀取還沒送出就被新的切換取代（opt.stale）：不送，呼叫端照「已被取代」處理（不跳提示）
+async function bridgeCallQueued(action,body,stale){
   for(let i=0;;i++){
     await brSlot();
+    if(stale&&stale()){ brFree(); return Object.assign({},SUPERSEDED); }   // 排隊等名額時使用者已經切走（2026-12-07 切換順暢包 A）：名額讓給新的讀取
     let j;
     try{ j=await bridgeCall(action,body); } finally { brFree(); }
     if(j.ok||j.error!==BR_BUSY||i>=BR_RETRY) return j;
@@ -799,9 +810,10 @@ const isFT=e=>String(e.is_full_time)==='true'||e.is_full_time===true;
 function toast(t,bad){const m=$('msg');m.textContent=t;m.style.background=bad?'#c0392b':'#231815';
   m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',2600)}
 
-async function post(action,body,opt){   // opt.quiet：被擋（scope_forbidden）時不跳提示（boot 的平行呼叫用）；opt.noRetry：斷線／回應壞掉不自動重送（鎖定用，F21）
+async function post(action,body,opt){   // opt.quiet：被擋（scope_forbidden）時不跳提示（boot 的平行呼叫用）；opt.noRetry：斷線／回應壞掉不自動重送（鎖定用，F21）；opt.stale：送出前回 true＝已被新的切換取代、不送（只給讀取用，2026-12-07）
+  const stale=(opt&&typeof opt.stale==='function')?opt.stale:null;
   if(EMBED){
-    const j=await bridgeCallQueued(action,Object.assign({store:STORE},body||{}));
+    const j=await bridgeCallQueued(action,Object.assign({store:STORE},body||{}),stale);
     if(!j.ok&&j.error==='scope_forbidden'&&j.detail==='emp_out_of_scope'){ toast('編號 '+(j.emp_ids||[]).join('、')+' 不在你負責門市的薪資主檔，無法儲存',true); return j; }
     if(!j.ok&&j.error==='scope_forbidden'){ if(!(opt&&opt.quiet)) toast('這家門市不在你的負責範圍',true); return j; }
     if(!j.ok&&j.message&&!(opt&&opt.noToast)) toast(j.message,true);
@@ -816,6 +828,7 @@ async function post(action,body,opt){   // opt.quiet：被擋（scope_forbidden�
   const tries=(opt&&opt.noRetry)?1:2, quietFail=!!(opt&&opt.noRetry);
   for(let attempt=0;attempt<tries;attempt++){
     const last=attempt===tries-1;
+    if(stale&&stale()) return Object.assign({},SUPERSEDED);   // 直連沒有排隊，送出（含第二次重送）前看一次
     /* 直連也要有逾時（Codex 第六次 13b）：跟嵌入模式的代轉一樣等 DIRECT_TIMEOUT_MS；逾時不重送（請求可能已經到了後端），回 timeout 交給呼叫端處理 */
     const ac=(typeof AbortController==='function')?new AbortController():null;
     let timedOut=false;
@@ -950,14 +963,36 @@ let WRITING=0, WRITE_WAITERS=[], BOOT_BUSY=0;
    不然緊接著用來更新畫面的重讀失敗一次，畫面還留著寫入前的舊表單、守門照樣放行，下一次整份取代式儲存就把剛完成的寫入撤銷。
    「寫入的內容就是畫面上那份表單」的（存工時、獎金、主檔、參數、假別、事件日、門市表、選舉假名單）成功後畫面與後端一致，不需要失效。
  */
-function readBusy(){ return !!(LOAD_INFLIGHT||BOOT_BUSY||(typeof ONCE!=='undefined'&&(ONCE.lt||ONCE.lev))); }
+/* OV_ON：正顯示上次結果的唯讀覆蓋層（2026-12-07 切換順暢包 E）＝這個店月的新資料還沒換上，算「讀取在途」：任何使用者按的寫入一律不送（提示同「讀取中…」）。
+   覆蓋層出現時真正的按鈕已經藏起來＋inert，這裡是第二道。 */
+function readBusy(){ return !!(LOAD_INFLIGHT||BOOT_BUSY||(typeof ONCE!=='undefined'&&(ONCE.lt||ONCE.lev))||(typeof OV_ON!=='undefined'&&OV_ON)); }
 /* 規則一（擴充）：有讀取在途 → 「讀取中…」；有寫入在途（WRITING>0）→ 「存取中…」（現成字串）。只用在「使用者另外按的」入口（各種存檔按鈕、重新計算鈕、鎖定、清除、名冊同步／建立、差異決定）。
    「同一個操作的後續」不經過這個檢查：存檔後的自動重算（doCalc 帶 inputsSaved／pendSeq／auto、doCalcAfterLoad）、存完的重讀（loadMonth／boot／loadLeaveTypes／loadLeaveEvents）、saveElec 的另一店月重算。 */
 function loadingStop(){ if(readBusy()){ toast('讀取中…',true); return true; } if(WRITING>0){ toast('存取中…',true); return true; } return false; }
 /** 寫入用的 post：在途期間 WRITING>0（讀取排隊）；不管成功、失敗、丟例外都遞減，歸零後以 setTimeout 喚醒排隊的讀取（讓寫入收尾的同步段落先跑完）。 */
-async function wpost(a,b,o){ WRITING++; try{ return await post(a,b,o); } finally{ WRITING--; if(!WRITING&&WRITE_WAITERS.length) setTimeout(wakeWriteWaiters,0); } }
-function wakeWriteWaiters(){ if(WRITING) return; const w=WRITE_WAITERS; WRITE_WAITERS=[]; w.forEach(f=>f()); }
-async function writeIdle(){ while(WRITING>0) await new Promise(r=>WRITE_WAITERS.push(r)); }
+/* 名單自動同步只擋同一家店的月資料讀取（2026-12-07 切換順暢包 B）：o.wstore＝這筆寫入是哪家店的「同仁名單自動同步」（只有 autoSyncMaster1 會帶），
+   另外記在 WRITE_AS[店]（店名寫法同 syncCurStore：大寫、空白＝SSLGF）。WRITING 照舊包含它（規則一、儲存主檔等同步 #300 都看 WRITING，不動）。
+   為什麼界線是「同一家店（所有月份）」不是「同店同月」：payroll_month 回整家店的主檔（loadMonth 換掉 MASTER），自動同步改的就是主檔、
+   儲存主檔又是整店取代——同店別月的讀取若拿到同步前的主檔，下一次儲存主檔就把同步帶入的新人／離職日／停用蓋掉。
+   別家店：自動同步只改那家店的列（Payroll.gs payMsyncPlan_ 的 mine），別家店的月資料回應不含它（主檔、獎金、參數、工時都篩店；門市表同步不寫）。 */
+let WRITE_AS={};
+const wsKey=s=>String(s||'SSLGF').toUpperCase();
+async function wpost(a,b,o){
+  const ws=(o&&o.wstore&&typeof WRITE_AS==='object')?wsKey(o.wstore):'';
+  WRITING++; if(ws) WRITE_AS[ws]=(WRITE_AS[ws]||0)+1;
+  try{ return await post(a,b,o); }
+  finally{ WRITING--; if(ws){ if(WRITE_AS[ws]>1) WRITE_AS[ws]--; else delete WRITE_AS[ws]; } if(WRITE_WAITERS.length) setTimeout(wakeWriteWaiters,0); }   // 每一筆寫入結束都喚醒，排隊的讀取各自重新判斷還要不要等（只等自己那家店的同步）
+}
+function wakeWriteWaiters(){ const w=WRITE_WAITERS; WRITE_WAITERS=[]; w.forEach(f=>f()); }
+/** 讀取要不要再等：沒帶店＝等全部寫入（同改版前）；帶店＝等「非自動同步的寫入」＋「這家店的自動同步」，別家店的自動同步不等 */
+function writeBlocks(st){
+  if(!(WRITING>0)) return false;
+  if(st==null||typeof WRITE_AS!=='object') return true;
+  const me=wsKey(st); let other=0;
+  Object.keys(WRITE_AS).forEach(k=>{ if(k!==me) other+=WRITE_AS[k]; });
+  return WRITING-other>0;
+}
+async function writeIdle(st){ while(typeof writeBlocks==='function'?writeBlocks(st):WRITING>0) await new Promise(r=>WRITE_WAITERS.push(r)); }
 /** 程式自己發出的重算（存獎金、改設定、鎖月收到 stale_run）遇到月資料正在讀：不可以默默丟掉（背景讀取可能是存檔前發出的，套回來的是舊草稿）。
     等讀取結束再算一次（算的是讀取完成後的畫面與後端最新資料）；等的期間店月變了（key＝存檔當下的店月）就不算、不送任何請求。沒有讀取在跑時＝立刻 doCalc，行為同改版前（2026-11-23） */
 let LOAD_WAITERS=[];
@@ -1313,19 +1348,26 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
   if(seq!==LOAD_SEQ) return true;   // 預抓發出後使用者已經切過店／月：那次切換自己會載入，這份舊的不套用（Codex 第三次 S5）
   const reqKey=STORE+'|'+ym();
   let g0=(pre&&preGen!=null)?preGen:(RES_GEN[reqKey]||0);   // 發出時這個店月的重算結果版本（Codex 第六次 13a）
-  LOAD_INFLIGHT={seq,key:reqKey};
+  /* 忙碌計數（2026-12-07 切換順暢包 A）：月資料讀取只佔 1 格、只算最新那支——前面已有讀取在途（被這次取代）就沿用它那格、不再加；
+     結束時只有清掉 LOAD_INFLIGHT 的那支（＝最新那支）才放開。以前每支各加一格，被取代的舊讀取卡在 Google 117 秒，整頁就灰 117 秒。 */
+  const busyTaken=!!LOAD_INFLIGHT;
+  const t0=(LOAD_INFLIGHT&&LOAD_INFLIGHT.key===reqKey&&LOAD_INFLIGHT.t0)||Date.now();   // 讀取過久提示從哪時開始算（同一個店月接手＝沿用；重試會自己歸零）
+  LOAD_INFLIGHT={seq,key:reqKey,t0};
+  const stale=()=>seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey;   // 被新的切換／重讀取代
   try{
-    setBusy(true);   // 放在 try 裡：它丟例外時 finally 也會清旗標、喚醒排隊的重算
-    if(WRITING>0){ await writeIdle(); if(seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey) return true; if(!(pre&&preGen!=null)) g0=RES_GEN[reqKey]||0; }   // 規則二：有寫入在途就先排隊，寫入結束才發讀取（等的期間切了店月＝新的載入接手）
+    if(!busyTaken) setBusy(true);   // 放在 try 裡：它丟例外時 finally 也會清旗標、喚醒排隊的重算
+    if(typeof ovLoadEvt==='function') ovLoadEvt('start',reqKey,seq);
+    if(WRITING>0){ await writeIdle(reqKey.slice(0,reqKey.lastIndexOf('|'))); if(stale()) return true; if(!(pre&&preGen!=null)) g0=RES_GEN[reqKey]||0; }   // 規則二：有寫入在途就先排隊，寫入結束才發讀取（等的期間切了店月＝新的載入接手）；別家店的名單自動同步不用等（切換順暢包 B，見 writeBlocks）
     if(opts&&opts.invalidate==='att') ATT_KEY='';   // 規則三：這次讀取是為了讀回後端剛被改過的內容；讀到之前出勤表單視同沒讀到
     vClear();
-    const r=await (pre||post('payroll_month',{ym:ym(),inputs:{},att_fmt:2}));
+    const r=await (pre||post('payroll_month',{ym:ym(),inputs:{},att_fmt:2},{stale}));   // stale：還在本頁排隊、沒送出前就被取代＝不送（切換順暢包 A）
     if(seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey) return true;
     /* 等回應時這個店月已經套用了一次重算結果（例：存名單後的重算先回來）：這份月資料可能是重算前讀的，不套用、重讀一次（Codex 第六次 13a） */
     if((RES_GEN[reqKey]||0)!==g0) return await loadMonth();
-    if(r&&r.ok&&r.ym&&String(r.ym)!==ym()){ MON_UNSURE[reqKey]=1; elecBtns(); return false; }   // 回應的月份不是畫面上的月份：不套用
+    if(r&&r.ok&&r.ym&&String(r.ym)!==ym()){ MON_UNSURE[reqKey]=1; elecBtns(); if(typeof ovLoadEvt==='function') ovLoadEvt('fail',reqKey,seq); return false; }   // 回應的月份不是畫面上的月份：不套用
     if(!r.ok){
       MON_UNSURE[reqKey]=1;   // 畫面上還是上一份資料：匯出、鎖定先擋，重新載入成功才解除（Codex 第六次 13b）
+      if(typeof ovLoadEvt==='function') ovLoadEvt('fail',reqKey,seq);   // 覆蓋層留著（真的畫面是上一家店的資料），提示改成沒讀到＋重試
       // ⚠ 不可靜默 return——會讓畫面空白，使用者以為「資料不見了」
       const msg=r.error==='scope_forbidden'?'這家門市不在你的負責範圍':String(r.detail||r.message||r.error||'讀取失敗');
       HOLEMP=[]; ELEC_DAYS=null; ELEC_KEY=''; renderElec();   // 不留上一家店／上個月的選舉假名單（Codex S5）
@@ -1384,13 +1426,19 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     renderBonus();
     // 鎖完不重讀（2026-12-06）：後端帶了指紋（直接從試算表讀的那份）才記；畫好之後才抄字串（之後畫面怎麼重畫都不該改到它）
     RUN_FP=(r.run&&typeof r.run.fp==='string'&&r.run.fp&&!ELEC_STALE&&RESULTS.length)?{key:STORE+'|'+ym(),fp:r.run.fp,res:RESULTS,json:JSON.stringify(RESULTS),page:lockPageSig()}:null;
+    /* 切換時儀表板／集團總覽跟月資料同時讀（切換順暢包 C）：回應沒帶指紋（run.fp）＝這次後端可能自動重算、寫了新草稿（Payroll.gs handlePayrollMonth 只有沒重算才帶），
+       先前同時發出的趨勢／總覽可能是重算前的 → 丟掉重抓。有指紋＝這次沒寫草稿，同時讀的那份跟現在一致。 */
+    if(!(r.run&&typeof r.run.fp==='string'&&r.run.fp)&&typeof vDrop==='function') vDrop(['dash','group']);
+    if(typeof ovLoadEvt==='function') ovLoadEvt(wasUnsure?'ok-unsure':'ok',reqKey,seq);   // 覆蓋層收掉、記下這次的畫面（讀取失敗旗標還在等複查時不記）
     if($('p-punch')&&$('p-punch').classList.contains('on')) loadPunch();
     if($('p-dash')&&$('p-dash').classList.contains('on')) loadDash();
+    if($('p-group')&&$('p-group').classList.contains('on')&&!scopeLimited()) loadGroup();   // 集團總覽開著也跟著換（有快取或同一支在讀＝不重發；被 vDrop 丟掉＝重抓重算後的）
     if(wasUnsure) await monMixedRecheck(reqKey,seq);
     return true;
   } finally {
-    if(LOAD_INFLIGHT&&LOAD_INFLIGHT.seq===seq) LOAD_INFLIGHT=null;
-    try{ setBusy(false); attGuardUi(); }
+    const mine=!!(LOAD_INFLIGHT&&LOAD_INFLIGHT.seq===seq);
+    if(mine) LOAD_INFLIGHT=null;
+    try{ if(mine) setBusy(false); attGuardUi(); if(typeof ovLoadEvt==='function') ovLoadEvt('end',reqKey,seq); }   // 被取代的舊讀取不放開（那一格已交給接手的讀取，由它放開）
     finally{ if(!LOAD_INFLIGHT&&LOAD_WAITERS.length){ const w=LOAD_WAITERS; LOAD_WAITERS=[]; w.forEach(f=>f()); } }   // 前面的步驟丟例外也一定喚醒排隊的重算（否則獎金鈕會停在「存取中…」）
   }
 }
@@ -1434,6 +1482,7 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
     LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];
     vClear();   // 重算後儀表板／集團總覽的數字會變
     renderRun();renderSlipSel();toast('已重新計算');
+    if(typeof snapTake==='function'&&!monUnsure()) snapTake(['run','slip','export']);   // 先顯示上次結果用的複本：換成剛寫進後端的草稿（讀取失敗旗標在時不記，切換順暢包 E）
     /* 這個月先前讀取失敗（旗標還在）、也沒有月資料在路上：重算成功後重新載入這個月，載入成功才解開（規則同切月份重新載入；2026-11-22 後續 PR）。
        出勤表單有尚未儲存的編輯（且不是剛存好）就不重新載入（Codex 複審 2026-11-22 BLOCKER）：重新載入會把表單換回試算表的值、清掉「儲存工時 ●」，
        草稿卻是用未存的編輯算的；所以留著編輯與未存標記，匯出、列印、鎖定照擋，等按「儲存工時」（存好→重算→這裡重新載入）成功才解開 */
@@ -2218,6 +2267,7 @@ function lockNoReload(r,key,seq0,sentSnap){
   vClear(); QUOTA=null; QUOTA_KEY=''; closeQuota();
   try{
     renderAtt();renderRun();renderSlipSel();renderBonus();renderElec();
+    if(typeof snapTake==='function') snapTake(['att','bonus','run','slip','export']);   // 先顯示上次結果用的複本：換成已鎖定的樣子（切換順暢包 E）
     if($('p-punch')&&$('p-punch').classList.contains('on')) loadPunch();
     if($('p-dash')&&$('p-dash').classList.contains('on')) loadDash();
   }catch(e){ console.warn('鎖完更新畫面失敗，改成重讀這個月：',e); return false; }   // 畫到一半出錯：交給重讀（呼叫端照舊 loadMonth）
@@ -2724,6 +2774,124 @@ function vGet(name){ return VCACHE[vKey(name)]; }
 function vSet(name,data){ VCACHE[vKey(name)]=data; }
 let VGEN=0;   // vClear 次數：總覽／趨勢回應回來時若中間清過快取（名單送出、重算），這份可能是舊的 → 不採用、重抓（Codex 第五次）
 function vClear(){ VCACHE={}; VGEN++; }
+/* 只丟掉某幾個分頁的快取（2026-12-07 切換順暢包 C）：月資料回應顯示後端這次可能自動重算過，儀表板趨勢、集團總覽要重抓；打卡紀錄不受影響、不用重抓。
+   VGEN 加一＝還在路上的趨勢／總覽回來時不採用、重抓（同 vClear）。「inf:」開頭的鍵＝那個分頁同一個店月正在讀（loadDash／loadGroup／loadPunch），一起拿掉。 */
+function vDrop(names){ (names||[]).forEach(n=>{ const k=vKey(n); delete VCACHE[k]; delete VCACHE['inf:'+k]; }); VGEN++; }
+
+/* ═════ 切換順暢包（2026-12-07）：讀取過久提示＋重試（D）、先顯示上次結果的唯讀覆蓋層（E）═════
+   不變式：畫面上任何會被存回、拿去鎖定、匯出或列印的值，一律來自「目前店月、最後一次成功套用的 payroll_month（或之後成功的寫入／重算）」；
+   覆蓋層只是畫面的 HTML 複本，不進任何表單變數（ATT／MASTER／BONUS／CFG／RESULTS／RUN_FP／MON_UNSURE…都不碰它），覆蓋層出現時真正的畫面整塊隱藏＋inert。
+   複本只放在這一頁的記憶體（SNAP），不寫 localStorage／sessionStorage：薪資金額不留在共用電腦上，關頁就沒了。 */
+let SLOW_MS=20000;   // 讀取超過幾毫秒顯示「還在讀取」＋重試（12/01–12/07 payroll_month 中位數 12.5 秒、P90 18.7 秒）
+const SNAP=new Map(), SNAP_MAX=12;   // '店|月' → {分頁: {html, at}}；最多記 12 個店月，最久沒用的先丟
+let OV_KEY='', OV_FAIL='', OV_ON=false, LOAD_TICK=null;   // OV_KEY＝使用者切到的店月（只有切門市／切月份才顯示覆蓋層）；OV_FAIL＝這個店月最新一次讀取失敗；OV_ON＝覆蓋層正顯示
+/** 複本消毒：拿掉 id／name／for／form／on* 屬性與 script／iframe 等，輸入欄與按鈕全部停用（name 一定要拿：同名的 radio 放進畫面會改到真正表單的勾選） */
+function snapClean(root){
+  root.querySelectorAll('script,iframe,object,embed,template').forEach(x=>x.remove());
+  [root].concat(Array.from(root.querySelectorAll('*'))).forEach(el=>{
+    Array.from(el.attributes||[]).forEach(a=>{ const n=a.name.toLowerCase(); if(n==='id'||n==='name'||n==='for'||n==='form'||n==='autofocus'||n==='contenteditable'||n.slice(0,2)==='on') el.removeAttribute(a.name); });
+    if(/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName)){ el.disabled=true; el.setAttribute('disabled',''); el.setAttribute('tabindex','-1'); }
+  });
+  return root;
+}
+/** 記下目前畫面上這幾個分頁（呼叫端保證：剛用這個店月的後端資料畫好）。key 不是畫面上的店月就不記。 */
+function snapTake(pids,key){
+  if(typeof document==='undefined') return;
+  const cur=STORE+'|'+ym(); key=key||cur; if(key!==cur) return;
+  const ent=SNAP.get(key)||{}; SNAP.delete(key); SNAP.set(key,ent);   // 重新放到最後＝最近用過
+  const now=Date.now();
+  pids.forEach(pid=>{ const p=document.getElementById('p-'+pid); if(!p) return; const c=snapClean(p.cloneNode(true)); ent[pid]={html:c.innerHTML,at:now}; });
+  while(SNAP.size>SNAP_MAX) SNAP.delete(SNAP.keys().next().value);
+}
+function ovPanel(){ const b=document.querySelector('#nav button.on'); return b?String(b.dataset.p||''):''; }
+function snapTime(at){
+  const d=new Date(at), tz='Asia/Taipei';
+  const hm=new Intl.DateTimeFormat('en-GB',{timeZone:tz,hour:'2-digit',minute:'2-digit',hour12:false}).format(d);
+  const day=x=>new Intl.DateTimeFormat('en-CA',{timeZone:tz}).format(x);
+  if(day(d)===day(new Date())) return hm;
+  const p=day(d).split('-'); return (+p[1])+'/'+(+p[2])+' '+hm;
+}
+/** 覆蓋層要顯示哪一張：只有「使用者切過來（OV_KEY）、這個店月的月資料還沒讀成功、目前分頁有複本」才回 {key,pid,html,at}，否則 null */
+function ovWant(){
+  const key=STORE+'|'+ym(), pid=ovPanel(), ent=(OV_KEY&&OV_KEY===key)?SNAP.get(key):null, s=ent&&ent[pid];
+  return s?{key,pid,html:s.html,at:s.at}:null;
+}
+function ovSync(){
+  if(typeof document==='undefined') return;
+  const main=document.querySelector('main'); if(!main) return;
+  const s=ovWant(), key=s&&s.key, pid=s&&s.pid;
+  let ov=$('snapOv');
+  if(s){
+    if(!ov){ ov=document.createElement('div'); ov.id='snapOv'; main.parentNode.insertBefore(ov,main); }
+    const sig=key+'|'+pid+'|'+s.at;
+    if(ov.dataset.sig!==sig){
+      const t=document.createElement('template'); t.innerHTML=s.html;   // template 裡的內容不會執行、不會載入；再消毒一次才放進畫面
+      const body=document.createElement('div'); body.className='snap-body'; body.setAttribute('inert',''); body.setAttribute('aria-label','上次看過的資料（唯讀）');
+      const w=document.createElement('div'); w.appendChild(t.content.cloneNode(true)); snapClean(w);
+      const sec=document.createElement('section'); sec.className='panel on'; sec.appendChild(w);
+      body.appendChild(sec); ov.innerHTML=''; ov.appendChild(body); ov.dataset.sig=sig;
+    }
+    main.classList.add('snap-hide'); main.setAttribute('inert',''); OV_ON=true;
+  } else {
+    if(ov) ov.remove();
+    main.classList.remove('snap-hide'); main.removeAttribute('inert'); OV_ON=false;
+  }
+  loadBarRender();
+}
+/** 使用者切門市／切月份（已通過未存變更確認、STORE／月份已換）：這個店月有複本就先顯示 */
+function ovSwitch(){ OV_KEY=STORE+'|'+ym(); OV_FAIL=''; ovSync(); }
+/** loadMonth 的進度通知：start（開始計秒）、ok／ok-unsure（月資料套用成功：收覆蓋層、記複本）、fail（讀取失敗：覆蓋層留著＋重試）、end（結束：重畫提示列） */
+function ovLoadEvt(ev,key,seq){
+  if(ev==='start'){ if(!LOAD_TICK&&typeof setInterval==='function') LOAD_TICK=setInterval(()=>{ if(!LOAD_INFLIGHT){ clearInterval(LOAD_TICK); LOAD_TICK=null; } loadBarRender(); },1000); return; }
+  if(ev==='ok'||ev==='ok-unsure'){
+    if(OV_KEY===key) OV_KEY=''; if(OV_FAIL===key) OV_FAIL='';
+    if(ev==='ok') snapTake(['emp','att','bonus','run','slip','export'],key);   // 剛用後端回應畫好（讀取失敗旗標還在、等 mixed 複查時不記）
+    ovSync(); return;
+  }
+  if(ev==='fail'){ OV_FAIL=key; return; }
+  if(ev==='end') ovSync();
+}
+/** 提示列要講什麼（純判斷，不碰畫面）：{h: HTML（空字串＝不顯示）, retry: 要不要有「重試」} */
+function loadBarInfo(){
+  const key=STORE+'|'+ym(), L=LOAD_INFLIGHT, s=OV_ON?ovWant():null;
+  const ms=(L&&L.key===key&&L.t0)?Date.now()-L.t0:0, waited=Math.floor(ms/1000), slow=!!L&&ms>=SLOW_MS, fail=!L&&OV_FAIL===key;
+  let h='', retry=false;
+  if(s&&fail) h='最新資料沒有讀取成功，下面是 <span class="lb-time">'+esc(snapTime(s.at))+'</span> 看過的資料（灰色、不能操作）。可以按「重試」，或切到別的門市／月份。';
+  else if(fail) h='最新資料沒有讀取成功，可以按「重試」再讀一次。';
+  else if(s) h='這是 <span class="lb-time">'+esc(snapTime(s.at))+'</span> 看過的資料（灰色、不能操作）。正在讀取最新資料，讀好會自動換上。';
+  if(slow) h+=(h?'<br>':'')+'還在讀取（已等 '+waited+' 秒），Google 回應比較慢。可以繼續等、按「重試」，或先切到別的門市／月份。';
+  retry=fail||slow;
+  return {h,retry};
+}
+/** 畫面上方的提示列：覆蓋層的時間、讀取過久、讀取失敗＋重試。沒有要講的就收起來。 */
+function loadBarRender(){
+  if(typeof document==='undefined') return;
+  const main=document.querySelector('main'); if(!main) return;
+  const {h,retry}=loadBarInfo();
+  let bar=$('loadBar');
+  if(!h){ if(bar) bar.remove(); return; }
+  if(!bar){ bar=document.createElement('div'); bar.id='loadBar'; bar.className='noprint'; bar.setAttribute('role','status');
+    bar.innerHTML='<span class="lb-txt"></span><button class="btn" type="button" id="loadRetryBtn" onclick="loadRetry()">重試</button>'; }
+  const anchor=$('snapOv')||main; if(bar.nextSibling!==anchor) anchor.parentNode.insertBefore(bar,anchor);
+  const t=bar.querySelector('.lb-txt'); if(t.innerHTML!==h) t.innerHTML=h;   // 每秒只換文字，「重試」鈕不重建（重建會吃掉按到一半的點擊）
+  const b=$('loadRetryBtn'); if(b) b.style.display=retry?'':'none';
+}
+/** 重試＝再讀一次這個店月（只送讀取；舊的那支作廢、還沒送出的不送）；秒數從 0 重算 */
+function loadRetry(){
+  if(ATT_DIRTY&&!confirmLeaveAtt('重新讀取')) return;
+  OV_FAIL='';
+  const p=loadMonth();
+  if(LOAD_INFLIGHT) LOAD_INFLIGHT.t0=Date.now();
+  loadBarRender();
+  return p;
+}
+/** 切門市／切月份時，目前開著的分頁跟月資料同時讀（切換順暢包 C；同一個店月正在讀的不重發） */
+function tabLoadsNow(){
+  const on=document.querySelector('#nav button.on');
+  if(on&&on.dataset.p==='punch') loadPunch();
+  if(on&&on.dataset.p==='dash') loadDash();
+  if(on&&on.dataset.p==='group'&&!scopeLimited()) loadGroup();
+}
 
 /* ═════ 門市切換（階段一：可見清單＝門市表全部；階段二換成帳號的門市）═════ */
 function renderStoreSel(){
@@ -2740,11 +2908,12 @@ async function switchStore(code){
   if(!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
   STORE=String(code); localStorage.setItem('pay_store',STORE); vClear();
   attFollowTop();   // 出勤紀錄表跟著最上方的門市：舊表立刻清掉（不等 loadMonth），在出勤分頁就同時載新的（代轉自己排隊，同時最多 3 件）
-  await loadMonth();
-  const on=document.querySelector('#nav button.on');
-  if(on&&on.dataset.p==='punch') loadPunch();
-  if(on&&on.dataset.p==='dash') loadDash();
-  if(on&&on.dataset.p==='group'&&!scopeLimited()) loadGroup();
+  if(typeof ovSwitch==='function') ovSwitch();   // 先顯示這家店上次看過的結果（唯讀覆蓋層，切換順暢包 E）
+  /* 月資料先發、目前開著的分頁同時讀（切換順暢包 C）：以前等月資料回來（約 12 秒）才發打卡紀錄／儀表板／集團總覽。
+     三者都只顯示、不存回；儀表板與總覽若月資料這次自動重算過，loadMonth 會丟掉重抓（vDrop）。 */
+  const lm=loadMonth();
+  if(typeof tabLoadsNow==='function') tabLoadsNow();
+  await lm;
   toast('已切換到 '+((STORE_LIST.find(s=>String(s.code)===STORE)||{}).name||STORE));
 }
 
@@ -2756,12 +2925,16 @@ async function loadGroup(force){
   const box=$('groupBody'); if(!box) return;
   const c=vGet('group');
   if(c&&!force){ renderGroup(c); return; }
+  const ik='inf:'+vKey('group'), inf=VCACHE[ik];
+  if(inf&&inf.g===VGEN) return;   // 同一個店月、同一版快取已經在讀（切換時跟月資料同時發、月資料回來又叫一次）：不重發，那一支回來會畫（2026-12-07）
   box.innerHTML='<div style="color:var(--muted);padding:14px 2px">載入中…</div>';
-  const g0=VGEN, k0=ym();
+  const g0=VGEN, k0=ym(), mark={g:g0}; VCACHE[ik]=mark;
   const r=await post('payroll_group',{ym:k0});
+  if(VCACHE[ik]===mark) delete VCACHE[ik];
   if(g0!==VGEN||k0!==ym()) return loadGroup(true);
   if(!r.ok){box.innerHTML='<div class="bad" style="padding:14px 2px">讀取失敗：'+esc(r.error||'')+'</div>';return}
   vSet('group',r); renderGroup(r);
+  if(typeof snapTake==='function') snapTake(['group']);   // 先顯示上次結果用的複本（切換順暢包 E）
 }
 function renderGroup(r){
   const box=$('groupBody'); if(!box) return;
@@ -2854,13 +3027,17 @@ async function loadDash(force){
   const box=$('dashCost'); if(!box) return;
   const c=vGet('dash');
   if(c&&!force){ DASH=c; renderDash(); return; }
+  const ik='inf:'+vKey('dash'), inf=VCACHE[ik];
+  if(inf&&inf.g===VGEN) return;   // 同一個店月、同一版快取已經在讀（切換時跟月資料同時發、月資料回來又叫一次）：不重發，那一支回來會畫（2026-12-07）
   box.innerHTML='<div style="color:var(--muted);padding:14px 2px">載入中…</div>';
-  const g0=VGEN, k0=STORE+'|'+ym();
+  const g0=VGEN, k0=STORE+'|'+ym(), mark={g:g0}; VCACHE[ik]=mark;
   const r=await post('payroll_trend',{ym:ym(),store:STORE,months:12});
+  if(VCACHE[ik]===mark) delete VCACHE[ik];
   if(k0!==STORE+'|'+ym()) return;   // 已切到別的店月：那邊自己會載入
   if(g0!==VGEN) return loadDash(true);   // 等回應時清過快取（名單送出、重算）：這份可能是舊的，重抓
   if(!r.ok){box.innerHTML='<div class="bad" style="padding:14px 2px">讀取失敗：'+esc(r.error||'')+'</div>';return}
   DASH=r.months||[];vSet('dash',DASH);renderDash();
+  if(typeof snapTake==='function') snapTake(['dash']);   // 先顯示上次結果用的複本（切換順暢包 E）
 }
 function bars(data,valKey,color,fmtFn){
   const has=data.filter(d=>d.has);
@@ -2944,10 +3121,16 @@ async function loadPunch(force){
   const who=sel.value||'';
   const c=vGet('punch:'+who);
   if(c&&!force){ renderPunch(c); return; }
+  const ik='inf:'+vKey('punch:'+who), inf=VCACHE[ik];
+  if(inf&&inf.g===VGEN&&!force) return;   // 同一個店月、同一位同仁已經在讀（切換時跟月資料同時發、月資料回來又叫一次）：不重發（2026-12-07）
   box.innerHTML='<div style="color:var(--muted);padding:14px 2px">載入中…</div>';
+  const mark={g:VGEN}, k0=STORE+'|'+ym(); VCACHE[ik]=mark;
   const r=await post('payroll_punch',{ym:ym(),emp_id:who});
+  if(VCACHE[ik]===mark) delete VCACHE[ik];
+  if(k0!==STORE+'|'+ym()) return;   // 等回應時切到別的店月（切換時同時發，連切更容易遇到）：不畫、不記快取（以前會把舊店的紀錄記到新店名下），新的店月自己會讀（2026-12-07）
   if(!r.ok){box.innerHTML='<div class="bad" style="padding:14px 2px">讀取失敗：'+esc(r.error||'')+'</div>';return}
   vSet('punch:'+who,r); renderPunch(r);
+  if(typeof snapTake==='function'&&(($('punchWho')||{}).value||'')===who) snapTake(['punch']);   // 先顯示上次結果用的複本（切換順暢包 E；同仁沒換才記）
 }
 function renderPunch(r){
   const box=$('punchBody'); if(!box) return;
@@ -3344,7 +3527,7 @@ async function autoSyncMaster(st,r){
 async function autoSyncMaster1(st,r,run){
   MSYNC=null;
   let a;
-  try{ a=await wpost('payroll_master_set',{store:st,mode:'autosync',roster:{store:String(r.store||st),staff:r.staff||[]},operator:'薪資頁開啟'},{noToast:true,quiet:true}); }
+  try{ a=await wpost('payroll_master_set',{store:st,mode:'autosync',roster:{store:String(r.store||st),staff:r.staff||[]},operator:'薪資頁開啟'},{noToast:true,quiet:true,wstore:st}); }   // wstore：只擋同一家店的月資料讀取（切換順暢包 B）
   catch(e){ a={ok:false,message:String(e&&e.message||e)}; }
   if(a&&(a.ok||a.error==='busy'||a.error===BR_BUSY)) run.out='ok';   // 回 ok＝後端處理完；busy／系統忙碌＝後端明確沒寫入；其餘（逾時、斷線、回應壞掉、例外）＝結果不明
   if(syncCurStore()!==st) return;
@@ -3471,7 +3654,7 @@ async function syncWrite(btn,label,st,mutate){
     if(st!==syncCurStore()){ toast(msg+'（已寫入 '+st+'；目前畫面是別家店）'); return; }   // 等重讀時切了店：不把這家店的主檔換進現在這家店的畫面（MASTER_ST 會誤放行，2026-11-23）
     MASTER=g2.ok&&Array.isArray(g2.master)?g2.master:rows;
     renderEmp(); renderAtt(); vClear(); renderStaffSync(); toast(msg);
-  } finally { WRITING--; if(!WRITING&&WRITE_WAITERS.length) setTimeout(wakeWriteWaiters,0); SYNC_BUSY=false; if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} }
+  } finally { WRITING--; if(WRITE_WAITERS.length) setTimeout(wakeWriteWaiters,0); SYNC_BUSY=false; if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} }   // 每次結束都喚醒（別家店的自動同步還在途時，排隊的月資料讀取也要能重新判斷，2026-12-07）
 }
 function syncAdd(i,btn){
   const it=SYNC_ITEMS[i]; if(!it||it.block) return;
@@ -4381,6 +4564,7 @@ $('nav').addEventListener('click',ev=>{
   if(b.dataset.p==='group'&&!scopeLimited()) loadGroup();
   if(b.dataset.p==='bonus') renderBonus();
   if(b.dataset.p==='cfg') cfgLeaveLoad();   // 假別設定／事件日用到才讀（2026-11-30）
+  ovSync();   // 覆蓋層跟著分頁換：這個分頁有上次的複本就換那張，沒有就收起來（切換順暢包 E）
 });
 // 預設月份＝開啟當下的月份（台北時區），而非寫死
 (function(){
@@ -4392,7 +4576,9 @@ $('ym').addEventListener('change',function(){
   // 切月份會重載 ATT，未存的東西就沒了——先問。使用者取消就把月份選回去。
   if(!confirmLeaveAtt('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }
   YM_LAST=$('ym').value;
+  if(typeof ovSwitch==='function') ovSwitch();   // 先顯示這個月上次看過的結果（唯讀覆蓋層，切換順暢包 E）
   loadMonth();
+  if(typeof tabLoadsNow==='function') tabLoadsNow();   // 開著的分頁同時讀（切換順暢包 C）
   attFollowTop();   // 出勤紀錄表跟著最上方的月份
 });
 let YM_LAST=$('ym').value;
