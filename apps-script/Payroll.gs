@@ -1190,6 +1190,31 @@ function handlePayrollBatchReadSet_(body) {
   try { console.log('PAY_BATCH_READ set ' + before + ' -> ' + after); } catch (e) { /* 只是執行紀錄 */ }
   return after === want ? { ok: true, mode_before: before, mode_after: after } : { ok: false, error: 'not_applied', mode_before: before, mode_after: after };
 }
+/** 管理動作 trip_cover_set {admin_key, mode}（2026-12-07）：只切 REQ_CARD_TRIP_COVER 這一個屬性（出差單整段蓋住卡差就免選原因；Requests.gs reqTripCoverOn_ 恰為 '1' 才算開）。
+ *  為什麼在這裡：光復指令碼屬性滿 50 個，編輯器不能新增；薪資.js 只有光復有，放這裡只換光復一檔，九店共用的 Requests／程式碼不用動。跟 payroll_batch_read_set 同類（只切一個寫死的屬性）。
+ *  mode 只收原字：'on'＝設成 '1'、'off'＝刪掉、'get'＝只讀不寫；其他一律 bad_mode、不寫。值不能自己指定、夾帶欄位無效（不是通用屬性設定器）。帶門市範圍（scope 不是 '*'）擋。
+ *  回 on／off：{ok, on_before, on_after}；get：{ok, on}。屬性在但不是 '1'（等於關）多回 other:true，不回值。讀失敗 read_failed、寫入丟例外 set_failed、寫完讀回來不對 not_applied。
+ *  放在「一次讀回多張」BEGIN／END 段內（strip-batch-read 會連這支一起拿掉，各舊基準逐字測試不受影響）；哪天拿掉一次讀回多張，這支要搬出來。 */
+function handleTripCoverSet_(body) {
+  if (!body || typeof body !== 'object' || typeof checkAdmin !== 'function' || !checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  if (body.scope !== undefined && body.scope !== '*') return { ok: false, error: 'scope_forbidden', detail: '集團功能，限系統管理者' };
+  const want = body.mode;
+  if (want !== 'on' && want !== 'off' && want !== 'get') return { ok: false, error: 'bad_mode' };
+  const KEY = 'REQ_CARD_TRIP_COVER';
+  const read = function () { const v = PropertiesService.getScriptProperties().getProperty(KEY); return { on: v === '1', other: v !== null && v !== undefined && v !== '1' }; };
+  const tag = function (o, r) { if (r.other) o.other = true; return o; };
+  let b;
+  try { b = read(); } catch (e) { return { ok: false, error: 'read_failed' }; }
+  if (want === 'get') return tag({ ok: true, on: b.on }, b);
+  try {
+    const P = PropertiesService.getScriptProperties();
+    if (want === 'on') P.setProperty(KEY, '1'); else P.deleteProperty(KEY);
+  } catch (e) { return { ok: false, error: 'set_failed', on_before: b.on }; }
+  let a;
+  try { a = read(); } catch (e) { return { ok: false, error: 'not_applied', on_before: b.on }; }
+  try { console.log('REQ_CARD_TRIP_COVER set ' + b.on + ' -> ' + a.on); } catch (e) { /* 只是執行紀錄 */ }
+  return a.on === (want === 'on') && !a.other ? { ok: true, on_before: b.on, on_after: a.on } : tag({ ok: false, error: 'not_applied', on_before: b.on, on_after: a.on }, a);
+}
 /** 包四支會讀大量表的動作；payroll_status 帶 batch_read:true 且金鑰正確（回 ok）時附上比對紀錄摘要；加上切開關的管理動作。關＝直接呼叫原 handler。 */
 function payBrWrap_(handlers) {
   PAY_TM_ACTIONS_.forEach(function (action) {
@@ -1210,6 +1235,7 @@ function payBrWrap_(handlers) {
     catch (e) { return res; }
   };
   handlers.payroll_batch_read_set = handlePayrollBatchReadSet_;   // 切開關（2026-12-07；光復指令碼屬性滿 50 個，編輯器加不了）
+  handlers.trip_cover_set = handleTripCoverSet_;   // 切出差單蓋住卡差開關 REQ_CARD_TRIP_COVER（2026-12-07；同上，光復屬性滿 50 個）
 }
 /* ═══════════════════ 一次讀回多張 END ═══════════════════ */
 /** 啟用中的門市清單；門市表是空的就回一個預設店（單店期間） */
