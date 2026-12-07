@@ -19,7 +19,7 @@ const PAIRS = [
   ['payBrWrap_(PAYROLL_HANDLERS);   // 一次讀回多張（PAY_BATCH_READ，2026-12-06）：只包 payroll_month／calc／finalize／input_set（＋payroll_status 帶 batch_read 時附比對紀錄）；關＝直接呼叫原 handler\n', ''],
 ];
 module.exports = function stripBatchRead(src) {
-  let s = String(src);
+  let s = require('./strip-shadow-w3')(String(src));   // 薪資影子匯出 w3（2026-12-07，晚於本功能）一起拿掉：經過這支的舊基準比對都不受 w3 影響
   const cnt = (x) => s.split(x).length - 1;
   const n = [cnt(BEGIN), cnt(END)].concat(PAIRS.map((p) => cnt(p[0])));
   if (n.every((x) => x === 0)) return s;

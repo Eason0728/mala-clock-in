@@ -273,7 +273,7 @@ console.log('══ 2) 白名單 ══');
   chk('  w2 的 hol_emp 只有 ym、date、store、emp_id（不抄 name／note／updated_at）', wl.hol_emp, ['ym', 'date', 'store', 'emp_id']);
   chk('  w2 的 input 不抄兩個 label、bonus 不抄 label／memo、leave_span 不抄 name／memo',
     [wl.input.filter((c) => /label|updated_at/.test(c)), wl.bonus.filter((c) => /label|memo|updated_at/.test(c)), wl.leave_span.filter((c) => /name|memo|updated_at/.test(c))], [[], [], []]);
-  chk('  版本號不認得 → whitelist_version_mismatch', ask(w, { whitelist_version: 'w3' }), { ok: false, error: 'whitelist_version_mismatch' });
+  chk('  版本號不認得 → whitelist_version_mismatch（w3 2026-12-07 起認得，改用 w4）', ask(w, { whitelist_version: 'w4' }), { ok: false, error: 'whitelist_version_mismatch' });
   chk('  沒帶版本號 → whitelist_version_mismatch', ask(w, { whitelist_version: undefined }), { ok: false, error: 'whitelist_version_mismatch' });
   chk('  版本號是物件原型上的名字（constructor）→ 不認', ask(w, { whitelist_version: 'constructor' }), { ok: false, error: 'whitelist_version_mismatch' });
 }
@@ -294,15 +294,19 @@ console.log('══ 3) 唯讀 ══');
   const start = GS.indexOf('薪資影子唯讀匯出 payroll_shadow_export（P4-1');
   const block = start >= 0 ? GS.slice(GS.indexOf('const PAY_SHADOW_FORMAT_', start)) : '';
   const code = block.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/'(?:[^'\\]|\\.)*'/g, "''");
+  /* w3（2026-12-07）：匯出白名單上的指令碼屬性要讀，只准這一句（逐一 getProperty）；整段不准有 getProperties／setProperty／deleteProperty */
+  const PROP_RO = 'const P = PropertiesService.getScriptProperties();';
+  chk('  w3 讀屬性只有一處、而且只用 getProperty', [code.split(PROP_RO).length - 1, /getProperties|setProperty|deleteProperty|getKeys/.test(code)], [1, false]);
+  const codeNoProp = code.split(PROP_RO).join('const P = null;');
   const BAD = /setValue|setValues|appendRow|insertSheet|deleteRow|clear\(|setFormula|setNumberFormat|paySheet\(|payRead\(|payReplace|payAppend|payWrite|PropertiesService|LockService|CacheService|ScriptApp|handlePayrollCalc|handlePayrollMonth|payCollect|payCalcOne|payInvalidate|UrlFetchApp|MailApp|GmailApp|DriveApp/;
   chk('  找得到匯出那一段程式', block.length > 1000, true);
-  chk('  靜態：沒有寫入類／建分頁／重算／其他服務的呼叫', (code.match(BAD) || [null])[0], null);
+  chk('  靜態：沒有寫入類／建分頁／重算／其他服務的呼叫', (codeNoProp.match(BAD) || [null])[0], null);
   const own = new Set((code.match(/function\s+([A-Za-z_$][\w$]*)/g) || []).map((s) => s.replace(/function\s+/, '')));
   const KW = new Set(['if', 'for', 'while', 'function', 'return', 'catch', 'switch', 'typeof']);
   const BUILTIN = new Set(['String', 'Number', 'Object', 'Array', 'JSON', 'isFinite', 'Boolean', 'Date', 'isNaN']);
   const called = new Set();
   code.replace(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g, (m, id) => { if (!KW.has(id) && !BUILTIN.has(id) && !own.has(id)) called.add(id); return m; });
-  chk('  靜態：呼叫到的外部函式只有這幾支唯讀的', [...called].sort(), ['checkAdmin', 'getSS', 'nowTaipeiIso', 'payNum', 'payTaipeiYmd_', 'todayTaipeiStr']);   // r2 起不再用整張讀的 readSheetAsObjects（擋項三）
+  chk('  靜態：呼叫到的外部函式只有這幾支唯讀的', [...called].sort(), ['checkAdmin', 'getSS', 'nowTaipeiIso', 'payNum', 'payStore', 'payTaipeiYmd_', 'todayTaipeiStr']);   // payStore：w3 的 emp_stores（同 payEmpStoresMap 的門市正規化，純函式）   // r2 起不再用整張讀的 readSheetAsObjects（擋項三）
 }
 
 console.log('══ 4) 月份、空月份、不存在的分頁 ══');

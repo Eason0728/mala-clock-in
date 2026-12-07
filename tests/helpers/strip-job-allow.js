@@ -130,7 +130,7 @@ const PAIRS = [
  ]
 ];
 module.exports = function stripJobAllow(src) {
-  let s = src;
+  let s = require('./strip-shadow-w3')(String(src));   // 薪資影子匯出 w3（2026-12-07）的白名單也寫了 job_allow：先拿掉 w3（晚於本功能）
   PAIRS.forEach(function (p, i) {
     const n = s.split(p[0]).length - 1;
     if (n !== 1) throw new Error('strip-job-allow：第 ' + (i + 1) + ' 段應該剛好出現 1 次，實際 ' + n + ' 次');
