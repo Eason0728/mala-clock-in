@@ -2036,15 +2036,18 @@ function dirWarnRows(list){
   if(none.length) out.push(`<li style="color:var(--muted)">管理系統總監名單有 ${none.length} 位在總部三個計薪單位的員工設定找不到同名的人：${none.join('、')}（不在這裡發薪就不用處理）</li>`);
   return out;
 }
-/* 這個月有薪資列、主檔金額卻沒填的人（純函式；規則同後端 payMasterAmountMissing_：正職底薪 ≤ 0；計時時薪 ≤ 0、本月有時數、也沒填本月時薪）。 */
+/* 這個月有薪資列、主檔金額卻沒填的人（純函式；規則同後端 payMasterAmountMissing_：正職底薪 ≤ 0；計時時薪 ≤ 0、本月有時數、也沒填本月時薪）。
+   健保眷屬人數不合格（試算表被直接改成 4 以上、負數、小數、「03」、文字；2026-12-07）也列 {field:'health_dep', value:原值}：
+   判斷用 hdepVal（跟存檔前檢查、後端 payHdepParse_ 同一條）；沒有 hdepVal（測試只抽這支）就不看。 */
 function amtMissing(results,master,att){
   const by={}; (master||[]).forEach(e=>{ by[String(e&&e.emp_id!=null?e.emp_id:'').trim()]=e; });
   const out=[];
   (results||[]).forEach(r=>{
     const id=String(r&&r.emp_id!=null?r.emp_id:'').trim(), e=by[id]; if(!e) return;
     const ft=String(e.is_full_time).toLowerCase()==='true'||e.is_full_time===true;
-    if(ft){ if(!(n(e.base)>0)) out.push({emp_id:id,name:e.name||'',field:'base'}); return; }
-    if(!(n(e.wage)>0)&&!(n(((att||{})[id]||{}).wage_override)>0)&&n(r.total_hours)>0) out.push({emp_id:id,name:e.name||'',field:'wage'});
+    if(ft){ if(!(n(e.base)>0)) out.push({emp_id:id,name:e.name||'',field:'base'}); }
+    else if(!(n(e.wage)>0)&&!(n(((att||{})[id]||{}).wage_override)>0)&&n(r.total_hours)>0) out.push({emp_id:id,name:e.name||'',field:'wage'});
+    if(typeof hdepVal==='function'&&Object.prototype.hasOwnProperty.call(e,'health_dep')&&hdepVal(e.health_dep)===null) out.push({emp_id:id,name:e.name||'',field:'health_dep',value:String(e.health_dep)});
   });
   return out;
 }
@@ -2060,7 +2063,9 @@ function renderOtInfo(t){
   ROSTER_MISS.forEach(x=>rows.push(`<li><b class="bad">${esc(x.name)}</b>：薪資主檔工號 ${esc(x.emp_id)} 在打卡名冊找不到，打卡時數和班表都對不到這個人`
     +(x.roster_ids&&x.roster_ids.length?`——名冊上同名的人是 <b>${x.roster_ids.map(esc).join('、')}</b>，請到「員工設定」把工號改成一樣`:'——請確認工號')+`</li>`));
   // 主檔金額沒填（同仁名單自動帶入的新人金額是空白，2026-12-02）：算出來是 0 元；2026-12 起鎖定會擋（後端 payMasterAmountMissing_）
-  (typeof amtMissing==='function'?amtMissing(RESULTS,MASTER,ATT):[]).forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：薪資主檔的${x.field==='base'?'正職底薪':'計時時薪'}沒填，這個月算出來是 0 元。請到「員工設定」填好、儲存後重新計算（沒填不能鎖定）</li>`));
+  (typeof amtMissing==='function'?amtMissing(RESULTS,MASTER,ATT):[]).forEach(x=>rows.push(x.field==='health_dep'
+    ?`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：健保眷屬人數不合格：${esc(x.value)}（只能留空或填 0、1、2、3）。請到「員工設定」改好、儲存後重新計算（2026-12 起不改不能鎖定）</li>`
+    :`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：薪資主檔的${x.field==='base'?'正職底薪':'計時時薪'}沒填，這個月算出來是 0 元。請到「員工設定」填好、儲存後重新計算（沒填不能鎖定）</li>`));
   // 主檔已停用、離職日不在本月、本月卻有時數：沒有進薪資（薪酬挑錯第 2 項，2026-11-11）
   NOT_IN_PAY.forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>：本月有 ${esc(r2(Number(x.hours)||0))} 小時，但主檔已取消在職、離職日沒填或早於這個月，沒有算進薪資。這個月還有上班的話，請到員工設定填正確的離職日</li>`));
   // 在職天數 0 卻有一列薪資：照舊算，提醒確認主檔日期（薪酬挑錯第 2 項補洞，2026-11-11）
@@ -3344,7 +3349,7 @@ async function saveMaster(btn){
   if(dataStop(MASTER_ST!==STORE,SAVE_UNSURE_MSG)) return false;   // 主檔是別店的或沒讀到：不送（後端整店取代，2026-11-23）
   // 健保眷屬人數（2026-12-07）：只收空白或 0～3 的整數，不合就不送（後端 payMasterDepBad_ 是最後防線）。寫在這裡面：有測試只抽 saveMaster 出來跑
   const depBad=MASTER.filter(e=>e&&Object.prototype.hasOwnProperty.call(e,'health_dep')&&e.health_dep!=null&&!(typeof e.health_dep==='number'?(Number.isInteger(e.health_dep)&&e.health_dep>=0&&e.health_dep<=3):/^[0-3]?$/.test(String(e.health_dep).replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).trim())));
-  if(depBad.length){ toast('眷屬最多 3 人：健保眷屬人數只能留空或填 0、1、2、3，這次沒有儲存：'+depBad.map(e=>String(e.emp_id||'')+' '+String(e.name||'')).join('、'),true); return false; }
+  if(depBad.length){ toast('眷屬最多 3 人：健保眷屬人數只能留空或填 0、1、2、3，這次沒有儲存。請改這幾格：'+depBad.map(e=>String(e.name||'')+'（'+String(e.emp_id||'')+'）健保眷屬人數不合格：'+String(e.health_dep)).join('、'),true); return false; }
   return saveFX(btn,'儲存主檔',async()=>{
     writeFence();   // 寫入柵欄（送出時，2026-11-23）
     const r=await wpost('payroll_master_set',{master:MASTER});

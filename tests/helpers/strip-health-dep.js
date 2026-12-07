@@ -58,19 +58,19 @@ const PAIRS = [
   "function payR0(v) { return Math.round(v); }\nfunction payR2(v) { return Math.round(v * 100) / 100; }"
  ],
  [
-  "}\n/* 健保眷屬人數（health_dep，2026-12-07）同一套：空白或 0 不帶鍵。payMasterOut_ 對兩個後加欄都照這條。 */\nfunction payMasterOut_(rows) {",
+  "}\n/* 健保眷屬人數（health_dep，2026-12-07）同一套：空白或 0 不帶鍵。payMasterOut_ 對兩個後加欄都照這條。\n * 例外：眷屬人數像 0 卻不合格（「0.0」「-0」，payHdepParse_ 回 null）照原樣帶，畫面才標得出來、改得掉（鎖定前會擋這種值）。 */\nfunction payMasterOut_(rows) {",
   "}\nfunction payMasterOut_(rows) {"
  ],
  [
-  "function payMasterOut_(rows) {\n  const LC = PAY_LATE_COLS_.master;\n  return (rows || []).map(function (r) {",
+  "function payMasterOut_(rows) {\n  const LC = PAY_LATE_COLS_.master;\n  const drop = function (k, v) { return LC.indexOf(k) >= 0 && payJobBlank_(v) && !(k === 'health_dep' && payHdepParse_(v) === null); };\n  return (rows || []).map(function (r) {",
   "function payMasterOut_(rows) {\n  return (rows || []).map(function (r) {"
  ],
  [
-  "  return (rows || []).map(function (r) {\n    if (!r || !LC.some(function (c) { return Object.prototype.hasOwnProperty.call(r, c) && payJobBlank_(r[c]); })) return r;\n    const o = {};",
+  "  return (rows || []).map(function (r) {\n    if (!r || !LC.some(function (c) { return Object.prototype.hasOwnProperty.call(r, c) && drop(c, r[c]); })) return r;\n    const o = {};",
   "  return (rows || []).map(function (r) {\n    if (!r || !Object.prototype.hasOwnProperty.call(r, 'job_allow') || !payJobBlank_(r.job_allow)) return r;\n    const o = {};"
  ],
  [
-  "    const o = {};\n    Object.keys(r).forEach(function (k) { if (!(LC.indexOf(k) >= 0 && payJobBlank_(r[k]))) o[k] = r[k]; });\n    return o;",
+  "    const o = {};\n    Object.keys(r).forEach(function (k) { if (!drop(k, r[k])) o[k] = r[k]; });\n    return o;",
   "    const o = {};\n    Object.keys(r).forEach(function (k) { if (k !== 'job_allow') o[k] = r[k]; });\n    return o;"
  ],
  [
@@ -108,6 +108,22 @@ const PAIRS = [
  [
   "        });\n        if (hit) dupLb.push(PAY_LATE_COL_LABEL_[c] || c);\n        keep.push([c, lack]);\n      });\n      if (dup.length) { rejJob = { ok: false, error: 'master_dup_emp', cells: dup,\n        message: '同一家店有重複的員工編號，這幾位的' + dupLb.join('、') + '對不準是哪一列，這次沒有儲存（請重新載入員工設定、刪掉重複的那一列再存）：' + dup.join('、') }; return; }\n      keep.forEach(function (x) {\n        const c = x[0];\n        x[1].forEach(function (m) { const cs = curBy[key(m)] || []; if (cs.length === 1 && hasCol(cs[0], c)) m[c] = cs[0][c]; });\n      });\n      payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));",
   "        });\n        if (dup.length) { rejJob = { ok: false, error: 'master_dup_emp', cells: dup,\n          message: '同一家店有重複的員工編號，這幾位的職務加給對不準是哪一列，這次沒有儲存（請重新載入員工設定、刪掉重複的那一列再存）：' + dup.join('、') }; return; }\n        lack.forEach(function (m) { const cs = curBy[key(m)] || []; if (cs.length === 1 && hasJob(cs[0])) m.job_allow = cs[0].job_allow; });\n      }\n      payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));"
+ ],
+ [
+  " *  rows＝[{emp_id, total_hours}]（這家店這個月的月結列或計算結果）；wageOvr(emp_id)＝本月工時分頁填的時薪（沒有回 0）。\n *  PAY_MSYNC_FROM 以前的月份一律回 []（不改舊月份的行為）。\n *  健保眷屬人數不合格（2026-12-07 驗收補修；主管 12/02「會影響薪資金額的都要擋」）：試算表被直接改成存檔擋得下的值\n *  （4 以上、負數、小數、「03」、文字）→ 另列 {field:'health_dep', value:原值}，鎖定前擋。判斷跟存檔 payMasterDepBad_ 同一支 payHdepParse_，不另寫。\n *  PAY_HDEP_FROM 以前的月份不看（那些月份不乘眷屬）；沒有這個鍵、空白、0～3 不列（沒填眷屬的人回傳跟改版前相同）。 */\nfunction payMasterAmountMissing_(masterRows, rows, ym, st, wageOvr) {",
+  " *  rows＝[{emp_id, total_hours}]（這家店這個月的月結列或計算結果）；wageOvr(emp_id)＝本月工時分頁填的時薪（沒有回 0）。\n *  PAY_MSYNC_FROM 以前的月份一律回 []（不改舊月份的行為）。 */\nfunction payMasterAmountMissing_(masterRows, rows, ym, st, wageOvr) {"
+ ],
+ [
+  "    if (!m) return;\n    if (payIsFt(m)) { if (!(payNum(m.base) > 0)) out.push({ emp_id: id, name: String(m.name || ''), field: 'base' }); }\n    else if (!(payNum(m.wage) > 0) && !(payNum(wageOvr ? wageOvr(id) : 0) > 0) && payNum(r.total_hours) > 0) out.push({ emp_id: id, name: String(m.name || ''), field: 'wage' });\n    if (String(ym) >= PAY_HDEP_FROM && Object.prototype.hasOwnProperty.call(m, 'health_dep') && payHdepParse_(m.health_dep) === null)\n      out.push({ emp_id: id, name: String(m.name || ''), field: 'health_dep', value: String(m.health_dep) });\n  });",
+  "    if (!m) return;\n    if (payIsFt(m)) { if (!(payNum(m.base) > 0)) out.push({ emp_id: id, name: String(m.name || ''), field: 'base' }); return; }\n    if (!(payNum(m.wage) > 0) && !(payNum(wageOvr ? wageOvr(id) : 0) > 0) && payNum(r.total_hours) > 0) out.push({ emp_id: id, name: String(m.name || ''), field: 'wage' });\n  });"
+ ],
+ [
+  "    const missA = payMasterAmountMissing_(payRead('master'), runsA, ym, stF, ovrA);\n    // 只有金額沒填＝訊息跟改版前一字不差；有健保眷屬人數不合格才換開頭那句（error 代碼不變，畫面照舊顯示 message）\n    if (missA.length) return { ok: false, error: 'master_amount_missing', list: missA,",
+  "    const missA = payMasterAmountMissing_(payRead('master'), runsA, ym, stF, ovrA);\n    if (missA.length) return { ok: false, error: 'master_amount_missing', list: missA,"
+ ],
+ [
+  "    if (missA.length) return { ok: false, error: 'master_amount_missing', list: missA,\n      message: (missA.some(function (x) { return x.field === 'health_dep'; })\n        ? '下面這幾位薪資主檔有金額沒填、或健保眷屬人數不合格，不能鎖定。請到「員工設定」改好、儲存，重新計算後再鎖定：\\n'\n        : '下面這幾位薪資主檔的金額還沒填，算出來會是 0 元，不能鎖定。請到「員工設定」填好、儲存，重新計算後再鎖定：\\n')\n        + missA.map(function (x) { return x.name + '（' + x.emp_id + '）：' + (x.field === 'health_dep' ? '健保眷屬人數不合格：' + x.value : x.field === 'base' ? '正職底薪' : '計時時薪'); }).join('\\n') };\n  }",
+  "    if (missA.length) return { ok: false, error: 'master_amount_missing', list: missA,\n      message: '下面這幾位薪資主檔的金額還沒填，算出來會是 0 元，不能鎖定。請到「員工設定」填好、儲存，重新計算後再鎖定：\\n'\n        + missA.map(function (x) { return x.name + '（' + x.emp_id + '）：' + (x.field === 'base' ? '正職底薪' : '計時時薪'); }).join('\\n') };\n  }"
  ]
 ];
 module.exports = function stripHealthDep(src) {
