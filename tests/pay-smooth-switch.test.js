@@ -29,7 +29,7 @@ const noop = () => {};
 
 const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeBlocks', 'writeIdle', 'writeFence', 'doCalcAfterLoad', 'doCalc', 'loadMonth', 'setBusy', 'monUnsure', 'dataStop', 'bonusForeign', 'attForeign', 'saveFX',
   'saveBonus', 'saveMaster', 'saveMasterAfterSync', 'masterEditLock', 'autoSyncMaster', 'autoSyncMaster1', 'syncCurStore', 'switchStore', 'tabLoadsNow', 'loadDash', 'loadPunch', 'loadGroup', 'vKey', 'vGet', 'vSet', 'vClear', 'vDrop',
-  'ovLoadEvt', 'ovSwitch', 'ovWant', 'loadBarInfo', 'loadRetry', 'snapTime', 'monUnsureStop', 'readExportStop', 'exportCSV', 'exportExcel', 'exportPDF', 'printSlip', 'saveAtt', 'clearAtt', 'toggleLock', 'saveCfg', 'saveStores', 'saveLeaveTypes', 'saveLeaveEvents', 'saveElec', 'bootstrapFromRoster'];
+  'ovLoadEvt', 'ovSwitch', 'ovWant', 'loadBarInfo', 'loadRetry', 'snapTime', 'monUnsureStop', 'readExportStop', 'exportCSV', 'exportExcel', 'exportPDF', 'printSlip', 'supDecide', 'saveAtt', 'clearAtt', 'toggleLock', 'saveCfg', 'saveStores', 'saveLeaveTypes', 'saveLeaveEvents', 'saveElec', 'bootstrapFromRoster'];
 
 /* 假後端＋假畫面。
  *   hold：這些動作先不回（payroll_month 的回應內容＝「發出當下」的後端，最壞情況）；release(a,i) 放行第 i 支還沒回的。
@@ -59,7 +59,7 @@ function mk(opt) {
     confirmLeaveAtt: () => true, attFollowTop: noop, localStorage: { setItem: (k, v) => log.ls.push([k, v]) }, setResults: (l) => { ctx.RESULTS = l; }, elecBtns: noop, renderElec: noop, showLoadError: noop, renderStoreSel: noop, hideLoadError: noop, showClockMode: noop, clearAttDirty: () => { ctx.ATT_DIRTY = false; },
     closeQuota: noop, renderEmp: noop, renderAtt: noop, renderCfg: noop, renderRun: noop, renderSlipSel: noop, renderBonus: noop, applyHol: noop, attFmtFrom: noop, cfgShown: () => false, monMixedRecheck: async (k) => { log.mixed = (log.mixed || []).concat(k); }, attGuardUi: noop, lockPageSig: () => 'pg', asofFromCalc: noop, renderStaffSync: noop,
     loadStaffSync: () => { log.staffSync++; }, renderDash: () => { log.renderDash++; }, renderPunch: () => { log.renderPunch++; }, renderGroup: () => { log.renderGroup++; },
-    MON_UNSURE_MSG: 'MU', window: { print: () => { log.printed = (log.printed || 0) + 1; } }, applyBrand: () => { log.brand = (log.brand || []).concat(ctx.STORE + (ctx.LOAD_INFLIGHT ? ':讀取中' : ':讀完')); },
+    MON_UNSURE_MSG: 'MU', attFw: () => false, attClearConfirm: () => 'x', supEmpName: (x) => x, supStoreName: (x) => x, window: { print: () => { log.printed = (log.printed || 0) + 1; } }, applyBrand: () => { log.brand = (log.brand || []).concat(ctx.STORE + (ctx.LOAD_INFLIGHT ? ':讀取中' : ':讀完')); },
     loadBarRender: noop, ovPanel: () => ctx._panel, ovSync: () => { ctx.OV_ON = !!ctx.ovWant(); },   // 只有畫面那一半換成假的（OV_ON＝要不要顯示），判斷用真的 ovWant
     snapTake: (pids, key) => { const cur = ctx.STORE + '|' + ctx._ym; key = key || cur; if (key !== cur) return; const ent = ctx.SNAP.get(key) || {}; pids.forEach(p => { ent[p] = { html: 'snap:' + key + ':' + p + ':' + JSON.stringify(ctx.RESULTS), at: Date.now() }; }); ctx.SNAP.set(key, ent); log.snaps.push(key + ':' + pids.join(',')); },
     loadRetryBtn: null,
@@ -433,6 +433,63 @@ const isWrite = (a) => /_set$|_finalize$|payroll_calc$|_decide$|payroll_bootstra
     ok(/function printSlip\(\)\{ if\(monUnsureStop\(\)\) return; if\(readExportStop\(\)\) return;/.test(H) && ['exportCSV', 'exportExcel', 'exportPDF'].every(n => new RegExp('function ' + n + '\\(\\)\\{\\n  if\\(monUnsureStop\\(\\)\\) return; if\\(readExportStop\\(\\)\\) return;').test(H)), 'F4 四個出口：第一行讀取失敗旗標（原規則不變）、第二行讀取中');
     await E.release('payroll_month');
   }
+  /* ═════ H 第 3 輪：同店同月的背景同步後重讀期間放行匯出（主管選乙）═════ */
+  console.log('══ H 同店同月背景同步後重讀：放行；其他照擋 ══');
+  {
+    const E = mk({ hold: ['payroll_month'] });
+    const c = E.ctx;
+    c.loadMonth(); await E.release('payroll_month');
+    const applied = c.RESULTS;
+    E.SRV.S.run.results = [{ emp_id: 'S1', net: 7777 }]; E.SRV.S.run.fp = '';   // 重讀時後端會自動重算成別的數字（回來前畫面不知道）
+    c.loadMonth(undefined, undefined, undefined, { invalidate: 'att', expOk: true }); await settle();   // 背景打卡對照同步完的重讀（syncXmap）
+    E.log.toasts.length = 0; const p0 = E.log.printed || 0;
+    c.printSlip();
+    ok(c.LOAD_INFLIGHT && c.LOAD_INFLIGHT.expOk && c.readExportStop() === false && (E.log.printed || 0) === p0 + 1 && E.log.toasts.length === 0, 'H1-1 背景對照同步後的同店同月重讀在途：列印／匯出放行');
+    ok(c.RESULTS === applied && JSON.stringify(c.RESULTS) === JSON.stringify([{ emp_id: 'S1', net: 1000 }]), 'H1-2 放行時用的就是最後一次成功套用的月資料（同步不動草稿，RESULTS 從那次載入後沒換過）', c.RESULTS);
+    c._ym = '2026-10';
+    ok(c.readExportStop() === true, 'H2-0 防線：畫面上的月份跟在途重讀的店月不同（還沒開始新的讀取的那一瞬間）就擋');
+    c._ym = '2026-11';
+    c.switchStore('T'); await settle();
+    const went = []; ['exportCSV', 'exportExcel', 'exportPDF', 'printSlip'].forEach(n => { const q = E.log.printed || 0; try { c[n](); if ((E.log.printed || 0) > q) went.push(n); } catch (e) { went.push(n + '(往下跑了)'); } });
+    ok(went.length === 0 && c.readExportStop() === true, 'H2 重讀期間切到別家店：擋', went);
+    await E.release('payroll_month');
+  }
+  {
+    const E = mk({ hold: ['payroll_month'] });
+    const c = E.ctx;
+    c.loadMonth(); await E.release('payroll_month');
+    c.loadMonth(undefined, undefined, undefined, { invalidate: 'att', expOk: true }); await settle();
+    c._ym = '2026-10'; c.ovSwitch(); c.loadMonth(); await settle(); c._ym = '2026-11'; c.ovSwitch(); c.loadMonth(); await settle();
+    ok(c.readExportStop() === true, 'H3 切走又切回同一個月（切換觸發的讀取，不帶 expOk）：擋');
+    await E.release('payroll_month');
+    c.loadMonth(undefined, undefined, undefined, { expOk: true }); await settle();
+    c.OV_KEY = 'S|2026-11';
+    ok(c.readExportStop() === true, 'H4 這個店月是使用者剛切過來的（OV_KEY）：就算重讀帶 expOk 也擋');
+    c.OV_KEY = ''; c.loadRetry(); await settle();
+    ok(c.readExportStop() === true, 'H5 重讀期間按重試：新的那支不帶 expOk → 擋（保守）');
+    await E.release('payroll_month');
+  }
+  {
+    // 存檔後的重讀但畫面不是存後的值：照擋
+    const E = mk({ hold: ['payroll_month'] });
+    const c = E.ctx;
+    await (async () => { c.loadMonth(); await E.release('payroll_month'); })();
+    c.ATT_KEY = c.BONUS_KEY = 'S|2026-11';
+    const ca = c.clearAtt(); await settle();
+    ok(count(E.log, 'payroll_input_set') === 1 && c.LOAD_INFLIGHT && c.readExportStop() === true, 'H6 清除工時存好後的重讀（草稿還沒重算＝畫面不是存後的值）：擋');
+    await E.release('payroll_month'); await ca;
+    c.ATT_KEY = 'S|2026-11';
+    const sd = c.supDecide('S1', 'T', 'auto', 1, null); await settle();
+    ok(count(E.log, 'payroll_support_decide') === 1 && c.LOAD_INFLIGHT && c.readExportStop() === true, 'H7 差異決定存好後的重讀（後端改了手填列）：擋');
+    await E.release('payroll_month'); await sd;
+    c.loadMonth(); await settle();
+    ok(c.readExportStop() === true, 'H8 存檔失敗後的重讀（選舉假名單失敗、鎖定結果不明、解鎖後都走不帶 expOk 的 loadMonth）：擋');
+    await E.release('payroll_month');
+    const calls = (H.match(/loadMonth\([^)]*expOk:true[^)]*\)/g) || []);
+    ok(calls.length === 2 && /payroll_xmap_set[\s\S]{0,200}expOk:true/.test(H) && /changed\.indexOf\(ym\(\)\)>=0&&!RESULTS\.length&&STATUS!=='final'&&!ATT_DIRTY\) loadMonth\(undefined,undefined,undefined,\{expOk:true\}\)/.test(H),
+      'H9 帶 expOk 的重讀只有兩處：背景打卡對照同步、紅字同步（畫面還沒有月結）', calls);
+  }
+
   {
     // 品牌名切換當下就換
     const E = mk({ hold: ['payroll_month'] });

@@ -94,7 +94,7 @@ try:
             pg.evaluate("window.__ls=[]; const _s=localStorage.setItem.bind(localStorage); localStorage.setItem=function(k,v){ window.__ls.push(k); return _s(k,v); }; 0")
             pg.click('button[data-p="run"]'); pg.wait_for_timeout(300)
             pg.evaluate("window.__pr=0; window.print=function(){ window.__pr++; }; window.open=function(){ window.__pr++; return null; }; 0")
-            dls = []; pg.on('download', lambda d: dls.append(d.suggested_filename))
+            dls = []; dlobj = []; pg.on('download', lambda d: (dls.append(d.suggested_filename), dlobj.append(d)))
             # 夾具（第 2 輪）：薪資計算頁放一組同名 radio（勾 a）＋同名欄位，記進複本——覆蓋層若留著 name，放進畫面時會把真正那組的勾選搶走
             pg.evaluate("""()=>{ const c=document.querySelector('#p-run .card'); const d=document.createElement('div'); d.id='fxr';
                 d.innerHTML='<input type="radio" name="fxgrp" value="a" checked><input type="radio" name="fxgrp" value="b"><input type="text" name="fxname" value="x">';
@@ -161,6 +161,26 @@ try:
                 bar: !!document.getElementById('loadBar'), loading: document.body.classList.contains('loading'), key: STORE+'|'+ym(), att: ATT_KEY, lockOk: !!document.getElementById('lockBtn').offsetParent })""")
             pg.evaluate("printSlip(); 0"); pg.wait_for_timeout(300)
             ok(bname + ' F 對照：新資料到了之後列印照常', pg.evaluate('window.__pr') == 1, pg.evaluate('window.__pr'))
+            # 第 3 輪：同店同月背景對照同步後的重讀在途 → 匯出放行、內容＝畫面上（最後一次成功套用）的月結；重讀期間切店 → 擋；清除工時後的重讀 → 擋
+            pg.wait_for_timeout(1500)
+            cfg['hold'] = (('SSLGF', '2026-11'),)
+            want = pg.evaluate("RESULTS.map(r=>[r.name, String(Math.round(r.net))])")
+            pg.evaluate("window.__rl=loadMonth(undefined,undefined,undefined,{invalidate:'att',expOk:true}); 0"); pg.wait_for_timeout(500)
+            n0 = len(dlobj)
+            with pg.expect_download(timeout=5000) as dinfo: pg.evaluate("exportCSV(); 0")
+            txt = open(dinfo.value.path(), encoding='utf-8-sig').read()
+            ok(bname + ' H 背景對照同步後的同店同月重讀在途：CSV 照出、每人實付＝畫面上最後一次讀到的月結', pg.evaluate('!!LOAD_INFLIGHT') and want and all(('"%s"' % nm) in txt and ('"%s"' % net) in txt for nm, net in want), (want, txt[:300]))
+            cfg['hold'] = (('SSLGF', '2026-11'), ('TESTB', '2026-11'))
+            pg.evaluate("$('msg').textContent=''; window.__sw=switchStore('TESTB'); 0"); pg.wait_for_timeout(300)
+            k5 = len(dlobj); pg.evaluate("exportCSV(); printSlip(); 0"); pg.wait_for_timeout(800)
+            ok(bname + ' H 重讀期間切到別家店：匯出、列印都擋', len(dlobj) == k5 and pg.inner_text('#msg') == '讀取中…', (len(dlobj) - k5, pg.inner_text('#msg')))
+            cfg['hold'] = (); release(); pg.wait_for_timeout(2500)
+            pg.evaluate("window.__sw=switchStore('SSLGF'); 0"); pg.wait_for_timeout(3000)
+            cfg['hold'] = (('SSLGF', '2026-11'),)
+            pg.evaluate("$('msg').textContent=''; window.__ca=clearAtt(); 0"); pg.wait_for_timeout(1500)
+            k6 = len(dlobj); pr0 = pg.evaluate('window.__pr'); pg.evaluate("exportCSV(); printSlip(); 0"); pg.wait_for_timeout(800)
+            ok(bname + ' H 清除工時存好後的重讀（畫面不是存後的值）：匯出、列印都擋', pg.evaluate('!!LOAD_INFLIGHT') and len(dlobj) == k6 and pg.evaluate('window.__pr') == pr0, (pg.evaluate('!!LOAD_INFLIGHT'), len(dlobj) - k6))
+            cfg['hold'] = (); release(); pg.wait_for_timeout(2500)
             ok(bname + ' E 新資料到了：覆蓋層、提示列收掉，真正畫面回來可以按', not st['ov'] and st['main'] != 'none' and not st['inert'] and not st['bar'] and not st['loading'] and st['att'] == 'SSLGF|2026-11' and st['lockOk'], st)
             # D：讀取過久＋重試
             pg.evaluate("SLOW_MS=1500; 0")

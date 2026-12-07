@@ -1352,7 +1352,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
      結束時只有清掉 LOAD_INFLIGHT 的那支（＝最新那支）才放開。以前每支各加一格，被取代的舊讀取卡在 Google 117 秒，整頁就灰 117 秒。 */
   const busyTaken=!!LOAD_INFLIGHT;
   const t0=(LOAD_INFLIGHT&&LOAD_INFLIGHT.key===reqKey&&LOAD_INFLIGHT.t0)||Date.now();   // 讀取過久提示從哪時開始算（同一個店月接手＝沿用；重試會自己歸零）
-  const inf={seq,key:reqKey,t0,waitW:false}; LOAD_INFLIGHT=inf;   // waitW＝正在排隊等寫入（名單同步、存檔）結束：這時按重試也一樣要等，提示列改說在等什麼、不給重試（第 2 輪）
+  const inf={seq,key:reqKey,t0,waitW:false,expOk:!!(opts&&opts.expOk)}; LOAD_INFLIGHT=inf;   // expOk＝這次重讀期間可以照畫面匯出／列印（只有背景對照同步、紅字同步的重讀會帶，見 readExportStop）   // waitW＝正在排隊等寫入（名單同步、存檔）結束：這時按重試也一樣要等，提示列改說在等什麼、不給重試（第 2 輪）
   const stale=()=>seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey;   // 被新的切換／重讀取代
   try{
     if(!busyTaken) setBusy(true);   // 放在 try 裡：它丟例外時 finally 也會清旗標、喚醒排隊的重算
@@ -3279,7 +3279,7 @@ async function syncXmap(){
     const xb={rows,synced_at:j.generated_at||new Date().toISOString()};
     if(Array.isArray(j.directors)) xb.directors=j.directors;   // 總監名單（2026-12-01 總監排班第一包）：管理系統有給才帶，沒給＝跟改版前送的一樣
     const s=await post('payroll_xmap_set',xb,{quiet:true,noToast:true});
-    if(s&&s.ok&&ym()>=XSUP_FROM&&!ATT_DIRTY) await loadMonth(undefined,undefined,undefined,{invalidate:'att'});   // 同步完重讀一次，讓帶入值反映新對照
+    if(s&&s.ok&&ym()>=XSUP_FROM&&!ATT_DIRTY) await loadMonth(undefined,undefined,undefined,{invalidate:'att',expOk:true});   // 同步完重讀一次，讓帶入值反映新對照；expOk：重讀期間照畫面匯出（同步不動草稿，第 3 輪）
   }catch(e){ /* 背景同步失敗不影響畫面 */ }
 }
 function renderSup(){
@@ -3940,7 +3940,7 @@ async function syncHol(){
       // 正在看的月份剛被補上、又還沒算過 → 重載一次，才會自動試算
       if(r.changed.indexOf(ym())>=0&&!RESULTS.length&&STATUS!=='final'){
         if(WRITING>0) await writeIdle();   // 規則二：有寫入在途就等它結束；條件重判，且有未存的工時就不重載（不蓋掉使用者正在改的）
-        if(r.changed.indexOf(ym())>=0&&!RESULTS.length&&STATUS!=='final'&&!ATT_DIRTY) loadMonth();
+        if(r.changed.indexOf(ym())>=0&&!RESULTS.length&&STATUS!=='final'&&!ATT_DIRTY) loadMonth(undefined,undefined,undefined,{expOk:true});   // expOk：紅字同步不動草稿（這裡畫面本來就還沒有月結），重讀期間不擋匯出（第 3 輪）
       }
     }
   })();
@@ -3993,7 +3993,12 @@ const MON_UNSURE_MSG='這個月的資料剛才沒有讀取成功，請重新整�
 function monUnsureStop(){ if(!monUnsure()) return false; toast(MON_UNSURE_MSG,true); return true; }
 /* 匯出／列印的第二道（2026-12-07 切換順暢包第 2 輪）：月資料正在讀（切門市／月份後新資料還沒回來、開頁載入中）或正顯示上次結果的覆蓋層時，
    畫面上的 RESULTS 還是上一個店月的——一律不匯出、不列印，提示沿用「讀取中…」。monUnsureStop 仍是第一行（讀取失敗旗標的唯一判斷不變）。 */
-function readExportStop(){ if(!(LOAD_INFLIGHT||BOOT_BUSY||(typeof OV_ON!=='undefined'&&OV_ON))) return false; toast('讀取中…',true); return true; }
+/* 第 3 輪（主管 12/07 選乙）：同一家店、同一個月的「背景同步後重讀」在途時放行——畫面上的月結就是最後一次成功套用的 payroll_month（同步只寫對照表／紅字天數，
+   不動草稿，RESULTS 從那次載入後沒換過）。其他重讀照擋：清除工時、差異決定（後端改了手填列、草稿沒重算＝畫面不是存後的值）、鎖定／解鎖（Codex 第五次 B2：
+   匯出要用鎖進去的那份）、選舉假名單（失敗或結果不明要以後端為準）、重試與自動重讀（不帶 expOk）。切店、切月（OV_KEY＝這個店月）、開頁載入、覆蓋層顯示中一律擋。 */
+function readExportStop(){
+  const L=LOAD_INFLIGHT, mine=!!(L&&L.expOk&&L.key===STORE+'|'+ym()&&(typeof OV_KEY==='undefined'||OV_KEY!==L.key));
+  if(!((L&&!mine)||BOOT_BUSY||(typeof OV_ON!=='undefined'&&OV_ON))) return false; toast('讀取中…',true); return true; }
 /* 薪資單頁「列印 / 存成 PDF」：讀取失敗時畫面上可能還是上一個月的薪資單，同匯出一樣先擋（Codex 複審 2026-11-22 SHOULD-FIX 1） */
 function printSlip(){ if(monUnsureStop()) return; if(readExportStop()) return; window.print(); }
 function elecBtns(){ const p=elecPending(), lb=$('lockBtn'), cb=$('calcBtn'); if(lb&&!LOCK_BUSY) lb.disabled=monBlocked(); if(cb) cb.disabled=p; }   // 重新計算鈕不看讀取失敗旗標：重算成功後會重新載入，載入成功才解開（doCalc）
