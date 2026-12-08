@@ -44,5 +44,5 @@
 
 ## 測試
 - `node tests/remit-salary.test.js`：58 項（手算 H1–H9、門市範圍、草稿／混合不列、解鎖重算後金額不同、帳戶改／讀／紀錄／遮碼／全碼、strip 後跟 main 逐位元組相同）
-- `node tests/run-all.js`：345 檔，1 檔失敗 trip-cover-set.test.js（origin/main 原本就失敗，同兩項「跟舊基準逐字比」）
+- `node tests/run-all.js`：346 檔全過（已 rebase 到 main 384d6eb；trip-cover-set 第五項先套 strip-remit-salary 再比）
 - `node tests/engine-diff.js <main 的 Payroll.gs> apps-script/Payroll.gs --strict`：金額差異 0
