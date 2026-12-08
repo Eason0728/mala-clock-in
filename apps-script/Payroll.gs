@@ -11671,7 +11671,8 @@ const PAY_SHADOW_W3_READ_ = [
   { out: 'emp_stores:master', sheet: 'master', spec: { month: false, need: false, max: 2000 }, cols: ['emp_id', 'store'] },
   { out: 'emp_stores:run', sheet: 'run', spec: { month: false, need: false, max: 200000 }, cols: ['emp_id', 'store'] },
   { out: 'emp_stores:input', sheet: 'input', spec: { month: false, need: false, max: 200000 }, cols: ['emp_id', 'store'] },
-  { out: 'marriage_event', sheet: 'leave_event', spec: { month: false, need: false, max: 20000 }, cols: ['emp_id', 'store', 'code', 'event_date', 'updated_at'] },
+  { out: 'marriage_event', sheet: 'leave_event', spec: { month: false, need: false, max: 20000 }, cols: ['emp_id', 'store', 'code', 'event_date', 'updated_at'],
+    reqRows: ['emp_id', 'store', 'code', 'event_date'] },   // 有資料列才要求（＝payLeaveEventMap 實際讀的欄）；缺欄回 bad_header，不回空陣列冒充「沒有婚假」（Codex w3 第 1 輪觀察，12/08）
 ];
 const PAY_SHADOW_W3_MAX_ = { run_hist: 30000, payout_hist: 20000, emp_stores: 20000, marriage_event: 5000 };
 
@@ -11699,7 +11700,7 @@ function payShadowExportW3_(ym, curYm) {
     for (let i = 0; i < plan.length; i++) {
       const p = plan[i], tName = p.out.split(':')[0];
       if (!shs[i]) { raw[p.out] = []; continue; }
-      const req = p.out.indexOf('emp_stores:') === 0 ? [] : (PAY_SHADOW_REQUIRED_[p.sheet] || []);
+      const req = p.out.indexOf('emp_stores:') === 0 ? [] : p.reqRows ? (shs[i].lr >= 2 ? p.reqRows : []) : (PAY_SHADOW_REQUIRED_[p.sheet] || []);   // reqRows：分頁不存在或只有表頭＝空陣列
       const got = payShadowReadBounded_(shs[i], p.cols || wl[p.out], p.spec, ym, budget, curYm, req);
       if (got.error === 'bad_header') return { ok: false, error: 'bad_header', table: tName, missing: got.missing };
       if (got.error) return { ok: false, error: 'too_many_rows', table: tName, limit: got.error };

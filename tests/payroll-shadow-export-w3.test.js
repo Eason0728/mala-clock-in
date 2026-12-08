@@ -356,6 +356,25 @@ CHECKS.marriage_blank = (P) => {
   const calc = JSON.parse(world(baseSheets(mk)).F('JSON.stringify(payLeaveEventMap("SSLGF"))'));
   return { ok: r.ok === true && JSON.stringify(r.tables.marriage_event) === '[]' && JSON.stringify(calc) === '{}', got: [r.ok, r.tables && r.tables.marriage_event, calc] };
 };
+/* leave_event 缺必要表頭（Codex w3 第 1 輪觀察，12/08）：有資料列但缺 emp_id／store／code／event_date → bad_header（不回空陣列冒充沒有婚假）；
+ * 分頁不存在、只有表頭（不論欄齊不齊）→ 成功、空陣列 */
+CHECKS.marriage_header = (P) => {
+  const mk = (drop, withRow) => (s) => {
+    const H = PS.S.leave_event.filter((c) => drop.indexOf(c) < 0);
+    const t = s[PS.N.leave_event]; t.length = 0; t.push(H.slice());
+    if (withRow) t.push(H.map((c) => ({ emp_id: 'E8', store: 'SSLGF', code: 'marriage', event_date: '2026-04-01', updated_at: 'x' })[c] || ''));
+  };
+  const res = (fn) => { const r = ask(world(baseSheets(fn), srcW(P))); return r.ok ? ['ok', r.tables.marriage_event] : [r.error, r.table, r.missing]; };
+  const got = [
+    res(mk(['code'], true)), res(mk(['event_date'], true)), res(mk(['emp_id', 'store'], true)),
+    res(mk(['code'], false)), res(mk([], false)), res((s) => { delete s[PS.N.leave_event]; }), res(mk(['updated_at'], true)),
+  ];
+  const want = [
+    ['bad_header', 'marriage_event', ['code']], ['bad_header', 'marriage_event', ['event_date']], ['bad_header', 'marriage_event', ['emp_id', 'store']],
+    ['ok', []], ['ok', []], ['ok', []], ['ok', [{ emp_id: 'E8', store: 'SSLGF', event_date: '2026-04-01' }]],
+  ];
+  return { ok: JSON.stringify(got) === JSON.stringify(want), got };
+};
 CHECKS.marriage_cap = (P) => {   // 超過 5,000 人 → too_many_rows（不截斷）
   const w = world(baseSheets((s) => { const t = s[PS.N.leave_event]; for (let i = 0; i < 5001; i++) t.push(PS.S.leave_event.map((c) => ({ emp_id: 'M' + i, store: 'SSLGF', code: 'marriage', event_date: '2026-01-01' })[c] || '')); }), srcW(P));
   const r = ask(w);
@@ -384,6 +403,8 @@ console.log('══ 6) 變異：把對應的那一行拿掉或改壞，第 5 節
     ['marriage_order', 'marriage_event 同人多列先到先贏（逆序情境）', mut('    mar[k] = { emp_id: emp, store: st, event_date: d };', '    mar[k] = mar[k] ? mar[k] : { emp_id: emp, store: st, event_date: d };')],
     ['marriage_blank', 'marriage_event 拿掉日期空白略過（!d）', mut("if (!emp || code !== 'marriage' || !d) return;", "if (!emp || code !== 'marriage') return;")],
     ['marriage', 'marriage_event 工號不去空白', mut("const emp = String(r.emp_id || '').trim(), code", "const emp = String(r.emp_id || ''), code")],
+    ['marriage_header', 'leave_event 不檢查必要表頭（缺欄回空陣列）', mut("p.reqRows ? (shs[i].lr >= 2 ? p.reqRows : []) :", 'p.reqRows ? [] :')],
+    ['marriage_header', 'leave_event 只有表頭也要求必要欄', mut("p.reqRows ? (shs[i].lr >= 2 ? p.reqRows : []) :", 'p.reqRows ? p.reqRows :')],
     ['marriage_cap', '拿掉 marriage_event 筆數上限', GS.replace("emp_stores: 20000, marriage_event: 5000 }", 'emp_stores: 20000, marriage_event: 1e9 }')],
     ['emp_stores_norm', 'emp_stores 門市不正規化', mut('const id = String(r.emp_id), st = payStore(r.store)', 'const id = String(r.emp_id), st = String(r.store)')],
   ];
