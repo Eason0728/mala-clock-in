@@ -11533,8 +11533,8 @@ const PAY_SHADOW_W2_ = {
  *   marriage_event（主管 12/07「甲，帶」：只帶婚假事件日）：emp_id、store、event_date。來源 payroll_leave_event 裡 code＝marriage 的列；
  *     計算端只有 payLeaveUsedBefore 讀它（payLeaveEventMap(store) 只取 .marriage，Payroll.gs 約 3736、3814）：有結婚日＝那次結婚的期限內跨月累計，
  *     沒有＝預設回看 365 天＋黃字提醒。結婚日不論早晚都會改變結果（有沒有這一列本身就不同），所以整張帶、不切期間。
- *     匯出端先照 payLeaveEventMap 同一個規則挑好每人一列（同店同人多列＝updated_at 最大的、相同取後面那列；工號或日期壞掉的列略過），
- *     所以不用帶 updated_at；不帶 name、memo（事由文字）、其他種類的事件日（喪假、陪產等：計算路徑不讀）。
+ *     匯出端先照 payLeaveEventMap 實際的挑法挑好每人一列（同店同人多列＝最後一列贏：計算端的 updated_at 比較因 __u 鍵名寫錯永遠成立，既有缺陷另案；
+ *     工號或日期空白／壞掉的列略過），所以不用帶 updated_at；不帶 name、memo（事由文字）、其他種類的事件日（喪假、陪產等：計算路徑不讀）。
  * w1／w2 的回應與改版前逐位元組相同（tests/payroll-shadow-export-w3.test.js 第 1 節）。 */
 const PAY_SHADOW_W3_ = (function () {
   const o = {};
@@ -11765,14 +11765,16 @@ function payShadowExportW3_(ym, curYm) {
   });
   pairs.sort(function (a, b) { return a.emp_id.localeCompare(b.emp_id) || a.store.localeCompare(b.store); });
   tables.emp_stores = pairs;
-  /* marriage_event：payLeaveEventMap 同一個挑法（code＝marriage；工號、日期壞掉略過；同店同人 updated_at 大的、相同取後面那列），每人一列 */
+  /* marriage_event：照 payLeaveEventMap 實際的挑法（code、工號去空白，code 大小寫照原樣只認 marriage；工號、日期空白或壞掉略過；同店同人多列＝最後一列贏），每人一列。
+   * 為什麼不看 updated_at：計算端 payLeaveEventMap 比的是 out[emp][code].__u，但寫進去的是 out[emp][code + '__u']，比較永遠成立＝實際最後一列贏
+   * （既有缺陷，正式計薪，另案、這裡不改）；匯出要跟計算端看到的一樣（驗收 12/08）。 */
   const mar = {}, marKeys = [];
   raw.marriage_event.forEach(function (r) {
     const emp = String(r.emp_id || '').trim(), code = String(r.code || '').trim(), d = payDateStr(r.event_date);
     if (!emp || code !== 'marriage' || !d) return;
-    const st = payStore(r.store), k = st + '|' + emp, u = String(r.updated_at || '');
+    const st = payStore(r.store), k = st + '|' + emp;
     if (!mar[k]) marKeys.push(k);
-    if (!mar[k] || u >= mar[k].u) mar[k] = { emp_id: emp, store: st, event_date: d, u: u };
+    mar[k] = { emp_id: emp, store: st, event_date: d };   // 最後一列贏（＝payLeaveEventMap 實際行為）
   });
   marKeys.sort();
   tables.marriage_event = marKeys.map(function (k) { return { emp_id: mar[k].emp_id, store: mar[k].store, event_date: mar[k].event_date }; });

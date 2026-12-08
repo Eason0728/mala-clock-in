@@ -307,7 +307,7 @@ const MAR_ROWS = (s) => {
   const t = s[PS.N.leave_event]; t.length = 1;
   const add = (o) => t.push(PS.S.leave_event.map((c) => (o[c] === undefined ? '' : o[c])));
   add({ emp_id: 'E1', name: 'SECRET-NAME-1', store: 'SSLGF', code: 'marriage', event_date: '2026-03-01', memo: 'SECRET-MEMO-1', updated_at: '2026-03-02T10:00:00+08:00' });
-  add({ emp_id: 'E1', name: 'SECRET-NAME-1', store: 'SSLGF', code: 'marriage', event_date: '2026-05-20', memo: 'SECRET-MEMO-2', updated_at: '2026-05-21T10:00:00+08:00' });   // 同人較新那列贏
+  add({ emp_id: 'E1', name: 'SECRET-NAME-1', store: 'SSLGF', code: 'marriage', event_date: '2026-05-20', memo: 'SECRET-MEMO-2', updated_at: '2026-05-21T10:00:00+08:00' });   // 同人後面那列贏
   add({ emp_id: ' E2 ', name: 'SECRET-NAME-2', store: '', code: 'marriage', event_date: '__DATE__', memo: '', updated_at: '' });   // 工號前後空白、門市空白、日期格是 Date（建好世界後換成沙盒自己的 Date，見 marWorld）
   add({ emp_id: 'E3', name: 'SECRET-NAME-3', store: 'CF', code: 'funeral', event_date: '2026-10-01', memo: 'SECRET-MEMO-3', updated_at: '' });   // 喪假：計算路徑不讀 → 不帶
   add({ emp_id: 'E4', name: 'SECRET-NAME-4', store: 'CF', code: 'paternity', event_date: '2026-10-05', memo: 'SECRET-MEMO-4', updated_at: '' });   // 陪產：只有這一列 → 也不帶
@@ -332,6 +332,30 @@ CHECKS.marriage_equiv = (P) => {   // 計算端看到的結婚日：原分頁 vs
   const a = pick(marWorld()), b = pick(world(rebuilt));
   return { ok: JSON.stringify(a) === JSON.stringify(b) && a.length === 3, got: [a, b] };
 };
+/* 同店同人兩列、updated_at 逆序（後面那列比較舊）：計算端 payLeaveEventMap 實際＝最後一列贏（__u 比較永遠成立，既有缺陷另案），匯出要挑同一列（驗收 12/08） */
+const MAR_ORDER = (s) => {
+  const t = s[PS.N.leave_event]; t.length = 1;
+  const add = (o) => t.push(PS.S.leave_event.map((c) => (o[c] === undefined ? '' : o[c])));
+  add({ emp_id: 'E5', store: 'SSLGF', code: 'marriage', event_date: '2026-07-01', updated_at: '2026-07-10T10:00:00+08:00' });
+  add({ emp_id: 'E5', store: 'SSLGF', code: 'marriage', event_date: '2026-06-01', updated_at: '2026-06-02T10:00:00+08:00' });   // 比較舊但在後面 → 計算端用這列
+  add({ emp_id: 'E6', store: 'CF', code: 'marriage', event_date: '2026-02-01', updated_at: 'z' });
+  add({ emp_id: 'E6', store: 'CF', code: 'marriage', event_date: '2026-01-15', updated_at: '' });   // updated_at 空白也一樣：最後一列贏
+};
+CHECKS.marriage_order = (P) => {
+  const r = ask(world(baseSheets(MAR_ORDER), srcW(P)));
+  const got = r.tables.marriage_event;
+  const calc = (st) => JSON.parse(world(baseSheets(MAR_ORDER)).F('JSON.stringify(payLeaveEventMap(' + JSON.stringify(st) + '))'));
+  const fromCalc = [['CF', 'E6'], ['SSLGF', 'E5']].map(([st, e]) => ({ emp_id: e, store: st, event_date: calc(st)[e].marriage }));
+  const want = [{ emp_id: 'E6', store: 'CF', event_date: '2026-01-15' }, { emp_id: 'E5', store: 'SSLGF', event_date: '2026-06-01' }];
+  return { ok: JSON.stringify(got) === JSON.stringify(want) && JSON.stringify(fromCalc) === JSON.stringify(want), got: [got, fromCalc] };
+};
+/* 單列 event_date 空白：計算端略過（!d），匯出也不出這一列 */
+CHECKS.marriage_blank = (P) => {
+  const mk = (s) => { const t = s[PS.N.leave_event]; t.length = 1; t.push(PS.S.leave_event.map((c) => ({ emp_id: 'E7', store: 'SSLGF', code: 'marriage', event_date: '', updated_at: 'x' })[c] || '')); };
+  const r = ask(world(baseSheets(mk), srcW(P)));
+  const calc = JSON.parse(world(baseSheets(mk)).F('JSON.stringify(payLeaveEventMap("SSLGF"))'));
+  return { ok: r.ok === true && JSON.stringify(r.tables.marriage_event) === '[]' && JSON.stringify(calc) === '{}', got: [r.ok, r.tables && r.tables.marriage_event, calc] };
+};
 CHECKS.marriage_cap = (P) => {   // 超過 5,000 人 → too_many_rows（不截斷）
   const w = world(baseSheets((s) => { const t = s[PS.N.leave_event]; for (let i = 0; i < 5001; i++) t.push(PS.S.leave_event.map((c) => ({ emp_id: 'M' + i, store: 'SSLGF', code: 'marriage', event_date: '2026-01-01' })[c] || '')); }), srcW(P));
   const r = ask(w);
@@ -355,7 +379,10 @@ console.log('══ 6) 變異：把對應的那一行拿掉或改壞，第 5 節
     ['read_failed_quiet', 'read_failed 夾帶例外訊息', mut("  } catch (e) {\n    return { ok: false, error: 'read_failed' };\n  }\n  const flags", "  } catch (e) {\n    return { ok: false, error: 'read_failed', detail: String(e && e.message) };\n  }\n  const flags")],
     ['props_string', 'props 值不轉字串', mut('value: v === null || v === undefined ? null : String(v)', 'value: v === null || v === undefined ? null : v')],
     ['marriage', 'marriage_event 不篩事件種類（喪假也帶出去）', mut("if (!emp || code !== 'marriage' || !d) return;", 'if (!emp || !d) return;')],
-    ['marriage', 'marriage_event 同人多列不照 updated_at 挑（先到先贏）', mut('if (!mar[k] || u >= mar[k].u)', 'if (!mar[k])')],
+    ['marriage', 'marriage_event 同人多列先到先贏', mut('    mar[k] = { emp_id: emp, store: st, event_date: d };', '    mar[k] = mar[k] ? mar[k] : { emp_id: emp, store: st, event_date: d };')],
+    ['marriage_order', 'marriage_event 改回照 updated_at 大的挑（跟計算端實際不同）', mut('    mar[k] = { emp_id: emp, store: st, event_date: d };', "    mar[k] = mar[k] && String(r.updated_at || '') < mar[k].u ? mar[k] : { emp_id: emp, store: st, event_date: d, u: String(r.updated_at || '') };")],
+    ['marriage_order', 'marriage_event 同人多列先到先贏（逆序情境）', mut('    mar[k] = { emp_id: emp, store: st, event_date: d };', '    mar[k] = mar[k] ? mar[k] : { emp_id: emp, store: st, event_date: d };')],
+    ['marriage_blank', 'marriage_event 拿掉日期空白略過（!d）', mut("if (!emp || code !== 'marriage' || !d) return;", "if (!emp || code !== 'marriage') return;")],
     ['marriage', 'marriage_event 工號不去空白', mut("const emp = String(r.emp_id || '').trim(), code", "const emp = String(r.emp_id || ''), code")],
     ['marriage_cap', '拿掉 marriage_event 筆數上限', GS.replace("emp_stores: 20000, marriage_event: 5000 }", 'emp_stores: 20000, marriage_event: 1e9 }')],
     ['emp_stores_norm', 'emp_stores 門市不正規化', mut('const id = String(r.emp_id), st = payStore(r.store)', 'const id = String(r.emp_id), st = String(r.store)')],
