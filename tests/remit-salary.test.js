@@ -248,7 +248,72 @@ console.log('\n══ 6) 硬規則：這一節不寫 run／item／損益、不�
   const sec = a >= 0 && b > a ? NEW_GS.slice(a, b) : '';
   chk('找得到這一節', sec.length > 1000, true);
   chk('不呼叫重算、不寫 run／item／bonus／成本快照、不碰損益端點', ['handlePayrollCalc', 'payCalcOne', "payReplaceAll('run'", "payReplaceAll('item'", "payAppend('run'", "payAppend('item'", 'pnlSnapshot', 'cost_snapshot', 'UrlFetchApp', "'bonus'"].filter((w) => sec.indexOf(w) >= 0), []);
-  chk('寫入只有：主檔 bank_json（payReplaceAll master）、payroll_bank_log、操作紀錄', (sec.match(/payReplaceAll\('([a-z_]+)'/g) || []).concat(sec.match(/payAppend\('([a-z_]+)'/g) || []), ["payReplaceAll('master'", "payAppend('audit'", "payAppend('audit'"]);
+  chk('寫入只有：主檔 bank_json 那一格（payBankCellPut_，不整張寫回）、payroll_bank_log、操作紀錄', [(sec.match(/payReplaceAll\(/g) || []).length, (sec.match(/payAppend\('([a-z_]+)'/g) || []), (sec.match(/paySafePut_\(/g) || []).length, (sec.match(/payBankCellPut_\(msh/g) || []).length], [0, ["payAppend('audit'", "payAppend('audit'"], 2, 1]);
+}
+
+console.log('\n══ 9) Codex 第一輪（12/09）：存帳戶只寫一格、工號 constructor／__proto__、同秒改中段、紀錄一起倒回 ══');
+{
+  // 9a 存帳戶不整張寫回：別人、別店的公式原樣留著（仿 Google：公式格讀回的是算出來的值）
+  const ss = world(), W = mk(NEW_GS, ss), SET = W.H('payroll_bank_set'), GET = W.H('payroll_bank_get');
+  const msh = ss.getSheetByName('payroll_master'), baseC = MCOLS.indexOf('base') + 1;
+  const rowOf = (id, st) => msh.getRange(1, 1, msh.getLastRow(), MCOLS.length).getValues().findIndex((r) => r[0] === id && r[MCOLS.indexOf('store')] === st) + 1;
+  const rCF = rowOf('E01', 'CF'), rE02 = rowOf('E02', 'SSLGF');
+  const read0 = msh._read.bind(msh);
+  msh._read = (r, c) => { const x = msh._cell(r, c); return x && x.k === 'formula' ? 30000 : read0(r, c); };
+  msh.cells[rCF - 1][baseC - 1] = { k: 'formula', v: '=Z1' }; msh.cells[rE02 - 1][baseC - 1] = { k: 'formula', v: '=Z2' };
+  const cellsBefore = JSON.stringify(msh.cells.map((r) => (r || []).slice(0, MCOLS.length)));
+  const rv = (id) => GET({ admin_key: 'k', store: 'SSLGF' }).rows.find((r) => r.emp_id === id).rev;
+  const s = SET({ admin_key: 'k', store: 'SSLGF', scope: ['SSLGF'], emp_id: 'E01', bank: { bank_code: '004', acct_no: '123456789' }, rev: rv('E01') });
+  chk('9a 存帳戶成功；央廚甲君、同店乙君的底薪公式都還是公式（沒被寫成 30000）', [s.ok, msh._cell(rCF, baseC).k, msh._cell(rE02, baseC).k], [true, 'formula', 'formula']);
+  chk('9a 主檔前 ' + MCOLS.length + ' 欄（帳戶欄以外）每一格原樣不動', JSON.stringify(msh.cells.map((r) => (r || []).slice(0, MCOLS.length))) === cellsBefore, true);
+  const s2 = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: null, rev: rv('E01') });
+  chk('9a 清掉帳戶也一樣只動那一格', [s2.ok, msh._cell(rCF, baseC).k, JSON.stringify(msh.cells.map((r) => (r || []).slice(0, MCOLS.length))) === cellsBefore], [true, 'formula', true]);
+
+  // 9b 工號是 constructor／__proto__（格式合法）：主檔存檔、帳戶讀寫、名單、全碼都正常
+  const ss2 = world(), W2 = mk(NEW_GS, ss2), H2 = W2.H;
+  const odd = ['constructor', '__proto__', 'toString'];
+  const rsh = ss2.getSheetByName('payroll_run');
+  odd.forEach((id, i) => { rsh.getRange(rsh.getLastRow() + 1, 1, 1, RCOLS.length).setNumberFormat('@'); rsh.appendRow(row(RCOLS, R('2026-11', id, '怪工號' + i, 'SSLGF', 1000 + i, 'final'))); });
+  W2.F('payInvalidate')('run');
+  const ms = H2('payroll_master_get')({ admin_key: 'k', store: 'SSLGF' }).master.concat(odd.map((id, i) => M(id, '怪工號' + i, 'SSLGF')));
+  const m1 = H2('payroll_master_set')({ admin_key: 'k', store: 'SSLGF', master: ms });
+  const m2 = H2('payroll_master_set')({ admin_key: 'k', store: 'SSLGF', master: H2('payroll_master_get')({ admin_key: 'k', store: 'SSLGF' }).master });
+  chk('9b 主檔存檔（新增這三個工號、再整店存一次）都成功', [m1.ok, m1.count, m2.ok], [true, 9, true]);
+  const g = () => H2('payroll_bank_get')({ admin_key: 'k', store: 'SSLGF' });
+  const g0 = g();
+  chk('9b 帳戶讀取成功、三人都在、紀錄是空陣列', [g0.ok, odd.map((id) => (g0.rows.find((r) => r.emp_id === id) || {}).log)], [true, [[], [], []]]);
+  const sets = odd.map((id, i) => H2('payroll_bank_set')({ admin_key: 'k', store: 'SSLGF', emp_id: id, bank: { bank_code: '004', acct_no: '99988877' + i }, rev: g().rows.find((r) => r.emp_id === id).rev }).ok);
+  chk('9b 三人設定帳戶都成功、各自一筆紀錄', [sets, odd.map((id) => g().rows.find((r) => r.emp_id === id).log.length)], [[true, true, true], [1, 1, 1]]);
+  const m3 = H2('payroll_master_set')({ admin_key: 'k', store: 'SSLGF', master: H2('payroll_master_get')({ admin_key: 'k', store: 'SSLGF' }).master });
+  chk('9b 有帳戶之後再整店存主檔：成功、帳戶沿用', [m3.ok, odd.map((id) => g().rows.find((r) => r.emp_id === id).bank.acct_mask)], [true, ['999••8770', '999••8771', '999••8772']]);
+  const nl = H2('payroll_net_list')({ admin_key: 'k', ym: '2026-11', scope: ['SSLGF'] });
+  chk('9b 匯款名單有這三人、帳戶遮中段', odd.map((id) => { const r = nl.rows.find((x) => x.emp_id === id); return r && r.net + ':' + r.bank.acct_mask; }), ['1000:999••8770', '1001:999••8771', '1002:999••8772']);
+  const rvl = H2('payroll_bank_reveal')({ admin_key: 'k', ym: '2026-11', store: 'SSLGF' });
+  chk('9b 全碼：三人都在（自己的鍵，不是物件內建屬性）', [rvl.ok, odd.map((id) => Object.prototype.hasOwnProperty.call(rvl.accts, id) && rvl.accts[id].acct_no)], [true, ['999888770', '999888771', '999888772']]);
+  if (BASE_GS) {
+    const ss3 = world(), Wb = mk(BASE_GS, ss3);
+    const mb = Wb.H('payroll_master_get')({ admin_key: 'k', store: 'SSLGF' }).master.concat(odd.map((id, i) => M(id, '怪工號' + i, 'SSLGF')));
+    chk('9b 對照：主線也收這三個工號（所以送審版不能擋）', Wb.H('payroll_master_set')({ admin_key: 'k', store: 'SSLGF', master: mb }).ok, true);
+  }
+
+  // 9c 同一秒內兩次只改遮掉的中段：第二次拿舊版本來存要 conflict
+  const ss4 = world(), W4 = mk(NEW_GS, ss4), S4 = W4.H('payroll_bank_set'), G4 = W4.H('payroll_bank_get');
+  const r4 = () => G4({ admin_key: 'k', store: 'SSLGF' }).rows.find((r) => r.emp_id === 'E01').rev;
+  S4({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: { bank_code: '004', acct_no: '12345678901' }, rev: r4() });
+  const revA = r4();
+  const okB = S4({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: { bank_code: '004', acct_no: '12399678901' }, rev: revA });   // 遮碼一樣（123••••8901），時間也一樣（測試時鐘固定）
+  const staleC = S4({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: { bank_code: '004', acct_no: '12300678901' }, rev: revA });
+  chk('9c 第一次改中段成功；拿同一個舊版本再改 → conflict（版本含紀錄筆數）', [okB.ok, okB.bank.acct_mask, staleC.ok, staleC.error, r4() !== revA], [true, '123••••8901', false, 'conflict', true]);
+
+  // 9d 操作紀錄寫不進去：主檔那一格、帳戶修改紀錄都倒回
+  const ss5 = world(), W5 = mk(NEW_GS, ss5), S5 = W5.H('payroll_bank_set'), G5 = W5.H('payroll_bank_get');
+  const r5 = () => G5({ admin_key: 'k', store: 'SSLGF' }).rows.find((r) => r.emp_id === 'E01');
+  S5({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: { bank_code: '004', acct_no: '11122233' }, rev: r5().rev });
+  const before5 = r5();
+  W5.F("payAppend = (function (orig) { return function (kind, rows) { if (kind === 'audit') throw new Error('audit boom'); return orig(kind, rows); }; })(payAppend)");
+  let threw = null; try { S5({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: { bank_code: '004', acct_no: '44455566' }, rev: before5.rev }); } catch (e) { threw = String(e.message); }
+  const after5 = r5();
+  chk('9d 丟錯；帳戶還是原本的、修改紀錄還是 1 筆、版本沒變', [threw, after5.bank.acct_mask, after5.log.length, after5.rev === before5.rev], ['audit boom', '111•2233', 1, true]);
 }
 
 console.log('\n══ 7) 拿掉本功能（helpers/strip-remit-salary）後 Payroll.gs 跟基準逐位元組相同（＝只有新增，沒動到既有算薪程式） ══');
