@@ -11519,7 +11519,42 @@ const PAY_SHADOW_W2_ = {
   xmap: ['emp_no', 'pay_store', 'acct_store', 'emp_id', 'not_support', 'state', 'acct_only'],
   hol_emp: ['ym', 'date', 'store', 'emp_id'],   // 不出 name／note／updated_at（2026-11-23 主管同意的前提）
 };
-const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_ };
+/* w3（2026-12-07；主管 11/26「Ａ」＋12/07「甲，都帶」）＝w2＋下面幾樣。全部是影子算薪真的會讀、w2 沒帶的輸入（缺了影子就會算錯，比不出零差異）：
+ *   master.job_allow：職務加給（2026-12-02 上線，payCalcOne 等四處用；跟已經抄的 skill_allow 同一類金額）。
+ *   holiday 改出 ym 前後各一個月（ym1）：payHolMoved_ 國定假日調移，28 天班表週期跨月時讀鄰月節日列。沒有個資。
+ *   store.clock_h：打卡試算表 ID 的 SHA-256 前 16 碼（不出原 ID）。payHasClock／payXsupClockKey_ 只看「有沒有」與「是不是同一份」，雜湊保留這兩個關係；
+ *     ID 前後有空白（payClockSS 用原字串開、payXsupClockKey_ 用去空白比，兩者語意會不同）→ 出 '!'（這一格不可用），計入 flags.store_clock_ws。
+ *   run_hist：請求月往前 12 個月（ym−12～ym−1）的 run 列，只有 ym、emp_id、store、status、total_hours、support_hours（只有時數與狀態，沒有金額）。
+ *     用途：payPtAnnualRatio（計時特休比例，前 12 個月平均工時）、payAnnualInfo 的 paidBefore（看更早的月份是不是已鎖定）。
+ *   payout_hist：同期間 payroll_item 裡 item_key＝annual_payout 且金額 > 0 的列，只出 ym、emp_id、store（不出金額）。
+ *     用途：paidBefore（離職當月特休折算只發一次：更早已鎖定月份發過就不再發）；計算只看「金額 > 0」。
+ *   emp_stores：每位同仁待過哪些計薪單位（工號＋門市，全期間去重；＝payEmpStoresMap 的結果：master、run、input 全部月份）。沒有月份、沒有金額。
+ *   props：指令碼屬性，只出 PAY_SHADOW_PROPS_ 白名單逐一列名的鍵（值＝字串或 null）；不是白名單的鍵一律不讀、不出。
+ *   marriage_event（主管 12/07「甲，帶」：只帶婚假事件日）：emp_id、store、event_date。來源 payroll_leave_event 裡 code＝marriage 的列；
+ *     計算端只有 payLeaveUsedBefore 讀它（payLeaveEventMap(store) 只取 .marriage，Payroll.gs 約 3736、3814）：有結婚日＝那次結婚的期限內跨月累計，
+ *     沒有＝預設回看 365 天＋黃字提醒。結婚日不論早晚都會改變結果（有沒有這一列本身就不同），所以整張帶、不切期間。
+ *     匯出端先照 payLeaveEventMap 實際的挑法挑好每人一列（同店同人多列＝最後一列贏：計算端的 updated_at 比較因 __u 鍵名寫錯永遠成立，既有缺陷另案；
+ *     工號或日期空白／壞掉的列略過），所以不用帶 updated_at；不帶 name、memo（事由文字）、其他種類的事件日（喪假、陪產等：計算路徑不讀）。
+ * w1／w2 的回應與改版前逐位元組相同（tests/payroll-shadow-export-w3.test.js 第 1 節）。 */
+const PAY_SHADOW_W3_ = (function () {
+  const o = {};
+  Object.keys(PAY_SHADOW_W2_).forEach(function (t) { o[t] = PAY_SHADOW_W2_[t].slice(); });
+  o.master = o.master.concat(['job_allow']);
+  o.store = o.store.concat(['clock_h']);
+  o.run_hist = ['ym', 'emp_id', 'store', 'status', 'total_hours', 'support_hours'];
+  o.payout_hist = ['ym', 'emp_id', 'store'];
+  o.emp_stores = ['emp_id', 'store'];
+  o.marriage_event = ['emp_id', 'store', 'event_date'];
+  o.props = ['key', 'value'];
+  return o;
+})();
+/* 匯出的指令碼屬性白名單（逐一列名，不用排除法）：薪資試算路徑（handlePayrollCalc）會讀、而且不是金鑰的開關。
+ *   KUANGZHI_FROM：曠職生效日（Code.gs kzFrom_，會動曠職扣款與績效歸零）；PAY_HOL_SOURCE：節日來源（缺節日列時決定回哪一種訊息）。
+ *   不出：金鑰類（*_KEY／*_TOKEN／*_SECRET）、PAY_DIR_LIST（總監名單，含姓名；只影響提醒、不動金額）、計時與比對紀錄類（PAY_TIMING、PAY_BATCH_READ*）。
+ *   要加一個鍵＝先問主管、兩邊（mini 端白名單）一起加。 */
+const PAY_SHADOW_PROPS_ = ['KUANGZHI_FROM', 'PAY_HOL_SOURCE'];
+const PAY_SHADOW_HIST_BACK_ = 12;
+const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_ };
 /* 每張表怎麼讀：month＝'ym' 只回這個月；'win13' 只回 ym 往前 12 個月 ～ 台北本月（手填工時；主管 2026-11-23 定案方案 b＋大腦補請求月之後到本月，見 PAY_SHADOW_INPUT_EARLY_）；false＝整張。need＝分頁不存在要回 no_sheet（其他分頁不存在＝空陣列）。
    max＝筆數上限（超過回 too_many_rows、不截斷）；master／config／store／run 2,000、item 60,000 照契約 4.2b，其餘依各表性質另定。 */
 const PAY_SHADOW_TABLES_ = {
@@ -11544,6 +11579,7 @@ function handlePayrollShadowExport(body) {
   const ym = String((body && body.ym) || '');
   const curYm = String(todayTaipeiStr()).slice(0, 7);   // 台北本月：月份檢查與手填工時範圍（win13 的上界）共用這一個時鐘
   if (!payShadowYmOk_(ym, curYm)) return { ok: false, error: 'bad_ym' };
+  if (ver === 'w3') return payShadowExportW3_(ym, curYm);   // w3 另走一支（w1／w2 下面的程式一個字沒動）
   const wl = PAY_SHADOW_WHITELISTS_[ver];
   const names = Object.keys(wl);
   const raw = {};
@@ -11612,6 +11648,161 @@ function handlePayrollShadowExport(body) {
   }
   return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: ver, ym: ym,
            generated_at: nowTaipeiIso(), counts: counts, flags: flags, tables: tables };
+}
+
+/* ═══ w3 匯出（2026-12-07）：權限、版本、月份檢查都在 handlePayrollShadowExport 做完才進來（只限總管理金鑰 checkAdmin；帶門市範圍的金鑰由 PAY_SCOPE_ADMIN_ONLY 擋）。
+ * 讀法跟 w1／w2 同一套：先只查列數欄數、再有上限地讀（payShadowReadBounded_）、累計格數預算；完全唯讀（不經 paySheet／payRead，不寫、不取鎖、不碰快取）。
+ * 讀取計畫每一項＝{ out：輸出到哪張表, sheet：讀哪張分頁, cols：要讀的欄（省略＝白名單）, spec }；同一張分頁可以讀不只一次（emp_stores 另讀工號與門市兩欄）。 */
+const PAY_SHADOW_W3_READ_ = [
+  { out: 'master', sheet: 'master', spec: { month: false, need: true, max: 2000 } },
+  { out: 'config', sheet: 'config', spec: { month: false, need: false, max: 2000 } },
+  { out: 'holiday', sheet: 'holiday', spec: { month: 'ym1', need: false, max: 2000 } },
+  { out: 'store', sheet: 'store', spec: { month: false, need: true, max: 2000 }, cols: ['code', 'name', 'emp_prefix', 'active', 'sort', 'support_group', 'clock_ss_id'] },
+  { out: 'run', sheet: 'run', spec: { month: 'ym', need: true, max: 2000 } },
+  { out: 'item', sheet: 'item', spec: { month: 'ym', need: false, max: 60000 } },
+  { out: 'leave_type', sheet: 'leave_type', spec: { month: false, need: false, max: 2000 } },
+  { out: 'input', sheet: 'input', spec: { month: 'win13', need: false, max: 60000 } },
+  { out: 'bonus', sheet: 'bonus', spec: { month: 'ym', need: false, max: 20000 } },
+  { out: 'leave_span', sheet: 'leave_span', spec: { month: false, need: false, max: 5000 } },
+  { out: 'xmap', sheet: 'xmap', spec: { month: false, need: false, max: 5000 } },
+  { out: 'hol_emp', sheet: 'hol_emp', spec: { month: 'ym', need: false, max: 5000 } },
+  { out: 'run_hist', sheet: 'run', spec: { month: 'hist', need: false, max: 30000 } },
+  { out: 'payout_hist', sheet: 'item', spec: { month: 'hist', need: false, max: 200000 }, cols: ['ym', 'emp_id', 'store', 'item_key', 'amount'] },
+  { out: 'emp_stores:master', sheet: 'master', spec: { month: false, need: false, max: 2000 }, cols: ['emp_id', 'store'] },
+  { out: 'emp_stores:run', sheet: 'run', spec: { month: false, need: false, max: 200000 }, cols: ['emp_id', 'store'] },
+  { out: 'emp_stores:input', sheet: 'input', spec: { month: false, need: false, max: 200000 }, cols: ['emp_id', 'store'] },
+  { out: 'marriage_event', sheet: 'leave_event', spec: { month: false, need: false, max: 20000 }, cols: ['emp_id', 'store', 'code', 'event_date', 'updated_at'],
+    reqRows: ['emp_id', 'store', 'code', 'event_date'] },   // 有資料列才要求（＝payLeaveEventMap 實際讀的欄）；缺欄回 bad_header，不回空陣列冒充「沒有婚假」（Codex w3 第 1 輪觀察，12/08）
+];
+const PAY_SHADOW_W3_MAX_ = { run_hist: 30000, payout_hist: 20000, emp_stores: 20000, marriage_event: 5000 };
+
+function payShadowExportW3_(ym, curYm) {
+  const wl = PAY_SHADOW_W3_;
+  const plan = PAY_SHADOW_W3_READ_;
+  const raw = {};
+  let changed = 0;
+  try {
+    const ss = getSS();
+    const shs = [];
+    for (let i = 0; i < plan.length; i++) {
+      const p = plan[i], tName = p.out.split(':')[0];
+      const sh = ss.getSheetByName(PAY_SHEET_NAME[p.sheet]);
+      if (!sh) {
+        if (p.spec.need) return { ok: false, error: 'no_sheet', table: tName };
+        shs.push(null); continue;
+      }
+      const lr = Number(sh.getLastRow()) || 0, lc = Number(sh.getLastColumn()) || 0;
+      if (lc > PAY_SHADOW_MAX_COLS_) return { ok: false, error: 'too_many_rows', table: tName, limit: 'cols' };
+      if (Math.max(0, lr - 1) > (p.spec.month ? PAY_SHADOW_RAW_MAX_ROWS_ : p.spec.max)) return { ok: false, error: 'too_many_rows', table: tName, limit: 'rows' };
+      shs.push({ sh: sh, lr: lr, lc: lc });
+    }
+    const budget = { left: PAY_SHADOW_CELL_BUDGET_ };
+    for (let i = 0; i < plan.length; i++) {
+      const p = plan[i], tName = p.out.split(':')[0];
+      if (!shs[i]) { raw[p.out] = []; continue; }
+      const req = p.out.indexOf('emp_stores:') === 0 ? [] : p.reqRows ? (shs[i].lr >= 2 ? p.reqRows : []) : (PAY_SHADOW_REQUIRED_[p.sheet] || []);   // reqRows：分頁不存在或只有表頭＝空陣列
+      const got = payShadowReadBounded_(shs[i], p.cols || wl[p.out], p.spec, ym, budget, curYm, req);
+      if (got.error === 'bad_header') return { ok: false, error: 'bad_header', table: tName, missing: got.missing };
+      if (got.error) return { ok: false, error: 'too_many_rows', table: tName, limit: got.error };
+      raw[p.out] = got.rows;
+      changed += got.changed || 0;
+    }
+  } catch (e) {
+    return { ok: false, error: 'read_failed' };
+  }
+  const flags = { input_support_bad: 0, input_add_more_bad: 0, config_keys_dropped: 0, rows_changed_during_read: changed, rows_ym_nonstandard: 0, store_clock_ws: 0 };
+  const tables = {}, counts = {};
+  const specOf = {};
+  plan.forEach(function (p) { if (p.out.indexOf(':') < 0) specOf[p.out] = p.spec; });
+  /* w2 那幾張：轉換規則跟 handlePayrollShadowExport 逐條相同（參數鍵白名單、月份正規化、手填工時早期欄、留停子女代號） */
+  const BASE = Object.keys(PAY_SHADOW_W2_);
+  for (let i = 0; i < BASE.length; i++) {
+    const t = BASE[i], spec = specOf[t];
+    let rows = raw[t];
+    if (t === 'config') {
+      rows = rows.filter(function (r) {
+        const ok = Object.prototype.hasOwnProperty.call(PAY_SHADOW_CONFIG_KEYS_, String(r && r.key));
+        if (!ok) flags.config_keys_dropped++;
+        return ok;
+      });
+    }
+    if (spec.month) {
+      rows = rows.filter(function (r) {
+        const norm = payShadowYmOf_(r.ym);
+        if (t !== 'hol_emp' && String(r.ym) !== norm) { flags.rows_ym_nonstandard++; return false; }
+        r.ym = norm;
+        return true;
+      });
+    }
+    if (rows.length > spec.max) return { ok: false, error: 'too_many_rows', table: t, limit: 'rows' };
+    const childCode = t === 'leave_span' ? payShadowChildCodes_(rows) : null;
+    tables[t] = rows.map(function (r) {
+      const cols = (t === 'input' && r.ym !== ym) ? PAY_SHADOW_INPUT_EARLY_.filter(function (c) { return wl[t].indexOf(c) >= 0; })
+        : wl[t].filter(function (c) { return c !== 'clock_h'; });
+      const o = payShadowPick_(t, r, cols, childCode, flags);
+      if (t === 'store') o.clock_h = payShadowClockH_(r.clock_ss_id, flags);
+      return o;
+    });
+    counts[t] = tables[t].length;
+  }
+  function ymStd(r) {
+    const norm = payShadowYmOf_(r.ym);
+    if (String(r.ym) !== norm) { flags.rows_ym_nonstandard++; return false; }
+    return true;
+  }
+  /* run_hist：月份不標準的列不出（同 run）；只出白名單 6 欄 */
+  tables.run_hist = raw.run_hist.filter(ymStd).map(function (r) { return payShadowPick_('run_hist', r, wl.run_hist, null, flags); });
+  /* payout_hist：item_key＝annual_payout 且金額 > 0（paidBefore 同一個條件）；只出 ym、emp_id、store */
+  tables.payout_hist = raw.payout_hist.filter(function (r) { return ymStd(r) && String(r.item_key) === 'annual_payout' && payNum(r.amount) > 0; })
+    .map(function (r) { return payShadowPick_('payout_hist', r, wl.payout_hist, null, flags); });
+  /* emp_stores：payEmpStoresMap 同一個算法（String(工號) × payStore(門市)，master、run、input 全部列），去重、照工號再門市排序 */
+  const seen = {}, pairs = [];
+  ['emp_stores:master', 'emp_stores:run', 'emp_stores:input'].forEach(function (k) {
+    raw[k].forEach(function (r) {
+      const id = String(r.emp_id), st = payStore(r.store), key = id + '|' + st;
+      if (seen[key]) return;
+      seen[key] = true; pairs.push({ emp_id: id, store: st });
+    });
+  });
+  pairs.sort(function (a, b) { return a.emp_id.localeCompare(b.emp_id) || a.store.localeCompare(b.store); });
+  tables.emp_stores = pairs;
+  /* marriage_event：照 payLeaveEventMap 實際的挑法（code、工號去空白，code 大小寫照原樣只認 marriage；工號、日期空白或壞掉略過；同店同人多列＝最後一列贏），每人一列。
+   * 為什麼不看 updated_at：計算端 payLeaveEventMap 比的是 out[emp][code].__u，但寫進去的是 out[emp][code + '__u']，比較永遠成立＝實際最後一列贏
+   * （既有缺陷，正式計薪，另案、這裡不改）；匯出要跟計算端看到的一樣（驗收 12/08）。 */
+  const mar = {}, marKeys = [];
+  raw.marriage_event.forEach(function (r) {
+    const emp = String(r.emp_id || '').trim(), code = String(r.code || '').trim(), d = payDateStr(r.event_date);
+    if (!emp || code !== 'marriage' || !d) return;
+    const st = payStore(r.store), k = st + '|' + emp;
+    if (!mar[k]) marKeys.push(k);
+    mar[k] = { emp_id: emp, store: st, event_date: d };   // 最後一列贏（＝payLeaveEventMap 實際行為）
+  });
+  marKeys.sort();
+  tables.marriage_event = marKeys.map(function (k) { return { emp_id: mar[k].emp_id, store: mar[k].store, event_date: mar[k].event_date }; });
+  /* props：只讀白名單上的鍵（逐一 getProperty，不用 getProperties） */
+  try {
+    const P = PropertiesService.getScriptProperties();
+    tables.props = PAY_SHADOW_PROPS_.map(function (k) { const v = P.getProperty(k); return { key: k, value: v === null || v === undefined ? null : String(v) }; });
+  } catch (e) {
+    return { ok: false, error: 'read_failed' };
+  }
+  const extra = ['run_hist', 'payout_hist', 'emp_stores', 'marriage_event'];
+  for (let i = 0; i < extra.length; i++) {
+    if (tables[extra[i]].length > PAY_SHADOW_W3_MAX_[extra[i]]) return { ok: false, error: 'too_many_rows', table: extra[i], limit: 'rows' };
+  }
+  extra.concat(['props']).forEach(function (t) { counts[t] = tables[t].length; });
+  return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: 'w3', ym: ym,
+           generated_at: nowTaipeiIso(), counts: counts, flags: flags, tables: tables };
+}
+/** 打卡試算表 ID → SHA-256 前 16 碼（小寫十六進位）；空白＝''；前後有空白＝'!'（計入 flags.store_clock_ws，見 PAY_SHADOW_W3_ 註解）。不出原 ID。 */
+function payShadowClockH_(v, flags) {
+  const s = v === null || v === undefined ? '' : String(v);
+  if (s === '') return '';
+  if (s.trim() !== s) { if (flags) flags.store_clock_ws++; return '!'; }
+  const b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8);
+  let h = '';
+  for (let i = 0; i < 8; i++) h += ('0' + ((b[i] + 256) % 256).toString(16)).slice(-2);
+  return h;
 }
 
 /* 讀取上限（Codex 217 r1 擋項三，2026-11-23）：
@@ -11711,6 +11902,12 @@ function payShadowInRange_(r, mode, ym, curYm) {
   if (!mode) return true;
   const m = payShadowYmOf_(r && r.ym);
   if (mode === 'ym') return m === ym;
+  /* w3 才用的兩種（2026-12-07）：ym1＝ym 前後各一個月；hist＝ym−12～ym−1。月份要嚴格 YYYY-MM（01–12）。 */
+  if (mode === 'ym1' || mode === 'hist') {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) return false;
+    const d = (Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7))) - (Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)));
+    return mode === 'ym1' ? (d >= -1 && d <= 1) : (d >= -PAY_SHADOW_HIST_BACK_ && d <= -1);
+  }
   /* win13：ym 往前 12 個月 ～ 台北本月 curYm（含兩端）。月份要嚴格 YYYY-MM（01–12）；2026-00 這種、晚於本月（預先填的下個月）不回。
      curYm 沒給（不該發生）＝上界就是 ym。 */
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) return false;
