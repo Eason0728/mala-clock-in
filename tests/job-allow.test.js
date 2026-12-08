@@ -530,7 +530,7 @@ console.log('\n══ 6) 鎖月過期判斷 ══');
 console.log('\n══ 7) 回傳主檔的路徑 ══');
 {
   // 原始碼掃描：每個「master:」屬性不是 payMasterOut_(…) 就要在下面這張內部用途清單裡（新增回傳主檔的路徑沒經過它＝紅）
-  const ALLOW = [/^\s*master:\s+\['emp_id','name'/, /^\s*master:'payroll_master'/, /PAY_RAW_UNLOCKED_WRITER_ = \{ holiday: 1, master: 1 \}/, /PAY_LATE_COLS_ = \{ master: \['job_allow'\] \}/,
+  const ALLOW = [/^\s*master:\s+\['emp_id','name'/, /^\s*master:'payroll_master'/, /PAY_RAW_UNLOCKED_WRITER_ = \{ holiday: 1, master: 1 \}/, /PAY_LATE_COLS_ = \{ master: \['job_allow', 'bank_json'\] \}/,
     /return \{ master: Object\.keys\(byId\)/, /loaded = \{ xmap: xmap, stores: stores, master: payRead\('master'\)/, /paySupportAutoCore_\(ym, H, \{ xmap: L\.xmap, stores: L\.stores, master: L\.master/,
     /xmap: xmap, stores: payRead\('store'\), master: payRead\('master'\),/, /return \{ ok: true, stores: \[\], master: \[\], config: \{\}, scope: \[\] \}/,
     /^\s*master: \['emp_id', 'is_full_time'/, /^\s*master: PAY_SHADOW_W1_\.master\.concat/, /^\s*master:\s+\{ month: false/, /^\s*master: \['emp_id'\], config:/,

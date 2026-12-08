@@ -14,8 +14,35 @@
 8 標記存當下金額，之後不同紅字「金額已變動」　9 不做網銀檔　10 薪資單上的獎金都已含在實付（補充：只有沒列進薪資單、另外發的不放）
 
 ## 進度
-- [ ] 薪資後端（mala-clock-in）
-- [ ] 平台後端（dzy apps-script）
-- [ ] 前端 modules/remit 薪資分頁
-- [ ] minikit 副本與清單
-- [ ] 三個 repo 全部測試
+- [x] 薪資後端（本 repo）
+- [x] 平台後端（dzy PR #188）
+- [x] 前端 modules/remit 薪資分頁（dzy PR #188）
+- [x] minikit 副本與清單（dzy-minikit PR #154）
+- [x] 三個 repo 全部測試
+
+## 這個 repo 改了什麼（Payroll.gs 只有新增；金額邏輯 0 行）
+- 新增一節「匯款清單「薪資」分頁」（BEGIN／END 標記）：
+  - `payroll_net_list {ym, store?}`：純讀取。只回 run 全部 final 的店的每人實付（run.net 四捨五入；0 不列、負數照列），
+    帶 is_full_time、本月離職、其中獎金（item 的 earning 中 key 為 bonus_* 或 attend_bonus 的加總與明細）、遮中段帳戶。沒鎖定的店只回 status。
+  - `payroll_bank_get {store}`：員工設定讀帳戶（全碼）＋最近 5 筆修改紀錄（遮中段）。純讀取。
+  - `payroll_bank_set {store, emp_id, bank|null, before}`：只改主檔這一列的 bank_json；before 不符＝conflict；寫 payroll_bank_log（改前改後原值）＋操作紀錄（遮中段）。
+  - `payroll_bank_reveal {ym, store}`：已鎖定店月名單上每人帳號全碼；每次記一筆操作紀錄 bank_reveal（記不進去就不給）。
+- 主檔後加欄 PAY_LATE_COLS_.master 多一個 bank_json；payMasterOut_ 主檔回應一律不帶 bank_json；master_set 一律沿用試算表現有 bank_json（payBankKeep_）。
+- payScopeGuard_／payScopeWrap_：net_list 沒帶 store＝handler 只回負責門市；bank_set 檢查工號在本店主檔。
+- payroll.html 員工設定：每張卡片下方「匯款帳戶」一行＋「設定帳戶」（各自存、不跟儲存主檔一起）。
+
+## 第 10 題補充（主管：薪資單上的獎金都要同步到匯款清單）——已核對，不需改算薪
+薪資單畫面（payroll.html renderSlip）＝ run 的 earn 各列＋實付 run.net；鎖定月份由 payRunItemsToResult 從 item／run 讀回。
+實付公式涵蓋薪資單每一個加項（行號為本分支 apps-script/Payroll.gs）：
+- 全勤／績效獎金 attend_bonus：3283 push 進 earn
+- 自訂加薪／分紅 custom_add：3365、3368
+- 獎金分頁（業績 bonus_sales／績效 bonus_perf／專案 bonus_project）：3371–3378 逐筆 push 進 earn
+- 特休未休折算 annual_payout：3411
+- gross＝earn 全部加總：3497；net＝gross − deduct：3503
+- 手動加減項：7496–7498 併進 gross／deduction 後 r.net＝r.gross − r.deduction
+年終是估提（payroll.html「不進同仁的實付」），不是薪資單的列，所以不在實付、也不在匯款名單。
+
+## 測試
+- `node tests/remit-salary.test.js`：58 項（手算 H1–H9、門市範圍、草稿／混合不列、解鎖重算後金額不同、帳戶改／讀／紀錄／遮碼／全碼、strip 後跟 main 逐位元組相同）
+- `node tests/run-all.js`：345 檔，1 檔失敗 trip-cover-set.test.js（origin/main 原本就失敗，同兩項「跟舊基準逐字比」）
+- `node tests/engine-diff.js <main 的 Payroll.gs> apps-script/Payroll.gs --strict`：金額差異 0
