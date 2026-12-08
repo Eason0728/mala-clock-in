@@ -104,7 +104,9 @@ const mk = (props, tweak) => {
   const a = NEW.indexOf('/** 管理動作 trip_cover_set'), b = NEW.indexOf('\n}\n', NEW.indexOf('function handleTripCoverSet_(')) + 3;
   const HOOK = '  handlers.trip_cover_set = handleTripCoverSet_;   // 切出差單蓋住卡差開關 REQ_CARD_TRIP_COVER（2026-12-07；同上，光復屬性滿 50 個）\n';
   eq([a > 0, b > a, NEW.split(HOOK).length - 1, NEW.split('function handleTripCoverSet_(').length - 1], [true, true, 1, 1], '五 新函式與掛載各剛好一處');
-  eq((NEW.slice(0, a) + NEW.slice(b)).replace(HOOK, '') === BASE, true, '五 拿掉新函式與掛載那一行＝基準 da92b22（79e1596bac20）逐位元組相同');
+  // 薪資影子匯出 w3（2026-12-07，PR 322，晚於本功能、改在 Payroll.gs 另一段）一起拿掉；w3 自己的行為由 payroll-shadow-export-w3.test.js 守
+  const stripW3 = require('./helpers/strip-shadow-w3');
+  eq(stripW3((NEW.slice(0, a) + NEW.slice(b)).replace(HOOK, '')) === BASE, true, '五 拿掉新函式與掛載那一行（及 w3 匯出段）＝基準 da92b22（79e1596bac20）逐位元組相同');
   ok(a > NEW.indexOf('一次讀回多張（2026-12-06，指令碼屬性 PAY_BATCH_READ）BEGIN') && b < NEW.indexOf('/* ═══════════════════ 一次讀回多張 END'), '五 新函式在一次讀回多張段落內（strip-batch-read 會一起拿掉）');
   ok(require('./helpers/strip-batch-read')(NEW) === require('./helpers/strip-batch-read')(BASE), '五 strip-batch-read 之後兩版相同（其他測試的舊基準逐字比對不受影響）');
   const keys = (src) => {
