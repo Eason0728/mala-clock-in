@@ -35,6 +35,10 @@ const PAIRS = [
   "      if (Array.isArray(payScopeOf_(body)) && action !== 'payroll_audit_get') {   // 操作紀錄的 store 可以空白（＝負責的全部門市），不能被補成預設店\n"
  ],
  [
+  "  const e = new Error('薪資主檔後加的欄位（職務加給 job_allow、匯款帳戶 bank_json）對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');\n",
+  "  const e = new Error('薪資主檔的職務加給欄位對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');\n"
+ ],
+ [
   "  payroll_net_list:        handlePayrollNetList,      // 匯款清單薪資分頁（2026-12-09）：已鎖定月份每人實付，純讀取\n  payroll_bank_get:        handlePayrollBankGet,      // 員工設定：本店同仁匯款帳戶＋最近修改紀錄，純讀取\n  payroll_bank_set:        handlePayrollBankSet,      // 員工設定：改一位同仁的匯款帳戶（記 payroll_bank_log＋操作紀錄）\n  payroll_bank_reveal:     handlePayrollBankReveal,   // 匯款清單薪資分頁：看某店某月帳號全碼（記操作紀錄）\n",
   ""
  ]

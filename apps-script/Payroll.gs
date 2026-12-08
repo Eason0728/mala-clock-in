@@ -463,7 +463,7 @@ function payLateNeed_(info, rows, c) {
   return !!(info && info.exists) || (rows || []).some(function (r) { return r && !payJobBlank_(r[c]); });
 }
 function payLateErr_(info) {
-  const e = new Error('薪資主檔的職務加給欄位對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');
+  const e = new Error('薪資主檔後加的欄位（職務加給 job_allow、匯款帳戶 bank_json）對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');
   e.pay_code = info.err;
   return e;
 }
@@ -10453,7 +10453,7 @@ function handlePayrollLeaveEventSet(body) {
  * 主管定案（做法 C）：只在鎖月後出現；一人一筆、兩店分兩筆；實付 0 不列、負數照列（畫面標紅、不可標記）；不做網銀檔；不推損益。
  * 金額＝payroll_run.net（＝薪資單「實付金額」，鎖定後不再變），只讀 run 全部 final 的店月，不重算、不寫 run／item／損益快照。
  * 薪資單上的獎金（獎金分頁的業績／績效／專案、全勤／績效獎金、自訂加薪、手動明細）都已經在 net 裡（薪資計算的加項 → 應收 → 實付）；
- *   bonus／bonus_items 只是把 bonus_*、attend_bonus 這幾行另外列出來給財務看，不另外加。
+ *   bonus／bonus_items 只是把 bonus_* 這幾行（業績／績效／專案獎金；全勤 attend_bonus 不算，主管 12/09）另外列出來給財務看，不另外加。
  * 同仁匯款帳戶存主檔 bank_json 欄（PAY_LATE_COLS_，跟職務加給同一套照表頭名字寫）：
  *   只有 payroll_bank_set 能改，每次記 payroll_bank_log（誰、何時、改前改後原值）＋操作紀錄（遮中段）；
  *   payroll_master_set 一律沿用試算表現有值（payBankKeep_），主檔回應一律不帶（payMasterOut_ → payBankOmit_）。
@@ -10461,7 +10461,7 @@ function handlePayrollLeaveEventSet(body) {
 var PAY_BANK_FIELDS_ = ['bank_code', 'bank_name', 'branch', 'acct_name', 'acct_no'];
 var PAY_BANK_LOG_SHEET_ = 'payroll_bank_log';
 var PAY_BANK_LOG_COLS_ = ['ts', 'store', 'emp_id', 'name', 'operator', 'before_json', 'after_json'];
-var PAY_NET_BONUS_KEYS_ = /^(bonus_|attend_bonus$)/;
+var PAY_NET_BONUS_KEYS_ = /^bonus_/;   // 主管 2026-12-09：其中獎金只算獎金分頁的業績／績效／專案（bonus_sales／bonus_perf／bonus_project）；全勤 attend_bonus 不算
 
 function payBankStr_(v) { return v == null ? '' : String(v).trim(); }
 function payBankBlank_(v) { return payBankStr_(v) === ''; }
@@ -10694,40 +10694,54 @@ function payBankLogAppend_(row) {
   payFlush_();
 }
 
-/** payroll_bank_get {store}：本店主檔每位同仁的匯款帳戶（全碼，給薪資頁員工設定編輯用）＋最近 5 筆修改紀錄（遮中段）。純讀取。 */
+/** 帳戶版本（給 payroll_bank_set 的樂觀鎖）：遮好的帳戶＋這位同仁最後一筆修改紀錄的時間。不含全碼、也不含全碼的雜湊（中段只有幾碼，雜湊可以被猜回來）。 */
+function payBankRev_(p, lastTs) {
+  return (p.bad ? 'bad' : JSON.stringify(payBankMaskedView_(p.bank))) + '|' + String(lastTs == null ? '' : lastTs);
+}
+/** 本店每位同仁最後一筆帳戶修改紀錄的時間：{ emp_id: ts } */
+function payBankLastTs_(c) {
+  const out = {};
+  payBankLogRows_().forEach(function (l) { if (payScopeNorm_(l.store) === c) out[payBankStr_(l.emp_id)] = String(l.ts == null ? '' : l.ts); });
+  return out;
+}
+
+/** payroll_bank_get {store}：本店主檔每位同仁的匯款帳戶（**只給遮中段**，給薪資頁員工設定顯示用）＋版本 rev＋最近 5 筆修改紀錄（遮中段）。純讀取。
+ *  全碼只能經 payroll_bank_reveal（每次留操作紀錄）；這支任何情況都不回全碼（驗收 2026-12-09）。 */
 function handlePayrollBankGet(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   const st = payStore(body.store), c = payScopeNorm_(st);
-  const logBy = {};
+  const logBy = {}, lastTs = {};
   payBankLogRows_().forEach(function (l) {
     if (payScopeNorm_(l.store) !== c) return;
     const k = payBankStr_(l.emp_id);
-    (logBy[k] = logBy[k] || []).push({ ts: String(l.ts == null ? '' : l.ts), operator: String(l.operator == null ? '' : l.operator),
+    lastTs[k] = String(l.ts == null ? '' : l.ts);
+    (logBy[k] = logBy[k] || []).push({ ts: lastTs[k], operator: String(l.operator == null ? '' : l.operator),
       before: payBankText_(payBankParse_(l.before_json).bank), after: payBankText_(payBankParse_(l.after_json).bank) });
   });
   const rows = payRead('master').filter(function (m) { return payScopeNorm_(m.store) === c; }).map(function (m) {
     const p = payBankParse_(m.bank_json), id = payBankStr_(m.emp_id);
-    const o = { emp_id: id, name: String(m.name == null ? '' : m.name), bank: p.bank, log: (logBy[id] || []).slice(-5).reverse() };
+    const o = { emp_id: id, name: String(m.name == null ? '' : m.name), bank: payBankMaskedView_(p.bank), rev: payBankRev_(p, lastTs[id]),
+                log: (logBy[id] || []).slice(-5).reverse() };
     if (p.bad) o.bank_bad = true;
     return o;
   });
   return { ok: true, store: st, rows: rows };
 }
 
-/** payroll_bank_set {store, emp_id, bank:{bank_code,bank_name,branch,acct_name,acct_no}|null, before:{…}|null}
- *  before＝畫面讀到的帳戶（null＝沒有）：跟試算表現在的不同＝別人剛改過，回 conflict 不存。
- *  寫主檔（鎖內重讀、只改這一列的 bank_json）→ 記 payroll_bank_log（改前改後原值）＋操作紀錄（遮中段）；紀錄寫不進去就把主檔倒回去。 */
+/** payroll_bank_set {store, emp_id, bank:{bank_code,bank_name,branch,acct_name,acct_no}|null, rev}
+ *  rev＝payroll_bank_get 給的版本：跟現在不同＝別人剛改過，回 conflict 不存。
+ *  bank.acct_no 空白、其他欄有填＝帳號沿用現在的（畫面看不到全碼，不改帳號時留空）；沒有舊帳號就要填。bank null 或五欄全空＝刪掉帳戶。
+ *  寫主檔（鎖內重讀、只改這一列的 bank_json）→ 記 payroll_bank_log（改前改後原值）＋操作紀錄（遮中段）；紀錄寫不進去就把主檔倒回去。
+ *  回應只給遮中段。 */
 function handlePayrollBankSet(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   const id = payBankStr_(body.emp_id);
   if (!PAY_EMP_ID_RE_.test(id)) return PAY_BAD_EMP_ID_;
   const st = payStore(body.store), c = payScopeNorm_(st);
-  const cl = payBankClean_(body.bank);
-  if (cl.err) return { ok: false, error: 'bad_bank', message: cl.err };
-  const want = cl.clear ? '' : payBankJson_(cl.bank);
-  const pb = body.before == null ? null : payBankClean_(body.before);
-  if (pb && pb.err) return { ok: false, error: 'bad_bank', message: '畫面帶來的舊帳戶' + pb.err };
-  const seenJ = (pb && pb.bank) ? payBankJson_(pb.bank) : '';
+  if (typeof body.rev !== 'string') return { ok: false, error: 'bad_request', message: '缺少帳戶版本，請重新整理再改' };
+  const x = body.bank;
+  if (x !== null && (!x || typeof x !== 'object' || Array.isArray(x))) return { ok: false, error: 'bad_bank', message: '帳戶格式不對' };
+  const keepNo = x !== null && payBankBlank_(x.acct_no) && PAY_BANK_FIELDS_.some(function (k) { return k !== 'acct_no' && !payBankBlank_(x[k]); });
   let res = null;
   try {
     if (!payWriteLocked_(['master', 'audit'], function () {
@@ -10736,9 +10750,19 @@ function handlePayrollBankSet(body) {
       if (!hit.length) { res = { ok: false, error: 'not_found', message: '本店薪資主檔找不到編號 ' + id }; return; }
       if (hit.length > 1) { res = { ok: false, error: 'master_dup_emp', cells: [id], message: '本店薪資主檔有兩列都是編號 ' + id + '，請先刪掉重複的那一列再設定帳戶' }; return; }
       const m = hit[0], old = payBankParse_(m.bank_json);
+      if (!old.bad && payBankRev_(old, payBankLastTs_(c)[id]) !== body.rev) { res = { ok: false, error: 'conflict', message: '這位同仁的帳戶剛被別人改過，請重新整理再改' }; return; }
+      let send = x;
+      if (keepNo) {
+        if (!old.bank) { res = { ok: false, error: 'bad_bank', message: '請填帳號（這位同仁還沒有帳號可以沿用）' }; return; }
+        send = {};
+        PAY_BANK_FIELDS_.forEach(function (k) { send[k] = x[k]; });
+        send.acct_no = old.bank.acct_no;
+      }
+      const cl = payBankClean_(send);
+      if (cl.err) { res = { ok: false, error: 'bad_bank', message: cl.err }; return; }
+      const want = cl.clear ? '' : payBankJson_(cl.bank);
       const oldJ = old.bank ? payBankJson_(old.bank) : '';
-      if (!old.bad && oldJ !== seenJ) { res = { ok: false, error: 'conflict', message: '這位同仁的帳戶剛被別人改過，請重新整理再改' }; return; }
-      if (!old.bad && oldJ === want) { res = { ok: true, unchanged: true, bank: cl.bank || null }; return; }
+      if (!old.bad && oldJ === want) { res = { ok: true, unchanged: true, bank: payBankMaskedView_(cl.bank || null) }; return; }
       const before = payBankStr_(m.bank_json);
       m.bank_json = want;
       const undo = payReplaceAll('master', cur);
@@ -10751,7 +10775,7 @@ function handlePayrollBankSet(body) {
         if (typeof undo === 'function') undo();
         throw err;
       }
-      res = { ok: true, bank: cl.bank || null };
+      res = { ok: true, bank: payBankMaskedView_(cl.bank || null) };
     })) return PAY_BUSY_;
   } catch (err) {
     if (err && err.pay_code) return { ok: false, error: err.pay_code, message: String(err.message || err) };

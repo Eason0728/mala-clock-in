@@ -6,12 +6,12 @@
  *   ③ 一人一筆；同一人兩家店都有薪資 → 兩筆（各店照各自 run）。
  *   ⑥ 實付四捨五入是 0 的不列；負數照列（畫面標紅、不可標記）；計時、正職、離職當月都列。
  *   ⑧ 金額＝run.net（＝薪資單「實付金額」）；解鎖改金額後再鎖，回的就是新金額（比對「金額已變動」在管理系統做）。
- *   ⑩ 薪資單上的獎金都已在 net 裡：bonus 只是把 bonus_*、attend_bonus 明細加總給財務看，不另外加。
+ *   ⑩ 薪資單上的獎金都已在 net 裡：bonus 只是把 bonus_*（業績／績效／專案）明細加總給財務看，不另外加；全勤 attend_bonus 不算（主管 12/09）。
  *   帳戶：存主檔 bank_json；清單只回遮中段（前 3 後 4）；全碼要 payroll_bank_reveal（每次記操作紀錄）；
  *         只有 payroll_bank_set 能改（記 payroll_bank_log 改前改後＋操作紀錄）；payroll_master_set 一律沿用現有值；主檔回應一律不帶。
  *
  * 手算對照（2026-11，假資料，代號同仁）：
- *   H1 光復 E01：run.net 30500 → 30500；明細有 業績獎金 2000、績效獎金 1000、職能津貼 2000 → bonus＝3000（職能不算獎金）
+ *   H1 光復 E01：run.net 30500 → 30500；明細有 業績獎金 2000、績效獎金 800、全勤獎金 1000、職能津貼 2000 → bonus＝2800（全勤、職能不算獎金）
  *   H2 光復 E02：run.net 0 → 不列
  *   H3 光復 E03：run.net −350 → 列 −350（負數）
  *   H4 光復 E04：run.net 12000.4 → 12000；E05 run.net 0.4 → 四捨五入 0 → 不列
@@ -78,7 +78,7 @@ function world(opt) {
     R('2026-11', 'E04', '丁君', 'SSLGF', 12000.4, 'final'), R('2026-11', 'E05', '戊君', 'SSLGF', 0.4, 'final'), R('2026-11', 'E06', '己君', 'SSLGF', 8000, 'final'),
     R('2026-11', 'E01', '甲君', 'CF', 5000, 'final'), R('2026-11', 'M01', '庚君', 'MZTMC', 26000, 'draft'), R('2026-10', 'E01', '甲君', 'SSLGF', 99999, 'final')];
   ss.seed('payroll_run', [RCOLS].concat(run.map((r) => row(RCOLS, r))), true);   // 正式表 ym 等欄早就鎖文字（payForceTextCols）
-  const item = [I('2026-11', 'E01', 'SSLGF', 'bonus_sales', '業績獎金', 2000), I('2026-11', 'E01', 'SSLGF', 'attend_bonus', '績效獎金', 1000),
+  const item = [I('2026-11', 'E01', 'SSLGF', 'bonus_sales', '業績獎金', 2000), I('2026-11', 'E01', 'SSLGF', 'attend_bonus', '全勤獎金', 1000), I('2026-11', 'E01', 'SSLGF', 'bonus_perf', '績效獎金', 800),
     I('2026-11', 'E01', 'SSLGF', 'skill_allow', '職能津貼', 2000), I('2026-11', 'E01', 'CF', 'bonus_project', '專案獎金', 500),
     Object.assign(I('2026-11', 'E04', 'SSLGF', 'bonus_perf', '績效獎金', 700), { item_type: 'deduction' })];   // 扣項不算獎金
   ss.seed('payroll_item', [ICOLS].concat(item.map((r) => row(ICOLS, r))), true);
@@ -99,8 +99,9 @@ console.log('══ 1) 匯款名單（payroll_net_list）══');
   const a = NL({ admin_key: 'k', ym: '2026-11', scope: '*' });
   chk('H1–H6 不限門市：光復 4 筆＋央廚 1 筆，實付四捨五入；0 與 0.4 不列；負數照列', brief(a), [['SSLGF', 'E01', 30500], ['SSLGF', 'E03', -350], ['SSLGF', 'E04', 12000], ['SSLGF', 'E06', 8000], ['CF', 'E01', 5000]]);
   chk('H3／H5 型態與離職當月：丙君計時、己君 left', a.rows.map((x) => [x.emp_id, x.is_full_time, x.left]), [['E01', true, false], ['E03', false, false], ['E04', true, false], ['E06', true, true], ['E01', true, false]]);
-  chk('H1 其中獎金＝業績 2000＋績效 1000（職能、扣項不算）；央廚專案 500', a.rows.map((x) => x.bonus), [3000, 0, 0, 0, 500]);
-  chk('H1 獎金明細照薪資單標籤', a.rows[0].bonus_items, [{ label: '業績獎金', amount: 2000 }, { label: '績效獎金', amount: 1000 }]);
+  chk('H1 其中獎金＝業績 2000＋績效 800＝2800（全勤 1000、職能、扣項都不算，主管 12/09）；央廚專案 500', a.rows.map((x) => x.bonus), [2800, 0, 0, 0, 500]);
+  chk('H1 獎金明細照薪資單標籤（沒有全勤）', a.rows[0].bonus_items, [{ label: '業績獎金', amount: 2000 }, { label: '績效獎金', amount: 800 }]);
+  chk('H1 實付照 run.net（獎金欄只是顯示，不加不減）', a.rows[0].net, 30500);
   chk('H7／H8 各店狀態、人數、合計（停用店不列；草稿／沒資料不回金額）', a.stores.map((s) => [s.store, s.status, s.people, s.total]),
     [['SSLGF', 'final', 4, 50150], ['CF', 'final', 1, 5000], ['MZTMC', 'draft', undefined, undefined], ['HQ', 'none', undefined, undefined]]);
   chk('草稿月的人完全不出現（美村 M01 26000 不在 rows）', a.rows.some((x) => x.emp_id === 'M01'), false);
@@ -151,18 +152,22 @@ console.log('\n══ 4) 匯款帳戶：設定、紀錄、遮碼、全碼、主�
   const msh = ss.getSheetByName('payroll_master');
   const hdr = () => msh.getRange(1, 1, 1, msh.getLastColumn()).getValues()[0];
   const bk = { bank_code: '004', bank_name: '測試銀行', branch: '測試分行', acct_name: '甲君', acct_no: '0012345678901' };
+  const MASK = { bank_code: '004', bank_name: '測試銀行', branch: '測試分行', acct_name: '甲君', acct_mask: '001••••••8901' };
+  const FULL = '0012345678901';
+  const revOf = (st, id) => GET({ admin_key: 'k', store: st }).rows.find((r) => r.emp_id === id).rev;
   const g0 = GET({ admin_key: 'k', store: 'SSLGF', scope: ['SSLGF'] });
-  chk('一開始沒有帳戶、沒有紀錄', [g0.ok, g0.rows.map((r) => r.bank), g0.rows[0].log], [true, [null, null, null, null, null, null], []]);
+  chk('一開始沒有帳戶、沒有紀錄；每列有版本 rev', [g0.ok, g0.rows.map((r) => r.bank), g0.rows[0].log, typeof g0.rows[0].rev], [true, [null, null, null, null, null, null], [], 'string']);
   chk('沒有帳戶欄時，主檔讀取跟改版前相同（沒有 bank_json 鍵）', MGET({ admin_key: 'k', store: 'SSLGF' }).master.some((m) => 'bank_json' in m), false);
-  const s1 = SET({ admin_key: 'k', store: 'SSLGF', scope: ['SSLGF'], emp_id: 'E01', bank: bk, before: null, operator: '測試會計（管理系統）' });
+  const s1 = SET({ admin_key: 'k', store: 'SSLGF', scope: ['SSLGF'], emp_id: 'E01', bank: bk, rev: g0.rows[0].rev, operator: '測試會計（管理系統）' });
   chk('設定帳戶成功；主檔多一欄 bank_json（接在最後一欄後面）', [s1.ok, hdr().slice(-1)[0], hdr().length], [true, 'bank_json', MCOLS.length + 1]);
+  chk('設定帳戶的回應只有遮中段（不回全碼）', [s1.bank, JSON.stringify(s1).indexOf(FULL)], [MASK, -1]);
   const g1 = GET({ admin_key: 'k', store: 'SSLGF' });
-  chk('讀回全碼，帳號前導零還在', g1.rows[0].bank, bk);
+  chk('讀帳戶 bank_get 只給遮中段；整個回應裡沒有全碼（驗收 12/09：全碼只能經 bank_reveal、有紀錄）', [g1.rows[0].bank, JSON.stringify(g1).indexOf(FULL), JSON.stringify(g1).indexOf('acct_no')], [MASK, -1, -1]);
   chk('別人（同店）不受影響、別店的甲君也不受影響', [g1.rows.slice(1).map((r) => r.bank), GET({ admin_key: 'k', store: 'CF' }).rows[0].bank], [[null, null, null, null, null], null]);
   chk('修改紀錄：誰、何時、改前改後（遮中段）', g1.rows[0].log, [{ ts: '2026-12-09T10:00:00+08:00', operator: '測試會計（管理系統）', before: '（沒有帳戶）', after: '004 測試銀行 測試分行 001••••••8901' }]);
   const lsh = ss.getSheetByName('payroll_bank_log');
   const lrow = lsh.getRange(2, 1, 1, 7).getValues()[0];
-  chk('payroll_bank_log 存改前改後原值（全碼，工號是文字）', [lrow[2], lrow[5], JSON.parse(lrow[6]).acct_no], ['E01', '', '0012345678901']);
+  chk('payroll_bank_log 存改前改後原值（全碼、帳號前導零還在，工號是文字）', [lrow[2], lrow[5], JSON.parse(lrow[6]).acct_no], ['E01', '', '0012345678901']);
   const au = ss.getSheetByName('payroll_audit'); const arow = au.getRange(au.getLastRow(), 1, 1, ACOLS.length).getValues()[0];
   chk('操作紀錄一筆 bank_set、理由只有遮中段的帳號', [arow[ACOLS.indexOf('action')], /0012345678901/.test(arow[ACOLS.indexOf('reason')]), /001••••••8901/.test(arow[ACOLS.indexOf('reason')])], ['bank_set', false, true]);
   chk('主檔讀取（payroll_master_get）不帶 bank_json', MGET({ admin_key: 'k', store: 'SSLGF' }).master.some((m) => 'bank_json' in m), false);
@@ -173,37 +178,42 @@ console.log('\n══ 4) 匯款帳戶：設定、紀錄、遮碼、全碼、主�
   const ms = MGET({ admin_key: 'k', store: 'SSLGF' }).master;
   ms[1].base = 31000; ms[0].bank_json = '{"bank_code":"999","acct_no":"11111111"}';
   const r2 = MSET({ admin_key: 'k', store: 'SSLGF', master: ms });
-  chk('主檔整店存檔成功、乙君底薪有存、甲君帳戶沿用（夾帶的不採信）', [r2.ok, MGET({ admin_key: 'k', store: 'SSLGF' }).master[1].base, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].bank], [true, 31000, bk]);
+  chk('主檔整店存檔成功、乙君底薪有存、甲君帳戶沿用（夾帶的不採信）', [r2.ok, MGET({ admin_key: 'k', store: 'SSLGF' }).master[1].base, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].bank], [true, 31000, MASK]);
   // 同店重複工號＋有帳戶 → 拒絕、一格不動
   const dupMs = MGET({ admin_key: 'k', store: 'SSLGF' }).master; dupMs.push(Object.assign({}, dupMs[0]));
   const bf = dump(ss);
   const r3 = MSET({ admin_key: 'k', store: 'SSLGF', master: dupMs });
   chk('送來兩列同工號（甲君有帳戶）→ master_dup_emp、一格不動', [r3.ok, r3.error, dump(ss) === bf], [false, 'master_dup_emp', true]);
   // 樂觀鎖：畫面讀到的舊值跟現在不同
-  const c1 = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: Object.assign({}, bk, { acct_no: '22223333' }), before: null });
-  chk('before 跟現在不同 → conflict、不存', [c1.ok, c1.error, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].bank.acct_no], [false, 'conflict', '0012345678901']);
-  const s2 = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: Object.assign({}, bk, { acct_no: '2222-3333-44' }), before: bk, operator: '乙會計' });
+  const c1 = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: Object.assign({}, bk, { acct_no: '22223333' }), rev: g0.rows[0].rev });
+  chk('rev 是舊的（畫面讀完別人又改過）→ conflict、不存', [c1.ok, c1.error, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].bank.acct_mask], [false, 'conflict', '001••••••8901']);
+  chk('沒帶 rev → bad_request、不存', SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: bk }).error, 'bad_request');
+  const s2 = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: Object.assign({}, bk, { acct_no: '2222-3333-44' }), rev: revOf('SSLGF', 'E01'), operator: '乙會計' });
   chk('改帳號（含 -）成功、紀錄兩筆（新的在前）', [s2.ok, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].log.map((l) => l.operator)], [true, ['乙會計', '測試會計（管理系統）']]);
-  const s3 = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: Object.assign({}, bk, { acct_no: '2222-3333-44' }), before: Object.assign({}, bk, { acct_no: '2222-3333-44' }) });
+  const s3 = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: Object.assign({}, bk, { acct_no: '2222-3333-44' }), rev: revOf('SSLGF', 'E01') });
   chk('一樣的值再存＝unchanged、不多記紀錄', [s3.ok, s3.unchanged, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].log.length], [true, true, 2]);
   // 驗證規則
-  const bad = (b) => SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E02', bank: b, before: null });
+  // 帳號留空＝沿用（畫面看不到全碼，只改銀行名稱等其他欄）
+  const k1 = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: Object.assign({}, bk, { bank_name: '改名銀行', acct_no: '' }), rev: revOf('SSLGF', 'E01'), operator: '丙會計' });
+  chk('帳號留空、改銀行名稱 → 帳號沿用（遮中段還是同一個）、紀錄多一筆', [k1.ok, k1.bank.bank_name, k1.bank.acct_mask, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].log.length], [true, '改名銀行', '222•••3344', 3]);
+  chk('帳號留空但這位還沒有帳號 → bad_bank', SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E02', bank: { bank_code: '004', bank_name: '', branch: '', acct_name: '', acct_no: '' }, rev: revOf('SSLGF', 'E02') }).error, 'bad_bank');
+  const bad = (b) => SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E02', bank: b, rev: revOf('SSLGF', 'E02') });
   chk('格式檢查：銀行代碼 3 碼、帳號 6～16 碼、不收亂碼、不收少了 bank', [bad(Object.assign({}, bk, { bank_code: '04' })).error, bad(Object.assign({}, bk, { acct_no: '12345' })).error,
-    bad(Object.assign({}, bk, { acct_no: '12a45678' })).error, bad(Object.assign({}, bk, { acct_no: '-1234567' })).error, SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E02', before: null }).error],
+    bad(Object.assign({}, bk, { acct_no: '12a45678' })).error, bad(Object.assign({}, bk, { acct_no: '-1234567' })).error, SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E02', rev: revOf('SSLGF', 'E02') }).error],
     ['bad_bank', 'bad_bank', 'bad_bank', 'bad_bank', 'bad_bank']);
-  chk('找不到人 → not_found', SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'Z99', bank: bk, before: null }).error, 'not_found');
+  chk('找不到人 → not_found', SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'Z99', bank: bk, rev: '' }).error, 'not_found');
   // 全碼
   const rv = RV({ admin_key: 'k', ym: '2026-11', store: 'SSLGF', scope: ['SSLGF'], operator: '測試會計' });
   chk('全碼：只有名單上、有帳戶的人；記一筆操作紀錄', [rv.ok, rv.accts, au.getRange(au.getLastRow(), 1, 1, ACOLS.length).getValues()[0][ACOLS.indexOf('action')]], [true, { E01: { acct_no: '2222-3333-44' } }, 'bank_reveal']);
   chk('全碼：草稿店 → not_final', RV({ admin_key: 'k', ym: '2026-11', store: 'MZTMC' }).error, 'not_final');
   chk('全碼：範圍外 → scope_forbidden；沒帶店（總管理金鑰）→ store_required', [RV({ admin_key: 'k', ym: '2026-11', store: 'SSLGF', scope: ['CF'] }).error, RV({ admin_key: 'k', ym: '2026-11' }).error], ['scope_forbidden', 'store_required']);
   // 清掉
-  const cl = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: null, before: Object.assign({}, bk, { acct_no: '2222-3333-44' }) });
-  chk('清掉帳戶：bank null、紀錄三筆', [cl.ok, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].bank, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].log.length], [true, null, 3]);
+  const cl = SET({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: null, rev: revOf('SSLGF', 'E01') });
+  chk('清掉帳戶：bank null、紀錄四筆', [cl.ok, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].bank, GET({ admin_key: 'k', store: 'SSLGF' }).rows[0].log.length], [true, null, 4]);
   // 範圍
   chk('帳戶設定的門市範圍：店不在範圍 → scope_forbidden；工號不在負責門市主檔 → emp_out_of_scope', [
-    SET({ admin_key: 'k', store: 'SSLGF', scope: ['CF'], emp_id: 'E01', bank: bk, before: null }).error,
-    SET({ admin_key: 'k', store: 'CF', scope: ['CF'], emp_id: 'M01', bank: bk, before: null }).detail], ['scope_forbidden', 'emp_out_of_scope']);
+    SET({ admin_key: 'k', store: 'SSLGF', scope: ['CF'], emp_id: 'E01', bank: bk, rev: '' }).error,
+    SET({ admin_key: 'k', store: 'CF', scope: ['CF'], emp_id: 'M01', bank: bk, rev: '' }).detail], ['scope_forbidden', 'emp_out_of_scope']);
   chk('帳戶讀取的門市範圍：店不在範圍 → scope_forbidden', GET({ admin_key: 'k', store: 'SSLGF', scope: ['CF'] }).error, 'scope_forbidden');
   // 主檔看不懂的帳戶格 → bank_bad
   const bc = hdr().indexOf('bank_json') + 1, rE02 = msh.getRange(1, 1, msh.getLastRow(), MCOLS.length).getValues().findIndex((r) => r[0] === 'E02' && r[MCOLS.indexOf('store')] === 'SSLGF') + 1;
@@ -225,8 +235,10 @@ else {
   // 帳戶欄存在但全部空白：主檔讀取回應仍跟沒有欄時一樣
   const c = world(); const Wc = mk(NEW_GS, c);
   const bk = { bank_code: '004', bank_name: '', branch: '', acct_name: '', acct_no: '123456789' };
-  Wc.H('payroll_bank_set')({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: bk, before: null });
-  Wc.H('payroll_bank_set')({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: null, before: bk });
+  const rv = () => Wc.H('payroll_bank_get')({ admin_key: 'k', store: 'SSLGF' }).rows.find((r) => r.emp_id === 'E01').rev;
+  const sa = Wc.H('payroll_bank_set')({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: bk, rev: rv() });
+  const sb2 = Wc.H('payroll_bank_set')({ admin_key: 'k', store: 'SSLGF', emp_id: 'E01', bank: null, rev: rv() });
+  chk('（前置）設了又清掉：兩次都成功、表頭有 bank_json', [sa.ok, sb2.ok, c.getSheetByName('payroll_master').getRange(1, 1, 1, c.getSheetByName('payroll_master').getLastColumn()).getValues()[0].indexOf('bank_json') > 0], [true, true, true]);
   chk('帳戶欄存在（全部空白）時主檔讀取回應仍跟改版前相同', JSON.stringify(g(Wc)) === JSON.stringify(g(mk(BASE_GS, world()))), true);
 }
 
@@ -246,6 +258,18 @@ console.log('\n══ 7) 拿掉本功能（helpers/strip-remit-salary）後 Payr
   chk('已經是舊寫法就原樣回傳（別支測試的鏈可以重複套）', !!BASE_GS && strip(BASE_GS) === BASE_GS, true);
   let threw = false; try { strip(NEW_GS.replace('payroll_bank_reveal:     handlePayrollBankReveal,', 'payroll_bank_reveal: handlePayrollBankReveal,')); } catch (e) { threw = true; }
   chk('只對得上一部分就丟錯（不會靜靜放過）', threw, true);
+}
+
+console.log('\n══ 8) 薪資頁員工設定（payroll.html）：只用遮中段、改帳戶帶 rev ══');
+{
+  const html = require('fs').readFileSync(path.join(ROOT, 'payroll.html'), 'utf8');
+  const a = html.indexOf('匯款帳戶（2026-12-09'), b = html.indexOf('/* 統一的儲存回饋', a);
+  const sec = a > 0 && b > a ? html.slice(a, b) : '';
+  chk('帳戶那段找得到', sec.length > 0, true);
+  chk('不讀任何 acct_no 欄位值（只有輸入框的 data-k），顯示用 acct_mask', [/\.acct_no\b|\[['"]acct_no['"]\]/.test(sec), /acct_mask/.test(sec)], [false, true]);
+  chk('存帳戶帶 rev（不再帶 before 全碼）', [/payroll_bank_set',\{[^}]*rev:/.test(sec), /before:/.test(sec)], [true, false]);
+  let syntaxOk = true; try { new Function(sec.slice(sec.indexOf('let BANKS='))); } catch (e) { syntaxOk = String(e.message); }
+  chk('這段程式語法正確', syntaxOk, true);
 }
 
 console.log(`\n${fail ? '❌' : '✅'} ${pass} 過、${fail} 失敗` + (fail ? '：' + fails.join('；') : ''));

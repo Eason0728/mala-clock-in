@@ -3210,8 +3210,8 @@ function renderEmp(){
    帳戶存在主檔 bank_json 欄，但不跟「儲存主檔」一起存：每位同仁卡片下方一行＋「設定帳戶」按鈕，各自存（payroll_bank_set，後端記改前改後）。
    資料另外讀（payroll_bank_get），主檔回應不帶帳戶；讀不到（舊後端、沒權限）就顯示「帳戶讀不到」，不影響員工設定其他功能。 */
 let BANKS={store:'',by:null,loading:false,err:''};
-function bankMask(no){ const d=String(no||'').replace(/[^0-9]/g,''); if(!d) return ''; return d.length<=7?'•••'+d.slice(-3):d.slice(0,3)+'•'.repeat(d.length-7)+d.slice(-4); }
-function bankText(b){ return b?[b.bank_code,b.bank_name,b.branch,bankMask(b.acct_no)].filter(Boolean).join(' ')+(b.acct_name?'（戶名 '+b.acct_name+'）':''):''; }
+/* 後端（payroll_bank_get）只給遮中段的帳號 acct_mask，這頁永遠拿不到全碼；全碼只能在管理系統匯款清單按「看帳號全碼」（每次留紀錄） */
+function bankText(b){ return b?[b.bank_code,b.bank_name,b.branch,b.acct_mask].filter(Boolean).join(' ')+(b.acct_name?'（戶名 '+b.acct_name+'）':''):''; }
 async function loadEmpBanks(force){
   const st=STORE;
   if(!force&&(BANKS.loading||BANKS.store===st)) return;
@@ -3250,12 +3250,13 @@ function openBankBox(i){
   mask.innerHTML='<div class="qz-box" role="dialog" aria-modal="true"><div class="qz-bd" style="padding:18px 20px 16px">'
     +'<b id="bankBoxTitle" style="font-size:calc(15px * var(--fz))"></b>'
     +'<div class="grid2" style="margin-top:12px">'+f('bank_code','銀行代碼（3 碼）','例 004',3)+f('bank_name','銀行名稱','選填',30)+f('branch','分行','選填',30)+f('acct_name','戶名','空白＝同姓名',60)+'</div>'
-    +'<div class="fld" style="margin-top:8px"><label>帳號</label><input type="text" data-k="acct_no" inputmode="numeric" maxlength="24" placeholder="6～16 位數字，可用 - 分段"></div>'
-    +'<p style="font-size:calc(12px * var(--fz));color:var(--muted);margin:10px 0 4px">每次修改都會留紀錄（誰、何時、改前改後）。全部清空再存＝刪掉帳戶。</p>'
+    +'<div class="fld" style="margin-top:8px"><label>帳號</label><input type="text" data-k="acct_no" inputmode="numeric" maxlength="24" placeholder="6～16 位數字，可用 - 分段"><span id="bankBoxNoHint" style="font-size:calc(11.5px * var(--fz));color:var(--muted)"></span></div>'
+    +'<p style="font-size:calc(12px * var(--fz));color:var(--muted);margin:10px 0 4px">每次修改都會留紀錄（誰、何時、改前改後）。全部欄位清空再存＝刪掉帳戶。</p>'
     +'<div id="bankBoxLog" style="font-size:calc(12px * var(--fz));color:var(--muted)"></div>'
     +'<div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn ghost" type="button" id="bankBoxNo">取消</button><button class="btn" type="button" id="bankBoxOk">儲存帳戶</button></div></div></div>';
   mask.querySelector('#bankBoxTitle').textContent=(e.name||id)+'（'+id+'）的匯款帳戶';
-  mask.querySelectorAll('input[data-k]').forEach(inp=>{ inp.value=old?String(old[inp.dataset.k]||''):''; });
+  mask.querySelectorAll('input[data-k]').forEach(inp=>{ inp.value=(old&&inp.dataset.k!=='acct_no')?String(old[inp.dataset.k]||''):''; });   // 帳號不預填（這頁沒有全碼）
+  if(old&&old.acct_mask) mask.querySelector('#bankBoxNoHint').textContent='目前 '+old.acct_mask+'；留空＝帳號不改，要換帳號才重打完整帳號';
   const lg=mask.querySelector('#bankBoxLog');
   (x.log||[]).forEach(l=>{ const d=document.createElement('div'); d.textContent=String(l.ts||'').slice(0,16).replace('T',' ')+' '+(l.operator||'')+'：'+(l.before||'')+' → '+(l.after||''); lg.appendChild(d); });
   mask.querySelector('#bankBoxNo').onclick=()=>mask.remove();
@@ -3264,7 +3265,7 @@ function openBankBox(i){
     const empty=Object.keys(b).every(k=>!b[k]);
     if(!empty&&!b.acct_name) b.acct_name=String(e.name||'');
     const btn=mask.querySelector('#bankBoxOk'); btn.disabled=true; btn.textContent='存取中…';
-    const r=await post('payroll_bank_set',{store:st,emp_id:id,bank:empty?null:b,before:old});
+    const r=await post('payroll_bank_set',{store:st,emp_id:id,bank:empty?null:b,rev:String(x.rev||'')});
     btn.disabled=false; btn.textContent='儲存帳戶';
     if(!r||!r.ok){ if(r&&r.error==='conflict') { mask.remove(); loadEmpBanks(true); } return; }
     mask.remove(); toast(empty?'已刪掉帳戶':'已儲存匯款帳戶'); loadEmpBanks(true);

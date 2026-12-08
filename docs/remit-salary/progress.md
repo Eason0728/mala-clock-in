@@ -23,8 +23,9 @@
 ## 這個 repo 改了什麼（Payroll.gs 只有新增；金額邏輯 0 行）
 - 新增一節「匯款清單「薪資」分頁」（BEGIN／END 標記）：
   - `payroll_net_list {ym, store?}`：純讀取。只回 run 全部 final 的店的每人實付（run.net 四捨五入；0 不列、負數照列），
-    帶 is_full_time、本月離職、其中獎金（item 的 earning 中 key 為 bonus_* 或 attend_bonus 的加總與明細）、遮中段帳戶。沒鎖定的店只回 status。
-  - `payroll_bank_get {store}`：員工設定讀帳戶（全碼）＋最近 5 筆修改紀錄（遮中段）。純讀取。
+    帶 is_full_time、本月離職、其中獎金（item 的 earning 中 key 為 bonus_* ＝業績／績效／專案獎金的加總與明細；全勤 attend_bonus 不算，主管 12/09）、遮中段帳戶。沒鎖定的店只回 status。
+  - `payroll_bank_get {store}`：員工設定讀帳戶，**只回遮中段**＋版本 rev＋最近 5 筆修改紀錄（遮中段）。純讀取。全碼只能經 payroll_bank_reveal（每次留紀錄）。
+  - `payroll_bank_set` 帶 rev（樂觀鎖，不再帶舊帳戶全碼）；帳號留空＝沿用現在的帳號（畫面沒有全碼可預填），回應也只給遮中段。
   - `payroll_bank_set {store, emp_id, bank|null, before}`：只改主檔這一列的 bank_json；before 不符＝conflict；寫 payroll_bank_log（改前改後原值）＋操作紀錄（遮中段）。
   - `payroll_bank_reveal {ym, store}`：已鎖定店月名單上每人帳號全碼；每次記一筆操作紀錄 bank_reveal（記不進去就不給）。
 - 主檔後加欄 PAY_LATE_COLS_.master 多一個 bank_json；payMasterOut_ 主檔回應一律不帶 bank_json；master_set 一律沿用試算表現有 bank_json（payBankKeep_）。
@@ -41,6 +42,11 @@
 - gross＝earn 全部加總：3497；net＝gross − deduct：3503
 - 手動加減項：7496–7498 併進 gross／deduction 後 r.net＝r.gross − r.deduction
 年終是估提（payroll.html「不進同仁的實付」），不是薪資單的列，所以不在實付、也不在匯款名單。
+
+## 殘餘風險（驗收 12/09，主管知悉，不修）
+- 同店同工號在 run 有兩列時，名單會列兩筆（主檔兩列時帳戶標「對不準」）。
+- 平台 apvSalaryPaidMark 不比對實際 net（只信畫面送來的金額）；只有 platform.remit＋該店薪資權限的人能標，影響只在標記表，之後金額不同會紅字「金額已變動」。
+- payLateErr_ 的衝突訊息改成同時寫出兩個後加欄（職務加給 job_allow、匯款帳戶 bank_json），實際是哪一欄看「：」後面的原因。
 
 ## 測試
 - `node tests/remit-salary.test.js`：58 項（手算 H1–H9、門市範圍、草稿／混合不列、解鎖重算後金額不同、帳戶改／讀／紀錄／遮碼／全碼、strip 後跟 main 逐位元組相同）
