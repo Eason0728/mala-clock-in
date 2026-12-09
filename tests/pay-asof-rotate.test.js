@@ -137,6 +137,19 @@ function db(opt) {
   chk('b 12/1：只把 C 的 11 月月中草稿換成整月', [o2.done, Object.keys(o2)], [['C 2026-11'], ['done', 'fails', 'ms']]);
 }
 
+/* ── a：上個月已鎖定、但鎖定列還帶 as_of（守 payAsOfTasks_ 的「已鎖定就跳過」：拿掉那行，這裡會把鎖定的 11 月拿去重算） ── */
+{
+  const d = db();
+  d.run.forEach((r) => { if (r.ym === '2026-11' && (r.store === 'A' || r.store === 'B')) r.as_of = '2026-11-29'; });
+  const W = world({ db: d, today: '2026-12-09', cost: { } });
+  ST.forEach((s) => { W.sb.__COST[s + ' 2026-12'] = 1; });   // 本月每家 1 秒，一次做得完
+  const out = W.daily();
+  chk('a 11 月已鎖定但帶 as_of 的 A、B：不呼叫計算、不在 done／fails／left、不告警', [W.calls().filter((k) => /2026-11$/.test(k)), out.fails, out.left, W.notify().length],
+    [['C 2026-11'], [], undefined, 0]);
+  chk('a 鎖定列原封不動（status final、as_of 還在）', J(W.sb.__DB.run).filter((r) => r.ym === '2026-11' && (r.store === 'A' || r.store === 'B')).map((r) => [r.store, r.status, r.as_of]),
+    [['A', 'final', '2026-11-29'], ['B', 'final', '2026-11-29']]);
+}
+
 /* ── d：算失敗的照報、locked 不算失敗、失敗的不在接續時重試；告警只在最後一次發一封 ── */
 {
   const W = world({ db: db(), today: '2026-12-09', err: { 'H 2026-12': '讀不到主檔' }, locked: { 'I 2026-12': true } });
