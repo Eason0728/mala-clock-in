@@ -122,7 +122,7 @@ const HQ3 = [
     const fnSrc = (src, name) => { const a = src.indexOf('\nfunction ' + name + '('); if (a < 0) return null; const b = src.indexOf('\nfunction ', a + 1); return src.slice(a, b); };
     const SAME = ['payDayLoadOver_', 'payStoreList', 'payClockRead', 'payClockSS', 'payHasClock', 'payStoreRow', 'payIsMirrorRow_', 'handlePayrollCalc', 'payCalcOne', 'payCollect'];
     chk('6 共用工具與計算本體（' + SAME.join('、') + '）跟改版前 main 逐字相同', SAME.filter((f) => fnSrc(P, f) === null || fnSrc(P, f) !== fnSrc(BASE, f)), []);
-    const strip = (s) => require('./helpers/strip-asof-rotate')(require('./helpers/strip-rest-over-src')(s));
+    const strip = (s) => require('./helpers/strip-asof-rotate')(require('./helpers/strip-rest-over-src')(require('./helpers/strip-remit-salary')(s)));   // 384d6eb 之後合進 main 的匯款清單薪資分頁（#324）先拿掉；沒有時原樣回傳
     chk('6 拿掉本段與每日重算排程段＝改版前 main 逐位元組相同', strip(P) === BASE, true);
   }
 }
