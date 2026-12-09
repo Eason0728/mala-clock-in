@@ -26,8 +26,8 @@ const PAIRS = [
   "    });\n    // 後加的欄剛好緊接在後面（第 N+1 欄起連續，平常就是這樣）＝併進同一次寫入，跟其他分頁一樣一次套用；中間隔著別人放的欄才另外逐欄寫（payLateColsPut_）"
  ],
  [
-  " *  衝突回 { err: 'master_col_conflict', why }，呼叫端拒絕寫入。沒有這欄、這批也都沒填＝不建欄（跟改版前逐格相同）。 */\nvar PAY_LATE_COLS_ = { master: ['job_allow', 'health_dep'] };   // health_dep：健保眷屬人數（2026-12-07），同一套後加欄做法\nvar PAY_LATE_COL_LABEL_ = { job_allow: '職務加給', health_dep: '健保眷屬人數' };\nfunction payColLetter_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }",
-  " *  衝突回 { err: 'master_col_conflict', why }，呼叫端拒絕寫入。沒有這欄、這批也都沒填＝不建欄（跟改版前逐格相同）。 */\nvar PAY_LATE_COLS_ = { master: ['job_allow'] };\nfunction payColLetter_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }"
+  " *  衝突回 { err: 'master_col_conflict', why }，呼叫端拒絕寫入。沒有這欄、這批也都沒填＝不建欄（跟改版前逐格相同）。 */\nvar PAY_LATE_COLS_ = { master: ['job_allow', 'bank_json', 'health_dep'] };   // bank_json（2026-12-09 匯款清單薪資分頁）：同仁匯款帳戶，只有 payroll_bank_set 會寫，見「匯款清單薪資分頁」一節；health_dep：健保眷屬人數（2026-12-07），同一套後加欄做法\nvar PAY_LATE_COL_LABEL_ = { job_allow: '職務加給', bank_json: '匯款帳戶', health_dep: '健保眷屬人數' };\nfunction payColLetter_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }",
+  " *  衝突回 { err: 'master_col_conflict', why }，呼叫端拒絕寫入。沒有這欄、這批也都沒填＝不建欄（跟改版前逐格相同）。 */\nvar PAY_LATE_COLS_ = { master: ['job_allow', 'bank_json'] };   // bank_json（2026-12-09 匯款清單薪資分頁）：同仁匯款帳戶，只有 payroll_bank_set 會寫，見「匯款清單薪資分頁」一節\nfunction payColLetter_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }"
  ],
  [
   "function payColLetter_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }\n/*  taken（2026-12-07 健保眷屬人數，第二個後加欄）：同一次寫入裡「前面已經排好要新增的欄」的欄號；表頭沒有這欄時，候選欄排在它們後面，\n *  兩欄都要新建時才不會搶到同一欄。沒傳＝跟以前一樣。 */\nfunction payLateColInfo_(sh, name, baseN, taken) {\n  const tk = (taken || []).reduce(function (a, c) { return Math.max(a, c); }, 0);\n  if (typeof sh.getLastColumn !== 'function') return { col: Math.max(baseN + 1, tk + 1), exists: false };   // 測試替身沒有這個方法＝當成緊接在後（同 payEnsureCols_ 的略過寫法）\n  const lastC = sh.getLastColumn(), lastR = sh.getLastRow();",
@@ -43,7 +43,7 @@ const PAIRS = [
  ],
  [
   "function payLateErr_(info) {\n  const e = new Error('薪資主檔的' + (PAY_LATE_COL_LABEL_[info && info.name] || '職務加給') + '欄位對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');\n  e.pay_code = info.err;",
-  "function payLateErr_(info) {\n  const e = new Error('薪資主檔的職務加給欄位對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');\n  e.pay_code = info.err;"
+  "function payLateErr_(info) {\n  const e = new Error('薪資主檔後加的欄位（職務加給 job_allow、匯款帳戶 bank_json）對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');\n  e.pay_code = info.err;"
  ],
  [
   "  const values = rows.map(function (r) { return cols.map(function (c) { return r[c] == null ? '' : payCellSafe_(r[c]); }); });\n  const takenA = [];   // 同 payReplaceAll：兩欄都要新建時依序排\n  late.forEach(function (c) {   // 先檢查（還沒寫任何東西）",
@@ -66,8 +66,8 @@ const PAIRS = [
   "function payMasterOut_(rows) {\n  return (rows || []).map(function (r) {"
  ],
  [
-  "  return (rows || []).map(function (r) {\n    if (!r || !LC.some(function (c) { return Object.prototype.hasOwnProperty.call(r, c) && drop(c, r[c]); })) return r;\n    const o = {};",
-  "  return (rows || []).map(function (r) {\n    if (!r || !Object.prototype.hasOwnProperty.call(r, 'job_allow') || !payJobBlank_(r.job_allow)) return r;\n    const o = {};"
+  "  return (rows || []).map(function (r) {\n    if (r && Object.prototype.hasOwnProperty.call(r, 'bank_json')) r = payBankOmit_(r);   // 匯款帳戶（2026-12-09）：主檔回應一律不帶（另走 payroll_bank_get），沒有帳戶欄時回應跟改版前逐位元組相同\n    if (!r || !LC.some(function (c) { return Object.prototype.hasOwnProperty.call(r, c) && drop(c, r[c]); })) return r;\n    const o = {};",
+  "  return (rows || []).map(function (r) {\n    if (r && Object.prototype.hasOwnProperty.call(r, 'bank_json')) r = payBankOmit_(r);   // 匯款帳戶（2026-12-09）：主檔回應一律不帶（另走 payroll_bank_get），沒有帳戶欄時回應跟改版前逐位元組相同\n    if (!r || !Object.prototype.hasOwnProperty.call(r, 'job_allow') || !payJobBlank_(r.job_allow)) return r;\n    const o = {};"
  ],
  [
   "    const o = {};\n    Object.keys(r).forEach(function (k) { if (!drop(k, r[k])) o[k] = r[k]; });\n    return o;",
@@ -90,7 +90,7 @@ const PAIRS = [
   "    message: '金額欄只能留空或填數字（可以有千分位逗號、全形數字），下面這幾格看不懂，這次沒有儲存：' + badAmt.join('、') };\n  const now = nowTaipeiIso();"
  ],
  [
-  "     欄位對不上（表頭重複、要寫的欄有公式或別人的東西）→ payReplaceAll 丟 pay_code，回 master_col_conflict，一格都沒寫。 */\n  /* 健保眷屬人數（health_dep，2026-12-07）照同一條：兩個後加欄（PAY_LATE_COLS_.master）逐欄做「沒有鍵＝保留原值」；重複工號擋下時列出是哪一項對不準。 */\n  const LC = PAY_LATE_COLS_.master;\n  const hasCol = function (m, c) { return Object.prototype.hasOwnProperty.call(m, c); };\n  let rejJob = null;",
+  "     欄位對不上（表頭重複、要寫的欄有公式或別人的東西）→ payReplaceAll 丟 pay_code，回 master_col_conflict，一格都沒寫。 */\n  /* 健保眷屬人數（health_dep，2026-12-07）照同一條：兩個後加欄（PAY_LATE_COLS_.master）逐欄做「沒有鍵＝保留原值」；重複工號擋下時列出是哪一項對不準。 */\n  const LC = PAY_LATE_COLS_.master.filter(function (c) { return c !== 'bank_json'; });   // 匯款帳戶 bank_json 不在這條：它走 payBankKeep_（見下，送來的一律不採信）\n  const hasCol = function (m, c) { return Object.prototype.hasOwnProperty.call(m, c); };\n  let rejJob = null;",
   "     欄位對不上（表頭重複、要寫的欄有公式或別人的東西）→ payReplaceAll 丟 pay_code，回 master_col_conflict，一格都沒寫。 */\n  const hasJob = function (m) { return Object.prototype.hasOwnProperty.call(m, 'job_allow'); };\n  let rejJob = null;"
  ],
  [
@@ -106,8 +106,8 @@ const PAIRS = [
   "          const cs = curBy[k] || [];\n          if (cs.some(function (r) { return hasJob(r) && !payJobBlank_(r.job_allow); }) && (cs.length !== 1 || lackN[k] !== 1)) dup.push(k.split('|')[1]);\n        });"
  ],
  [
-  "        });\n        if (hit) dupLb.push(PAY_LATE_COL_LABEL_[c] || c);\n        keep.push([c, lack]);\n      });\n      if (dup.length) { rejJob = { ok: false, error: 'master_dup_emp', cells: dup,\n        message: '同一家店有重複的員工編號，這幾位的' + dupLb.join('、') + '對不準是哪一列，這次沒有儲存（請重新載入員工設定、刪掉重複的那一列再存）：' + dup.join('、') }; return; }\n      keep.forEach(function (x) {\n        const c = x[0];\n        x[1].forEach(function (m) { const cs = curBy[key(m)] || []; if (cs.length === 1 && hasCol(cs[0], c)) m[c] = cs[0][c]; });\n      });\n      payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));",
-  "        });\n        if (dup.length) { rejJob = { ok: false, error: 'master_dup_emp', cells: dup,\n          message: '同一家店有重複的員工編號，這幾位的職務加給對不準是哪一列，這次沒有儲存（請重新載入員工設定、刪掉重複的那一列再存）：' + dup.join('、') }; return; }\n        lack.forEach(function (m) { const cs = curBy[key(m)] || []; if (cs.length === 1 && hasJob(cs[0])) m.job_allow = cs[0].job_allow; });\n      }\n      payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));"
+  "        });\n        if (hit) dupLb.push(PAY_LATE_COL_LABEL_[c] || c);\n        keep.push([c, lack]);\n      });\n      if (dup.length) { rejJob = { ok: false, error: 'master_dup_emp', cells: dup,\n        message: '同一家店有重複的員工編號，這幾位的' + dupLb.join('、') + '對不準是哪一列，這次沒有儲存（請重新載入員工設定、刪掉重複的那一列再存）：' + dup.join('、') }; return; }\n      keep.forEach(function (x) {\n        const c = x[0];\n        x[1].forEach(function (m) { const cs = curBy[key(m)] || []; if (cs.length === 1 && hasCol(cs[0], c)) m[c] = cs[0][c]; });\n      });\n      payBankKeep_(cur, mine, stMs);   // 匯款帳戶（2026-12-09）：一律沿用試算表現有值，送來的不採信（只有 payroll_bank_set 能改）\n      payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));",
+  "        });\n        if (dup.length) { rejJob = { ok: false, error: 'master_dup_emp', cells: dup,\n          message: '同一家店有重複的員工編號，這幾位的職務加給對不準是哪一列，這次沒有儲存（請重新載入員工設定、刪掉重複的那一列再存）：' + dup.join('、') }; return; }\n        lack.forEach(function (m) { const cs = curBy[key(m)] || []; if (cs.length === 1 && hasJob(cs[0])) m.job_allow = cs[0].job_allow; });\n      }\n      payBankKeep_(cur, mine, stMs);   // 匯款帳戶（2026-12-09）：一律沿用試算表現有值，送來的不採信（只有 payroll_bank_set 能改）\n      payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));"
  ],
  [
   " *  rows＝[{emp_id, total_hours}]（這家店這個月的月結列或計算結果）；wageOvr(emp_id)＝本月工時分頁填的時薪（沒有回 0）。\n *  PAY_MSYNC_FROM 以前的月份一律回 []（不改舊月份的行為）。\n *  健保眷屬人數不合格（2026-12-07 驗收補修；主管 12/02「會影響薪資金額的都要擋」）：試算表被直接改成存檔擋得下的值\n *  （4 以上、負數、小數、「03」、文字）→ 另列 {field:'health_dep', value:原值}，鎖定前擋。判斷跟存檔 payMasterDepBad_ 同一支 payHdepParse_，不另寫。\n *  PAY_HDEP_FROM 以前的月份不看（那些月份不乘眷屬）；沒有這個鍵、空白、0～3 不列（沒填眷屬的人回傳跟改版前相同）。\n *  有填眷屬（1～3）但本人健保費沒填（≤ 0）（Codex 第一輪擋項 1）：引擎不出健保列＝整列少扣 → 列 {field:'health_ins_dep'}，鎖定前擋。\n *  跟「金額沒填」同一種處理：存主檔不擋（員工設定小字紅字），算薪提醒區紅字、鎖定擋。 */\nfunction payMasterAmountMissing_(masterRows, rows, ym, st, wageOvr) {",
