@@ -30,7 +30,15 @@ const C = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
 const NEW_GS = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
 const git = (args) => { try { return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch (e) { return null; } };
 const BASE = process.env.REMIT_BASE || String(git(['merge-base', 'HEAD', 'origin/main']) || '').trim();
-const BASE_GS = BASE ? git(['show', BASE + ':apps-script/Payroll.gs']) : null;
+const BASE_RAW = BASE ? git(['show', BASE + ':apps-script/Payroll.gs']) : null;
+/* 合併進 main 之後，merge-base 就是 main 自己（已經含本功能），拿它當「改版前」會比錯（2026-12-09 #324 合併後 CI 第 7 節兩項紅）。
+   比照 tests/job-allow.test.js：基準已含本功能 → 改用「本版拿掉本功能」（helpers/strip-remit-salary）當改版前；
+   「本功能只有新增、沒動到既有程式」的逐位元組證明改看固定的一對 commit：送審頭 cac95dd 拿掉本功能＝合併前主線 384d6eb（第 7 節）。 */
+const REMIT_MARK = '/* ═══════════════════ 匯款清單「薪資」分頁（';
+const REMIT_PRE = '384d6eb058a1f51a2070378fe616da03a76883a3', REMIT_FEAT = 'cac95ddf232bf54802f63a70059b229b90b9b786';
+const MERGED = !!BASE_RAW && BASE_RAW.indexOf(REMIT_MARK) >= 0;
+const BASE_GS = MERGED ? require('./helpers/strip-remit-salary')(NEW_GS) : BASE_RAW;
+const BASE_LABEL = BASE ? BASE.slice(0, 7) + (MERGED ? '（已含本功能 → 改用本版拿掉本功能）' : '') : '?';
 
 let pass = 0, fail = 0;
 const fails = [];
@@ -221,7 +229,7 @@ console.log('\n══ 4) 匯款帳戶：設定、紀錄、遮碼、全碼、主�
   chk('帳戶格壞了 → bank_bad（名單與讀取都標）', [GET({ admin_key: 'k', store: 'SSLGF' }).rows[1].bank_bad, NL({ admin_key: 'k', ym: '2026-11', scope: ['SSLGF'] }).rows.length], [true, 4]);
 }
 
-console.log('\n══ 5) 沒有帳戶資料時，主檔讀寫跟改版前（' + (BASE ? BASE.slice(0, 7) : '?') + '）逐格相同 ══');
+console.log('\n══ 5) 沒有帳戶資料時，主檔讀寫跟改版前（' + BASE_LABEL + '）逐格相同 ══');
 if (!BASE_GS) { fail++; fails.push('base'); console.log('✗ 讀不到基準 Payroll.gs（不跳過）'); }
 else {
   const a = world(), b = world();
@@ -319,7 +327,12 @@ console.log('\n══ 9) Codex 第一輪（12/09）：存帳戶只寫一格、�
 console.log('\n══ 7) 拿掉本功能（helpers/strip-remit-salary）後 Payroll.gs 跟基準逐位元組相同（＝只有新增，沒動到既有算薪程式） ══');
 {
   const strip = require('./helpers/strip-remit-salary');
-  chk('strip 後跟 ' + (BASE ? BASE.slice(0, 7) : '?') + ' 逐位元組相同', !!BASE_GS && strip(NEW_GS) === BASE_GS, true);
+  if (!MERGED) chk('strip 後跟 ' + BASE_LABEL + ' 逐位元組相同', !!BASE_GS && strip(NEW_GS) === BASE_GS, true);
+  else {
+    const F = git(['show', REMIT_FEAT + ':apps-script/Payroll.gs']), P = git(['show', REMIT_PRE + ':apps-script/Payroll.gs']);
+    chk('（已合併）送審頭 ' + REMIT_FEAT.slice(0, 7) + ' 拿掉本功能後跟合併前主線 ' + REMIT_PRE.slice(0, 7) + ' 逐位元組相同（只有新增的證明，固定這一對 commit）', !!F && !!P && strip(F) === P, true);
+    chk('（已合併）本版拿掉本功能後，這一節、帳戶欄、相關 action 都不剩', [REMIT_MARK, 'bank_json', 'payroll_bank_', 'payroll_net_list', 'PAY_NET_BONUS_KEYS_'].filter((w) => BASE_GS.indexOf(w) >= 0), []);
+  }
   chk('已經是舊寫法就原樣回傳（別支測試的鏈可以重複套）', !!BASE_GS && strip(BASE_GS) === BASE_GS, true);
   let threw = false; try { strip(NEW_GS.replace('payroll_bank_reveal:     handlePayrollBankReveal,', 'payroll_bank_reveal: handlePayrollBankReveal,')); } catch (e) { threw = true; }
   chk('只對得上一部分就丟錯（不會靜靜放過）', threw, true);
