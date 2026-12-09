@@ -9003,8 +9003,22 @@ var PAY_DAY_MAX_H = 10;
    設計：~/加盟名單平台/_brain_out/cap10-newdef/design.md §6.2 */
 function payRestOverList_(date) {
   const stores = [];
+  /* 同一份打卡試算表只讀一次（2026-12-09）：HQ／MZTHQ／SSLHQ 三個總部計薪單位共用總部打卡表，以前三家各讀一次、同一列核定加三遍（12/8 核定 10 小時被報成 30）。
+     來源＝門市表 clock_ss_id（去頭尾空白；貼成網址取 /d/ 後那段）；沒填＝本系統試算表（只有預設店會走到，payHasClock 已擋掉其他沒填的）。
+     先到先用（payStoreList 的店序），掛在第一家名下（＝以前三份一樣多時 payDayLoadOver_ 挑的那家）；不同試算表照舊跨店相加。
+     只影響超時提醒（payroll_rest_check 查詢、09:00 通知）：薪資計算不走這支，payDayLoadOver_／payStoreList／payClockRead 都沒改。 */
+  const seenSrc = {};
+  const srcOf = function (row) {
+    let raw = String((row && row.clock_ss_id) || '').trim();
+    if (!raw) { try { raw = payStore(row.code) === PAY_DEFAULT_STORE ? String(spreadsheetId() || '').trim() : ''; } catch (e) { raw = ''; } }   // 只有預設店留空＝本系統試算表
+    const m = raw.match(/\/d\/([a-zA-Z0-9\-_]+)/);
+    return m ? m[1] : raw;
+  };
   payStoreList().forEach(function (s) {
     if (!payHasClock(s.code)) return;
+    const src = srcOf(s);
+    if (src && seenSrc[src]) return;
+    if (src) seenSrc[src] = true;
     var leave = [];
     try { leave = payClockRead(s.code, 'leave') || []; } catch (e) { leave = []; }   // 讀不到請假＝少算（只會少列，不會多列）
     stores.push({ store: payStore(s.code), store_name: String(s.name || s.code), approved: payClockRead(s.code, 'approved'), leave: leave });
