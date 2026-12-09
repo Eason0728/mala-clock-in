@@ -429,7 +429,7 @@ function payReplaceAll(kind, rows) {
  *   表頭有兩個以上 → 衝突（不猜用哪一個）；
  *   表頭沒有 → 候選＝「表頭最後一個非空欄」的下一欄，那欄任何一格有值或公式 → 衝突（不往後找）。
  *  衝突回 { err: 'master_col_conflict', why }，呼叫端拒絕寫入。沒有這欄、這批也都沒填＝不建欄（跟改版前逐格相同）。 */
-var PAY_LATE_COLS_ = { master: ['job_allow'] };
+var PAY_LATE_COLS_ = { master: ['job_allow', 'bank_json'] };   // bank_json（2026-12-09 匯款清單薪資分頁）：同仁匯款帳戶，只有 payroll_bank_set 會寫，見「匯款清單薪資分頁」一節
 function payColLetter_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
 function payLateColInfo_(sh, name, baseN) {
   if (typeof sh.getLastColumn !== 'function') return { col: baseN + 1, exists: false };   // 測試替身沒有這個方法＝當成緊接在後（同 payEnsureCols_ 的略過寫法）
@@ -463,7 +463,7 @@ function payLateNeed_(info, rows, c) {
   return !!(info && info.exists) || (rows || []).some(function (r) { return r && !payJobBlank_(r[c]); });
 }
 function payLateErr_(info) {
-  const e = new Error('薪資主檔的職務加給欄位對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');
+  const e = new Error('薪資主檔後加的欄位（職務加給 job_allow、匯款帳戶 bank_json）對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');
   e.pay_code = info.err;
   return e;
 }
@@ -1997,6 +1997,7 @@ function payJobBlank_(v) {
 }
 function payMasterOut_(rows) {
   return (rows || []).map(function (r) {
+    if (r && Object.prototype.hasOwnProperty.call(r, 'bank_json')) r = payBankOmit_(r);   // 匯款帳戶（2026-12-09）：主檔回應一律不帶（另走 payroll_bank_get），沒有帳戶欄時回應跟改版前逐位元組相同
     if (!r || !Object.prototype.hasOwnProperty.call(r, 'job_allow') || !payJobBlank_(r.job_allow)) return r;
     const o = {};
     Object.keys(r).forEach(function (k) { if (k !== 'job_allow') o[k] = r[k]; });
@@ -4774,6 +4775,7 @@ function handlePayrollMasterSet(body) {
           message: '同一家店有重複的員工編號，這幾位的職務加給對不準是哪一列，這次沒有儲存（請重新載入員工設定、刪掉重複的那一列再存）：' + dup.join('、') }; return; }
         lack.forEach(function (m) { const cs = curBy[key(m)] || []; if (cs.length === 1 && hasJob(cs[0])) m.job_allow = cs[0].job_allow; });
       }
+      payBankKeep_(cur, mine, stMs);   // 匯款帳戶（2026-12-09）：一律沿用試算表現有值，送來的不採信（只有 payroll_bank_set 能改）
       payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));
     })) return PAY_BUSY_;
   } catch (err) {
@@ -10447,6 +10449,387 @@ function handlePayrollLeaveEventSet(body) {
   return { ok: true, saved: incoming.length };
 }
 
+/* ═══════════════════ 匯款清單「薪資」分頁（2026-12-09，管理系統 modules/remit；docs/remit-salary/progress.md） ═══════════════════
+ * 主管定案（做法 C）：只在鎖月後出現；一人一筆、兩店分兩筆；實付 0 不列、負數照列（畫面標紅、不可標記）；不做網銀檔；不推損益。
+ * 金額＝payroll_run.net（＝薪資單「實付金額」，鎖定後不再變），只讀 run 全部 final 的店月，不重算、不寫 run／item／損益快照。
+ * 薪資單上的獎金（獎金分頁的業績／績效／專案、全勤／績效獎金、自訂加薪、手動明細）都已經在 net 裡（薪資計算的加項 → 應收 → 實付）；
+ *   bonus／bonus_items 只是把 bonus_* 這幾行（業績／績效／專案獎金；全勤 attend_bonus 不算，主管 12/09）另外列出來給財務看，不另外加。
+ * 同仁匯款帳戶存主檔 bank_json 欄（PAY_LATE_COLS_，跟職務加給同一套照表頭名字寫）：
+ *   只有 payroll_bank_set 能改，每次記 payroll_bank_log（誰、何時、改前改後原值）＋操作紀錄（遮中段）；
+ *   payroll_master_set 一律沿用試算表現有值（payBankKeep_），主檔回應一律不帶（payMasterOut_ → payBankOmit_）。
+ * ⚠ 這一節不碰任何金額計算；store 一律用薪資門市代碼（跟管理系統 payroll.store@X 的 X 同一套，不必對照平台單位）。 */
+var PAY_BANK_FIELDS_ = ['bank_code', 'bank_name', 'branch', 'acct_name', 'acct_no'];
+var PAY_BANK_LOG_SHEET_ = 'payroll_bank_log';
+var PAY_BANK_LOG_COLS_ = ['ts', 'store', 'emp_id', 'name', 'operator', 'before_json', 'after_json'];
+var PAY_NET_BONUS_KEYS_ = /^bonus_/;   // 主管 2026-12-09：其中獎金只算獎金分頁的業績／績效／專案（bonus_sales／bonus_perf／bonus_project）；全勤 attend_bonus 不算
+
+function payBankStr_(v) { return v == null ? '' : String(v).trim(); }
+function payBankBlank_(v) { return payBankStr_(v) === ''; }
+function payBankCmp_(a, b) { return a === b ? 0 : (a < b ? -1 : 1); }
+/** 主檔列拿掉 bank_json（複本，不動讀取快取裡的物件） */
+function payBankOmit_(r) {
+  const o = {};
+  Object.keys(r).forEach(function (k) { if (k !== 'bank_json') o[k] = r[k]; });
+  return o;
+}
+/** 主檔 bank_json 格 → { bank:{五欄}|null, bad:true|undefined }。空白＝沒有帳戶；看不懂＝bad（畫面標「帳戶資料壞了」）。 */
+function payBankParse_(v) {
+  const s = payBankStr_(v);
+  if (!s) return { bank: null };
+  let o = null;
+  try { o = JSON.parse(s); } catch (e) { o = null; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return { bank: null, bad: true };
+  const b = {};
+  PAY_BANK_FIELDS_.forEach(function (k) { b[k] = payBankStr_(o[k]); });
+  return b.acct_no ? { bank: b } : { bank: null, bad: true };
+}
+/** 帳號遮中段：數字留前 3 後 4（7 碼以下只留後 3） */
+function payBankMask_(no) {
+  const d = String(no == null ? '' : no).replace(/[^0-9]/g, '');
+  if (!d) return '';
+  if (d.length <= 7) return '•••' + d.slice(-3);
+  return d.slice(0, 3) + new Array(d.length - 6).join('•') + d.slice(-4);
+}
+function payBankMaskedView_(b) {
+  if (!b) return null;
+  return { bank_code: b.bank_code, bank_name: b.bank_name, branch: b.branch, acct_name: b.acct_name, acct_mask: payBankMask_(b.acct_no) };
+}
+function payBankText_(b) { return b ? [b.bank_code, b.bank_name, b.branch, payBankMask_(b.acct_no)].filter(Boolean).join(' ') : '（沒有帳戶）'; }
+/** 送來的帳戶 → { bank } ｜ { clear:true } ｜ { err }（規則同管理系統廠商帳戶 checkVendor，另外帳號、銀行代碼必填）。 */
+function payBankClean_(x) {
+  if (x === null) return { clear: true };
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return { err: '帳戶格式不對' };
+  const b = {};
+  for (let i = 0; i < PAY_BANK_FIELDS_.length; i++) {
+    const v = x[PAY_BANK_FIELDS_[i]];
+    if (v != null && typeof v !== 'string' && typeof v !== 'number') return { err: '帳戶格式不對' };
+    b[PAY_BANK_FIELDS_[i]] = payBankStr_(v);
+  }
+  b.acct_no = b.acct_no.replace(/\s+/g, '');
+  if (PAY_BANK_FIELDS_.every(function (k) { return !b[k]; })) return { clear: true };
+  if (!/^\d{3}$/.test(b.bank_code)) return { err: '銀行代碼要是 3 位數字' };
+  if (b.bank_name.length > 30) return { err: '銀行名稱最多 30 字' };
+  if (b.branch.length > 30) return { err: '分行最多 30 字' };
+  if (b.acct_name.length > 60) return { err: '戶名最多 60 字' };
+  const digits = b.acct_no.replace(/-/g, '');
+  if (!/^[0-9-]+$/.test(b.acct_no) || digits.length < 6 || digits.length > 16 || /^-|-$|--/.test(b.acct_no)) return { err: '帳號只能是 6～16 位數字（可用 - 分段）' };
+  return { bank: b };
+}
+function payBankJson_(b) {
+  if (!b) return '';
+  const o = {};
+  PAY_BANK_FIELDS_.forEach(function (k) { o[k] = b[k]; });
+  return JSON.stringify(o);
+}
+
+/** payroll_master_set 寫回前（鎖內）：本店要整批換掉的那些舊列（cur 裡 store＝st）照工號把 bank_json 帶到送來的列，送來的 bank_json 一律丟掉。
+ *  同店同工號舊列兩列以上、或送來的列有兩列同工號，而且舊列有帳戶 → 對不準，丟 master_dup_emp（呼叫端回錯、一格不寫）。
+ *  以工號為鍵的表一律 Object.create(null)（Codex 12/09 擋項 2：工號 constructor／__proto__ 不能撞到物件內建屬性）。 */
+function payBankKeep_(cur, mine, st) {
+  const old = Object.create(null);
+  (cur || []).forEach(function (r) {
+    if (!r || payStore(r.store) !== st) return;
+    const k = payBankStr_(r.emp_id);
+    (old[k] = old[k] || []).push(r);
+  });
+  const seen = Object.create(null);
+  (mine || []).forEach(function (m) {
+    if (!m || typeof m !== 'object') return;
+    delete m.bank_json;
+    const k = payBankStr_(m.emp_id);
+    seen[k] = (seen[k] || 0) + 1;
+  });
+  const bad = [];
+  Object.keys(seen).forEach(function (k) {
+    const os = old[k] || [];
+    if ((os.length > 1 || seen[k] > 1) && os.some(function (r) { return !payBankBlank_(r.bank_json); })) bad.push(k);
+  });
+  if (bad.length) {
+    const e = new Error('同一家店有重複的員工編號，這幾位的匯款帳戶對不準是哪一列，這次沒有儲存（請重新載入員工設定、刪掉重複的那一列再存）：' + bad.join('、'));
+    e.pay_code = 'master_dup_emp';
+    throw e;
+  }
+  (mine || []).forEach(function (m) {
+    if (!m || typeof m !== 'object') return;
+    const os = old[payBankStr_(m.emp_id)] || [];
+    if (os.length === 1 && Object.prototype.hasOwnProperty.call(os[0], 'bank_json')) m.bank_json = os[0].bank_json;
+  });
+}
+
+/** 有門市範圍時的允許清單（payScopeNorm_ 過的代碼陣列）；null＝不限 */
+function payNetScope_(body) {
+  const sc = payScopeOf_(body);
+  return Array.isArray(sc) ? sc : null;
+}
+function payNetStatus_(rows) {
+  if (!rows.length) return 'none';
+  const nf = rows.filter(function (r) { return String(r.status) === 'final'; }).length;
+  return nf === rows.length ? 'final' : (nf ? 'mixed' : 'draft');
+}
+
+/** payroll_net_list {ym, store?}：已鎖定店月的每人實付（純讀取）。
+ *  回 { ok, ym, stores:[{store,name,dzy_node,status,people,total}], rows:[{store,emp_id,name,is_full_time,net,bonus,bonus_items,left,bank,bank_bad}] }。
+ *  stores 列出負責範圍內每家店這個月的狀態（草稿／沒資料只回狀態，不回任何金額）；rows 只有 final 的店、實付四捨五入不是 0 的人（負數照列）。 */
+function handlePayrollNetList(body) {
+  if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  const ym = String((body && body.ym) || '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) return { ok: false, error: 'bad_ym' };
+  const allow = payNetScope_(body);
+  const one = payBankStr_(body.store) ? payScopeNorm_(body.store) : '';
+  const okSt = function (c) { return (!allow || allow.indexOf(c) >= 0) && (!one || c === one); };
+  const runBy = Object.create(null);
+  payRead('run').forEach(function (r) {
+    if (String(r.ym) !== ym) return;
+    const c = payScopeNorm_(r.store);
+    (runBy[c] = runBy[c] || []).push(r);
+  });
+  const meta = Object.create(null), order = [];
+  payRead('store').forEach(function (s) {
+    const c = payScopeNorm_(s.code);
+    if (meta[c]) return;
+    meta[c] = { name: payBankStr_(s.name), dzy_node: payBankStr_(s.dzy_node), sort: Number(s.sort) || 0, active: String(s.active).toLowerCase() !== 'false' };
+    order.push(c);
+  });
+  Object.keys(runBy).forEach(function (c) { if (!meta[c]) { meta[c] = { name: '', dzy_node: '', sort: 9999, active: true }; order.push(c); } });
+  const codes = order.filter(function (c) { return okSt(c) && (meta[c].active || runBy[c]); })
+    .sort(function (a, b) { return (meta[a].sort - meta[b].sort) || payBankCmp_(a, b); });
+  const anyFinal = codes.some(function (c) { return payNetStatus_(runBy[c] || []) === 'final'; });
+  const itemsBy = Object.create(null), masterBy = Object.create(null);
+  if (anyFinal) {
+    payRead('item').forEach(function (i) {
+      if (String(i.ym) !== ym || String(i.item_type) !== 'earning' || !PAY_NET_BONUS_KEYS_.test(String(i.item_key))) return;
+      const k = payScopeNorm_(i.store) + '|' + payBankStr_(i.emp_id);
+      (itemsBy[k] = itemsBy[k] || []).push({ label: String(i.item_label == null ? '' : i.item_label), amount: Number(i.amount) || 0 });
+    });
+    payRead('master').forEach(function (m) {
+      const k = payScopeNorm_(m.store) + '|' + payBankStr_(m.emp_id);
+      (masterBy[k] = masterBy[k] || []).push(m);
+    });
+  }
+  const rows = [];
+  const stores = codes.map(function (c) {
+    const rs = runBy[c] || [], status = payNetStatus_(rs);
+    const out = { store: c, name: meta[c].name || c, dzy_node: meta[c].dzy_node, status: status };
+    if (status !== 'final') return out;
+    let people = 0, total = 0;
+    rs.slice().sort(function (a, b) { return payBankCmp_(payBankStr_(a.emp_id), payBankStr_(b.emp_id)); }).forEach(function (r) {
+      const raw = Number(r.net);
+      const net = (isFinite(raw) && payBankStr_(r.net) !== '') ? Math.round(raw) : null;
+      if (net === 0) return;   // 定案 6：實付 0 不列
+      const id = payBankStr_(r.emp_id), k = c + '|' + id;
+      const ms = masterBy[k] || [];
+      let bk = { bank: null };
+      if (ms.length === 1) bk = payBankParse_(ms[0].bank_json);
+      else if (ms.length > 1 && ms.some(function (m) { return !payBankBlank_(m.bank_json); })) bk = { bank: null, bad: true };   // 同店同工號兩列：對不準就不給帳戶
+      const bi = itemsBy[k] || [];
+      const lv = ms.length === 1 ? payDateStr(ms[0].leave_date) : '';
+      const row = { store: c, emp_id: id, name: String(r.name == null ? '' : r.name),
+        is_full_time: String(r.is_full_time).toLowerCase() === 'true' || r.is_full_time === true,
+        net: net, bonus: Math.round(bi.reduce(function (t, x) { return t + x.amount; }, 0)), bonus_items: bi,
+        left: !!lv && lv.slice(0, 7) === ym, bank: payBankMaskedView_(bk.bank) };
+      if (net === null) row.net_bad = true;
+      if (bk.bad) row.bank_bad = true;
+      rows.push(row);
+      people++;
+      if (net !== null) total += net;
+    });
+    out.people = people;
+    out.total = total;
+    return out;
+  });
+  return { ok: true, ym: ym, stores: stores, rows: rows };
+}
+
+/** payroll_bank_reveal {ym, store}：某店某月（已鎖定）名單上每人的帳號全碼。每次記一筆操作紀錄（記不進去就不給）。 */
+function handlePayrollBankReveal(body) {
+  if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  const ym = String((body && body.ym) || '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) return { ok: false, error: 'bad_ym' };
+  if (!payBankStr_(body.store)) return { ok: false, error: 'store_required' };
+  const st = payStore(payBankStr_(body.store)), c = payScopeNorm_(st);
+  const list = handlePayrollNetList({ admin_key: body.admin_key, ym: ym, store: c });
+  if (!list.ok) return list;
+  const sInfo = list.stores.filter(function (s) { return s.store === c; })[0];
+  if (!sInfo || sInfo.status !== 'final') return { ok: false, error: 'not_final', message: ym + ' 這家店還沒鎖定，沒有匯款名單' };
+  const masterBy = Object.create(null);
+  payRead('master').forEach(function (m) {
+    if (payScopeNorm_(m.store) !== c) return;
+    const k = payBankStr_(m.emp_id);
+    (masterBy[k] = masterBy[k] || []).push(m);
+  });
+  const accts = Object.create(null);
+  let n = 0;
+  list.rows.forEach(function (r) {
+    const ms = masterBy[r.emp_id] || [];
+    const b = ms.length === 1 ? payBankParse_(ms[0].bank_json).bank : null;
+    if (b) { accts[r.emp_id] = { acct_no: b.acct_no }; n++; }
+  });
+  if (!payWriteLocked_(['audit'], function () {
+    payAppend('audit', [{ ts: nowTaipeiIso(), ym: ym, action: 'bank_reveal', operator: String(body.operator || 'admin'),
+                          reason: '匯款清單看帳號全碼：' + n + ' 人', store: st }]);
+  })) return PAY_BUSY_;
+  return { ok: true, ym: ym, store: c, accts: accts };
+}
+
+/** 匯款帳戶修改紀錄分頁（第一次寫才建）。create=false 時沒有就回 null。 */
+function payBankLogSheet_(create) {
+  const ss = getSS();
+  let sh = ss.getSheetByName(PAY_BANK_LOG_SHEET_);
+  if (!sh && create) {
+    sh = ss.insertSheet(PAY_BANK_LOG_SHEET_);
+    sh.getRange(1, 1, 1, PAY_BANK_LOG_COLS_.length).setValues([PAY_BANK_LOG_COLS_]);
+  }
+  return sh || null;
+}
+function payBankLogRows_() {
+  const sh = payBankLogSheet_(false);
+  if (!sh) return [];
+  return readSheetAsObjects(sh).rows.map(stripRowIndex).filter(function (l) { return !payBankBlank_(l.emp_id); });   // 倒回時清空的列不算
+}
+/** 追加一筆帳戶修改紀錄；回 undo()（把剛寫的那一列清空——後面的操作紀錄寫不進去、主檔倒回時，修改紀錄也一起倒回，Codex 12/09）。 */
+function payBankLogAppend_(row) {
+  const sh = payBankLogSheet_(true);
+  const r0 = sh.getLastRow() + 1;
+  const rg = sh.getRange(r0, 1, 1, PAY_BANK_LOG_COLS_.length);
+  if (typeof rg.setNumberFormat === 'function') rg.setNumberFormat('@');   // 工號 0007、帳號前導零不被轉成數字
+  rg.setValues([PAY_BANK_LOG_COLS_.map(function (k) { return row[k] == null ? '' : payCellSafe_(String(row[k])); })]);
+  payFlush_();
+  return function undo() {
+    sh.getRange(r0, 1, 1, PAY_BANK_LOG_COLS_.length).setValues([PAY_BANK_LOG_COLS_.map(function () { return ''; })]);
+    payFlush_();
+  };
+}
+
+/** 帳戶版本（給 payroll_bank_set 的樂觀鎖）：遮好的帳戶＋這位同仁最後一筆修改紀錄的時間＋修改紀錄筆數。
+ *  筆數：同一秒內兩次只改遮掉的中段時，遮碼與時間都一樣，靠筆數分辨（Codex 12/09）。
+ *  不含全碼、也不含全碼的雜湊（中段只有幾碼，雜湊可以被猜回來）。 */
+function payBankRev_(p, last) {
+  return (p.bad ? 'bad' : JSON.stringify(payBankMaskedView_(p.bank))) + '|' + String(last ? last.ts : '') + '|' + String(last ? last.n : 0);
+}
+/** 本店每位同仁的帳戶修改紀錄：{ emp_id: { ts:最後一筆的時間, n:筆數 } } */
+function payBankLastTs_(c) {
+  const out = Object.create(null);
+  payBankLogRows_().forEach(function (l) {
+    if (payScopeNorm_(l.store) !== c) return;
+    const k = payBankStr_(l.emp_id), o = out[k] || (out[k] = { ts: '', n: 0 });
+    o.ts = String(l.ts == null ? '' : l.ts); o.n++;
+  });
+  return out;
+}
+
+/** payroll_bank_get {store}：本店主檔每位同仁的匯款帳戶（**只給遮中段**，給薪資頁員工設定顯示用）＋版本 rev＋最近 5 筆修改紀錄（遮中段）。純讀取。
+ *  全碼只能經 payroll_bank_reveal（每次留操作紀錄）；這支任何情況都不回全碼（驗收 2026-12-09）。 */
+function handlePayrollBankGet(body) {
+  if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  const st = payStore(body.store), c = payScopeNorm_(st);
+  const logBy = Object.create(null), last = Object.create(null);
+  payBankLogRows_().forEach(function (l) {
+    if (payScopeNorm_(l.store) !== c) return;
+    const k = payBankStr_(l.emp_id), ts = String(l.ts == null ? '' : l.ts), o = last[k] || (last[k] = { ts: '', n: 0 });
+    o.ts = ts; o.n++;
+    (logBy[k] = logBy[k] || []).push({ ts: ts, operator: String(l.operator == null ? '' : l.operator),
+      before: payBankText_(payBankParse_(l.before_json).bank), after: payBankText_(payBankParse_(l.after_json).bank) });
+  });
+  const rows = payRead('master').filter(function (m) { return payScopeNorm_(m.store) === c; }).map(function (m) {
+    const p = payBankParse_(m.bank_json), id = payBankStr_(m.emp_id);
+    const o = { emp_id: id, name: String(m.name == null ? '' : m.name), bank: payBankMaskedView_(p.bank), rev: payBankRev_(p, last[id]),
+                log: (logBy[id] || []).slice(-5).reverse() };
+    if (p.bad) o.bank_bad = true;
+    return o;
+  });
+  return { ok: true, store: st, rows: rows };
+}
+
+/** payroll_bank_set {store, emp_id, bank:{bank_code,bank_name,branch,acct_name,acct_no}|null, rev}
+ *  rev＝payroll_bank_get 給的版本：跟現在不同＝別人剛改過，回 conflict 不存。
+ *  bank.acct_no 空白、其他欄有填＝帳號沿用現在的（畫面看不到全碼，不改帳號時留空）；沒有舊帳號就要填。bank null 或五欄全空＝刪掉帳戶。
+ *  寫主檔（鎖內重讀、只寫這一列的 bank_json 那一格，payBankCellPut_）→ 記 payroll_bank_log（改前改後原值）＋操作紀錄（遮中段）；
+ *  紀錄寫不進去就把主檔那一格與已寫的修改紀錄都倒回去。回應只給遮中段。 */
+/** 鎖內讀主檔原樣（不經讀取快取，跟 readSheetAsObjects 同樣照表頭名字對欄）：[{ row:試算表列號（表頭是第 1 列）, m:該列物件 }] */
+function payBankMasterRows_(sh) {
+  const vals = sh.getDataRange().getValues();
+  const hdr = vals[0] || [], out = [];
+  for (let i = 1; i < vals.length; i++) {
+    const m = {};
+    hdr.forEach(function (h, j) { m[h] = vals[i][j]; });
+    out.push({ row: i + 1, m: m });
+  }
+  return out;
+}
+/** 只寫主檔第 row 列的 bank_json 那一格（Codex 12/09 擋項 1）：不整張寫回，別列（別人、別店）的格子與公式一格都不碰。
+ *  欄位照表頭名字找（payLateColInfo_，跟 payReplaceAll 的後加欄同一套：表頭重複、那欄有公式、要新增的位置已有東西 → 丟 master_col_conflict，一格都沒寫）；
+ *  表頭還沒有 bank_json 就先寫表頭（位置同 payReplaceAll 會建的位置）。回 undo()：倒回這一格與這次新建的表頭。 */
+function payBankCellPut_(sh, row, want) {
+  const late = PAY_LATE_COLS_.master;
+  const baseN = PAY_SHEETS.master.filter(function (c) { return late.indexOf(c) < 0; }).length;
+  const info = payLateColInfo_(sh, 'bank_json', baseN);
+  if (info.err) throw payLateErr_(info);
+  const label = PAY_SHEET_NAME.master || 'master', inv = function () { payInvalidate('master'); };
+  payEnsureCols_(sh, info.col);
+  const undos = [];
+  try {
+    if (!info.exists) undos.push(paySafePut_(sh, 1, 1, 1, [['bank_json']], sh.getRange(1, info.col, 1, 1).getValues(), label, inv, info.col));
+    undos.push(paySafePut_(sh, row, 1, 1, [[payCellSafe_(want)]], sh.getRange(row, info.col, 1, 1).getValues(), label, inv, info.col));
+  } catch (err) {
+    for (let i = undos.length - 1; i >= 0; i--) { try { undos[i](); } catch (e2) { /* 已在 paySafePut_ 的訊息裡 */ } }
+    throw err;
+  }
+  inv();
+  return function undo() { for (let i = undos.length - 1; i >= 0; i--) undos[i](); };
+}
+function handlePayrollBankSet(body) {
+  if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  const id = payBankStr_(body.emp_id);
+  if (!PAY_EMP_ID_RE_.test(id)) return PAY_BAD_EMP_ID_;
+  const st = payStore(body.store), c = payScopeNorm_(st);
+  if (typeof body.rev !== 'string') return { ok: false, error: 'bad_request', message: '缺少帳戶版本，請重新整理再改' };
+  const x = body.bank;
+  if (x !== null && (!x || typeof x !== 'object' || Array.isArray(x))) return { ok: false, error: 'bad_bank', message: '帳戶格式不對' };
+  const keepNo = x !== null && payBankBlank_(x.acct_no) && PAY_BANK_FIELDS_.some(function (k) { return k !== 'acct_no' && !payBankBlank_(x[k]); });
+  let res = null;
+  try {
+    if (!payWriteLocked_(['master', 'audit'], function () {
+      const msh = paySheet('master');
+      const hit = payBankMasterRows_(msh).filter(function (x) { return payScopeNorm_(x.m.store) === c && payBankStr_(x.m.emp_id) === id; });
+      if (!hit.length) { res = { ok: false, error: 'not_found', message: '本店薪資主檔找不到編號 ' + id }; return; }
+      if (hit.length > 1) { res = { ok: false, error: 'master_dup_emp', cells: [id], message: '本店薪資主檔有兩列都是編號 ' + id + '，請先刪掉重複的那一列再設定帳戶' }; return; }
+      const m = hit[0].m, old = payBankParse_(m.bank_json);
+      if (!old.bad && payBankRev_(old, payBankLastTs_(c)[id]) !== body.rev) { res = { ok: false, error: 'conflict', message: '這位同仁的帳戶剛被別人改過，請重新整理再改' }; return; }
+      let send = x;
+      if (keepNo) {
+        if (!old.bank) { res = { ok: false, error: 'bad_bank', message: '請填帳號（這位同仁還沒有帳號可以沿用）' }; return; }
+        send = {};
+        PAY_BANK_FIELDS_.forEach(function (k) { send[k] = x[k]; });
+        send.acct_no = old.bank.acct_no;
+      }
+      const cl = payBankClean_(send);
+      if (cl.err) { res = { ok: false, error: 'bad_bank', message: cl.err }; return; }
+      const want = cl.clear ? '' : payBankJson_(cl.bank);
+      const oldJ = old.bank ? payBankJson_(old.bank) : '';
+      if (!old.bad && oldJ === want) { res = { ok: true, unchanged: true, bank: payBankMaskedView_(cl.bank || null) }; return; }
+      const before = payBankStr_(m.bank_json);
+      const undo = payBankCellPut_(msh, hit[0].row, want);
+      let undoLog = null;
+      try {
+        const now = nowTaipeiIso(), op = String(body.operator || 'admin'), nm = String(m.name == null ? '' : m.name);
+        undoLog = payBankLogAppend_({ ts: now, store: st, emp_id: id, name: nm, operator: op, before_json: before, after_json: want });
+        payAppend('audit', [{ ts: now, ym: '', action: 'bank_set', operator: op, store: st,
+          reason: '匯款帳戶 ' + id + ' ' + nm + '：' + (old.bad ? '（格式壞了）' : payBankText_(old.bank)) + ' → ' + payBankText_(cl.bank || null) }]);
+      } catch (err) {
+        if (undoLog) { try { undoLog(); } catch (e2) { try { console.error('帳戶修改紀錄倒回失敗：' + e2); } catch (e3) {} } }
+        undo();
+        throw err;
+      }
+      res = { ok: true, bank: payBankMaskedView_(cl.bank || null) };
+    })) return PAY_BUSY_;
+  } catch (err) {
+    if (err && err.pay_code) return { ok: false, error: err.pay_code, message: String(err.message || err) };
+    throw err;
+  }
+  return res;
+}
+/* ═══════════════════ 匯款清單「薪資」分頁 END ═══════════════════ */
+
 /* ═══════════════════ 門市範圍（body.scope）守門與回應裁切 ═══════════════════
  * 管理系統（平台）負責門市權限，經 Mac mini 代轉時每個薪資請求都帶 body.scope：
  *   沒有欄位／'*' → 不限制（舊路與系統管理者）；字串陣列 → 只能碰名單內的門市；其他形狀 → scope_bad。
@@ -10490,6 +10873,7 @@ function payScopeGuard_(action, body) {
   /* 從打卡名冊建立：會把整個打卡名冊（共用打卡表時含別店的人）寫進主檔，不經 emp_out_of_scope 檢查 → 限系統管理者（fix2-3） */
   if (action === 'payroll_bootstrap') return payScopeDeny_('admin_only');
   if (action === 'payroll_store_get') return null;
+  if (action === 'payroll_net_list' && !String(body.store == null ? '' : body.store).trim()) return null;   // 匯款清單薪資（2026-12-09）：沒帶門市＝handler 只回負責門市（payNetScope_）
   const st = payScopeNorm_(body.store);
   const inL = function (s) { return sc.indexOf(s) >= 0; };
   /* 操作紀錄（唯讀）：沒帶 store＝由 handler 只留負責門市的列；帶了就要在負責範圍內 */
@@ -10530,11 +10914,11 @@ function payScopeGuard_(action, body) {
       if (!inL(ps) && !inL(as)) return payScopeDeny_('打卡對照的門市 ' + (ps || '（空白）') + '／' + (as || '（空白）') + ' 不在負責範圍');
     }
   }
-  if (action === 'payroll_input_set' || action === 'payroll_leave_event_set' || action === 'payroll_bonus_set' || action === 'payroll_support_decide' || action === 'payroll_hol_emp_set') {
+  if (action === 'payroll_input_set' || action === 'payroll_leave_event_set' || action === 'payroll_bonus_set' || action === 'payroll_support_decide' || action === 'payroll_hol_emp_set' || action === 'payroll_bank_set') {
     const listOf = function (arr) { return (Array.isArray(arr) ? arr : []).map(function (r) { return r && r.emp_id; }); };
     const ids = action === 'payroll_input_set'
       ? Object.keys(body.inputs && typeof body.inputs === 'object' ? body.inputs : {})
-      : action === 'payroll_support_decide' ? [body.emp_id]
+      : (action === 'payroll_support_decide' || action === 'payroll_bank_set') ? [body.emp_id]
       : action === 'payroll_hol_emp_set' ? (Array.isArray(body.emp_ids) ? body.emp_ids : [])
       : listOf(action === 'payroll_bonus_set' ? body.bonuses : body.events);
     const own = {};
@@ -10576,7 +10960,7 @@ function payScopeWrap_(handlers) {
       if (deny) return deny;
       /* 有範圍時 store 先正規化（trim＋大寫）再交給 handler（final review I3）：
          守門比的是正規化後的代碼，handler 不正規化，' cf ' 會寫成另一家「店」。'*'／沒欄位不動。 */
-      if (Array.isArray(payScopeOf_(body)) && action !== 'payroll_audit_get') {   // 操作紀錄的 store 可以空白（＝負責的全部門市），不能被補成預設店
+      if (Array.isArray(payScopeOf_(body)) && action !== 'payroll_audit_get' && !(action === 'payroll_net_list' && !String(body.store == null ? '' : body.store).trim())) {   // 匯款清單薪資（2026-12-09）沒帶門市＝負責的全部門市，同樣不補預設店   // 操作紀錄的 store 可以空白（＝負責的全部門市），不能被補成預設店
         body.store = payScopeNorm_(body.store);
         if (action === 'payroll_master_set' && Array.isArray(body.master)) {
           body.master.forEach(function (m) { if (m && String(m.store == null ? '' : m.store).trim()) m.store = payScopeNorm_(m.store); });
@@ -10649,6 +11033,10 @@ const PAYROLL_HANDLERS = {
   payroll_support_decide:  handlePayrollSupportDecide,
   pnlPayroll:              handlePnlPayroll_,
   pnlLaborEstimate:        handlePnlLaborEstimate_,
+  payroll_net_list:        handlePayrollNetList,      // 匯款清單薪資分頁（2026-12-09）：已鎖定月份每人實付，純讀取
+  payroll_bank_get:        handlePayrollBankGet,      // 員工設定：本店同仁匯款帳戶＋最近修改紀錄，純讀取
+  payroll_bank_set:        handlePayrollBankSet,      // 員工設定：改一位同仁的匯款帳戶（記 payroll_bank_log＋操作紀錄）
+  payroll_bank_reveal:     handlePayrollBankReveal,   // 匯款清單薪資分頁：看某店某月帳號全碼（記操作紀錄）
 };
 payScopeWrap_(PAYROLL_HANDLERS);
 payBrWrap_(PAYROLL_HANDLERS);   // 一次讀回多張（PAY_BATCH_READ，2026-12-06）：只包 payroll_month／calc／finalize／input_set（＋payroll_status 帶 batch_read 時附比對紀錄）；關＝直接呼叫原 handler
