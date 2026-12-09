@@ -16,7 +16,7 @@ const RANGE = "  /* w3 才用的兩種（2026-12-07）：ym1＝ym 前後各一�
 const FN_BEGIN = '/* ═══ w3 匯出（2026-12-07）';
 const FN_END = '/* 讀取上限（Codex 217 r1 擋項三，2026-11-23）：';
 module.exports = function stripShadowW3(src) {
-  let s = String(src);
+  let s = require('./strip-asof-rotate')(String(src));   // 2026-12-09 每日重算排程修正（晚於 w3）一起拿掉：經過這支的舊基準比對都不受影響
   const cnt = (x) => s.split(x).length - 1;
   const n = [cnt(HEAD_BEGIN), cnt(HEAD_END), cnt(DISPATCH), cnt(RANGE), cnt(FN_BEGIN)];
   if (n.every((x) => x === 0)) return s;
