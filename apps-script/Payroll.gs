@@ -7948,29 +7948,111 @@ function payReadNoCreate_(kind) {
 /* 每天 06:00 自動重算草稿（Eason 2026-11-17）：有薪資主檔的門市，重算「本月（算到昨天）」。
    上個月只在草稿還停在月中數字（as_of 有值）時換成整月一次；已經是整月的上個月草稿不再每天重寫——
    會計看過的數字不可以無聲被換掉，鎖定前的重算比對（payLockStale_）才提醒得到（獨立審查 #1）。
-   已鎖定的月份不碰；任何一家失敗只記通知匣，不影響其他家。觸發器用 payroll_rest_trigger_setup 一起建。 */
-function payAsOfDaily() {
-  const today = todayTaipeiStr(), cur = today.slice(0, 7), prev = pnlPrevYm_(cur);
-  const masters = payRead('master'), fails = [], done = [];
-  const t0 = Date.now();
+   已鎖定的月份不碰；任何一家失敗只記通知匣，不影響其他家。觸發器用 payroll_rest_trigger_setup 一起建。
+   2026-12-09 排程修正（只動順序與守門，算法 handlePayrollCalc／payCalcOne 一個字沒動）：
+   ①先把「要算的店月」整理好再開始計時：已鎖定、整月的上個月、1 號的本月本來就不算，不再被時間守門列成失敗（以前已鎖的 11 月也進告警）。
+   ②本月優先、草稿最舊（run_at 最早）的店先算＝昨天沒輪到的店今天排最前面；上個月的月中草稿排在本月之後。
+   ③時間不夠時排一個幾分鐘後的一次性觸發器（payAsOfDailyCont）接著算，同一時間最多一個、一天最多接 PAY_ASOF_CONT_MAX_ 次，
+     每次都要有進展才再接；接續狀態放指令碼快取（不新增指令碼屬性：光復已滿 50 個）。
+   ④告警只在最後一次發：真的算失敗的＋到最後都沒輪到的。 */
+var PAY_ASOF_BUDGET_MS_ = 270000;                 // 每次觸發器開始新的一家前，已經跑超過這麼久就停（Apps Script 單次上限 6 分鐘）
+var PAY_ASOF_CONT_FN_ = 'payAsOfDailyCont';      // 接續用的一次性觸發器 handler
+var PAY_ASOF_CONT_DELAY_MS_ = 3 * 60 * 1000;     // 幾分鐘後接續
+var PAY_ASOF_CONT_MAX_ = 6;                       // 一天最多接續幾次（加上 06:00 那次，最多 7 次）
+var PAY_ASOF_CHAIN_KEY_ = 'PAY_ASOF_CHAIN';      // 指令碼快取鍵：{day, hop, err:{'店 月':'原因'}}（不是指令碼屬性）
+function payAsOfDaily() { return payAsOfRun_(false); }
+/** 接續那幾次：先刪掉觸發自己的一次性觸發器（不留殘骸），再接著算 */
+function payAsOfDailyCont() {
+  try { ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === PAY_ASOF_CONT_FN_) ScriptApp.deleteTrigger(t); }); } catch (e) { Logger.log('asof cont cleanup: ' + e); }
+  return payAsOfRun_(true);
+}
+/** run_at（字串或被試算表轉成的日期）→ 毫秒；讀不出來＝0（當成最舊，排最前面） */
+function payAsOfMs_(v) {
+  if (v && typeof v === 'object' && typeof v.getTime === 'function') { const n = v.getTime(); return isNaN(n) ? 0 : n; }
+  const n = Date.parse(String(v || ''));
+  return isNaN(n) ? 0 : n;
+}
+/** 今天要算的店月（只讀，不計時）。cont＝接續的那幾次：本月草稿今天已經算過的不再算。回 [{st, ym, k}]，本月在前（草稿舊的先）、上個月在後。 */
+function payAsOfTasks_(today, cont) {
+  const cur = today.slice(0, 7), prev = pnlPrevYm_(cur);
+  const masters = payRead('master'), day0 = Date.parse(today + 'T00:00:00+08:00');
+  const curT = [], prevT = [], seen = {};
+  let i = 0, runsAll = null;   // run 表等真的有店要看才讀（讀表順序同改版前：主檔、門市、草稿）
   payRead('store').filter(function (s) { return String(s.active).toLowerCase() !== 'false'; }).forEach(function (s) {
     const st = payStore(s.code);
     if (!masters.some(function (m) { return payInRoster_(m, st, cur) || payInRoster_(m, st, prev); })) return;   // 沒主檔的店不算
     [prev, cur].forEach(function (ym) {
-      if (Date.now() - t0 > 270000) { fails.push(st + ' ' + ym + '：時間不夠，留給下次'); return; }   // Apps Script 單次上限 6 分鐘
-      try {
-        const runs = payRead('run').filter(function (r) { return String(r.ym) === ym && payStore(r.store) === st; });
-        if (runs.length && String(runs[0].status) === 'final') return;
-        if (ym === prev && !runs.some(function (r) { return payDateStr(r.as_of); })) return;   // 上個月：只把月中草稿換成整月
-        if (ym === cur && today.slice(8, 10) === '01') return;
-        const r = handlePayrollCalc({ admin_key: CONFIG.ADMIN_KEY, ym: ym, store: st });
-        if (!r || !r.ok) { if (!r || r.error !== 'locked') fails.push(st + ' ' + ym + '：' + ((r && (r.message || r.error)) || 'calc_failed')); }
-        else done.push(st + ' ' + ym);
-      } catch (err) { fails.push(st + ' ' + ym + '：' + err); }
+      const k = st + ' ' + ym;
+      if (seen[k]) return;
+      seen[k] = true;
+      if (!runsAll) runsAll = payRead('run');
+      const runs = runsAll.filter(function (r) { return String(r.ym) === ym && payStore(r.store) === st; });
+      if (runs.length && String(runs[0].status) === 'final') return;                                     // 已鎖定：不算、也不是失敗
+      if (ym === prev && !runs.some(function (r) { return payDateStr(r.as_of); })) return;                // 上個月：只把月中草稿換成整月
+      if (ym === cur && today.slice(8, 10) === '01') return;
+      let at = 0;
+      runs.forEach(function (r) { const n = payAsOfMs_(r.run_at); if (n > at) at = n; });
+      if (cont && ym === cur && at >= day0) return;                                                       // 接續：今天已經算過
+      (ym === cur ? curT : prevT).push({ st: st, ym: ym, k: k, at: at, i: i++ });
     });
   });
-  if (fails.length) { try { payInboxNotify_('薪資草稿每日重算有店失敗', fails.join('\n'), 'asof-fail-' + today, '薪資草稿', 'payasof'); } catch (e) { Logger.log('asof notify: ' + e); } }
-  return { done: done, fails: fails, ms: Date.now() - t0 };
+  curT.sort(function (a, b) { return (a.at - b.at) || (a.i - b.i); });
+  return curT.concat(prevT);
+}
+function payAsOfChainGet_(today) {
+  try {
+    const raw = CacheService.getScriptCache().get(PAY_ASOF_CHAIN_KEY_);
+    const o = raw ? JSON.parse(raw) : null;
+    return o && o.day === today && typeof o.hop === 'number' ? { day: o.day, hop: o.hop, err: (o.err && typeof o.err === 'object') ? o.err : {} } : null;
+  } catch (e) { return null; }
+}
+/** 排下一次接續：先刪掉同名的（同一時間最多一個），再建一個。快取寫不進去就不接（沒有次數上限可數）。成功回 true。 */
+function payAsOfSchedule_(chain) {
+  try { CacheService.getScriptCache().put(PAY_ASOF_CHAIN_KEY_, JSON.stringify(chain), 21600); } catch (e) { return false; }
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === PAY_ASOF_CONT_FN_) ScriptApp.deleteTrigger(t); });
+    ScriptApp.newTrigger(PAY_ASOF_CONT_FN_).timeBased().after(PAY_ASOF_CONT_DELAY_MS_).create();
+    return true;
+  } catch (e) {
+    Logger.log('asof schedule: ' + e);
+    try { CacheService.getScriptCache().remove(PAY_ASOF_CHAIN_KEY_); } catch (e2) { /* 6 小時後自己過期 */ }
+    return false;
+  }
+}
+function payAsOfRun_(cont) {
+  const today = todayTaipeiStr();
+  const fails = [], done = [], left = [];
+  const t0 = Date.now();
+  /* 接續：快取的接續紀錄是今天的才算數；不見了（過期、被清）＝這次照算，但不再往下接（沒有次數可數，免得無限接） */
+  const chain = cont ? payAsOfChainGet_(today) : null;
+  const errPrev = chain ? chain.err : {};
+  const errNow = {};
+  payAsOfTasks_(today, cont).forEach(function (t) {
+    if (Object.prototype.hasOwnProperty.call(errPrev, t.k)) return;                  // 前幾次已經算失敗的不再重試（最後一起報）
+    if (Date.now() - t0 > PAY_ASOF_BUDGET_MS_) { left.push(t.k); return; }
+    try {
+      const r = handlePayrollCalc({ admin_key: CONFIG.ADMIN_KEY, ym: t.ym, store: t.st });
+      if (!r || !r.ok) { if (!r || r.error !== 'locked') { const why = (r && (r.message || r.error)) || 'calc_failed'; fails.push(t.k + '：' + why); errNow[t.k] = String(why); } }
+      else done.push(t.k);
+    } catch (err) { fails.push(t.k + '：' + err); errNow[t.k] = String(err); }
+  });
+  const out = { done: done, fails: fails, ms: Date.now() - t0 };
+  const hop = cont ? (chain ? chain.hop + 1 : PAY_ASOF_CONT_MAX_ + 1) : 1;           // 這次之後是第幾次接續
+  if (left.length) {
+    out.left = left;
+    const err = {};
+    Object.keys(errPrev).forEach(function (k) { err[k] = errPrev[k]; });
+    Object.keys(errNow).forEach(function (k) { err[k] = errNow[k]; });
+    if ((done.length || fails.length) && hop <= PAY_ASOF_CONT_MAX_ && payAsOfSchedule_({ day: today, hop: hop, err: err })) {
+      out.cont = hop;                                                                 // 交給下一次，告警等最後一次再發
+      return out;
+    }
+  }
+  if (cont) { try { CacheService.getScriptCache().remove(PAY_ASOF_CHAIN_KEY_); } catch (e) { /* 6 小時後自己過期 */ } }
+  const all = Object.keys(errPrev).map(function (k) { return k + '：' + errPrev[k]; }).concat(fails)
+    .concat(left.map(function (k) { return k + '：今天沒算到（時間不夠，已接續 ' + Math.min(hop - 1, PAY_ASOF_CONT_MAX_) + ' 次），明天排最前面'; }));
+  if (all.length) { try { payInboxNotify_('薪資草稿每日重算有店失敗', all.join('\n'), 'asof-fail-' + today, '薪資草稿', 'payasof'); } catch (e) { Logger.log('asof notify: ' + e); } }
+  return out;
 }
 
 function handlePayrollItemUpsert(body) {
@@ -9010,8 +9092,22 @@ var PAY_DAY_MAX_H = 10;
    設計：~/加盟名單平台/_brain_out/cap10-newdef/design.md §6.2 */
 function payRestOverList_(date) {
   const stores = [];
+  /* 同一份打卡試算表只讀一次（2026-12-09）：HQ／MZTHQ／SSLHQ 三個總部計薪單位共用總部打卡表，以前三家各讀一次、同一列核定加三遍（12/8 核定 10 小時被報成 30）。
+     來源＝門市表 clock_ss_id（去頭尾空白；貼成網址取 /d/ 後那段）；沒填＝本系統試算表（只有預設店會走到，payHasClock 已擋掉其他沒填的）。
+     先到先用（payStoreList 的店序），掛在第一家名下（＝以前三份一樣多時 payDayLoadOver_ 挑的那家）；不同試算表照舊跨店相加。
+     只影響超時提醒（payroll_rest_check 查詢、09:00 通知）：薪資計算不走這支，payDayLoadOver_／payStoreList／payClockRead 都沒改。 */
+  const seenSrc = {};
+  const srcOf = function (row) {
+    let raw = String((row && row.clock_ss_id) || '').trim();
+    if (!raw) { try { raw = payStore(row.code) === PAY_DEFAULT_STORE ? String(spreadsheetId() || '').trim() : ''; } catch (e) { raw = ''; } }   // 只有預設店留空＝本系統試算表
+    const m = raw.match(/\/d\/([a-zA-Z0-9\-_]+)/);
+    return m ? m[1] : raw;
+  };
   payStoreList().forEach(function (s) {
     if (!payHasClock(s.code)) return;
+    const src = srcOf(s);
+    if (src && seenSrc[src]) return;
+    if (src) seenSrc[src] = true;
     var leave = [];
     try { leave = payClockRead(s.code, 'leave') || []; } catch (e) { leave = []; }   // 讀不到請假＝少算（只會少列，不會多列）
     stores.push({ store: payStore(s.code), store_name: String(s.name || s.code), approved: payClockRead(s.code, 'approved'), leave: leave });
