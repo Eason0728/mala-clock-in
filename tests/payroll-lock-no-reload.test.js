@@ -179,7 +179,8 @@ let FP0 = '';
 { // B11 拿掉本功能（tests/helpers/strip-run-fp.js）＝改版前的 Payroll.gs 逐位元組相同：其他「跟舊基準逐字比」的測試靠它
   const NOW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
   const strip = require('./helpers/strip-run-fp');
-  eq(strip(NOW) === OLDGS, true, 'B11 拿掉鎖完不重讀的改動 → 跟改版前（907da49）的 Payroll.gs 逐位元組相同（改動只有這幾段）');
+  eq(strip(require('./helpers/strip-health-dep')(NOW)) === OLDGS, true,   // 2026-12-07：先拿掉健保眷屬人數（由 health-dep.test.js 守）
+     'B11 拿掉鎖完不重讀的改動 → 跟改版前（907da49）的 Payroll.gs 逐位元組相同（改動只有這幾段）');
 }
 
 /* ══════════ 前端 ══════════ */

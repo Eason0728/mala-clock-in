@@ -66,7 +66,7 @@ function mk(src, ss) {
   return { F, cnt, H: (a) => (b) => J(F('PAYROLL_HANDLERS')[a](b)) };
 }
 const colsOf = (kind) => { const s = {}; vm.createContext(s); vm.runInContext(NEW_GS.slice(NEW_GS.indexOf('const PAY_SHEETS'), NEW_GS.indexOf('};', NEW_GS.indexOf('const PAY_SHEETS')) + 2).replace('const PAY_SHEETS', 'var PAY_SHEETS'), s); return s.PAY_SHEETS[kind]; };
-const MCOLS = colsOf('master').filter((c) => c !== 'job_allow');   // 正式表可能還沒有職務加給欄：用 27 欄的樣子
+const MCOLS = colsOf('master').filter((c) => c !== 'job_allow' && c !== 'health_dep');   // 正式表可能還沒有職務加給、健保眷屬人數（#318，12/11 排在匯款之後上線）欄：用 27 欄的樣子
 const RCOLS = colsOf('run'), ICOLS = colsOf('item'), SCOLS = colsOf('store'), ACOLS = colsOf('audit');
 const row = (cols, o) => cols.map((c) => (o[c] === undefined ? '' : o[c]));
 const M = (id, name, store, extra) => Object.assign({ emp_id: id, name, is_full_time: 'true', wage: 0, base: 30000, ot_rate: 0, skill_allow: 0, night_allow: 0, mgr_allow: 0,

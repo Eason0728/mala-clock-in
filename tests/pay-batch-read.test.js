@@ -35,7 +35,7 @@ const BASE_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show
 if (!process.env.PAY_BR_BASE && crypto.createHash('sha1').update(BASE_SRC).digest('hex').slice(0, 12) !== BASE_SHA1) throw new Error('基準內容不對');
 console.log('基準＝' + BASE_REF + '（' + BASE_SHA1 + '）');
 ok(/function payBrGot_\(/.test(NEW_SRC), '本版有一次讀回多張');
-eq(stripBR(NEW_SRC) === BASE_SRC, true, '零 拿掉本包（strip-batch-read）後跟基準逐位元組相同（本包只加一段＋7 處單行掛勾）');
+eq(stripBR(require('./helpers/strip-health-dep')(NEW_SRC)) === BASE_SRC, true, '零 拿掉本包（strip-batch-read）後跟基準逐位元組相同（本包只加一段＋7 處單行掛勾）');
 
 /* ── 世界（同 pay-read-batch-shadow：本店 SSLGF＝本系統表、支援店 SSLHQ＝另一份打卡表 PEER_HQ） ── */
 const NAMES = ['林測一', '陳測二', '王測三', '張測四'];
@@ -131,7 +131,7 @@ function mkWorld(src, props, tweak) {
   const meta = JSON.parse(m.run('JSON.stringify({ n: PAY_SHEET_NAME, s: PAY_SHEETS })'));
   const DB = { master: MASTER, store: STORES, xmap: XMAP, holiday: HOLIDAY };
   Object.keys(DB).forEach((kind) => {
-    const sh = m.self.insertSheet(meta.n[kind]), cols = meta.s[kind];
+    const sh = m.self.insertSheet(meta.n[kind]), cols = meta.s[kind].filter((c) => !(kind === 'master' && c === 'health_dep'));   // 2026-12-07：正式主檔沒有健保眷屬人數欄（沒人填不建欄），兩版用同一份表頭
     sh.values.push(cols.slice());
     DB[kind].forEach((r) => sh.values.push(cols.map((c) => (r[c] === undefined ? '' : r[c]))));
   });
@@ -697,7 +697,7 @@ const leakOf = (o) => { const s = JSON.stringify(o); return LEAK.filter((x) => s
   const PREV_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', PREV_REF + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
   if (!process.env.PAY_BR_PREV && crypto.createHash('sha1').update(PREV_SRC).digest('hex').slice(0, 12) !== PREV_SHA1) throw new Error('27810c3 基準內容不對');
   eq(stripBR(PREV_SRC) === BASE_SRC, true, '九 27810c3 拿掉一次讀回多張（strip-batch-read）＝37f27c5 逐位元組（helper 對兩版都成立）');
-  eq(stripBR(NEW_SRC) === stripBR(PREV_SRC), true, '九 本版拿掉一次讀回多張段落＝27810c3 拿掉同一段落，逐位元組相同（段落外一個字都沒改、掛勾 7 處原樣）');
+  eq(stripBR(require('./helpers/strip-health-dep')(NEW_SRC)) === stripBR(PREV_SRC), true, '九 本版拿掉一次讀回多張段落＝27810c3 拿掉同一段落，逐位元組相同（段落外一個字都沒改、掛勾 7 處原樣）');
   const blk = (src) => { const a = src.indexOf('/* ═══════════════════ 一次讀回多張（2026-12-06'), b = src.indexOf('/* ═══════════════════ 一次讀回多張 END'); return src.slice(a, b); };
   const fnSrc = (src, name) => { const s = blk(src), a = s.indexOf('function ' + name + '('); const b = s.indexOf('\nfunction ', a + 1); return a < 0 ? null : s.slice(a, b < 0 ? undefined : b); };
   const OFF_PATH = ['payBrMode_', 'payBrBegin_', 'payBrNew_', 'payBrKill_', 'payBrGot_'];

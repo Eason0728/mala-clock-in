@@ -94,7 +94,7 @@ function world(sheets, src) {
 const PS = (() => { const sb = {}; vm.createContext(sb); vm.runInContext(C + '\n' + GS + '\nglobalThis.__S = PAY_SHEETS; globalThis.__N = PAY_SHEET_NAME;', sb); return { S: sb.__S, N: sb.__N }; })();
 const D = (iso) => new Date(iso);
 function tab(kind, rows, extraCols) {
-  const cols = PS.S[kind].concat(extraCols || []);
+  const cols = PS.S[kind].filter((c) => !(kind === 'master' && c === 'health_dep')).concat(extraCols || []);   // 正式主檔表頭還沒有 health_dep 欄（#318 尚未上線）：跟 da92b22 比的就是沒這欄的樣子
   return [cols].concat(rows.map((r) => cols.map((c) => (r[c] === undefined ? '' : r[c]))));
 }
 const SECRET_RE = /SECRET|X000000000|BANK-000/;

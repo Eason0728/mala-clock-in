@@ -121,7 +121,8 @@ const HQ3 = [
   else {
     const fnSrc = (src, name) => { const a = src.indexOf('\nfunction ' + name + '('); if (a < 0) return null; const b = src.indexOf('\nfunction ', a + 1); return src.slice(a, b); };
     const SAME = ['payDayLoadOver_', 'payStoreList', 'payClockRead', 'payClockSS', 'payHasClock', 'payStoreRow', 'payIsMirrorRow_', 'handlePayrollCalc', 'payCalcOne', 'payCollect'];
-    chk('6 共用工具與計算本體（' + SAME.join('、') + '）跟改版前 main 逐字相同', SAME.filter((f) => fnSrc(P, f) === null || fnSrc(P, f) !== fnSrc(BASE, f)), []);
+    const PH = require('./helpers/strip-health-dep')(P);   // 之後合進來的健保眷屬人數（#318，改了 payCalcOne，由 health-dep.test.js 守）先拿掉；沒有那一段時原樣回傳
+    chk('6 共用工具與計算本體（' + SAME.join('、') + '）跟改版前 main 逐字相同（健保眷屬人數先拿掉）', SAME.filter((f) => fnSrc(PH, f) === null || fnSrc(PH, f) !== fnSrc(BASE, f)), []);
     const strip = (s) => require('./helpers/strip-asof-rotate')(require('./helpers/strip-rest-over-src')(require('./helpers/strip-remit-salary')(s)));   // 384d6eb 之後合進 main 的匯款清單薪資分頁（#324）先拿掉；沒有時原樣回傳
     chk('6 拿掉本段與每日重算排程段＝改版前 main 逐位元組相同', strip(P) === BASE, true);
   }
