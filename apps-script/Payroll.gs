@@ -7377,7 +7377,8 @@ function payRedoDays_(ym, st) {
   /* 核定那一邊（要重核的那天）只看「本次計薪實際採計時數」的帳號（Codex 第 1 輪擋項 2）：判斷跟 #226 payDupXacctStore_ 的 role pay 同一套——
      ①跨店支援自動帶入：paySupportAuto_（＝paySupportAutoCore_，計薪本身用的同一支）結果 byEmp[工號].stores 裡有這份打卡表＋帳號（not_support、跨單位、dup_pay、dup_acct 都不在裡面）；
      ②總部鏡像：本店核定有 mirror_src 指到那家、時數 > 0（payCollect 讀本店 approved 時就算進來）；
-     ③手填支援（工時列 support 有不是自動帶入、時數 > 0 的列；讀不懂＝當有）：沒有日期與帳號、對不回來 → 保守：其他帳號全部算採計。
+     ③手填支援（工時列 support 有不是自動帶入、時數 > 0 的列）：沒有日期與帳號 → 手填那家門市（paySupportCode_）同一份打卡表的帳號全部算採計；
+       支援欄讀不懂或門市解析不出來 → 保守：其他帳號全部算採計。
      自動帶入結果是 null（生效月之前、不該發生）＝保守：全部算採計。帳號層級，不再縮到「採計的那幾天」：當天核定 0 小時的支援日不在帶入的 days 裡，
      縮到天會漏掉「核定 0、之後才核准加班單」少發的情況。單據那一邊（R3 的出差／請假）仍看這個人的全部帳號：重疊的時數由採計核定那家的計薪擋。 */
   let XSUP = paySupportAuto_(ym, st, true);
@@ -7394,14 +7395,27 @@ function payRedoDays_(ym, st) {
     });
   };
   let inputs = null;
-  const manualSup = function (raw) {
+  /* 手填支援 → 採計哪幾份打卡表（Codex 第 2 輪擋項）：回 true＝保守全部算；否則 { 打卡表識別: true }。
+     每一列用計薪同一支 paySupportCode_ 解析門市、換成打卡表識別（payXsupClockKey_）比對；只算不是自動帶入、時數 > 0 的列（同 payDupHasManualSup_）。
+     支援欄讀不懂、不是陣列、或有一列解析不出門市 → true（保守，照舊）。 */
+  const manualCks = function (raw) {
     if (!inputs) inputs = payRead('input').filter(function (r) { return String(r.ym) === ym && payStore(r.store) === st; });
-    return inputs.filter(function (r) { return String(r.emp_id == null ? '' : r.emp_id).trim() === raw; }).some(function (r) {
+    const cks = {};
+    const all = inputs.filter(function (r) { return String(r.emp_id == null ? '' : r.emp_id).trim() === raw; }).some(function (r) {
       if (r.support === '' || r.support == null) return false;
       let sup;
       try { sup = JSON.parse(r.support); } catch (e) { return true; }   // 讀不懂＝當有（保守）
-      return !Array.isArray(sup) || payDupHasManualSup_(sup);
+      if (!Array.isArray(sup)) return true;
+      return sup.some(function (x) {
+        if (!payDupHasManualSup_([x])) return false;
+        const c = paySupportCode_(x, storeBy);
+        if (!c) return true;   // 門市讀不懂＝保守全部算
+        const k = payXsupClockKey_(c, storeBy);
+        if (k) cks[k] = true;
+        return false;
+      });
     });
+    return all ? true : cks;
   };
   const out = [];
   payRead('master').filter(function (m) { return payInRoster_(m, st, ym); }).forEach(function (e) {
@@ -7424,7 +7438,7 @@ function payRedoDays_(ym, st) {
                      approved: H.ap.filter(mine), requests: H.rq.filter(mine) }];
     const seenK = {}, payKey = {};
     payKey[accts[0].key] = true;   // 本店帳號一定採計
-    const entry = XSUP && XSUP.byEmp ? XSUP.byEmp[raw] : null, manual = rows.length > 1 && manualSup(raw);
+    const entry = XSUP && XSUP.byEmp ? XSUP.byEmp[raw] : null, manual = rows.length > 1 ? manualCks(raw) : {};
     rows.forEach(function (r) {
       const S = payXsupCode_(r.acct_store);
       if (isHomeAcct(S)) return;
@@ -7435,7 +7449,7 @@ function payRedoDays_(ym, st) {
       seenK[key] = true;
       const R = rowsOf(S, ck), his = function (q) { return q.emp_id === eid; };
       accts.push({ key: key, store: S, store_name: nameOf(S), acct: String(r.emp_id).trim(), approved: R.ap.filter(his), requests: R.rq.filter(his) });
-      if (!XSUP || manual || (!!entry && (entry.stores || []).some(function (s) {
+      if (!XSUP || manual === true || manual[ck] === true || (!!entry && (entry.stores || []).some(function (s) {
         return payXsupClockKey_(s.code, storeBy) === ck && (s.acct == null || payXsupId_(s.acct) === eid);
       })) || mirrored(homeIds, S, ck)) payKey[key] = true;
     });

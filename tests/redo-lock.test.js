@@ -214,7 +214,17 @@ console.log('\n══ ②-2 只看本次計薪實際採計時數的帳號（Code
   eq(run([JSX({ not_support: 'true' })], js((c, d, at) => { c['ck-mc'].approved.push(AP(d('05'), '01', '09:00-12:00', 3, at('06', '09:00'), { mirror_src: 'MZTJS' })); })).error, 'redo_days',
     'not_support 但本店有從金山抄來的鏡像核定（時數 > 0，payCollect 算進美村）→ 照擋');
   const manual = [{ ym: '2026-12', emp_id: 'MZTMC01', store: 'MZTMC', hours: 0, support: JSON.stringify([{ store: '墨竹亭金山', code: 'MZTJS', hours: 4, amount: '' }]) }];
-  eq(run([JSX({ not_support: 'true' })], js(), manual).error, 'redo_days', 'not_support 但工時列有手填支援（時數 > 0，對不回哪一天）→ 保守照擋');
+  eq(run([JSX({ not_support: 'true' })], js(), manual).error, 'redo_days', 'not_support 但工時列手填了金山支援（時數 > 0，對不回哪一天）→ 金山帳號算採計、照擋');
+  // 手填依那一列的門市篩選（Codex 第 2 輪擋項）：手填總部 → 只有總部打卡表的帳號算採計，金山 not_support 的 R1 不擋美村
+  const mIn = (rows) => [{ ym: '2026-12', emp_id: 'MZTMC01', store: 'MZTMC', hours: 0, support: JSON.stringify(rows) }];
+  eq(run([JSX({ not_support: 'true' })], js(), mIn([{ store: '總部', code: 'HQ', hours: 4, amount: 800 }])).status, 'final',
+    '手填總部 4 小時、金山 not_support 帳號有 R1 → 不擋美村（金山時數不在這份薪資）');
+  eq(run([JSX({ not_support: 'true' })], js(), mIn([{ store: '墨竹亭金山', hours: 4, amount: '' }])).error, 'redo_days',
+    '舊手填列只有中文門市名「墨竹亭金山」（paySupportCode_ 別名解析成 MZTJS）→ 金山帳號算採計、照擋');
+  eq(run([JSX({ not_support: 'true' })], js(), mIn([{ store: '總部', code: 'HQ', hours: 4, amount: 800 }, { store: '不知道哪家', code: '', hours: 2, amount: '' }])).error, 'redo_days',
+    '手填列有一列門市讀不懂 → 保守：全部帳號算採計、照擋');
+  eq(run([JSX({ not_support: 'true' })], js(), mIn([{ store: '總部', code: 'HQ', hours: 4, amount: 800 }, { store: '墨竹亭金山', code: 'MZTJS', hours: 0, amount: '' }])).status, 'final',
+    '手填金山但時數 0（同 payDupHasManualSup_：0＝當沒有）→ 不擋');
   const bad = [{ ym: '2026-12', emp_id: 'MZTMC01', store: 'MZTMC', hours: 0, support: '{壞掉' }];
   eq(run([JSX({ not_support: 'true' })], js(), bad).error, 'redo_days', '手填支援欄讀不懂 → 當有手填支援、保守照擋');
   // 自動帶入那邊把對照表讀成空（payXsupData_ 讀失敗吞掉例外當空表），這裡卻讀得到 → 不可信，保守：全部帳號算採計
