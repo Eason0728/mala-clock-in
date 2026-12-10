@@ -7249,7 +7249,8 @@ function payRedoMs_(v) { const t = Date.parse(String(v == null ? '' : v).trim())
  * opt：{ ym }＝只標這個月的日子（核定那天）；請假／出差單可以在前一天或隔天（跨夜）。
  * 回 [{ rule:'R1'|'R3', date, key, store, store_name, acct, req_key, req_store, req_store_name, req_acct, req_id, kind, type, start, end, hours }]，
  *   依日期、核定帳號（輸入順序）、規則（R1 先）、單的帳號、開始時間、單號排序。規則：
- *   目前核定＝那天 entered_at 最晚的一列（同 buildLatestApprovedMap：一樣晚取後面那列，系統重算列也算）；
+ *   目前核定＝那天 entered_at 最晚的一列（同 buildLatestApprovedMap：一樣晚（同一秒）取後面那列＝輸入順序在後，系統重算列也算）；
+ *   同一個帳號的核定列與單用 payXsupId_ 比員編（去頭尾空白、純數字去前導零：'01' 跟 1 是同一人）。
  *   主管核定時間＝排除 manager_name 結尾「（系統重算）」的最晚 entered_at（Code.gs lateLeadApprAtMap_）。
  *   總部鏡像列（mirror_src 有值，核定與單都是）一律不看：正本在來源店，來源店帳號在對照裡就會被檢查。
  *   R1：已核准、沒作廢的加班單，decided_at 晚於主管核定時間，而且單的時段沒有整段落在目前核定時段（聯集）裡；
@@ -7269,10 +7270,10 @@ function payRedoCore_(accts, opt) {
     const ap = ((A && A.approved) || []).filter(function (r) { return !T(r.mirror_src); });
     const latest = {};
     ap.forEach(function (r) {
-      const d = T(r.date).slice(0, 10), k = d + '|' + T(r.emp_id), ex = latest[k];
+      const d = T(r.date).slice(0, 10), k = d + '|' + payXsupId_(r.emp_id), ex = latest[k];
       if (!ex || T(r.entered_at) >= T(ex.entered_at)) latest[k] = r;
     });
-    const mgrAt = lateLeadApprAtMap_(ap.map(function (r) { return { date: T(r.date).slice(0, 10), emp_id: T(r.emp_id), entered_at: T(r.entered_at), manager_name: T(r.manager_name) }; }));
+    const mgrAt = lateLeadApprAtMap_(ap.map(function (r) { return { date: T(r.date).slice(0, 10), emp_id: payXsupId_(r.emp_id), entered_at: T(r.entered_at), manager_name: T(r.manager_name) }; }));
     return { A: A, i: ai, key: T(A && A.key), latest: latest, mgrAt: mgrAt, reqs: ((A && A.requests) || []).filter(okReq) };
   });
   const side = function (X) { return { key: X.key, store: T(X.A.store), store_name: T(X.A.store_name) || T(X.A.store), acct: T(X.A.acct) }; };
@@ -7290,7 +7291,7 @@ function payRedoCore_(accts, opt) {
   AC.forEach(function (B) {
     B.reqs.forEach(function (q) {   // R1
       if (T(q.kind) !== 'ot') return;
-      const d = T(q.date).slice(0, 10), k = d + '|' + T(q.emp_id);
+      const d = T(q.date).slice(0, 10), k = d + '|' + payXsupId_(q.emp_id);
       if (!inYm(d) || !B.latest[k]) return;
       const dec = payRedoMs_(q.decided_at), mgr = payRedoMs_(B.mgrAt[k]);
       if (dec === null || mgr === null || !(dec > mgr)) return;
@@ -7342,6 +7343,7 @@ function payRedoApRow_(r) {
 }
 /**
  * 這次計薪名單（payInRoster_）每位同仁要重核的日子（鎖定前用）。開關沒開、已緊急關閉回 []、什麼都不讀。
+ * 只留核定那一邊是「本次計薪實際採計時數」的帳號（見下面 payKey 的說明）；其他帳號的日子由它自己那家計薪擋。
  * 帳號＝本店帳號（主檔工號原樣與去 emp_prefix，同 payDupXacctStore_）＋打卡對照同一 emp_no 的其他帳號（認人口徑跟 payDupXacctStore_ 逐行相同）。
  * 回 [{ emp_id, name, code, list:[payRedoCore_…] }]，沒有的人不列。讀不到對照表或某家店的打卡表＝丟例外（呼叫端擋鎖定）。
  */
@@ -7361,10 +7363,46 @@ function payRedoDays_(ym, st) {
   const cache = {};
   const rowsOf = function (code, ck) {   // 同一份打卡表只整理一次；沒有打卡表＝沒有資料（不讀）
     if (!ck) return { ap: [], rq: [] };
-    if (!cache[ck]) cache[ck] = { ap: (payClockRead(code, 'approved') || []).map(payRedoApRow_), rq: (payClockRead(code, 'requests') || []).map(payRedoReqRow_) };
+    if (!cache[ck]) {
+      const read = function (sheet) {   // 試算表開得起來、分頁卻不存在＝讀不到（不當成空表，同補休帳的 payClockMissing_ 口徑）
+        const rows = payClockRead(code, sheet) || [];
+        if (payClockMissing_(code, sheet)) throw new Error('門市 ' + payXsupCode_(code) + ' 的打卡試算表沒有 ' + sheet + ' 分頁');
+        return rows;
+      };
+      cache[ck] = { ap: read('approved').map(payRedoApRow_), rq: read('requests').map(payRedoReqRow_) };
+    }
     return cache[ck];
   };
   const nameOf = function (code) { return String((storeBy[payXsupCode_(code)] || {}).name || code); };
+  /* 核定那一邊（要重核的那天）只看「本次計薪實際採計時數」的帳號（Codex 第 1 輪擋項 2）：判斷跟 #226 payDupXacctStore_ 的 role pay 同一套——
+     ①跨店支援自動帶入：paySupportAuto_（＝paySupportAutoCore_，計薪本身用的同一支）結果 byEmp[工號].stores 裡有這份打卡表＋帳號（not_support、跨單位、dup_pay、dup_acct 都不在裡面）；
+     ②總部鏡像：本店核定有 mirror_src 指到那家、時數 > 0（payCollect 讀本店 approved 時就算進來）；
+     ③手填支援（工時列 support 有不是自動帶入、時數 > 0 的列；讀不懂＝當有）：沒有日期與帳號、對不回來 → 保守：其他帳號全部算採計。
+     自動帶入結果是 null（生效月之前、不該發生）＝保守：全部算採計。帳號層級，不再縮到「採計的那幾天」：當天核定 0 小時的支援日不在帶入的 days 裡，
+     縮到天會漏掉「核定 0、之後才核准加班單」少發的情況。單據那一邊（R3 的出差／請假）仍看這個人的全部帳號：重疊的時數由採計核定那家的計薪擋。 */
+  let XSUP = paySupportAuto_(ym, st, true);
+  if (XSUP && XSUP.empty && payXsupPayRows_(xmap).length) XSUP = null;   // 自動帶入那邊讀對照表失敗（payXsupData_ 吞掉例外當空表）而這裡讀得到＝不可信，保守：全部算採計
+  let homeAppr = null;
+  const mirrored = function (homeIds, S, ck) {
+    if (!homeAppr) homeAppr = buildLatestApprovedMap(payClockRead(home, 'approved') || []);
+    return Object.keys(homeAppr).some(function (d) {
+      if (String(d).slice(0, 7) !== ym) return false;
+      return Object.keys(homeAppr[d]).some(function (id) {
+        const rec = homeAppr[d][id], m = payXsupCode_(rec && rec.mirror_src);
+        return !!m && homeIds[payXsupId_(id)] && (m === S || payXsupClockKey_(m, storeBy) === ck) && payNum(rec.approved_hours) > 0;
+      });
+    });
+  };
+  let inputs = null;
+  const manualSup = function (raw) {
+    if (!inputs) inputs = payRead('input').filter(function (r) { return String(r.ym) === ym && payStore(r.store) === st; });
+    return inputs.filter(function (r) { return String(r.emp_id == null ? '' : r.emp_id).trim() === raw; }).some(function (r) {
+      if (r.support === '' || r.support == null) return false;
+      let sup;
+      try { sup = JSON.parse(r.support); } catch (e) { return true; }   // 讀不懂＝當有（保守）
+      return !Array.isArray(sup) || payDupHasManualSup_(sup);
+    });
+  };
   const out = [];
   payRead('master').filter(function (m) { return payInRoster_(m, st, ym); }).forEach(function (e) {
     const raw = String(e.emp_id == null ? '' : e.emp_id).trim(), mid = payXsupId_(raw);
@@ -7384,7 +7422,9 @@ function payRedoDays_(ym, st) {
     const mine = function (q) { return homeIds[q.emp_id] === true; };
     const accts = [{ key: (homeKey || home) + '|home', store: hStore, store_name: nameOf(hStore), acct: hx.length ? String(hx[0].emp_id).trim() : raw,
                      approved: H.ap.filter(mine), requests: H.rq.filter(mine) }];
-    const seenK = {};
+    const seenK = {}, payKey = {};
+    payKey[accts[0].key] = true;   // 本店帳號一定採計
+    const entry = XSUP && XSUP.byEmp ? XSUP.byEmp[raw] : null, manual = rows.length > 1 && manualSup(raw);
     rows.forEach(function (r) {
       const S = payXsupCode_(r.acct_store);
       if (isHomeAcct(S)) return;
@@ -7395,8 +7435,11 @@ function payRedoDays_(ym, st) {
       seenK[key] = true;
       const R = rowsOf(S, ck), his = function (q) { return q.emp_id === eid; };
       accts.push({ key: key, store: S, store_name: nameOf(S), acct: String(r.emp_id).trim(), approved: R.ap.filter(his), requests: R.rq.filter(his) });
+      if (!XSUP || manual || (!!entry && (entry.stores || []).some(function (s) {
+        return payXsupClockKey_(s.code, storeBy) === ck && (s.acct == null || payXsupId_(s.acct) === eid);
+      })) || mirrored(homeIds, S, ck)) payKey[key] = true;
     });
-    const list = payRedoCore_(accts, { ym: ym });
+    const list = payRedoCore_(accts, { ym: ym }).filter(function (x) { return payKey[x.key] === true; });
     if (list.length) out.push({ emp_id: raw, name: String(e.name || ''), code: no || raw, list: list });
   });
   return out;

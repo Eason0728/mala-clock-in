@@ -10,7 +10,8 @@
  },
  "expect": "cases[].expect＝[[rule, 核定那天, 核定帳號的 store, 核定帳號 acct, 單的 store, 單的 acct, 單號]…]，依日期、核定帳號（輸入順序）、規則（R1 先）、單的帳號、開始時間、單號排序；空陣列＝不標",
  "rules": {
-  "current": "目前核定＝那天 entered_at 最晚的一列（一樣晚取後面那列；系統重算列也算）",
+  "current": "目前核定＝那天 entered_at 最晚的一列（一樣晚（同一秒）取後面那列＝approved 陣列裡排在後面的；系統重算列也算）",
+  "emp_id": "同一個帳號的核定列與單比員編前先正規化：去頭尾空白、純數字去前導零（01 與 1 相同）",
   "mgr_at": "主管核定時間＝排除 manager_name 結尾「（系統重算）」的最晚 entered_at",
   "mirror": "mirror_src 有值的核定與單一律不看",
   "R1": "已核准、沒作廢的加班單，decided_at 嚴格晚於主管核定時間，而且單的時段沒有整段落在目前核定時段聯集裡（跨夜：也照隔天凌晨比一次，有一種蓋住就算蓋住）；單沒填完整起訖＝照標；那天沒核定列、decided_at 或主管核定時間讀不到＝不標",
@@ -1575,6 +1576,208 @@
     }
    ],
    "expect": []
+  },
+  {
+   "id": "c28",
+   "design_case": "補",
+   "name": "同店同一秒兩筆核定：先寫 13:00–21:15（蓋住加班單）、後寫 13:00–21:00（沒蓋住）→ 取後寫那列 → R1",
+   "ym": "2026-12",
+   "accts": [
+    {
+     "key": "ck-mc|MC-A",
+     "store": "MZTMC",
+     "store_name": "台中美村",
+     "acct": "MC-A",
+     "approved": [
+      {
+       "emp_id": "MC-A",
+       "date": "2026-12-04",
+       "periods": "13:00-21:15",
+       "entered_at": "2026-12-05T08:24:00+08:00",
+       "manager_name": "主管甲",
+       "mirror_src": ""
+      },
+      {
+       "emp_id": "MC-A",
+       "date": "2026-12-04",
+       "periods": "13:00-21:00",
+       "entered_at": "2026-12-05T08:24:00+08:00",
+       "manager_name": "主管甲",
+       "mirror_src": ""
+      }
+     ],
+     "requests": [
+      {
+       "id": "rq-mc-4",
+       "emp_id": "MC-A",
+       "kind": "ot",
+       "status": "approved",
+       "date": "2026-12-04",
+       "start": "21:00",
+       "end": "21:15",
+       "hours": 0.25,
+       "leave_type": "",
+       "decided_at": "2026-12-06T19:38:00+08:00",
+       "voided_at": "",
+       "mirror_src": ""
+      }
+     ]
+    },
+    {
+     "key": "ck-hq|HQ-A",
+     "store": "HQ",
+     "store_name": "總部",
+     "acct": "HQ-A",
+     "approved": [],
+     "requests": []
+    }
+   ],
+   "expect": [
+    [
+     "R1",
+     "2026-12-04",
+     "MZTMC",
+     "MC-A",
+     "MZTMC",
+     "MC-A",
+     "rq-mc-4"
+    ]
+   ]
+  },
+  {
+   "id": "c29",
+   "design_case": "補",
+   "name": "跨店同一秒兩筆核定：先寫 12:10–15:00（跟出差相接）、後寫 12:10–16:10（重疊）→ 取後寫那列 → R3",
+   "ym": "2026-12",
+   "accts": [
+    {
+     "key": "ck-mc|MC-A",
+     "store": "MZTMC",
+     "store_name": "台中美村",
+     "acct": "MC-A",
+     "approved": [
+      {
+       "emp_id": "MC-A",
+       "date": "2026-12-02",
+       "periods": "12:10-15:00",
+       "entered_at": "2026-12-03T08:28:00+08:00",
+       "manager_name": "主管甲",
+       "mirror_src": ""
+      },
+      {
+       "emp_id": "MC-A",
+       "date": "2026-12-02",
+       "periods": "12:10-16:10",
+       "entered_at": "2026-12-03T08:28:00+08:00",
+       "manager_name": "主管甲",
+       "mirror_src": ""
+      }
+     ],
+     "requests": []
+    },
+    {
+     "key": "ck-hq|HQ-A",
+     "store": "HQ",
+     "store_name": "總部",
+     "acct": "HQ-A",
+     "approved": [
+      {
+       "emp_id": "HQ-A",
+       "date": "2026-12-02",
+       "periods": "",
+       "entered_at": "2026-12-03T14:30:00+08:00",
+       "manager_name": "主管甲",
+       "mirror_src": ""
+      }
+     ],
+     "requests": [
+      {
+       "id": "rq-hq-1",
+       "emp_id": "HQ-A",
+       "kind": "trip",
+       "status": "approved",
+       "date": "2026-12-02",
+       "start": "15:00",
+       "end": "16:00",
+       "hours": 1,
+       "leave_type": "出差",
+       "decided_at": "2026-12-03T14:17:00+08:00",
+       "voided_at": "",
+       "mirror_src": ""
+      }
+     ]
+    }
+   ],
+   "expect": [
+    [
+     "R3",
+     "2026-12-02",
+     "MZTMC",
+     "MC-A",
+     "HQ",
+     "HQ-A",
+     "rq-hq-1"
+    ]
+   ]
+  },
+  {
+   "id": "c30",
+   "design_case": "補",
+   "name": "同店前導零：核定列員編 1、加班單員編 01（Sheets 把 01 轉成數字）→ 同一人 → R1",
+   "ym": "2026-12",
+   "accts": [
+    {
+     "key": "ck-mc|01",
+     "store": "MZTMC",
+     "store_name": "台中美村",
+     "acct": "01",
+     "approved": [
+      {
+       "emp_id": "1",
+       "date": "2026-12-04",
+       "periods": "13:00-21:00",
+       "entered_at": "2026-12-05T08:24:00+08:00",
+       "manager_name": "主管甲",
+       "mirror_src": ""
+      }
+     ],
+     "requests": [
+      {
+       "id": "rq-mc-4",
+       "emp_id": "01",
+       "kind": "ot",
+       "status": "approved",
+       "date": "2026-12-04",
+       "start": "21:00",
+       "end": "21:15",
+       "hours": 0.25,
+       "leave_type": "",
+       "decided_at": "2026-12-06T19:38:00+08:00",
+       "voided_at": "",
+       "mirror_src": ""
+      }
+     ]
+    },
+    {
+     "key": "ck-hq|HQ-A",
+     "store": "HQ",
+     "store_name": "總部",
+     "acct": "HQ-A",
+     "approved": [],
+     "requests": []
+    }
+   ],
+   "expect": [
+    [
+     "R1",
+     "2026-12-04",
+     "MZTMC",
+     "01",
+     "MZTMC",
+     "01",
+     "rq-mc-4"
+    ]
+   ]
   }
  ]
 }

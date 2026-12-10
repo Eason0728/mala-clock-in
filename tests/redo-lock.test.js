@@ -188,6 +188,60 @@ console.log('\n══ ② 對照不到、讀不到 ══');
   eq([L2.ok, L2.error], [false, 'redo_check_failed'], '讀不到打卡帳號對照 → redo_check_failed，不鎖（不當成空表）');
 }
 
+console.log('\n══ ②-2 只看本次計薪實際採計時數的帳號（Codex 第 1 輪擋項 2）══');
+{
+  // 代號甲另有金山帳號 JS01；金山 12/4 核到 21:00、之後才核准 21:00–21:15 的加班單（R1 在金山）。美村、總部都沒事。
+  const JSX = (o) => XROW('DZY100', 'MZTMC', 'MZTJS', 'JS01', o);
+  const js = (extra) => (c, d, at) => {
+    c['ck-hq'].requests = []; c['ck-mc'].requests = [];
+    c['ck-js'].approved = [AP(d('04'), 'JS01', '13:00-21:00', 8, at('05', '08:24'))];
+    c['ck-js'].requests = [RQ('rq-js-4', 'JS01', d('04'), 'ot', '21:00', '21:15', 0.25, at('06', '19:38'))];
+    if (extra) extra(c, d, at);
+  };
+  // 本店那列寫主檔工號 MZTMC01：跨店支援自動帶入（paySupportAutoCore_）認本店人是比主檔工號，不去 emp_prefix
+  const base = [XROW('DZY100', 'MZTMC', 'MZTMC', 'MZTMC01'), XROW('DZY101', 'MZTMC', 'MZTMC', 'MZTMC02')];
+  const run = (xm, clk, inputs) => {
+    const sc = scene('2026-12', { xmap: base.concat(xm), clock: clk });
+    if (inputs) sc.data.input = inputs;
+    const s = env(sc);
+    calc(s, '2026-12');
+    return lock(s, '2026-12');
+  };
+  const L1 = run([JSX()], js());
+  eq([L1.error, (L1.message || '').split('\n')[1]], ['redo_days', '12/4 代號甲（墨竹亭金山：加班單 21:00–21:15 沒算進核定）'], '對照組：金山帳號是自動帶入的支援（時數進美村計薪）→ 金山那天的 R1 擋美村鎖月');
+  eq(run([JSX({ not_support: 'true' })], js()).status, 'final', 'not_support 的金山帳號（自動帶入排除，時數不進美村計薪）→ 它的 R1 不擋美村鎖月（金山自己那家鎖月時擋）');
+  eq(run([JSX({ not_support: 'true' })], js((c, d, at) => { c['ck-mc'].approved.push(AP(d('05'), '01', '09:00-12:00', 3, at('06', '09:00'), { mirror_src: 'MZTJS' })); })).error, 'redo_days',
+    'not_support 但本店有從金山抄來的鏡像核定（時數 > 0，payCollect 算進美村）→ 照擋');
+  const manual = [{ ym: '2026-12', emp_id: 'MZTMC01', store: 'MZTMC', hours: 0, support: JSON.stringify([{ store: '墨竹亭金山', code: 'MZTJS', hours: 4, amount: '' }]) }];
+  eq(run([JSX({ not_support: 'true' })], js(), manual).error, 'redo_days', 'not_support 但工時列有手填支援（時數 > 0，對不回哪一天）→ 保守照擋');
+  const bad = [{ ym: '2026-12', emp_id: 'MZTMC01', store: 'MZTMC', hours: 0, support: '{壞掉' }];
+  eq(run([JSX({ not_support: 'true' })], js(), bad).error, 'redo_days', '手填支援欄讀不懂 → 當有手填支援、保守照擋');
+  // R3：金山（不採計）核定 13:00–21:00 跟美村（本店）出差 15:00–16:00 重疊 → 時數不在美村，不擋美村
+  const r3a = (c, d, at) => { c['ck-hq'].requests = []; c['ck-mc'].requests = [RQ('rq-mc-x', '01', d('04'), 'trip', '15:00', '16:00', 1, at('04', '20:00'))]; c['ck-js'].approved = [AP(d('04'), 'JS01', '13:00-21:00', 8, at('05', '08:24'))]; c['ck-js'].requests = []; };
+  eq(run([JSX({ not_support: 'true' })], r3a).status, 'final', 'R3：核定在不採計的金山帳號、出差在本店 → 不擋美村（重疊的工時不在這份薪資）');
+  eq(run([JSX()], r3a).error, 'redo_days', 'R3 對照組：金山帳號有採計 → 擋');
+  // R3：核定在本店（採計）、出差在不採計的金山帳號 → 照擋（單據那邊看全部帳號）
+  const r3b = (c, d, at) => { c['ck-hq'].requests = []; c['ck-mc'].requests = []; c['ck-js'].approved = []; c['ck-js'].requests = [RQ('rq-js-x', 'JS01', d('03'), 'trip', '13:00', '14:00', 1, at('04', '20:00'))]; };
+  const L3 = run([JSX({ not_support: 'true' })], r3b);
+  eq([L3.error, (L3.message || '').split('\n')[1]], ['redo_days', '12/3 代號甲（台中美村：墨竹亭金山出差 13:00–14:00 跟核定重疊）'], 'R3：核定在本店、出差在不採計的金山帳號 → 照擋（單據那邊看這個人的全部帳號）');
+}
+
+console.log('\n══ ②-3 缺分頁、前導零 ══');
+{
+  // 總部試算表開得起來、requests 分頁不存在（payClockMissing_）→ 不當空表 → redo_check_failed
+  const s = env(scene('2026-12'));
+  calc(s, '2026-12');
+  vm.runInContext(`payLockStale_ = function () { return { list: [], free: null, sup_rows: [] }; };
+    payClockRead = (function (orig) { return function (store, sheet) { var r = orig(store, sheet); if (store === 'HQ' && sheet === 'requests') { PAY_CLOCK_MISSING[payStore(store) + '|' + sheet] = true; return []; } return r; }; })(payClockRead);`, s);
+  const L = lock(s, '2026-12');
+  eq([L.ok, L.error, /總部|HQ/.test(L.message || '') && /requests/.test(L.message || '')], [false, 'redo_check_failed', true], '總部 requests 分頁不存在（payClockMissing_ 為真）→ redo_check_failed，不鎖（不當成空表）');
+  eq(s.__DATA.run.every((x) => x.status === 'draft'), true, '　仍是草稿');
+  // 前導零：對照寫 '01'，美村核定列與加班單員編寫成 1（Sheets 轉成數字）→ 仍認得、照擋
+  const s2 = env(scene('2026-12', { clock: (c) => { c['ck-mc'].approved.forEach((r) => { if (r.emp_id === '01') r.emp_id = 1; }); c['ck-mc'].requests.forEach((r) => { r.emp_id = 1; }); } }));
+  calc(s2, '2026-12');
+  eq(lock(s2, '2026-12').message, MSG2, '前導零：對照員編 01、核定列／加班單員編 1 → 仍認得同一人，R1、R3 照擋（訊息同上）');
+}
+
 console.log('\n══ ③ 開關 ══');
 {
   const run = (opt) => { const s = env(scene('2026-12'), opt); calc(s, '2026-12'); return lock(s, '2026-12'); };
