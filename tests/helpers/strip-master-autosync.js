@@ -19,7 +19,7 @@ const PAIRS = [
  ]
 ];
 module.exports = function stripMasterAutosync(src) {
-  let s = require('./strip-att-note')(require('./strip-msync-clock-elsewhere')(String(src)));   // 出勤紀錄表備注（strip-att-note）也先換回；   // PR 282 的兩處（別家店有打卡不列 no_clock_id）先換回舊寫法；PAIRS 是 82f7c99 的原句，原始碼或已套過這步的都能對上
+  let s = require('./strip-att-note')(require('./strip-msync-clock-elsewhere')(require('./strip-health-dep')(String(src))));   // 健保眷屬人數（2026-12-07）改到 payMasterAmountMissing_ 與鎖定訊息：先換回，下面的段落才對得上；   // 出勤紀錄表備注（strip-att-note）也先換回；   // PR 282 的兩處（別家店有打卡不列 no_clock_id）先換回舊寫法；PAIRS 是 82f7c99 的原句，原始碼或已套過這步的都能對上
   PAIRS.forEach(function (p, i) {
     const n = s.split(p[0]).length - 1;
     if (n !== 1) throw new Error('strip-master-autosync：第 ' + (i + 1) + ' 段在 Payroll.gs 出現 ' + n + ' 次（要剛好 1 次），請重新產生本檔');

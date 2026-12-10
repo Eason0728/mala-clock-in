@@ -44,7 +44,8 @@ const PAIRS = [
  ]
 ];
 module.exports = function stripRemitSalary(src) {
-  let s = String(src);
+  // 2026-12-09：健保眷屬人數（health_dep，mala-clock-in #318）疊在本功能之後（也用到同一組後加欄的行），所以先拿掉它、回到匯款版；原始碼本來就沒有它＝原樣回傳
+  let s = require('./strip-health-dep')(String(src));
   const a = s.indexOf(BEGIN), b = s.indexOf(END);
   const hit = PAIRS.filter(function (p) { return s.indexOf(p[0]) >= 0; }).length;
   if (a < 0 && b < 0 && hit === 0) return s;

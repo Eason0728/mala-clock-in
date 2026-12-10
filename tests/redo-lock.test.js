@@ -331,7 +331,10 @@ function loadBase() {
     eq(run(undefined) === run(OLD), true, `${ym}：計算、鎖定、重送鎖定、解鎖的回應與寫進 run／audit／item 的內容，跟改版前逐位元組相同`);
   }
   const strip = require('./helpers/strip-redo-lock'), NOW = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
-  eq([strip(NOW) === OLD, strip(OLD) === OLD], [true, true], 'strip-redo-lock 拿掉本功能三處＝f66c407 逐位元組相同；已是舊寫法原樣回傳（別支「跟舊基準比」的測試靠這個 helper）');
+  // 2026-12-11 合進 main 90d02c7（#318 健保眷屬人數，＝光復服務中 gf@379 的 薪資.js 0d2be8cb）：拿掉本功能三處要＝那一版，不再是 f66c407
+  const MAIN_COMMIT = '90d02c7761b385382a06e318f365e42e9662a5f5';
+  const MAIN_GS = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', MAIN_COMMIT + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  eq([strip(NOW) === MAIN_GS, strip(OLD) === OLD], [true, true], 'strip-redo-lock 拿掉本功能三處＝main 90d02c7（含 #318）逐位元組相同；已是舊寫法原樣回傳（別支「跟舊基準比」的測試靠這個 helper）');
   let threw = false; try { strip(NOW.replace('PAYROLL_HANDLERS.redo_lock_bypass_set = handlePayRedoBypassSet_;', '')); } catch (e) { threw = true; }
   eq(threw, true, 'strip-redo-lock：只剩一部分改動 → 丟錯，不靜靜放過');
   // 本版有被擋的 12 月情況：改版前是可以鎖的（證明這道真的有作用）

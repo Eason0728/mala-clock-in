@@ -134,7 +134,7 @@ function calcLock(sc, opt) {
 console.log('══ 拿掉本功能（helpers/strip-sched-free）＝4483deb 逐位元組相同 ══');
 {
   const strip = require('./helpers/strip-sched-free');
-  eq([strip(NEWP) === OLDP, strip(OLDP) === OLDP], [true, true], 'strip-sched-free 拿掉後跟 4483deb 逐位元組相同；已是舊寫法原樣回傳（別支「跟舊基準比」的守門測試靠這個 helper）');
+  eq([strip(require('./helpers/strip-health-dep')(NEWP)) === OLDP, strip(OLDP) === OLDP], [true, true], 'strip-sched-free 拿掉後跟 4483deb 逐位元組相同；已是舊寫法原樣回傳（別支「跟舊基準比」的守門測試靠這個 helper）');
   let threw = false; try { strip(NEWP.replace('    LOCK_FREE = stale.free || null;\n', '')); } catch (e) { threw = true; }
   eq(threw, true, 'strip-sched-free：只剩一部分改動 → 丟錯，不靜靜放過');
 }

@@ -1202,7 +1202,8 @@ function lineHubNf_(v) { return Math.round(Number(v) || 0).toLocaleString('en-US
 function lineHubR2_(v) { return Math.round((Number(v) || 0) * 100) / 100; }
 function lineHubPayLineSub_(x) {
   if (x.qty === null || x.qty === undefined) return '';
-  return lineHubR2_(x.qty) + (LINE_HUB_HOURLY_KEYS.indexOf(x.item_key) !== -1 ? 'H' : '') +
+  // 健保費有眷屬時 qty＝口數（含本人）：「4 口 × 500」（2026-12-07，同 clock.html payLine）
+  return lineHubR2_(x.qty) + (x.item_key === 'health_ins' ? ' 口' : (LINE_HUB_HOURLY_KEYS.indexOf(x.item_key) !== -1 ? 'H' : '')) +
          (x.rate ? ' × ' + (+x.rate).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '');
 }
 /** LINE Flex 的 text 不收空字串（整則回覆會 400、同仁收不到），所有顯示字串都過這支 */

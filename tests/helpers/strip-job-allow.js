@@ -130,7 +130,8 @@ const PAIRS = [
  ]
 ];
 module.exports = function stripJobAllow(src) {
-  let s = require('./strip-shadow-w3')(require('./strip-remit-salary')(String(src)));   // 先換回較晚的：匯款清單薪資分頁（2026-12-09）、薪資影子匯出 w3（2026-12-07，白名單也寫了 job_allow）
+  // 2026-12-07：健保眷屬人數（health_dep）建在職務加給的後加欄做法上、2026-12-09 又疊在匯款清單薪資分頁之後，所以先拿掉它（回到匯款版），再依序拿匯款、w3，最後才拿得掉職務加給
+  let s = require('./strip-shadow-w3')(require('./strip-remit-salary')(require('./strip-health-dep')(String(src))));   // 先換回較晚的：健保眷屬人數、匯款清單薪資分頁（2026-12-09）、薪資影子匯出 w3（2026-12-07，白名單也寫了 job_allow）
   PAIRS.forEach(function (p, i) {
     const n = s.split(p[0]).length - 1;
     if (n !== 1) throw new Error('strip-job-allow：第 ' + (i + 1) + ' 段應該剛好出現 1 次，實際 ' + n + ' 次');
