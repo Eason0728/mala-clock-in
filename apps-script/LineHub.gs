@@ -1156,8 +1156,10 @@ function lineHubPayFinalOf_(h) {
   return lineHubPayRuns_(h).filter(function (r) { return String(r.status) === 'final' && /^\d{4}-\d{2}$/.test(String(r.ym)); })
     .map(function (r) { return String(r.ym); });
 }
-/** 薪資卡只要「那個月的薪資單」：不像 payMyPayslipFor_ 還算特休額度與年資（那兩樣最慢，卡片又用不到）。
- *  回傳形狀與 payMyPayslipFor_ 已定案時相同（lineHubPayFlex_ 吃得下）。 */
+/** 薪資卡只要「那個月的薪資單」：不像 payMyPayslipFor_ 還算特休額度與年資（payAnnualInfo 要掃各店 leave 分頁，最慢）。
+ *  回傳形狀與 payMyPayslipFor_ 已定案時相同（lineHubPayFlex_ 吃得下）。
+ *  2026-12-10 起卡片會多一列「剩餘特休（截至今日）」，但不是在這支算：由 lineHubPayCard_ 另外呼叫 lineHubPayAnnualRaw_，
+ *  只取本人那一筆、每人每天快取一次（到午夜），取不到就省略那一列、不影響薪資明細本身。 */
 function lineHubPayslipLite_(pick, ym) {
   // 那個月已定案的薪資單在哪個身分底下就用哪個（pick 優先，其次其他使用中的）；都沒有＝照 pick 回「尚未結算／定案」
   pick = [pick].concat(pick.ids || []).filter(function (h) { return lineHubPayFinalOf_(h).indexOf(ym) >= 0; })[0] || pick;
@@ -1168,6 +1170,37 @@ function lineHubPayslipLite_(pick, ym) {
     return String(i.ym) === ym && String(i.emp_id) === String(pick.me.emp_id) && payStore(i.store) === st;
   });
   return { ok: true, ym: ym, name: pick.me.name, ready: true, result: payRunItemsToResult(run, items), payday: payConfig().payday };
+}
+/** 薪資卡的「剩餘特休（截至今日）」原始資料 {left_h, quota_h, pe}（形狀同 payMyPayslipFor_ 的 annual，lineHubAnnual_ 吃得下）。
+ *  ym 與假別額度卡同一個語意＝查詢當下的月份（currentYmTaipei），所以不管看哪個月的薪資單，特休都是「截至今日」。
+ *  只取本人那一筆（payAnnualInfo(ym, 店)[工號]）；payAnnualInfo 會算全店、掃各店 leave 分頁，很慢，所以快取：
+ *  'lhpy:<工號>:<店>:<日期>' 到當日午夜（CacheService 最長 6 小時，與 lineHubAnnualNote_ 同一套 TTL）。沒有特休資料（計時、沒到職日）也記（'0'）。
+ *  取失敗（拋錯）＝回 null、不顯示那一列，並記 10 分鐘（'x'）避免每按一次都再慢一次；任何情況都不拋錯，絕不能拖垮薪資明細。 */
+var LINE_HUB_PAY_ANNUAL_FAIL_TTL = 600;
+function lineHubPayAnnualRaw_(pick) {
+  try {
+    var eid = String(pick.me.emp_id), st = lineHubPaySt_(pick);
+    var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+    var c = CacheService.getScriptCache(), key = 'lhpy:' + eid + ':' + st + ':' + today, hit = null;
+    try { hit = c.get(key); } catch (e) { hit = null; }
+    if (hit) { if (hit === '0' || hit === 'x') return null; try { return JSON.parse(hit); } catch (e) { /* 重查 */ } }
+    var raw = null, ttl;
+    try {
+      var a = payAnnualInfo(currentYmTaipei(), st)[eid];
+      if (a && a.left_h !== null && a.left_h !== undefined && a.left_h !== '' && isFinite(Number(a.left_h)) && /^\d{4}-\d{2}-\d{2}/.test(String(a.pe || ''))) {
+        raw = { left_h: Number(a.left_h), quota_h: Number(a.quota_h) || 0, pe: String(a.pe).slice(0, 10) };
+      }
+      var midnight = new Date(today + 'T00:00:00+08:00').getTime() + 86400000;
+      ttl = Math.max(60, Math.min(21600, Math.floor((midnight - Date.now()) / 1000)));
+    } catch (e) { try { c.put(key, 'x', LINE_HUB_PAY_ANNUAL_FAIL_TTL); } catch (e2) { /* 沒快取就算了 */ } return null; }
+    try { c.put(key, raw ? JSON.stringify(raw) : '0', ttl); } catch (e) { /* 沒快取就算了 */ }
+    return raw;
+  } catch (e) { return null; }
+}
+/** annual → 顯示用 {left_h, quota_h, last, md}；沒有特休資料（沒有 annual、沒到職日算不出區間、left_h 不是數字）回 null。 */
+function lineHubPayAnnualView_(a) {
+  if (!a || a.left_h === null || a.left_h === undefined || a.left_h === '' || !isFinite(Number(a.left_h))) return null;
+  return lineHubAnnual_(a);
 }
 /** 這個人已定案的薪資月份（新到舊，最多 LINE_HUB_PAY_MONTHS 個）。店別照 payMyPayslipFor_：主檔為準；同一支 LINE 的其他身分一起列。 */
 var LINE_HUB_PAY_MONTHS = 12;
@@ -1184,12 +1217,13 @@ function lineHubPayText_(userId, pre) {
   if (!j) return lineHubMine_(userId, null, true).length ? LINE_HUB_NO_PAYROLL_TEXT : LINE_HUB_NOT_BOUND_TEXT;
   if (!j.ok) return '查不到你的薪資資料，請找店長確認。';
   var t = '💰 ' + j.ym.replace('-', ' 年 ') + ' 月薪資\n';
-  if (!j.ready) return t + (j.message || '尚未結算') + '\n（結算定案後這裡就會顯示明細）';
+  var an = lineHubPayAnnualView_(j.annual), anLine = an ? '\n剩餘特休（截至今日）：' + an.left_h + ' H（' + an.md + ' 到期）' : '';
+  if (!j.ready) return t + (j.message || '尚未結算') + anLine + '\n（結算定案後這裡就會顯示明細）';
   var res = j.result || {};
   var nf = function (v) { return Math.round(Number(v) || 0).toLocaleString('en-US'); };
   t += '實付：' + nf(res.net) + ' 元\n應發：' + nf(res.gross) + ' 元｜扣款：' + nf(res.deduction) + ' 元';
   if (j.payday) t += '\n發薪日：' + j.payday;
-  return t + '\n（完整明細請找店長或從打卡頁「我的薪資」查看）';
+  return t + anLine + '\n（完整明細請找店長或從打卡頁「我的薪資」查看）';
 }
 
 /* ── 薪資卡片（Eason 2026-10-08 選 C：LINE Flex 卡片，實付放最上面、金額靠右）──
@@ -1245,6 +1279,9 @@ function lineHubPayFlex_(j) {
   if (res.support_hours) hours.push(lineHubFlexRow_('跨店支援時數', lineHubHours_(res.support_hours)));
   if (res.base_hours !== null && res.base_hours !== undefined && res.base_hours !== '') hours.push(lineHubFlexRow_('基本工時', lineHubHours_(res.base_hours)));
   if (res.ot_paid_hours) hours.push(lineHubFlexRow_('計薪加班', lineHubHours_(res.ot_paid_hours)));
+  // 剩餘特休（2026-12-10，與網頁「我的薪資」同一個資料、同樣放在工時區）：j.annual 由 lineHubPayCard_ 另外取（有快取），沒有就不列
+  var an = lineHubPayAnnualView_(j.annual);
+  if (an) hours.push(lineHubFlexRow_('剩餘特休（截至今日）', lineHubHours_(an.left_h), { sub: an.md + ' 到期' }));
   body.push(lineHubPaySection_('hours', '工時', hours));
   // 與網頁「我的薪資」（clock.html payLine）一致：0 元也照列——薪資引擎刻意保留「事假 8H $0」「全勤獎金（遲到 N 次）$0」
   // 這類資訊列（Payroll.gs 註解：該扣卻扣到 0 必須照印），兩邊才對得起來（Flex 審查 #3）
@@ -1456,6 +1493,11 @@ function lineHubYmLabel_(ym, curYm) {
   return String(ym).slice(0, 4) === String(curYm).slice(0, 4) ? parseInt(String(ym).slice(5, 7), 10) + ' 月'
        : String(ym).slice(0, 4) + '/' + parseInt(String(ym).slice(5, 7), 10);
 }
+/** 提示卡（尚未定案、查的月份沒定案）用的「剩餘特休（截至今日）」一列；取不到＝空陣列 */
+function lineHubPayAnnualBlocks_(pick) {
+  var an = lineHubPayAnnualView_(lineHubPayAnnualRaw_(pick));
+  return an ? [{ type: 'row', l: '剩餘特休（截至今日）', r: an.left_h + ' H', sub: an.md + ' 到期', bold: true }] : [];
+}
 function lineHubPayCard_(userId, wantYm) {
   var pick = lineHubPayPick_(userId);
   if (!pick) return lineHubMine_(userId, null, true).length ? lineHubNoticeCard_('薪資明細', LINE_HUB_NO_PAYROLL_TEXT, 'warn') : lineHubNoticeCard_('還沒綁定', LINE_HUB_NOT_BOUND_TEXT);
@@ -1463,16 +1505,18 @@ function lineHubPayCard_(userId, wantYm) {
   if (!months.length) {
     var j0 = lineHubPayslipLite_(pick, cur);
     return lineHubCard_({ title: parseInt(cur.slice(5, 7), 10) + ' 月薪資', right: '尚未定案', tone: 'info', alt: '薪資明細',
-                          blocks: [{ type: 'text', text: (j0 && j0.message) || '本月薪資尚未結算' }, { type: 'text', text: '目前還沒有已定案的薪資單，結算定案後這裡就會顯示明細。', muted: true }] });
+                          blocks: [{ type: 'text', text: (j0 && j0.message) || '本月薪資尚未結算' }].concat(lineHubPayAnnualBlocks_(pick),
+                                   [{ type: 'text', text: '目前還沒有已定案的薪資單，結算定案後這裡就會顯示明細。', muted: true }]) });
   }
   var ym = wantYm || months[0];
   if (months.indexOf(ym) < 0) {
     return lineHubCard_({ title: '薪資明細', tone: 'warn', alt: '薪資明細',
-      blocks: [{ type: 'text', text: lineHubYmLabel_(ym, cur) + '的薪資還沒定案，或不在可查詢的範圍（最近 ' + LINE_HUB_PAY_MONTHS + ' 個已定案月份）。' }],
+      blocks: [{ type: 'text', text: lineHubYmLabel_(ym, cur) + '的薪資還沒定案，或不在可查詢的範圍（最近 ' + LINE_HUB_PAY_MONTHS + ' 個已定案月份）。' }].concat(lineHubPayAnnualBlocks_(pick)),
       buttons: months.slice(0, 6).map(function (y) { return { label: lineHubYmLabel_(y, cur), text: '薪資明細 ' + y }; }) });
   }
   var j = lineHubPayslipLite_(pick, ym);
   if (!j || !j.ok || !j.ready) return lineHubNoticeCard_('薪資明細', '查不到 ' + lineHubYmLabel_(ym, cur) + '的薪資單，請找店長確認。', 'warn');
+  j.annual = lineHubPayAnnualRaw_(pick);   // 剩餘特休（截至今日）：取不到就是 null、卡片不列這一行
   var card = lineHubPayFlex_(j);
   if (!wantYm && months[0] !== cur) {
     card.contents.body.contents.unshift({ type: 'text', text: parseInt(cur.slice(5, 7), 10) + ' 月薪資還沒定案，先給你最近一個已定案的月份。', size: 'xs', color: '#a15a00', wrap: true, margin: 'none' });
