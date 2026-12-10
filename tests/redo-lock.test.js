@@ -200,11 +200,12 @@ console.log('\n══ ②-2 只看本次計薪實際採計時數的帳號（Code
   };
   // 本店那列寫主檔工號 MZTMC01：跨店支援自動帶入（paySupportAutoCore_）認本店人是比主檔工號，不去 emp_prefix
   const base = [XROW('DZY100', 'MZTMC', 'MZTMC', 'MZTMC01'), XROW('DZY101', 'MZTMC', 'MZTMC', 'MZTMC02')];
-  const run = (xm, clk, inputs) => {
+  const run = (xm, clk, inputs, hook) => {
     const sc = scene('2026-12', { xmap: base.concat(xm), clock: clk });
     if (inputs) sc.data.input = inputs;
     const s = env(sc);
     calc(s, '2026-12');
+    if (hook) hook(s);
     return lock(s, '2026-12');
   };
   const L1 = run([JSX()], js());
@@ -216,6 +217,10 @@ console.log('\n══ ②-2 只看本次計薪實際採計時數的帳號（Code
   eq(run([JSX({ not_support: 'true' })], js(), manual).error, 'redo_days', 'not_support 但工時列有手填支援（時數 > 0，對不回哪一天）→ 保守照擋');
   const bad = [{ ym: '2026-12', emp_id: 'MZTMC01', store: 'MZTMC', hours: 0, support: '{壞掉' }];
   eq(run([JSX({ not_support: 'true' })], js(), bad).error, 'redo_days', '手填支援欄讀不懂 → 當有手填支援、保守照擋');
+  // 自動帶入那邊把對照表讀成空（payXsupData_ 讀失敗吞掉例外當空表），這裡卻讀得到 → 不可信，保守：全部帳號算採計
+  const emptyXsup = (s) => vm.runInContext('payLockStale_ = function () { return { list: [], free: null, sup_rows: [] }; }; paySupportAuto_ = function () { return { empty: true, synced_at: "", byEmp: {}, unmapped: [], dup_pay: [], dup_acct: [], pending: [] }; };', s);
+  eq(run([JSX({ not_support: 'true' })], js(), null, emptyXsup).error, 'redo_days', '自動帶入結果是空表、但對照表有列（那邊讀失敗）→ 不信它，金山帳號照算採計、照擋');
+  eq(run([JSX({ not_support: 'true' })], js(), null, (s) => vm.runInContext('payLockStale_ = function () { return { list: [], free: null, sup_rows: [] }; };', s)).status, 'final', '　對照組：自動帶入正常（金山 not_support 不在帶入結果）→ 不擋');
   // R3：金山（不採計）核定 13:00–21:00 跟美村（本店）出差 15:00–16:00 重疊 → 時數不在美村，不擋美村
   const r3a = (c, d, at) => { c['ck-hq'].requests = []; c['ck-mc'].requests = [RQ('rq-mc-x', '01', d('04'), 'trip', '15:00', '16:00', 1, at('04', '20:00'))]; c['ck-js'].approved = [AP(d('04'), 'JS01', '13:00-21:00', 8, at('05', '08:24'))]; c['ck-js'].requests = []; };
   eq(run([JSX({ not_support: 'true' })], r3a).status, 'final', 'R3：核定在不採計的金山帳號、出差在本店 → 不擋美村（重疊的工時不在這份薪資）');
@@ -236,6 +241,13 @@ console.log('\n══ ②-3 缺分頁、前導零 ══');
   const L = lock(s, '2026-12');
   eq([L.ok, L.error, /總部|HQ/.test(L.message || '') && /requests/.test(L.message || '')], [false, 'redo_check_failed', true], '總部 requests 分頁不存在（payClockMissing_ 為真）→ redo_check_failed，不鎖（不當成空表）');
   eq(s.__DATA.run.every((x) => x.status === 'draft'), true, '　仍是草稿');
+  // 總部試算表開得起來、approved 分頁不存在 → 同樣 redo_check_failed
+  const s3 = env(scene('2026-12'));
+  calc(s3, '2026-12');
+  vm.runInContext(`payLockStale_ = function () { return { list: [], free: null, sup_rows: [] }; };
+    payClockRead = (function (orig) { return function (store, sheet) { var r = orig(store, sheet); if (store === 'HQ' && sheet === 'approved') { PAY_CLOCK_MISSING[payStore(store) + '|' + sheet] = true; return []; } return r; }; })(payClockRead);`, s3);
+  const L3m = lock(s3, '2026-12');
+  eq([L3m.ok, L3m.error, /approved/.test(L3m.message || '')], [false, 'redo_check_failed', true], '總部 approved 分頁不存在（payClockMissing_ 為真）→ redo_check_failed，不鎖（不當成空表）');
   // 前導零：對照寫 '01'，美村核定列與加班單員編寫成 1（Sheets 轉成數字）→ 仍認得、照擋
   const s2 = env(scene('2026-12', { clock: (c) => { c['ck-mc'].approved.forEach((r) => { if (r.emp_id === '01') r.emp_id = 1; }); c['ck-mc'].requests.forEach((r) => { r.emp_id = 1; }); } }));
   calc(s2, '2026-12');
