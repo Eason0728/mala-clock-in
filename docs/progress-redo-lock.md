@@ -12,7 +12,9 @@
 - [x] 契約測資 tests/fixtures/redo-contract.json（25 組）
 - [x] tests/redo-lock.test.js（86 項）
 - [x] 唯讀副本回放＋payCollect 對照
-- [ ] 整套 run-all（跑中）→ PR 說明定稿
+- [x] 整套 run-all：分支頭 349 檔全過（✓ 12,159）；乾淨基準 f66c407 348 檔（✓ 12,071，差 88＝redo-lock）——基準那次 master-date-guard 卡住被我停掉（單獨跑 70/70 過，node 偶發卡住，跟本改動無關）
+- [x] strip-redo-lock 接進 strip 鏈；trip-cover-set、pay-asof-rotate 先拿掉本功能再比
+- [x] PR 說明定稿
 
 ## 規則白話
 - 只在**鎖定**時檢查，**2026-12 起**的月份（程式常數 `PAY_REDO_FROM`，填錯值照 2026-12 擋）；指令碼屬性 `PAY_REDO_BYPASS` 恰為 `'1'` 才跳過（緊急關閉）。
