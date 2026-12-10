@@ -227,6 +227,8 @@ console.log('\n══ ②-2 只看本次計薪實際採計時數的帳號（Code
     '手填金山但時數 0（同 payDupHasManualSup_：0＝當沒有）→ 不擋');
   const bad = [{ ym: '2026-12', emp_id: 'MZTMC01', store: 'MZTMC', hours: 0, support: '{壞掉' }];
   eq(run([JSX({ not_support: 'true' })], js(), bad).error, 'redo_days', '手填支援欄讀不懂 → 當有手填支援、保守照擋');
+  const notArr = [{ ym: '2026-12', emp_id: 'MZTMC01', store: 'MZTMC', hours: 0, support: '{"a":1}' }];
+  eq(run([JSX({ not_support: 'true' })], js(), notArr).error, 'redo_days', '手填支援欄是合法 JSON 但不是陣列 → 讀不懂、保守照擋');
   // 自動帶入那邊把對照表讀成空（payXsupData_ 讀失敗吞掉例外當空表），這裡卻讀得到 → 不可信，保守：全部帳號算採計
   const emptyXsup = (s) => vm.runInContext('payLockStale_ = function () { return { list: [], free: null, sup_rows: [] }; }; paySupportAuto_ = function () { return { empty: true, synced_at: "", byEmp: {}, unmapped: [], dup_pay: [], dup_acct: [], pending: [] }; };', s);
   eq(run([JSX({ not_support: 'true' })], js(), null, emptyXsup).error, 'redo_days', '自動帶入結果是空表、但對照表有列（那邊讀失敗）→ 不信它，金山帳號照算採計、照擋');
