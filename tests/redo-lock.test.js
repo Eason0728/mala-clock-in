@@ -252,6 +252,10 @@ function loadBase() {
     };
     eq(run(undefined) === run(OLD), true, `${ym}：計算、鎖定、重送鎖定、解鎖的回應與寫進 run／audit／item 的內容，跟改版前逐位元組相同`);
   }
+  const strip = require('./helpers/strip-redo-lock'), NOW = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
+  eq([strip(NOW) === OLD, strip(OLD) === OLD], [true, true], 'strip-redo-lock 拿掉本功能三處＝f66c407 逐位元組相同；已是舊寫法原樣回傳（別支「跟舊基準比」的測試靠這個 helper）');
+  let threw = false; try { strip(NOW.replace('PAYROLL_HANDLERS.redo_lock_bypass_set = handlePayRedoBypassSet_;', '')); } catch (e) { threw = true; }
+  eq(threw, true, 'strip-redo-lock：只剩一部分改動 → 丟錯，不靜靜放過');
   // 本版有被擋的 12 月情況：改版前是可以鎖的（證明這道真的有作用）
   const s = env(scene('2026-12'), { src: OLD });
   calc(s, '2026-12');
