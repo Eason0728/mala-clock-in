@@ -80,8 +80,8 @@ ok('④ 同一人同一天第二次呼叫 → payAnnualInfo 只呼叫一次（�
   const a = texts(sb.lineHubPayCard_('U1')), b = texts(sb.lineHubPayCard_('U1'));
   assert.strictEqual(calls.annual.length, 1);
   assert(a.includes('12 H') && b.includes('12 H'));
-  assert.deepStrictEqual(Object.keys(cache), ['lhpy:E1::2026-10-09']);
-  assert(!/56/.test(cache['lhpy:E1::2026-10-09']), '快取只放本人那一筆');
+  assert.deepStrictEqual(Object.keys(cache), ['payann:E1::2026-10-09']);
+  assert(!/56/.test(cache['payann:E1::2026-10-09']), '快取只放本人那一筆');
   assert(calls.ttl[0][1] >= 60 && calls.ttl[0][1] <= 21600, String(calls.ttl[0][1]));
 });
 ok('④ 隔天（日期變了）→ 重新取一次', () => {

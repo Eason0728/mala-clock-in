@@ -1174,14 +1174,14 @@ function lineHubPayslipLite_(pick, ym) {
 /** 薪資卡的「剩餘特休（截至今日）」原始資料 {left_h, quota_h, pe}（形狀同 payMyPayslipFor_ 的 annual，lineHubAnnual_ 吃得下）。
  *  ym 與假別額度卡同一個語意＝查詢當下的月份（currentYmTaipei），所以不管看哪個月的薪資單，特休都是「截至今日」。
  *  只取本人那一筆（payAnnualInfo(ym, 店)[工號]）；payAnnualInfo 會算全店、掃各店 leave 分頁，很慢，所以快取：
- *  'lhpy:<工號>:<店>:<日期>' 到當日午夜（CacheService 最長 6 小時，與 lineHubAnnualNote_ 同一套 TTL）。沒有特休資料（計時、沒到職日）也記（'0'）。
+ *  'payann:<工號>:<店>:<日期>' 到當日午夜（CacheService 最長 6 小時，與 lineHubAnnualNote_ 同一套 TTL）。沒有特休資料（計時、沒到職日）也記（'0'）。
  *  取失敗（拋錯）＝回 null、不顯示那一列，並記 10 分鐘（'x'）避免每按一次都再慢一次；任何情況都不拋錯，絕不能拖垮薪資明細。 */
 var LINE_HUB_PAY_ANNUAL_FAIL_TTL = 600;
 function lineHubPayAnnualRaw_(pick) {
   try {
     var eid = String(pick.me.emp_id), st = lineHubPaySt_(pick);
     var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
-    var c = CacheService.getScriptCache(), key = 'lhpy:' + eid + ':' + st + ':' + today, hit = null;
+    var c = CacheService.getScriptCache(), key = 'payann:' + eid + ':' + st + ':' + today, hit = null;
     try { hit = c.get(key); } catch (e) { hit = null; }
     if (hit) { if (hit === '0' || hit === 'x') return null; try { return JSON.parse(hit); } catch (e) { /* 重查 */ } }
     var raw = null, ttl;
