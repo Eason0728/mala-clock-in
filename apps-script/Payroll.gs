@@ -7183,6 +7183,275 @@ function payLeaveMismatchLine_(x) {
     (x.side === 'request' ? '請假單有、請假登記沒有' : '請假登記有、請假單沒有');
 }
 
+/* ═══════════════════ 鎖月擋：核定之後又核准的單、還沒重新核定（2026-12-10）BEGIN ═══════════════════
+ * 依據：跨店出差重疊三項補強 design.md 第 1 節第 3 項「鎖月擋（金額保護）」、第 2 節 3a／3c／2e、第 4 節鎖月訊息；
+ *       主管 2026-12-10「開工，都照推薦」（題 1A：標紅要重核＋鎖月擋；題 6：從 2026-12 薪資起擋，11 月不回溯）。
+ * 為什麼要擋（不擋金額會錯）：
+ *   R1 同一帳號同一天：主管核定之後才核准的加班單，加班時段沒有整段落在目前核定時段裡 → 加班費只看逐日核定時數（payOtDailySum 用 day_h），
+ *      加班單不進時數；payOtFormCheck_ 只抓「單不夠」，多出來的單不擋 → 不重核＝少發。
+ *   R3 同一人、不同打卡帳號：別的帳號已核准、有起訖的出差／請假單，跟這個帳號這天目前核定時段重疊（不管誰先誰後）
+ *      → 同一段時間兩邊各算一次（payCollect 逐店 hours += approved_hours；跨店合計 comb 超過 8 的部分給加班；有薪假＋上班重複發）。
+ *   R2（同店請假／出差單沒進請假登記）已由 payLeaveMismatch_ 擋，這裡不重做。
+ * 認人：薪資「打卡帳號對照」payroll_xmap 同一 emp_no（confirmed、不是 acct_only），跟 #226 payDupXacctStore_／跨店支援自動帶入用同一組函式
+ *   （payXsupPayRows_、payXsupConfirmed_、payXsupClockKey_、payXsupId_），不用姓名。對照不到的人只看本店帳號（R1 照擋、R3 無從比對＝不擋）。
+ * 起算月份＝程式常數 PAY_REDO_FROM（保護性）：不是 YYYY-MM 的值照 2026-12 維持擋。光復指令碼屬性已滿 50 個，不新增屬性；
+ *   緊急關閉＝管理動作 redo_lock_bypass_set（只切 PAY_REDO_BYPASS 這一鍵；恰為 '1' 才跳過檢查，其他值、讀不到一律照擋）。
+ * 不寫任何表、不改任何金額；只在鎖定（不是解鎖）時跑。讀不到某家店的表＝丟例外，呼叫端改成 redo_check_failed 擋鎖定（不當成沒有）。
+ * 跟營運系統 server/duty-redo.js 同一份規則，用契約測資 tests/fixtures/redo-contract.json（payRedoCore_ 的輸入輸出）對照。 */
+var PAY_REDO_FROM = '2026-12';
+var PAY_REDO_DEFAULT_ = '2026-12';
+var PAY_REDO_BYPASS_PROP_ = 'PAY_REDO_BYPASS';
+function payRedoOn_(ym) {
+  let f = String(PAY_REDO_FROM == null ? '' : PAY_REDO_FROM).trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(f)) f = PAY_REDO_DEFAULT_;   // 填錯值＝維持擋
+  ym = String(ym == null ? '' : ym);
+  return /^\d{4}-\d{2}$/.test(ym) && ym >= f;
+}
+/** 緊急關閉：指令碼屬性 PAY_REDO_BYPASS 恰為 '1' 才跳過；沒設、其他值、讀屬性丟例外＝照擋（保護性） */
+function payRedoBypassed_() {
+  try { return PropertiesService.getScriptProperties().getProperty(PAY_REDO_BYPASS_PROP_) === '1'; }
+  catch (e) { return false; }
+}
+/** 'HH:MM' 起訖 → [開始分, 結束分]（結束 ≤ 開始＝跨夜到隔天）；任一不合法回 null */
+function payRedoSpan_(start, end) {
+  const s = payDupMin_(start), e = payDupMin_(end);
+  if (s === null || e === null) return null;
+  return [s, e <= s ? e + 1440 : e];
+}
+/** 核定時段字串 'HH:MM-HH:MM,HH:MM-HH:MM' → [[開始分, 結束分]…]（同 Code.gs parsePeriodsStr 的切法）；看不懂的那段不放進去（R1 當沒蓋住、R3 不比） */
+function payRedoPeriods_(s) {
+  const out = [];
+  String(s == null ? '' : s).split(',').forEach(function (part) {
+    part = part.trim();
+    if (!part) return;
+    const kv = part.split('-'), sp = kv.length === 2 ? payRedoSpan_(kv[0].trim(), kv[1].trim()) : null;
+    if (sp) out.push(sp);
+  });
+  return out;
+}
+/** [a,b] 有沒有被 list 的聯集整段蓋住 */
+function payRedoCovered_(a, b, list) {
+  const L = list.slice().sort(function (x, y) { return x[0] - y[0]; });
+  let cur = a;
+  for (let i = 0; i < L.length && cur < b; i++) {
+    if (L[i][0] > cur) break;
+    if (L[i][1] > cur) cur = L[i][1];
+  }
+  return cur >= b;
+}
+function payRedoDayN_(d) { return Math.round(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000); }
+function payRedoMs_(v) { const t = Date.parse(String(v == null ? '' : v).trim()); return isFinite(t) ? t : null; }
+/**
+ * 純函式（不碰試算表；只用 Code.gs 的 lateLeadApprAtMap_）。一位同仁的全部打卡帳號 → 要重核的日子。
+ * accts：[{ key, store, store_name, acct, approved:[{emp_id, date, periods, entered_at, manager_name, mirror_src}],
+ *          requests:[{id, emp_id, kind, status, date, start, end, hours, leave_type, decided_at, voided_at, mirror_src}] }]
+ *   key＝打卡表＋帳號（不同 key＝不同打卡帳號，R3 只比不同 key）；date＝'YYYY-MM-DD'；start／end／periods＝'HH:MM'；時間戳＝ISO（+08:00）。
+ * opt：{ ym }＝只標這個月的日子（核定那天）；請假／出差單可以在前一天或隔天（跨夜）。
+ * 回 [{ rule:'R1'|'R3', date, key, store, store_name, acct, req_key, req_store, req_store_name, req_acct, req_id, kind, type, start, end, hours }]，
+ *   依日期、核定帳號（輸入順序）、規則（R1 先）、單的帳號、開始時間、單號排序。規則：
+ *   目前核定＝那天 entered_at 最晚的一列（同 buildLatestApprovedMap：一樣晚取後面那列，系統重算列也算）；
+ *   主管核定時間＝排除 manager_name 結尾「（系統重算）」的最晚 entered_at（Code.gs lateLeadApprAtMap_）。
+ *   總部鏡像列（mirror_src 有值，核定與單都是）一律不看：正本在來源店，來源店帳號在對照裡就會被檢查。
+ *   R1：已核准、沒作廢的加班單，decided_at 晚於主管核定時間，而且單的時段沒有整段落在目前核定時段（聯集）裡；
+ *       跨夜：單的時段也照隔天凌晨比一次，有一種蓋得住就算蓋住。單沒填完整起訖＝無法確認、照擋；時段看不懂的核定段不算蓋住。
+ *       那天沒有核定列、讀不到 decided_at 或主管核定時間＝不標（無從判斷先後）。
+ *   R3：別的打卡帳號（key 不同）已核准、沒作廢、起訖完整的出差或請假單，跟這個帳號這天目前核定時段在絕對時間上重疊（剛好相接不算；
+ *       單在前一天或隔天也比，跨夜照結束 ≤ 開始＝隔天）。只填時數、整天沒時段的單不標（只顯示）。
+ */
+function payRedoCore_(accts, opt) {
+  opt = opt || {};
+  const T = function (v) { return String(v == null ? '' : v).trim(); };
+  const ym = T(opt.ym);
+  const isDay = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); };
+  const inYm = function (d) { return isDay(d) && (!ym || d.slice(0, 7) === ym); };
+  const okReq = function (r) { return T(r.status) === 'approved' && !T(r.voided_at) && !T(r.mirror_src) && isDay(T(r.date).slice(0, 10)); };
+  const AC = (accts || []).map(function (A, ai) {
+    const ap = ((A && A.approved) || []).filter(function (r) { return !T(r.mirror_src); });
+    const latest = {};
+    ap.forEach(function (r) {
+      const d = T(r.date).slice(0, 10), k = d + '|' + T(r.emp_id), ex = latest[k];
+      if (!ex || T(r.entered_at) >= T(ex.entered_at)) latest[k] = r;
+    });
+    const mgrAt = lateLeadApprAtMap_(ap.map(function (r) { return { date: T(r.date).slice(0, 10), emp_id: T(r.emp_id), entered_at: T(r.entered_at), manager_name: T(r.manager_name) }; }));
+    return { A: A, i: ai, key: T(A && A.key), latest: latest, mgrAt: mgrAt, reqs: ((A && A.requests) || []).filter(okReq) };
+  });
+  const side = function (X) { return { key: X.key, store: T(X.A.store), store_name: T(X.A.store_name) || T(X.A.store), acct: T(X.A.acct) }; };
+  const out = [], seen = {};
+  const push = function (rule, d, B, X, q) {
+    const k = [rule, d, B.key, X.key, T(q.id), T(q.date), T(q.start), T(q.end)].join('|');
+    if (seen[k]) return;
+    seen[k] = true;
+    const b = side(B), x = side(X), h = Number(q.hours), kind = T(q.kind), full = !!payRedoSpan_(q.start, q.end);
+    out.push({ rule: rule, date: d, key: b.key, store: b.store, store_name: b.store_name, acct: b.acct,
+               req_key: x.key, req_store: x.store, req_store_name: x.store_name, req_acct: x.acct, req_id: T(q.id), kind: kind,
+               type: kind === 'trip' ? '出差' : kind === 'ot' ? '加班' : T(q.leave_type), start: full ? T(q.start) : '', end: full ? T(q.end) : '',
+               hours: isFinite(h) ? Math.round(h * 100) / 100 : 0, _o: [d, B.i, rule === 'R1' ? 0 : 1, X.i, T(q.start), T(q.id)] });
+  };
+  AC.forEach(function (B) {
+    B.reqs.forEach(function (q) {   // R1
+      if (T(q.kind) !== 'ot') return;
+      const d = T(q.date).slice(0, 10), k = d + '|' + T(q.emp_id);
+      if (!inYm(d) || !B.latest[k]) return;
+      const dec = payRedoMs_(q.decided_at), mgr = payRedoMs_(B.mgrAt[k]);
+      if (dec === null || mgr === null || !(dec > mgr)) return;
+      const sp = payRedoSpan_(q.start, q.end), P = payRedoPeriods_(B.latest[k].periods);
+      if (sp && (payRedoCovered_(sp[0], sp[1], P) || payRedoCovered_(sp[0] + 1440, sp[1] + 1440, P))) return;
+      push('R1', d, B, B, q);
+    });
+    Object.keys(B.latest).forEach(function (k) {   // R3
+      const d = k.slice(0, 10);
+      if (!inYm(d)) return;
+      const P = payRedoPeriods_(B.latest[k].periods);
+      if (!P.length) return;
+      const dn = payRedoDayN_(d);
+      AC.forEach(function (X) {
+        if (X.key === B.key) return;
+        X.reqs.forEach(function (q) {
+          const kind = T(q.kind);
+          if (kind !== 'trip' && kind !== 'leave') return;
+          const off = (payRedoDayN_(T(q.date).slice(0, 10)) - dn) * 1440;
+          if (Math.abs(off) > 1440) return;
+          const sp = payRedoSpan_(q.start, q.end);
+          if (!sp) return;
+          const a = sp[0] + off, b = sp[1] + off;
+          if (P.some(function (p) { return a < p[1] && p[0] < b; })) push('R3', d, B, X, q);
+        });
+      });
+    });
+  });
+  out.sort(function (x, y) {
+    for (let i = 0; i < x._o.length; i++) if (x._o[i] !== y._o[i]) return x._o[i] < y._o[i] ? -1 : 1;
+    return 0;
+  });
+  out.forEach(function (x) { delete x._o; });
+  return out;
+}
+/** 申請單一列 → payRedoCore_ 吃的形狀（沿用 #226 payDupRow_ 的正規化，多帶 decided_at；emp_id 過 payXsupId_） */
+function payRedoReqRow_(r) {
+  const o = payDupRow_(r);
+  o.emp_id = payXsupId_(r.emp_id);
+  o.decided_at = (r.decided_at === null || r.decided_at === undefined || r.decided_at === '') ? '' : String(normCellTs(r.decided_at)).trim();
+  return o;
+}
+/** 核定一列 → payRedoCore_ 吃的形狀 */
+function payRedoApRow_(r) {
+  const S = function (v) { return String(v == null ? '' : v).trim(); };
+  return { emp_id: payXsupId_(r.emp_id), date: normCellDate(r.date), periods: S(r.periods),
+           entered_at: (r.entered_at === null || r.entered_at === undefined || r.entered_at === '') ? '' : S(normCellTs(r.entered_at)),
+           manager_name: S(r.manager_name), mirror_src: S(r.mirror_src) };
+}
+/**
+ * 這次計薪名單（payInRoster_）每位同仁要重核的日子（鎖定前用）。開關沒開、已緊急關閉回 []、什麼都不讀。
+ * 帳號＝本店帳號（主檔工號原樣與去 emp_prefix，同 payDupXacctStore_）＋打卡對照同一 emp_no 的其他帳號（認人口徑跟 payDupXacctStore_ 逐行相同）。
+ * 回 [{ emp_id, name, code, list:[payRedoCore_…] }]，沒有的人不列。讀不到對照表或某家店的打卡表＝丟例外（呼叫端擋鎖定）。
+ */
+function payRedoDays_(ym, st) {
+  st = payStore(st);
+  if (!payRedoOn_(ym) || payRedoBypassed_()) return [];
+  const storeBy = payXsupStoreBy_(payRead('store'));
+  const home = payXsupCode_(st), homeKey = payXsupClockKey_(home, storeBy);
+  const xmap = payRead('xmap') || [];
+  const groups = {};
+  payXsupPayRows_(xmap).forEach(function (r) {
+    if (!payXsupConfirmed_(r)) return;
+    (groups[String(r.emp_no)] = groups[String(r.emp_no)] || []).push(r);
+  });
+  const isHomeAcct = function (code) { const k = payXsupClockKey_(code, storeBy); return homeKey ? k === homeKey : payXsupCode_(code) === home; };
+  const prefix = String((storeBy[home] || {}).emp_prefix || '').trim();
+  const cache = {};
+  const rowsOf = function (code, ck) {   // 同一份打卡表只整理一次；沒有打卡表＝沒有資料（不讀）
+    if (!ck) return { ap: [], rq: [] };
+    if (!cache[ck]) cache[ck] = { ap: (payClockRead(code, 'approved') || []).map(payRedoApRow_), rq: (payClockRead(code, 'requests') || []).map(payRedoReqRow_) };
+    return cache[ck];
+  };
+  const nameOf = function (code) { return String((storeBy[payXsupCode_(code)] || {}).name || code); };
+  const out = [];
+  payRead('master').filter(function (m) { return payInRoster_(m, st, ym); }).forEach(function (e) {
+    const raw = String(e.emp_id == null ? '' : e.emp_id).trim(), mid = payXsupId_(raw);
+    if (!mid) return;
+    const homeIds = {};
+    homeIds[mid] = true;
+    if (prefix && raw.indexOf(prefix) === 0 && raw.length > prefix.length) homeIds[payXsupId_(raw.slice(prefix.length))] = true;
+    let no = '', rows = [];
+    Object.keys(groups).some(function (k) {
+      if (!groups[k].some(function (r) { return isHomeAcct(r.acct_store) && homeIds[payXsupId_(r.emp_id)]; })) return false;
+      no = k; rows = groups[k]; return true;
+    });
+    const hx = rows.filter(function (r) { return isHomeAcct(r.acct_store); });
+    hx.forEach(function (r) { homeIds[payXsupId_(r.emp_id)] = true; });
+    const hStore = hx.length ? payXsupCode_(hx[0].acct_store) : home;
+    const H = rowsOf(home, homeKey);
+    const mine = function (q) { return homeIds[q.emp_id] === true; };
+    const accts = [{ key: (homeKey || home) + '|home', store: hStore, store_name: nameOf(hStore), acct: hx.length ? String(hx[0].emp_id).trim() : raw,
+                     approved: H.ap.filter(mine), requests: H.rq.filter(mine) }];
+    const seenK = {};
+    rows.forEach(function (r) {
+      const S = payXsupCode_(r.acct_store);
+      if (isHomeAcct(S)) return;
+      const ck = payXsupClockKey_(S, storeBy);
+      if (!ck) return;   // 那家店沒有打卡表＝沒有核定、沒有單可看
+      const eid = payXsupId_(r.emp_id), key = ck + '|' + eid;
+      if (seenK[key]) return;
+      seenK[key] = true;
+      const R = rowsOf(S, ck), his = function (q) { return q.emp_id === eid; };
+      accts.push({ key: key, store: S, store_name: nameOf(S), acct: String(r.emp_id).trim(), approved: R.ap.filter(his), requests: R.rq.filter(his) });
+    });
+    const list = payRedoCore_(accts, { ym: ym });
+    if (list.length) out.push({ emp_id: raw, name: String(e.name || ''), code: no || raw, list: list });
+  });
+  return out;
+}
+/** 一天一行（同一人、同一個核定帳號、同一天的原因用「；」接）：12/2 代號甲（台中美村：總部出差 15:00–16:00 跟核定重疊） */
+function payRedoLines_(days) {
+  const by = {}, keys = [];
+  (days || []).forEach(function (p) {
+    p.list.forEach(function (x) {
+      const k = x.date + '|' + p.emp_id + '|' + x.key;
+      if (!by[k]) { by[k] = { date: x.date, emp_id: p.emp_id, name: p.name, store_name: x.store_name, why: [] }; keys.push(k); }
+      const span = x.start && x.end ? x.start + '–' + x.end : payR2(payNum(x.hours)) + ' 小時（沒填時段）';
+      by[k].why.push(x.rule === 'R1' ? '加班單 ' + span + ' 沒算進核定' : x.req_store_name + x.type + ' ' + span + ' 跟核定重疊');
+    });
+  });
+  keys.sort();   // 日期｜工號｜帳號
+  return keys.map(function (k) { const x = by[k]; return (+x.date.slice(5, 7)) + '/' + (+x.date.slice(8, 10)) + ' ' + x.name + '（' + x.store_name + '：' + x.why.join('；') + '）'; });
+}
+/** 鎖定前檢查：有要重核的日子回擋住的回應，沒有回 null。讀不到會丟例外（呼叫端改成 redo_check_failed）。 */
+function payRedoLock_(ym, st) {
+  const days = payRedoDays_(ym, st);
+  if (!days.length) return null;
+  const lines = payRedoLines_(days);
+  return { ok: false, error: 'redo_days', list: days.map(function (p) { return { emp_id: p.emp_id, name: p.name, code: p.code, list: p.list }; }),
+    message: '下面 ' + lines.length + ' 天核定之後又核准了單、還沒重新核定，不能鎖定（請該店主管重新核定那天）：\n' +
+      lines.slice(0, 30).join('\n') + (lines.length > 30 ? '\n…共 ' + lines.length + ' 天' : '') };
+}
+/** 管理動作 redo_lock_bypass_set {admin_key, mode}（2026-12-10）：只切 PAY_REDO_BYPASS 這一個屬性＝緊急關閉上面的鎖月擋。
+ *  為什麼是管理動作：光復指令碼屬性滿 50 個，編輯器不能新增（同 payroll_batch_read_set、trip_cover_set 前例）。
+ *  mode 只收原字：'on'＝設成 '1'（跳過檢查＝鎖月不擋）、'off'＝刪掉屬性（回到預設：照擋）、'get'＝只讀；其他一律 bad_mode、不寫。
+ *  值不能自己指定、夾帶欄位無效（不是通用屬性設定器）。只認總管理金鑰；帶門市範圍（scope 不是 '*'）擋。
+ *  ⚠ on 之後屬性變 51 個：編輯器「指令碼屬性」區變唯讀（不能新增也不能改），用完請送 off 刪掉回到 50 個。
+ *  回 on／off：{ok, on_before, on_after}；get：{ok, on}。屬性在但不是 '1'（等於照擋）多回 other:true，不回值。讀失敗 read_failed、寫入丟例外 set_failed、寫完讀回來不對 not_applied。 */
+function handlePayRedoBypassSet_(body) {
+  if (!body || typeof body !== 'object' || typeof checkAdmin !== 'function' || !checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  if (body.scope !== undefined && body.scope !== '*') return { ok: false, error: 'scope_forbidden', detail: '集團功能，限系統管理者' };
+  const want = body.mode;
+  if (want !== 'on' && want !== 'off' && want !== 'get') return { ok: false, error: 'bad_mode' };
+  const KEY = PAY_REDO_BYPASS_PROP_;
+  const read = function () { const v = PropertiesService.getScriptProperties().getProperty(KEY); return { on: v === '1', other: v !== null && v !== undefined && v !== '1' }; };
+  const tag = function (o, r) { if (r.other) o.other = true; return o; };
+  let b;
+  try { b = read(); } catch (e) { return { ok: false, error: 'read_failed' }; }
+  if (want === 'get') return tag({ ok: true, on: b.on }, b);
+  try {
+    const P = PropertiesService.getScriptProperties();
+    if (want === 'on') P.setProperty(KEY, '1'); else P.deleteProperty(KEY);
+  } catch (e) { return { ok: false, error: 'set_failed', on_before: b.on }; }
+  let a;
+  try { a = read(); } catch (e) { return { ok: false, error: 'not_applied', on_before: b.on }; }
+  try { console.log('PAY_REDO_BYPASS set ' + b.on + ' -> ' + a.on); } catch (e) { /* 只是執行紀錄 */ }
+  return a.on === (want === 'on') && !a.other ? { ok: true, on_before: b.on, on_after: a.on } : tag({ ok: false, error: 'not_applied', on_before: b.on, on_after: a.on }, a);
+}
+/* ═══════════════════ 鎖月擋：核定之後又核准的單 END ═══════════════════ */
+
 function handlePayrollCalc(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   const ym = String(body.ym || '');
@@ -8152,6 +8421,13 @@ function handlePayrollFinalize(body) {
         lm.slice(0, 30).map(payLeaveMismatchLine_).join('\n') + (lm.length > 30 ? '\n…共 ' + lm.length + ' 筆' : '') };
   }
   payTmMark_('fin.leave_mismatch');   // 請假單對不上
+  /* 核定之後又核准的單、還沒重新核定不能鎖定（2026-12-10 主管「開工，都照推薦」題 1A、題 6；PAY_REDO_FROM 起；R1 加班單沒算進核定、R3 跟別的帳號的出差／請假重疊）。
+     直接讀現在的核定與申請單（不看草稿）；讀不到＝不鎖、請再按一次（不當成沒有）。緊急關閉＝redo_lock_bypass_set。解鎖不擋。 */
+  if (lock && payRedoOn_(ym) && !payRedoBypassed_()) {
+    let rd;
+    try { rd = payRedoLock_(ym, stF); } catch (err) { return { ok: false, error: 'redo_check_failed', message: '檢查「核定之後又核准的單」失敗，這次沒有鎖定，請再按一次：' + err }; }
+    if (rd) return rd;
+  }
   /* 疑似曠職還沒處理不能鎖定（2026-11-26 開工確認第 8 題 A）：開關開、這個月有 ≥ 生效日的日子才看；看草稿 ot_info.kz_suspect
      （上面 payLockStale_ 已用最新資料重算比對過，疑似清單跟草稿不同會先回 stale_run）。訊息＝句 22。解鎖不擋。 */
   if (lock && payKzMonth_(ym, payKzFrom_()) && payKzLockBlockOn_()) {   // KUANGZHI_LOCK_BLOCK＝on 才擋（預設不擋、只在薪資頁提醒）
@@ -11137,6 +11413,7 @@ const PAYROLL_HANDLERS = {
 payScopeWrap_(PAYROLL_HANDLERS);
 payBrWrap_(PAYROLL_HANDLERS);   // 一次讀回多張（PAY_BATCH_READ，2026-12-06）：只包 payroll_month／calc／finalize／input_set（＋payroll_status 帶 batch_read 時附比對紀錄）；關＝直接呼叫原 handler
 payTmWrap_(PAYROLL_HANDLERS);   // 分段計時（PAY_TIMING，2026-11-29）：只包 payroll_month／calc／finalize／input_set；沒開＝直接呼叫原 handler
+PAYROLL_HANDLERS.redo_lock_bypass_set = handlePayRedoBypassSet_;   // 緊急關閉「核定之後又核准的單」鎖月擋（2026-12-10；光復指令碼屬性滿 50 個，同 trip_cover_set 掛在包裝之後、自己驗金鑰與範圍）
 
 // ---------- 損益系統唯讀端點（T14，mala-pnl-auto#15） ----------
 // 給集團「通用門市自動損益系統」讀某門市當月人事成本（依穩定鍵）用。
