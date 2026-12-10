@@ -17,7 +17,22 @@ var RELAYG_EVENT_COLS_ = ['ts', 'emp_id', 'type', 'lat', 'lng', 'distance_m', 'w
 var RELAYG_ROSTER_COLS_ = ['emp_id', 'name', 'key', 'device_id', 'device_bound_at', 'active', 'shift_in', 'shift_out', 'removed_at', 'line_user_id', 'line_bound_at', 'line_ok_at'];
 var RELAYG_PULL_MAX_ = 4000;           // relay_pull 一次最多回幾列
 var RELAYG_SHEETS_ = ['ot_month', 'sched_pub'];   // mini 擋卡規則會讀的其他分頁（Rest.gs 加班上限、Cap10.gs 班表）
-var RELAYG_PROPS_ = ['REST_RULE_ON', 'REST_CAP_ON', 'REST_OT_ON', 'KUANGZHI_FROM'];   // KUANGZHI_FROM（2026-11-26 曠職生效日）：mini 核定引擎跟 Google 同一個開關（有設才帶）
+/* mini 核定／擋卡引擎的指令碼屬性「只」來自 relay_pull 的 props：白名單內、Google 有設才帶（沒設＝不帶，回應跟沒這個鍵時逐字相同）。
+   會影響核定時數、遲到、假別、權限的開關／日期／名單一律要在這裡，否則 mini 讀不到就照預設值判，跟 Google 判得不一樣（2026-12-09 PR 491 演練：REQ_SEG2_KINDS；其餘八個＋名單類同日補齊）。
+   刻意不帶：金鑰類（RELAY_KEY、QR_SECRET、*_KEY、*_TOKEN）、資料夾／試算表 ID（REQ_ATTACH_FOLDER）、Google 自己的狀態（G_*、DUTY_AUTH、ATT_*、REFRESH_*）、薪資頁專用（PAY_*、KUANGZHI_LOCK_BLOCK）、只影響畫面的（SCHED_STORE_FROM、DZY_LINE_LIFF_URL）。
+   另有特例各自判定後才帶：CAP8_REST_ON、REQ_CARD_TRIP_COVER（只有 '1'）、REQ_RELAX_DOC（reqRelaxOn_）、DUTY_VER_STRICT（relayGVerStrictOut_）。 */
+var RELAYG_PROPS_ = [
+  'REST_RULE_ON', 'REST_CAP_ON', 'REST_OT_ON',
+  'KUANGZHI_FROM',                                   // 2026-11-26 曠職生效日：mini 核定引擎跟 Google 同一個開關
+  'REQ_SEG2_KINDS',                                  // 一次填兩段的類別（ot,leave,trip）：讀不到＝mini 回 seg2_off、申請頁不給「加第二段」
+  'REQ_BIND_FROM', 'REQ_STRICT_FROM', 'REQ_FT8_FROM', 'REQ_OT_PUNCH_FROM', 'REQ_CARD_REASON_FROM',   // 核定用的生效日／off 開關（沒設＝程式內預設日；填 off 才關）
+  'REQ_GAP_LATE_FROM', 'REQ_GAP_LATE_SCOPE',         // 缺口遲到（預設關）與範圍
+  'REQ_MENS_RULES', 'REQ_SICK_USED_UP',              // 生理假新規則、病假額度用完擋單（off 才關）
+  'REQ_PEND_BLOCK', 'REQ_LONE_OVER',                 // 保護性擋核定（off 才關）
+  'REQ_UPPER_ON', 'REQ_UPPER_EMPS',                  // 值班主管本人的單改由上層審：總開關＋跨店名單（權限）
+  'REQ_DEPT_EMPS', 'REQ_HOME_EMPS',                  // 部門同仁／不算本店支援的名單（emp_id JSON）
+  'REQ_DEPT_EMPS_LAST', 'REQ_HOME_EMPS_LAST'         // 上面兩份名單讀壞時 Google 退回用的上一份（Requests.gs reqEmpListProp_）
+];
 // P2-B 開頁只問 mini（2026-11-21）：公告副本跟 sheets 同一趟帶。只給打卡頁要的欄（不給 created_by）；分頁不存在也回表頭（mini 才知道「這家店沒有公告」）
 var RELAYG_NOTICE_COLS_ = ['id', 'text', 'active', 'ends_on', 'created_at'];
 // P3-1 原始列副本（2026-11-21，契約 dzy-mini-playbook docs/clock-to-mini/contracts/r-line.md）：with.rows／with.fp 才回，沒帶＝回應不變。

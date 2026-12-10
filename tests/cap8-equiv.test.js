@@ -90,7 +90,8 @@ function run(m, sc) {
   });
   return { out, rows: m.self.sh.events.values.map((x) => x.slice()), sheets: m.reads.sheets.slice(), props: m.reads.props.slice(), cache: Object.keys(m.cache).sort() };
 }
-const pull = (m) => JSON.stringify(m.sb.handleRelayPull_({ relay_key: RK, with: { roster: true, sheets: true, props: true } }));
+// 2026-12-09：REQ_BIND_FROM 進了 RELAYG_PROPS_（有設才帶）。這支的假店把它設成 off（夾具用），會被帶出去；這裡測的是別的東西，所以拿掉它再比，其餘逐字不變。新鍵的測試在 relay-pull-seg2-props.test.js
+const pull = (m) => { const r = m.sb.handleRelayPull_({ relay_key: RK, with: { roster: true, sheets: true, props: true } }); if (r && r.props) delete r.props.REQ_BIND_FROM; return JSON.stringify(r); };
 const statusOf = (m, t) => { m.setNow(t); const c = m.sb.handleLiffStatus_({ id_token: 'TOK_U1' }).cap; return { locked: c.locked, in_block: c.in_block, sys: c.sys_hm || null, until: c.until || null }; };
 
 console.log('════ ① 開關關＝主線 ' + BASE + ' 逐位元組 ════');

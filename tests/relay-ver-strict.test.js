@@ -28,7 +28,8 @@ function world(props, approved) {
   m.post = (body) => JSON.parse(m.sb.doPost({ postData: { contents: JSON.stringify(body) } }).text);
   return m;
 }
-const pull = (m, w) => J(m.sb.handleRelayPull_({ relay_key: KEY, with: w || ALL }));
+// 2026-12-09：REQ_BIND_FROM 進了 RELAYG_PROPS_（有設才帶）。這支的假店把它設成 off（夾具用），會被帶出去；這裡測的是別的東西，所以拿掉它再比，其餘逐字不變。新鍵的測試在 relay-pull-seg2-props.test.js
+const pull = (m, w) => { const r = J(m.sb.handleRelayPull_({ relay_key: KEY, with: w || ALL })); if (r && r.props) delete r.props.REQ_BIND_FROM; return r; };
 
 // ── 子程序：拿某一版 apps-script（GS_ROOT）跑同一組 relay_pull，回 JSON（兩個屬性都沒設的各種情況） ──
 function corpus() {
