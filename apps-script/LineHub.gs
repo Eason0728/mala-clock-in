@@ -1914,6 +1914,8 @@ var LINE_HUB_HANDLERS = {
   line_bind_name: handleLineBindName_,
   line_hub_req_init: function (b) { return handleLineHubReqInit_(b); },
   line_hub_req_quota: function (b) { return handleLineHubReqQuota_(b); },   // 申請頁額度與補休帳（2026-11-06，開頁加快）
+  line_hub_req_more: function (b) { return handleLineHubReqMore_(b); },     // 總部同仁申請頁「其他單位」清單（HqJoin.gs，2026-12-12）
+  line_hub_req_join: function (b) { return handleLineHubReqJoin_(b); },     // 總部同仁選了其他單位→請管理系統確認後加入（HqJoin.gs）
   line_hub_warm: function () { return handleLineHubWarm_(); },               // Mac mini 先建好共用對照表（2026-11-18，申請頁第一次開頁加快）
   line_hub_pay_lock: function (b) { return handleLineHubPayLock_(b); },     // 各店後端問「這家店這個月薪資鎖了沒」（2026-11-16）
   line_hub_attach_put: function (b) { return handleLineHubAttachPut_(b); },
