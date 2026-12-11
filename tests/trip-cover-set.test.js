@@ -100,7 +100,7 @@ const mk = (props, tweak) => {
   const BASE_REF = process.env.TC_SET_BASE || 'da92b22', BASE_SHA1 = '79e1596bac20';
   const BASE = cp.execFileSync('git', ['-C', ROOT, 'show', BASE_REF + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
   if (!process.env.TC_SET_BASE && crypto.createHash('sha1').update(BASE).digest('hex').slice(0, 12) !== BASE_SHA1) throw new Error('基準內容不對');
-  const NEW = require('./helpers/strip-remit-salary')(H.R('apps-script/Payroll.gs'));   // 匯款清單薪資分頁（2026-12-09，晚於本功能、另一段）先換回；它自己的行為由 remit-salary.test.js 守
+  const NEW = require('./helpers/strip-redo-lock')(require('./helpers/strip-remit-salary')(H.R('apps-script/Payroll.gs')));   // 鎖月擋（核定之後又核准的單，2026-12-10，晚於本功能、另兩段＋另一個管理動作）也先拿掉；它自己的行為由 redo-lock.test.js 守   // 匯款清單薪資分頁（2026-12-09，晚於本功能、另一段）先換回；它自己的行為由 remit-salary.test.js 守
   const a = NEW.indexOf('/** 管理動作 trip_cover_set'), b = NEW.indexOf('\n}\n', NEW.indexOf('function handleTripCoverSet_(')) + 3;
   const HOOK = '  handlers.trip_cover_set = handleTripCoverSet_;   // 切出差單蓋住卡差開關 REQ_CARD_TRIP_COVER（2026-12-07；同上，光復屬性滿 50 個）\n';
   eq([a > 0, b > a, NEW.split(HOOK).length - 1, NEW.split('function handleTripCoverSet_(').length - 1], [true, true, 1, 1], '五 新函式與掛載各剛好一處');

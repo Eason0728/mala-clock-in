@@ -231,8 +231,8 @@ function db(opt) {
   else {
     const fnSrc = (src, name) => { const a = src.indexOf('\nfunction ' + name + '('); if (a < 0) return null; const b = src.indexOf('\nfunction ', a + 1); return src.slice(a, b); };
     const CORE = ['handlePayrollCalc', 'payCalcOne', 'payInputsBase', 'payAsOfMode_', 'payCollect', 'payRatio', 'payInRoster_', 'payInRosterYm_', 'handlePayrollFinalize', 'handlePayrollMonth'];
-    const PH = require('./helpers/strip-health-dep')(P);   // 之後合進來的健保眷屬人數（#318，改了 payCalcOne／handlePayrollFinalize，由 health-dep.test.js 守）先拿掉；沒有那一段時原樣回傳
-    chk('f 計算本體（' + CORE.join('、') + '）跟改版前 main 逐字相同（健保眷屬人數先拿掉）', CORE.filter((f) => fnSrc(PH, f) !== fnSrc(BASE, f) || fnSrc(PH, f) === null), []);
+    const PC = require('./helpers/strip-health-dep')(require('./helpers/strip-redo-lock')(P));   // 之後合進的鎖月擋（2026-12-10，redo-lock.test.js 守）與健保眷屬人數（#318，改了 payCalcOne／handlePayrollFinalize，health-dep.test.js 守）都先拿掉再比；兩支互不重疊，沒有那一段時原樣回傳
+    chk('f 計算本體（' + CORE.join('、') + '）跟改版前 main 逐字相同（鎖月擋、健保眷屬人數先拿掉）', CORE.filter((f) => fnSrc(PC, f) !== fnSrc(BASE, f) || fnSrc(PC, f) === null), []);
     /* 基準固定在改版前 main（384d6eb）；之後 main 又合進別的功能（匯款清單薪資分頁 #324，2026-12-09），要先把它也拿掉才比得到 384d6eb（兩支 strip 互不重疊、可疊加；沒有那一段時 strip-remit-salary 原樣回傳） */
     chk('f 拿掉本段（strip-asof-rotate；之後合進 main 的匯款清單薪資分頁先用 strip-remit-salary 拿掉）＝改版前 main 逐位元組相同（本段以外一個字都沒改）', require('./helpers/strip-asof-rotate')(require('./helpers/strip-remit-salary')(P)) === BASE, true);
   }
