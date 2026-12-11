@@ -2045,6 +2045,7 @@ function payMasterOut_(rows) {
   const drop = function (k, v) { return LC.indexOf(k) >= 0 && payJobBlank_(v) && !(k === 'health_dep' && payHdepParse_(v) === null); };
   return (rows || []).map(function (r) {
     if (r && Object.prototype.hasOwnProperty.call(r, 'bank_json')) r = payBankOmit_(r);   // 匯款帳戶（2026-12-09）：主檔回應一律不帶（另走 payroll_bank_get），沒有帳戶欄時回應跟改版前逐位元組相同
+    if (r && Object.prototype.hasOwnProperty.call(r, 'health_dep') && payHdepShown_(r.health_dep)) r = Object.assign({}, r, { hdep_v: payHdepTok_(r) });   // 健保兩欄讀出時的值（Codex 2026-12-11 擋項②，見 payHdepStale_）；沒填眷屬不帶＝回應跟改版前相同
     if (!r || !LC.some(function (c) { return Object.prototype.hasOwnProperty.call(r, c) && drop(c, r[c]); })) return r;
     const o = {};
     Object.keys(r).forEach(function (k) { if (!drop(k, r[k])) o[k] = r[k]; });
@@ -2065,6 +2066,36 @@ function payMasterDepBad_(rows) {
   });
   if (!bad.length) fix.forEach(function (x) { x[0].health_dep = x[1]; });
   return bad;
+}
+/* ── 健保兩欄一起比，防舊分頁覆蓋（Codex 2026-12-11 擋項②）──
+ * 問題：同一位會計開兩個分頁 A、B（都是健保費 1,000、沒眷屬）。A 存「500＋眷屬 1」；B 只改餐費再存，整列送回舊的健保費 1,000、
+ *   沒有眷屬鍵 → 後端照「沒鍵＝保留」補回眷屬 1 → 存成 1,000 × 2 口＝扣 2,000。
+ * 做法：主檔讀出時，有填眷屬的人多帶 hdep_v＝「健保費|眷屬」（payMasterOut_）；畫面原樣送回。存檔時（寫鎖內）逐人比：
+ *   送來的兩欄（沒鍵的眷屬已補成現值）跟試算表現值相同 → 放行；
+ *   不同、而且讀出之後試算表那兩欄已經被別人改過（帶了 hdep_v 卻跟現值不同；或沒帶 hdep_v＝讀出時沒眷屬、現在卻有）→ 整批不存（master_health_stale）。
+ *   沒填眷屬的人（讀出、現在都沒有）不比，跟改版前一樣。 */
+function payHdepShown_(v) { return !(payJobBlank_(v) && payHdepParse_(v) !== null); }   // 跟 payMasterOut_ 帶不帶 health_dep 同一條
+function payHdepTok_(r) {
+  const d = r ? r.health_dep : '', x = payHdepParse_(d);
+  return payNum(r ? r.health_ins : 0) + '|' + (x === null ? 'x' + String(d) : (x === '' ? 0 : x));
+}
+function payHdepStale_(mine, curBy, key) {
+  const out = [];
+  mine.forEach(function (m) {
+    const cs = curBy[key(m)] || [];
+    if (cs.length !== 1) return;   // 新的人、重複工號：不在這裡判斷
+    const tC = payHdepTok_(cs[0]);
+    if (payHdepTok_(m) === tC) return;
+    const moved = Object.prototype.hasOwnProperty.call(m, 'hdep_v') ? String(m.hdep_v) !== tC
+      : (Object.prototype.hasOwnProperty.call(cs[0], 'health_dep') && payHdepShown_(cs[0].health_dep));
+    if (moved && !out.some(function (x) { return x.emp_id === String(m.emp_id).trim(); })) out.push({ emp_id: String(m.emp_id).trim(), name: String(m.name || '') });
+  });
+  return out;
+}
+function payHdepTokMap_(rows) {   // 存檔成功回給畫面：有填眷屬的人存好之後的 hdep_v（畫面換上，同一頁再存才不會被當成舊分頁）
+  const o = {}; let n = 0;
+  (rows || []).forEach(function (m) { if (m && Object.prototype.hasOwnProperty.call(m, 'health_dep') && payHdepShown_(m.health_dep)) { o[String(m.emp_id).trim()] = payHdepTok_(m); n++; } });
+  return n ? o : null;
 }
 function payMasterAmountBad_(rows) {
   const bad = [], fix = [];
@@ -4852,6 +4883,11 @@ function handlePayrollMasterSet(body) {
         const c = x[0];
         x[1].forEach(function (m) { const cs = curBy[key(m)] || []; if (cs.length === 1 && hasCol(cs[0], c)) m[c] = cs[0][c]; });
       });
+      const hst = payHdepStale_(mine, curBy, key);   // 健保兩欄防舊分頁覆蓋（Codex 2026-12-11 擋項②）：要在上面補完「沒鍵＝保留」之後比
+      if (hst.length) { rejJob = { ok: false, error: 'master_health_stale', cells: hst.map(function (x) { return x.emp_id; }),
+        message: '這幾位的健保費或健保眷屬人數，在你打開這一頁之後已經被改過（可能是另一個分頁或另一個人）。為了不把兩欄存成對不上的組合（會多扣或少扣健保），這次整批沒有儲存。請重新整理頁面、重新載入員工設定後再改：'
+          + hst.map(function (x) { return x.name + '（' + x.emp_id + '）'; }).join('、') }; return; }
+      mine.forEach(function (m) { delete m.hdep_v; });
       payBankKeep_(cur, mine, stMs);   // 匯款帳戶（2026-12-09）：一律沿用試算表現有值，送來的不採信（只有 payroll_bank_set 能改）
       payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));
     })) return PAY_BUSY_;
@@ -4860,7 +4896,8 @@ function handlePayrollMasterSet(body) {
     throw err;
   }
   if (rejJob) return rejJob;
-  return { ok: true, count: mine.length, store: stMs };
+  const hv = payHdepTokMap_(mine);   // 有填眷屬的人才帶（沒人填＝回應跟改版前相同）
+  return hv ? { ok: true, count: mine.length, store: stMs, hdep_v: hv } : { ok: true, count: mine.length, store: stMs };
 }
 
 /* ═════ 同仁名單 → 薪資主檔 自動同步（2026-12-02 Eason：新增／離職要自動帶入、自動停用，不靠會計手按）═════
@@ -5137,6 +5174,87 @@ function payMasterAmountMissing_(masterRows, rows, ym, st, wageOvr) {
       out.push({ emp_id: id, name: String(m.name || ''), field: 'health_ins_dep' });
   });
   return out;
+}
+/* ── 健保扣款跟上個月不同：鎖定前先確認（Codex 2026-12-11 擋項①；第二輪 r2 補「沒得比」與指紋綁店月）──
+ * 轉換只做一半（只填眷屬、健保費仍是含眷屬合計 → 多扣；只把健保費改成本人一口、眷屬沒填 → 少扣），單看主檔分不出來，
+ * 但兩種都會讓「這個月的健保扣款」跟「上個月已鎖定的健保扣款」不同。鎖定前逐人看，三種情況列出（why）：
+ *   'diff'  PAY_HCHG_FROM 起：上個月這家店整月已鎖定、這個人上個月有薪資列、上個月主檔算出來的健保（item_key health_ins、不含手動調整）> 0、
+ *           跟這個月草稿不同 → 列。所有人都適用（沒填眷屬的人只會因為這條被列，跟第一輪相同）。
+ *   'nodep' 有填眷屬（主檔眷屬欄不是空白／0，同 hdep_v 的 payHdepShown_）而且月份早於 PAY_HDEP_FROM（這些月份不乘眷屬，主管 12/11「維持12月起」）
+ *           → 一律列（不管上月有沒有、是多少、相不相同；Codex r2 ③：10 月扣 0、11 月轉換後重算只扣本人 500 也要經過確認）。
+ *           那幾個月算出來的必定只有本人一口，系統無從判斷那個月該不該含眷屬；金額照草稿，要不要補扣由主管決定（系統不自動乘）。
+ *   'nocmp' 有填眷屬、PAY_HDEP_FROM 起，但沒有上月可比（上月這家店沒整月鎖定、這個人上月沒有薪資列、上月健保扣 0）→ 列。
+ *           理由：12 月起金額雖照規則乘，但「主檔兩欄對不對」唯一的自動對照就是上月已鎖定的數字；沒得比時改由會計看一次。
+ *           上月已鎖定且相同 → 不列（穩定之後每月不會多問）。
+ *   沒填眷屬的人只有 'diff'；沒有上月可比 → 不比（跟第一輪、跟沒有這道防線時相同的鎖定回應）。
+ * 列出就擋（health_changed）；畫面請會計看過按確定，送回同一份清單的指紋（confirm_health＝sig）才鎖，確認內容寫進鎖定那筆操作紀錄。
+ * 指紋＝店｜月｜每人「工號:種類:上月>本月=口數x本人金額@主檔健保費|眷屬」（第二輪 C：別的店月、同金額不同口數組合、主檔兩欄不同都用不上）。
+ *   指紋不是密碼：有管理金鑰的人自己組得出來；它只保證「按確定時看到的清單＝這次要鎖的清單」，防的是誤按，不是防有金鑰的人。
+ * 金額一律照草稿，這裡不改任何數字。master＝payRead('master')（全部列；只看同店，同工號多列取最後一列＝跟試算時同一條）。 */
+var PAY_HCHG_FROM = '2026-11';   // 'diff' 從 11 月起比：轉換後才重算 11 月的少扣、或 11 月就只做一半的轉換，都在 11 月鎖定時擋下
+function payHchgDep_(master, st) {   // 同店主檔「有填眷屬」的人：{工號: 主檔列}
+  const by = {}, dep = {};
+  (master || []).forEach(function (m) { if (m && payStore(m.store) === st) by[String(m.emp_id).trim()] = m; });
+  Object.keys(by).forEach(function (id) { const m = by[id]; if (Object.prototype.hasOwnProperty.call(m, 'health_dep') && payHdepShown_(m.health_dep)) dep[id] = m; });
+  return dep;
+}
+function payHchgList_(runs, items, ym, st, master) {
+  ym = String(ym);
+  const y = Number(ym.slice(0, 4)), mo = Number(ym.slice(5, 7));
+  const pv = mo === 1 ? (y - 1) + '-12' : y + '-' + ('0' + (mo - 1)).slice(-2);
+  const dep = payHchgDep_(master, st), anyDep = Object.keys(dep).length > 0;
+  const cmpOn = ym >= PAY_HCHG_FROM, prevOk = cmpOn && payMonthAllFinal_(runs, pv, st);
+  if (!prevOk && !anyDep) return { prev_ym: pv, list: [], sig: '' };   // 沒人填眷屬：跟第一輪相同（上月沒整月鎖定＝不比）
+  const hl = function (m) {
+    const o = {};
+    (items || []).forEach(function (i) {
+      if (String(i.ym) !== m || payStore(i.store) !== st || String(i.item_key) !== 'health_ins' || String(i.source) === 'manual') return;
+      const id = String(i.emp_id).trim(); (o[id] = o[id] || { amt: 0, qty: i.qty, rate: i.rate }).amt += payNum(i.amount);
+    });
+    return o;
+  };
+  const P = prevOk ? hl(pv) : {}, N = hl(ym), had = {};
+  if (prevOk) runs.forEach(function (r) { if (String(r.ym) === pv && payStore(r.store) === st) had[String(r.emp_id).trim()] = 1; });
+  const nodepM = ym < PAY_HDEP_FROM;
+  const out = [];
+  runs.forEach(function (r) {
+    if (String(r.ym) !== ym || payStore(r.store) !== st) return;
+    const id = String(r.emp_id).trim(), m = dep[id], p = P[id] ? Math.round(P[id].amt) : 0, x = N[id], n = x ? Math.round(x.amt) : 0;
+    if (out.some(function (o) { return o.emp_id === id; })) return;
+    const cmp = prevOk && !!had[id] && p > 0;
+    const why = m && nodepM ? 'nodep' : m && !cmp ? 'nocmp' : (cmp && p !== n) ? 'diff' : '';
+    if (!why) return;
+    const o = { emp_id: id, name: String(r.name || ''), prev: cmp ? p : null, now: n, qty: x && payNum(x.qty) > 1 ? payNum(x.qty) : null, rate: x && payNum(x.qty) > 1 ? payNum(x.rate) : null };
+    if (why !== 'diff') { o.why = why; o.ins = payNum(m.health_ins); o.dep = String(m.health_dep).trim(); o.tok = payHdepTok_(m); }   // 沒填眷屬的人列的內容跟第一輪相同（沒有這幾個鍵）
+    out.push(o);
+  });
+  out.sort(function (a, b) { return a.emp_id < b.emp_id ? -1 : a.emp_id > b.emp_id ? 1 : 0; });
+  return { prev_ym: pv, list: out, sig: out.length ? st + '|' + ym + '|' + out.map(function (o) {
+    return o.emp_id + ':' + (o.why || 'diff') + ':' + (o.prev == null ? '-' : o.prev) + '>' + o.now + (o.qty ? '=' + o.qty + 'x' + o.rate : '') + (o.tok ? '@' + o.tok : '');
+  }).join(',') : '' };
+}
+function payHchgMsg_(hc) {
+  const f = function (v) { return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
+  const L = hc.list, onlyDiff = !L.some(function (o) { return o.why; });
+  const line = function (o) {
+    const q = o.qty ? '（' + o.qty + ' 口 × ' + f(o.rate) + '）' : '';
+    if (!o.why) return o.name + '（' + o.emp_id + '）：上月 ' + f(o.prev) + ' → 本月 ' + f(o.now) + q;
+    const head = o.name + '（' + o.emp_id + '）：' + (o.prev != null ? '上月 ' + f(o.prev) + ' → ' : '') + '本月扣 ' + f(o.now) + q + '；';
+    return head + (o.why === 'nodep' ? '本月不乘眷屬（主檔健保費（本人）' + f(o.ins) + '＋眷屬 ' + o.dep + '，' + PAY_HDEP_FROM + ' 起的月份才乘）' : '上月沒有已鎖定的健保扣款可比');
+  };
+  const notes = [];
+  if (L.some(function (o) { return o.why === 'nodep'; })) notes.push('「本月不乘眷屬」：' + PAY_HDEP_FROM + ' 以前的月份只扣本人一口（主管決定「維持12月起」）。這個人在那個月如果已經有眷屬、應該扣合計，請先按「取消」，回報主管決定怎麼補扣（系統不會自動乘）。');
+  if (L.some(function (o) { return o.why === 'nocmp'; })) notes.push('「上月沒有可比」：上個月這家店還沒整月鎖定、這個人上個月沒有薪資列、或上個月沒扣健保；有填眷屬的人請對一下「健保費（本人）× 口數」是不是本人一口乘口數。');
+  return (onlyDiff ? '下面這幾位的健保扣款跟上個月（' + hc.prev_ym + '，已鎖定）不同，請先確認再鎖定。\n' : '下面這幾位的健保扣款請先確認再鎖定（跟上個月 ' + hc.prev_ym + ' 已鎖定的不同、或有填健保眷屬人數但沒有可以對照的數字）。\n')
+    + '如果是在改成「健保費（本人）＋健保眷屬人數」：健保費（本人）要填本人一口的金額、眷屬人數填幾人，兩欄都要改；只改一欄會多扣或少扣。\n'
+    + L.map(line).join('\n')
+    + (notes.length ? '\n' + notes.join('\n') : '')
+    + '\n確認沒錯再按「確定」鎖定；不對請到「員工設定」改好、重新計算。';
+}
+function payHchgNote_(hc) {   // 寫進鎖定那筆操作紀錄（沒填眷屬的人格式跟第一輪相同：「E1 1000→2000」）
+  return '健保扣款跟上月不同已確認：' + hc.list.map(function (o) {
+    return o.emp_id + ' ' + (o.prev == null ? '無上月' : o.prev) + '→' + o.now + (o.why === 'nodep' ? '（不乘眷屬，主檔 ' + o.tok + '）' : o.why === 'nocmp' ? '（主檔 ' + o.tok + '）' : '');
+  }).join('、');
 }
 
 /* ── 選舉假名單的投票日清單（2026-11-22 Eason 選項 7B）──
@@ -8596,6 +8714,19 @@ function handlePayrollFinalize(body) {
     if (gb) return { ok: false, error: gb.error, message: gb.message };
   }
   payTmMark_('fin.g_recon');   // 打卡正本對帳
+  /* 健保扣款跟上個月已鎖定的不同 → 先確認再鎖（Codex 2026-12-11 擋項①，見 payHchgList_）。解鎖不擋。
+     放在所有「擋下不能鎖」的檢查（重算比對、補休、重複、缺單、有打卡沒核定、請假對帳、核定之後又核准的單 redo_days、疑似曠職、打卡正本對帳）之後、寫入鎖之前：
+     ①草稿已確定是用最新主檔算的；②會計只在其他檢查都過了才被問，按確定後重送仍會把上面每一道再檢查一次（confirm_health 只放行這一道）；
+     ③被上面任何一道擋下時還沒走到這裡，不會先問健保又被擋、白白用掉確認（2026-12-11 合 #329 鎖月擋時移到這裡，原本在重算比對之後）。 */
+  let HCHG_NOTE = '';
+  /* 第二輪（Codex r2 ③）：有填眷屬的人在 PAY_HCHG_FROM 以前的月份也要看（'nodep'）；沒人填眷屬、月份又早於 PAY_HCHG_FROM → 不讀 run／item（跟改版前一樣） */
+  const mstH = lock ? payRead('master') : null;
+  if (lock && (String(ym) >= PAY_HCHG_FROM || Object.keys(payHchgDep_(mstH, stF)).length)) {
+    const hc = payHchgList_(payRead('run'), payRead('item'), ym, stF, mstH);
+    if (hc.list.length && String(body.confirm_health || '') !== hc.sig)
+      return { ok: false, error: 'health_changed', list: hc.list, sig: hc.sig, prev_ym: hc.prev_ym, message: payHchgMsg_(hc) };
+    if (hc.list.length) HCHG_NOTE = payHchgNote_(hc);
+  }
   let n = 0, savedSnap = null, already = false, elecChanged = false, runChanged = false;
   /* 稽核與損益快照也是「讀整張再寫回」的共用分頁，和鎖定狀態放在同一把鎖裡，兩店同時定案才不會互相蓋掉（2026-11-10）。 */
   if (!payWriteLocked_(['run', 'audit', 'cost_snapshot'], function () {
@@ -8612,7 +8743,7 @@ function handlePayrollFinalize(body) {
     if (n) payReplaceAll('run', rows);
     if (!n) return;
     payAppend('audit', [{ ts: nowTaipeiIso(), ym: ym, action: lock ? 'lock' : 'unlock',
-                          operator: String(body.operator || 'admin'), reason: String(body.reason || ''), store: stF }]);
+                          operator: String(body.operator || 'admin'), reason: String(body.reason || '') + (HCHG_NOTE ? (body.reason ? '；' : '') + HCHG_NOTE : ''), store: stF }]);
     /* 損益系統快照（T14，Eason 2026-09-25 選方案 C）：只在「鎖定」（不是解鎖）且前端有送
        cost_snapshot 時才寫新快照。鎖定本身在上面已經完成了，快照寫入失敗絕對不可以讓鎖定
        失敗——try/catch 接住，失敗只記一筆稽核方便之後追查，不影響這次呼叫的回應。

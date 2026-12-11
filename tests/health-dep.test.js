@@ -207,7 +207,7 @@ console.log('\n══ 3) 主檔讀寫往返 ══');
   F7('(function(){ payAppend("master", [{ emp_id: "A03", name: "丙君", store: "SSLGF", active: "true" }]); })')();
   chk('payAppend 沒填眷屬：不建欄', w7.sh.getMaxColumns(), 27);
   // payMasterOut_：兩個後加欄都空白／0 → 兩個鍵都拿掉；其他照原樣
-  chk('payMasterOut_：job_allow 0、health_dep 空白 → 兩鍵都不帶；health_dep 2 → 帶', J(S.call('payMasterOut_', [{ emp_id: 'X', job_allow: 0, health_dep: '' }, { emp_id: 'Y', job_allow: '', health_dep: 2 }])), [{ emp_id: 'X' }, { emp_id: 'Y', health_dep: 2 }]);
+  chk('payMasterOut_：job_allow 0、health_dep 空白 → 兩鍵都不帶；health_dep 2 → 帶（另帶讀出時的健保兩欄 hdep_v，2026-12-11 擋項②）', J(S.call('payMasterOut_', [{ emp_id: 'X', job_allow: 0, health_dep: '' }, { emp_id: 'Y', job_allow: '', health_dep: 2 }])), [{ emp_id: 'X' }, { emp_id: 'Y', health_dep: 2, hdep_v: '0|2' }]);
 }
 
 /* ═════ 4. 逐元相同對照（沒填眷屬、或早於 2026-12 → 跟改版前逐位元組相同）═════ */
@@ -464,7 +464,7 @@ console.log('\n══ 10) 試算表裡的不合格眷屬值 ══');
   chk('X10 只有底薪沒填（沒填眷屬）→ 回應跟改版前逐位元組相同（訊息開頭那句沒變）', [rb1.error, same(rb1, rb0)], ['master_amount_missing', true]);
   // payMasterOut_：看起來像 0 卻不合格（「0.0」「-0」）照原樣帶給畫面，才標得出來、改得掉；合格的 0／空白照舊不帶
   chk('X11 payMasterOut_：health_dep「0.0」「-0」帶原值；0、「0」、空白不帶鍵', J(S.call('payMasterOut_', [{ emp_id: 'A', health_dep: '0.0' }, { emp_id: 'B', health_dep: '-0' }, { emp_id: 'C', health_dep: 0 }, { emp_id: 'D', health_dep: '0' }, { emp_id: 'E', health_dep: '' }])),
-    [{ emp_id: 'A', health_dep: '0.0' }, { emp_id: 'B', health_dep: '-0' }, { emp_id: 'C' }, { emp_id: 'D' }, { emp_id: 'E' }]);
+    [{ emp_id: 'A', health_dep: '0.0', hdep_v: '0|x0.0' }, { emp_id: 'B', health_dep: '-0', hdep_v: '0|x-0' }, { emp_id: 'C' }, { emp_id: 'D' }, { emp_id: 'E' }]);
   // 前端：算薪提醒區（renderOtInfo → amtMissing）紅字列出原值；合格／沒填不列
   const fnSrc = (name) => {
     const m = new RegExp('\\n(async function|function) ' + name + '\\(').exec(NEW_HTML);
