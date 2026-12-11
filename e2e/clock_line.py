@@ -158,28 +158,28 @@ def pick_time(p, nth, hm):
 
 def phase_hqjoin(ctx):
     """總部同仁不到場選任何店（2026-12-12，apps-script/HqJoin.gs＋req-line.js「其他單位」）。
-    總部同仁（U7，只綁總部原單位）→ 下拉多一組「其他單位」→ 選瑞光、確認 → 光復建支援帳號＋綁 LINE → 清單重讀、選到瑞光 →
-    送一張忘打卡 → 「我的申請」看得到、瑞光 requests 多一筆。反向：門市同仁（U8）看不到其他單位也不送 more；舊後端（unknown_action）、
+    總部同仁（U77，只綁總部原單位）→ 下拉多一組「其他單位」→ 選瑞光、確認 → 光復建支援帳號＋綁 LINE → 清單重讀、選到瑞光 →
+    送一張忘打卡 → 「我的申請」看得到、瑞光 requests 多一筆。反向：門市同仁（U78）看不到其他單位也不送 more；舊後端（unknown_action）、
     加入被拒（模擬 mini 回 duplicate_name）→ 畫面不變／訊息＋改回原店。mock 的 mini 把關簡化成「總部名冊有他的原單位列」。"""
     from datetime import datetime, timedelta, timezone
     D1 = (datetime.now(timezone(timedelta(hours=8))) - timedelta(days=1)).strftime('%Y-%m-%d')
     files = {c: os.path.join(ROOT, 'mock', 'mock_data%s.json' % ('_' + c if c else '')) for c in ('', 'hq', 'mztjs', 'mztrg')}
-    p = open_page(ctx, BASE + '/clock-line.html?mock_uid=U7&api=/api&view=sched')   # 只為了讓各家 mock 資料檔先建好
+    p = open_page(ctx, BASE + '/clock-line.html?mock_uid=U77&api=/api&view=sched')   # 只為了讓各家 mock 資料檔先建好
     for api in ('/api', '/api/hq', '/api/mztjs', '/api/mztrg'):
-        p.evaluate("u => fetch(u, {method:'POST', body: JSON.stringify({action:'req_info', id_token:'MOCK_ID_TOKEN_U7'})})", api)
+        p.evaluate("u => fetch(u, {method:'POST', body: JSON.stringify({action:'req_info', id_token:'MOCK_ID_TOKEN_U77'})})", api)
     p.close()
     def load_(c): return json.load(open(files[c], encoding='utf-8'))
     def save_(c, d): json.dump(d, open(files[c], 'w', encoding='utf-8'), ensure_ascii=False)
     def person(eid, name, uid):
         return {'emp_id': eid, 'name': name, 'key': 'k' + eid, 'device_id': '', 'device_bound_at': '', 'active': True, 'line_user_id': uid}
     d = load_(''); d['mock_hq_join'] = True; save_('', d)
-    d = load_('hq'); d['roster'] = [r for r in d['roster'] if r['emp_id'] != 'E07'] + [person('E07', '測試七', 'U7')]; save_('hq', d)
-    d = load_('mztjs'); d['roster'] = [r for r in d['roster'] if r['emp_id'] != 'E08'] + [person('E08', '測試八', 'U8')]; save_('mztjs', d)
+    d = load_('hq'); d['roster'] = [r for r in d['roster'] if r['emp_id'] != 'E77'] + [person('E77', '測試七', 'U77')]; save_('hq', d)
+    d = load_('mztjs'); d['roster'] = [r for r in d['roster'] if r['emp_id'] != 'E78'] + [person('E78', '測試八', 'U78')]; save_('mztjs', d)
     rg_name = STORES['mztrg']['name']
-    u7 = BASE + '/clock-line.html?mock_uid=U7&api=/api&in_client=1&retry_ms=100&view=req&tab=miss'
+    u7 = BASE + '/clock-line.html?mock_uid=U77&api=/api&in_client=1&retry_ms=100&view=req&tab=miss'
     store_of = lambda pg: pg.evaluate("() => { const s = document.querySelector('#reqView select.rq-store'); return s.options[s.selectedIndex].text; }")
-    # 1. 門市同仁（U8，只綁金山）：沒有下拉、也不問 more（跟改版前一樣）
-    p = open_page(ctx, BASE + '/clock-line.html?mock_uid=U8&api=/api&in_client=1&retry_ms=100&view=req&tab=leave')
+    # 1. 門市同仁（U78，只綁金山）：沒有下拉、也不問 more（跟改版前一樣）
+    p = open_page(ctx, BASE + '/clock-line.html?mock_uid=U78&api=/api&in_client=1&retry_ms=100&view=req&tab=leave')
     p.wait_for_selector('#reqView .rq-chip', timeout=10000)
     ok('其他單位：門市同仁看不到下拉、沒有「其他單位」', p.locator('#reqView select.rq-store').count() == 0 and p.locator('#reqView optgroup').count() == 0)
     ok('其他單位：門市同仁不送 line_hub_req_more', not [x for x in calls(p) if x['action'] == 'line_hub_req_more'], calls(p))
@@ -215,7 +215,7 @@ def phase_hqjoin(ctx):
         time.sleep(0.1)
     ok('其他單位：加入被拒 → 跳出後端訊息', len(dialogs) >= 3 and dialogs[-1] == '名冊已經有同名的同仁，請店長協助。', dialogs)
     p.wait_for_function("() => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === '%s'" % STORES['hq']['name'], timeout=5000)
-    ok('其他單位：被拒 → 選擇改回總部、瑞光名冊沒多任何列', not [r for r in load_('mztrg')['roster'] if r.get('line_user_id') == 'U7'])
+    ok('其他單位：被拒 → 選擇改回總部、瑞光名冊沒多任何列', not [r for r in load_('mztrg')['roster'] if r.get('line_user_id') == 'U77'])
     # 4. 加入成功
     p.evaluate("() => { window.__fake['line_hub_req_join'] = 'real'; }")
     p.select_option('#reqView select.rq-store', rgv)
@@ -227,7 +227,7 @@ def phase_hqjoin(ctx):
     labels = p.evaluate("() => [...document.querySelectorAll('#reqView select.rq-store optgroup option')].map(o => o.textContent)")
     top = p.evaluate("() => [...document.querySelectorAll('#reqView select.rq-store > option')].map(o => o.textContent)")
     ok('其他單位：瑞光移到上面的清單、「其他單位」少一家', rg_name in top and rg_name not in labels and len(labels) == 7, (top, labels))
-    row = [r for r in load_('mztrg')['roster'] if r.get('line_user_id') == 'U7']
+    row = [r for r in load_('mztrg')['roster'] if r.get('line_user_id') == 'U77']
     ok('其他單位：瑞光名冊多一列支援帳號（姓名＝總部那列、src_store＝hq、綁了 LINE）', len(row) == 1 and row[0]['name'] == '測試七' and row[0]['src_store'] == 'hq' and row[0]['active'] is True, row)
     no_undefined(p, '加入後')
     p.screenshot(path=os.path.join(SHOTS, '其他單位_加入後.jpg'), type='jpeg', quality=80)
@@ -235,7 +235,7 @@ def phase_hqjoin(ctx):
     eid = row[0]['emp_id']
     d = load_('mztrg')
     d['events'] = d.get('events', []) + [{'ts': D1 + 'T17:00:00+08:00', 'emp_id': eid, 'type': 'in', 'status': 'ok', 'lat': 0, 'lng': 0, 'distance_m': 1, 'accuracy_m': 10,
-                                           'device_id': 'line:U7', 'device_match': True, 'within_range': True}]
+                                           'device_id': 'line:U77', 'device_match': True, 'within_range': True}]
     save_('mztrg', d)
     p.close()
     p = open_page(ctx, u7)
