@@ -188,6 +188,7 @@
   function submitMiniOn() {
     if (!E || !E.MINI_REQ_API) return false;
     var code = st && st.store ? st.store.code : null;   // 現在選的那家店（送出、取消、補證明的網址都是 storeDef() 這家）；還沒選＝null，只看總開關
+    if (st && st.lockedStore) code = st.lockedStore.code;   // 送出進行中：用送出開始時鎖定的店（2026-12-12）
     var held = code !== null && Object.prototype.hasOwnProperty.call(SUBMIT_MINI_NOT_BEFORE, code) && taipeiToday(0) < SUBMIT_MINI_NOT_BEFORE[code];
     if (!held) {
       if (SUBMIT_MINI) return true;
@@ -476,7 +477,8 @@
     }
     return stores[0];
   }
-  function storeDef(code) { if (code === undefined) code = st.store.code; return E.STORES.filter(function (s) { return s.code === code; })[0]; }
+  /* 沒給代碼＝現在選的店；送出進行中＝送出開始時鎖定的店（st.lockedStore，見 submitBtn，2026-12-12） */
+  function storeDef(code) { if (code === undefined) code = (st.lockedStore || st.store).code; return E.STORES.filter(function (s) { return s.code === code; })[0]; }
   function loadInfo() {
     var code = st.store.code;
     return infoFor(code).then(function (r) {
@@ -1515,16 +1517,16 @@
       st.gateSkip = false; st.gateNote = null;
       st.busy = true; btn.disabled = true; out.innerHTML = ''; out.appendChild(h('div', { class: 'rq-muted', text: '送出中…' }));
       var sentStore = st.store, sentCode = st.store ? st.store.code : null;   // 送出開始就鎖定目標店：含附件上傳、storeGuard、req_submit 全用這個，中途店別變了也不會送錯店（2026-12-12）
-      lockStoreSel(true);
+      st.lockedStore = sentStore; lockStoreSel(true);
       // 組資料那一步就算當場出錯（不是回被拒絕的 Promise），也要走到下面的錯誤處理、把忙碌旗標放掉（2026-11-11）；
       // 原本錯誤直接丟出去，畫面停在「送出中…」、按鈕一直是灰的。
       var built;
       try { built = build(); } catch (err) { built = Promise.reject(err); }
       Promise.resolve(built).then(function (body) { return storeGuard(body, sentStore); }).then(function (body) {
         body.action = 'req_submit'; body.id_token = liff.getIDToken();
-        return sendReq('submit', E.storeApi(storeDef(sentStore.code)), body);
+        return sendReq('submit', E.storeApi(storeDef()), body);   // storeDef() 在送出進行中＝鎖定的 sentStore（st.lockedStore）
       }).then(function (r) {
-        st.busy = false; btn.disabled = false; out.innerHTML = ''; lockStoreSel(false);
+        st.busy = false; st.lockedStore = null; btn.disabled = false; out.innerHTML = ''; lockStoreSel(false);
         if (r && r.error === 'invalid_id_token') {   // 送出時逾時：不自動重整（填的內容會不見），讓同仁自己按（2026-10-30）
           out.appendChild(msgBox('LINE 登入逾時，這張還沒送出。\n按「重新連線」後要再填一次。', 'err'));
           var rb = h('button', { type: 'button', class: 'rq-link', text: '重新連線', on: { click: function () {
@@ -1549,7 +1551,7 @@
         reloadBg('已送出，清單稍後更新');
         render();
       }, function (e) {
-        st.busy = false; btn.disabled = false; out.innerHTML = ''; lockStoreSel(false);
+        st.busy = false; st.lockedStore = null; btn.disabled = false; out.innerHTML = ''; lockStoreSel(false);
         if (e && e.seg) markSegBad(e.seg);
         out.appendChild(msgBox(e && e.message && !/fetch|network|abort/i.test(e.message) ? e.message : '連線失敗：不確定有沒有送出，請先看「我的申請」再決定要不要重送', 'err'));
       });
