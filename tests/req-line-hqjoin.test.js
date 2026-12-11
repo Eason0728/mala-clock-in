@@ -81,6 +81,8 @@ function load(opts) {
       case 'line_hub_req_quota': return { ok: true, quota: [], comp: null };
       case 'req_info': return { ok: true, requests: [], seg2_kinds: [], day: null };
       case 'line_hub_req_more': return opts.more === undefined ? { ok: false, error: 'unknown_action' } : opts.more;
+      case 'line_hub_attach_put': return { ok: true, attach_id: 'A1' };
+      case 'req_attach': return { ok: true };
       case 'req_submit': return { ok: true, request: { id: 'Q1', kind: 'leave' }, summary: '事假 8 小時' };
       case 'line_hub_req_join': { const r = opts.join; if (r && r.ok === true) joined = true; return (r && r.ok === true && opts.initAfterJoin) ? Object.assign({ stores: opts.initAfterJoin }, r) : r; }   // initAfterJoin＝加入回應帶的最新店別清單（j.stores）
     }
@@ -100,13 +102,14 @@ function load(opts) {
   const sb = { window: { ClockLineEnv: E, addEventListener() {}, confirm: (m) => { confirms.push(m); return opts.confirm === undefined ? true : opts.confirm; } },
     document, console, Promise, setTimeout, clearTimeout, Date, Math, JSON, String, Number, Object, Array, RegExp, Error, parseInt, parseFloat, isNaN, isFinite,
     alert: (m) => { alerts.push(m); }, confirm: (m) => sb.window.confirm(m),
+    FileReader: class { readAsDataURL() { setTimeout(() => { this.result = 'data:application/pdf;base64,AA=='; this.onload(); }, 0); } },
     URLSearchParams, Blob: function () {}, navigator: {}, fetch: () => Promise.resolve(), location: { hostname: 'x.github.io', search: '' },
     liff: { getIDToken: () => 'TOK', getDecodedIDToken: () => ({ sub: 'U1' }), isInClient: () => false },
     localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } } };
   sb.window.window = sb.window;
   vm.createContext(sb);
   if (code.indexOf(TAIL) < 0) throw new Error('req-line.js 檔尾的寫法變了，請更新這支測試的出口');
-  vm.runInContext(code.replace(TAIL, TAIL + ' window.__t = { st: st, homeOnlyBlock: typeof homeOnlyBlock === "function" ? homeOnlyBlock : null, moreList: typeof moreList === "function" ? moreList : null, submitBtn: submitBtn };'), sb, { filename: 'req-line.js' });
+  vm.runInContext(code.replace(TAIL, TAIL + ' window.__t = { st: st, homeOnlyBlock: typeof homeOnlyBlock === "function" ? homeOnlyBlock : null, moreList: typeof moreList === "function" ? moreList : null, submitBtn: submitBtn, proofBox: proofBox };'), sb, { filename: 'req-line.js' });
   return { sb, reqView, calls, alerts, confirms, store, T: sb.window.__t, open: (o) => sb.window.ReqLine.open(Object.assign({ tab: 'mine' }, o || {})) };
 }
 const sel = (c) => c.reqView.querySelector('select.rq-store');
@@ -276,7 +279,7 @@ const baseHtml = async (stores) => { const b = load({ src: BASE_SRC, stores }); 
     assert.strictEqual(sel(c).disabled, true, '送出進行中下拉停用');
     choose(c, 'm0'); await settle();   // 就算硬要選「其他單位」
     assert.strictEqual(gcalls(c, 'line_hub_req_join').length, 0, '送出進行中不開始加入'); assert.strictEqual(c.confirms.length, 0);
-    assert.strictEqual(sel(c).attrs.disabled, '', '重畫後下拉仍然停用');
+    assert.strictEqual(sel(c).value, '0', '選擇改回原店'); assert.strictEqual(sel(c).disabled, true, '下拉仍然停用');
     // 模擬舊版的毛病：上傳期間店別被換成別家
     c.T.st.store = c.T.st.init.stores.filter((x) => x.code === 'mztjs')[0];
     up.go(); await settle();
@@ -284,7 +287,32 @@ const baseHtml = async (stores) => { const b = load({ src: BASE_SRC, stores }); 
     // 失敗路徑也要放開下拉
     const f = load({ stores: [S.hqHome, S.js], more: MORE }); f.open(); await settle();
     const bb = mkBtn(f, () => Promise.reject(new Error('組資料失敗'))).btn; bb.fire('click'); await settle();
-    assert.strictEqual(sel(f).disabled, false, '失敗後下拉放開');
+    assert(!sel(f).disabled, '失敗後下拉放開');
+  });
+
+  /* 補附證明途中切店（複驗 B1）*/
+  const PROOF_REQ = { id: 'R9', kind: 'leave', status: 'pending', need_proof: true, leave_type: '病假', date: '2026-12-10', hours: 8 };
+  const pickFile = (c, box) => { const fi = box.querySelectorAll('input')[0]; fi.files = [{ type: 'application/pdf', size: 10, name: 'a.pdf' }]; fi.fire('change'); };
+  await ok('R-B1 補附證明：按下當下鎖定店；上傳還沒回來時下拉停用、選其他單位不開始加入；就算店別被改，req_attach 仍送原店；成功／失敗都放開', async () => {
+    const up = defer(), c = load({ stores: [S.hqHome, S.js], more: MORE, join: JOIN_RG, hold: { line_hub_attach_put: up.p } }); c.open(); await settle();
+    assert.strictEqual(c.T.st.store.code, 'hq');
+    c.T.st.info = { ok: true, requests: [PROOF_REQ] };
+    const box = c.T.proofBox(PROOF_REQ); pickFile(c, box); await settle();
+    assert.strictEqual(c.T.st.busy, true); assert.strictEqual(sel(c).disabled, true, '補附上傳中下拉停用');
+    choose(c, 'm0'); await settle(); assert.strictEqual(gcalls(c, 'line_hub_req_join').length, 0, '補附進行中不開始加入'); assert.strictEqual(c.confirms.length, 0);
+    choose(c, '1'); await settle(); assert.strictEqual(c.T.st.store.code, 'hq', '普通店別下拉在 busy 時也不動作');
+    c.T.st.store = c.T.st.init.stores.filter((x) => x.code === 'mztjs')[0];   // 模擬舊版會中招的時序：上傳期間店別被換成別家
+    up.go(); await settle();
+    const att = gcalls(c, 'req_attach'); assert.strictEqual(att.length, 1); assert.strictEqual(att[0].url, 'https://store.test/hq', '補附送到按下當下的店');
+    assert.strictEqual(att[0].body.id, 'R9'); assert.strictEqual(c.T.st.busy, false); assert.strictEqual(c.T.st.lockedStore, null); assert(!sel(c).disabled);
+    // 失敗（上傳失敗）也放開
+    const f = load({ stores: [S.hqHome, S.js], more: MORE, postThrow: (b) => b.action === 'line_hub_attach_put' }); f.open(); await settle();
+    f.T.st.info = { ok: true, requests: [PROOF_REQ] }; pickFile(f, f.T.proofBox(PROOF_REQ)); await settle();
+    assert.strictEqual(f.T.st.busy, false); assert.strictEqual(f.T.st.lockedStore, null); assert(!sel(f).disabled); assert.strictEqual(gcalls(f, 'req_attach').length, 0);
+    // join 進行中不能開始補附
+    const hold = defer(), j = load({ stores: [S.hqHome], more: MORE, join: JOIN_RG, initAfterJoin: [S.hqHome, S.rg], hold: { line_hub_req_join: hold.p } }); j.open(); await settle();
+    choose(j, 'm0'); await settle(); j.T.st.info = { ok: true, requests: [PROOF_REQ] }; pickFile(j, j.T.proofBox(PROOF_REQ)); await settle();
+    assert.strictEqual(gcalls(j, 'line_hub_attach_put').length, 0, '加入進行中不補附'); hold.go(); await settle();
   });
 
   console.log('\n通過 ' + n + ' 條，失敗 0');

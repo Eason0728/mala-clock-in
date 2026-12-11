@@ -308,6 +308,20 @@ ok('R-A4 own:true（mini 說是上一次本流程自己建、沒綁成的列）�
   assert.deepStrictEqual(j.stores.map(x => x.code).sort(), ['hq', 'mztrg']); assert.deepStrictEqual(j.stores.map(x => x.support).sort(), [false, true]);
   assert.deepStrictEqual(Object.keys(j.stores[0]).sort(), ['code', 'emp_id', 'emp_name', 'name', 'support']);
 });
+ok('R-N1 不是「這次請求剛建」的列（問 mini 前就在名冊上）：不管 mini 回 already／own／existing／什麼旗標都沒有，都要姓名逐字相同且非空才綁；這次剛建的新列不比姓名', () => {
+  const pre = (reply, row) => { const m = scene({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq: true } : reply }); m.sheets.mztrg.roster.push(row); return m; };
+  const base = { emp_id: 'E1', name: '測試甲', key: 'kE', active: 'true', line_user_id: '', src_store: '' };
+  const replies = { already: { ok: true, emp_id: 'E1', already: true }, 沒有旗標: { ok: true, emp_id: 'E1' }, own: { ok: true, emp_id: 'E1', own: true }, existing: { ok: true, emp_id: 'E1', existing: true } };
+  Object.keys(replies).forEach(k => {
+    const bad = pre(replies[k], Object.assign({}, base, { name: '測試乙' })); const jb = join(bad, 'mztrg'); assert.strictEqual(jb.ok, false, k + ' 姓名不同'); assert.strictEqual(jb.error, 'bind_failed', k); NO_WRITE(bad);
+    const emp = pre(replies[k], Object.assign({}, base, { name: '' })); emp.sheets.hq.roster[0].name = ''; assert.strictEqual(join(emp, 'mztrg').ok, false, k + ' 兩邊都空'); NO_WRITE(emp);
+    const good = pre(replies[k], Object.assign({}, base)); assert.strictEqual(join(good, 'mztrg').ok, true, k + ' 姓名相同可綁'); assert.strictEqual(good.sheets.mztrg.roster[0].line_user_id, 'U1');
+  });
+  // 這次請求剛建的新列（問 mini 之前名冊上沒有）：mini 用平台上的姓名建的，不跟總部列比姓名，照常綁
+  const fresh = scene({ hubReply: (b) => { if (b.mode === 'hq_check') return { ok: true, hq: true };
+    fresh.sheets.mztrg.roster.push({ emp_id: 'J1', name: '平台上的姓名', key: 'kJ', active: 'true', line_user_id: '', src_store: 'hq' }); return { ok: true, emp_id: 'J1' }; } });
+  assert.strictEqual(join(fresh, 'mztrg').ok, true);
+});
 ok('R-A6 join 成功回應帶最新的店別清單 stores（店別順序、同 req_init 的欄位）；欄位與店別順序同 req_init', () => {
   const m = scene(); const j = join(m, 'mztrg'); assert.strictEqual(j.ok, true);
   assert.deepStrictEqual(j.stores.map(x => x.code), STORES.map(s => s.code).filter(c => c === 'hq' || c === 'mztrg'));

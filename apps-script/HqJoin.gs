@@ -138,6 +138,7 @@ function handleLineHubReqJoin_(body) {
   var ss, rows;
   try { ss = lineHubSS_(st); rows = lineHubSheetRows_(ss, 'roster'); } catch (e) { return hqJoinFail_('unreachable', UNREACH); }
   var bound = rows.filter(function (r) { return String(r.line_user_id || '') === String(userId); });
+  var preIds = rows.map(function (r) { return String(r.emp_id); });   // 問 mini 之前就在名冊上的工號（用來分辨「原本就在」與「這次請求剛建」）
   var active = bound.filter(lineHubActive_)[0];
   if (active) return { ok: true, already: true, store: hqJoinStoreOut_(st, active) };
   if (bound.length) return hqJoinFail_('removed_before', HQ_JOIN_MSG.removed_before);
@@ -175,9 +176,9 @@ function handleLineHubReqJoin_(body) {
     if (String(row.line_user_id) === String(userId)) return { ok: true, already: true, store: hqJoinStoreOut_(st, row) };   // 同一天重送：前一次已綁好
     return hqJoinFail_('bind_failed', '加入沒有完成，請找店長協助。');   // 這一列在這之間被別支 LINE 綁走：不搶
   }
-  // 既有帳號（existing：mini 開了 HQ_JOIN_BIND_EXISTING；own：mini 說是上一次本流程自己建、沒綁成的列）：
-  // 多一道，名冊上的姓名要跟總部那一列逐字相同，而且不能是空字串（兩列都空白一律不綁）
-  if (j.existing === true || j.own === true) {
+  // 既有帳號（existing：mini 開了 HQ_JOIN_BIND_EXISTING；own：mini 說是上一次本流程自己建、沒綁成的列；already：mini 說是同一天重放；
+  // 或者 mini 回的工號在問 mini 之前的名冊就已經存在＝不是這次請求剛建的）：不管 mini 怎麼標，只要不是「這次剛建的新列」就多一道，名冊上的姓名要跟總部那一列逐字相同，而且不能是空字串（兩列都空白一律不綁）
+  if (j.existing === true || j.own === true || j.already === true || preIds.indexOf(empId) >= 0) {
     var nm = String(row.name == null ? '' : row.name), hn = String(home.name == null ? '' : home.name);
     if (!nm || !hn || nm !== hn) return hqJoinFail_('bind_failed', '名冊上的姓名跟你的總部帳號不一致，請找店長協助。');
   }

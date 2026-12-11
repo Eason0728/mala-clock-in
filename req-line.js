@@ -431,7 +431,7 @@
   /** 選了「其他單位」的某一家：確認→請光復加入→重讀開頁資料→選到那家。取消或失敗＝選擇回到原本那家（render 會重畫）。 */
   function joinMore(tgt) {
     if (st.joining) return;
-    if (st.busy) { render(); return; }   // 送出（含附件上傳）進行中不能換店：選擇改回原店
+    if (st.busy) return;   // 送出（含附件上傳、補附證明）進行中不能換店
     var back = function (msg) { st.joining = null; if (msg) alert(msg); render(); };
     if (!window.confirm('要把你加入「' + tgt.name + '」的打卡名冊（支援），之後才能送申請到那裡。確定嗎？')) { render(); return; }
     var seq = st.openSeq;
@@ -912,6 +912,7 @@
     if (st.init.stores.length > 1 || moreOpts.length) {
       head.appendChild(h('span', { class: 'rq-store-lbl', text: '申請單位：' }));   // 2026-11-27 讓同仁看得出單位可以點開切換
       var sel = h('select', { class: 'rq-store rq-dd', disabled: !!(st.joining || st.busy), on: { change: function () {
+        if (st.busy) { sel.value = String(st.init.stores.indexOf(st.store)); return; }   // 送出／補附證明／送出前確認進行中不換店（選擇改回原店）
         if (/^m\d+$/.test(sel.value)) { var tgt = moreOpts[+sel.value.slice(1)]; if (tgt) joinMore(tgt); else render(); return; }
         st.store = st.init.stores[+sel.value]; st.info = null; st.infoErr = false; st.infoReal = false; st.peekAt.info = 0; st.storeManual = true; cachePut();
         var dNow = ({ leave: lv.date, ot: ot.date, trip: tp.date })[st.tab]; if (dNow) { st.picked = st.picked || {}; st.picked[dNow] = st.store.code; }      // 這一天手動選過店：不再自動換（2026-11-15）
@@ -1481,8 +1482,9 @@
       on: { click: function () { fi.click(); } } });
     var msg = h('div', {});
     fi.addEventListener('change', function () {
-      var f = fi.files[0]; if (!f || st.busy) return;
-      st.busy = true; btn.disabled = true; msg.innerHTML = ''; msg.appendChild(h('div', { class: 'rq-muted', text: '上傳中…' }));
+      var f = fi.files[0]; if (!f || st.busy || st.joining) return;
+      st.busy = true; btn.disabled = true;
+      st.lockedStore = st.store; lockStoreSel(true);   // 按下當下鎖定店：上傳完才送 req_attach，這中間店別變了也送回原店（2026-12-12；storeDef() 在 lockedStore 有值時取它） msg.innerHTML = ''; msg.appendChild(h('div', { class: 'rq-muted', text: '上傳中…' }));
       withAttach(f).then(function (aid) {
         // 同一次送出的兩段：上傳一次，兩張各呼叫一次 req_attach（後端不改）；一張就跟以前一樣
         return members.reduce(function (pr, m) {
@@ -1492,11 +1494,11 @@
           });
         }, Promise.resolve({ ok: true }));
       }).then(function (x) {
-        st.busy = false; btn.disabled = false;
+        st.busy = false; st.lockedStore = null; btn.disabled = false; lockStoreSel(false);
         if (x && x.ok) return loadInfo().then(function () { render(); $root.insertBefore(msgBox('✓ 證明已補上，等主管審核', 'ok'), $root.children[2]); });
         msg.innerHTML = ''; msg.appendChild(msgBox((x && x.message) || '補附沒有成功，請再試一次', 'err'));
       }, function (e) {
-        st.busy = false; btn.disabled = false; msg.innerHTML = '';
+        st.busy = false; st.lockedStore = null; btn.disabled = false; lockStoreSel(false); msg.innerHTML = '';
         msg.appendChild(msgBox(e && e.message && !/fetch|network|abort/i.test(e.message) ? e.message : '連線失敗，請再試一次', 'err'));
       });
     });
