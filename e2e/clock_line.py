@@ -163,9 +163,9 @@ def phase_hqjoin(ctx):
     加入被拒（模擬 mini 回 duplicate_name）→ 畫面不變／訊息＋改回原店。mock 的 mini 把關簡化成「總部名冊有他的原單位列」。"""
     from datetime import datetime, timedelta, timezone
     D1 = (datetime.now(timezone(timedelta(hours=8))) - timedelta(days=1)).strftime('%Y-%m-%d')
-    files = {c: os.path.join(ROOT, 'mock', 'mock_data%s.json' % ('_' + c if c else '')) for c in ('', 'hq', 'mztjs', 'mztrg')}
+    files = {c: os.path.join(ROOT, 'mock', 'mock_data%s.json' % ('_' + c if c else '')) for c in ('', 'hq', 'mztjs', 'mztrg', 'mztwx')}
     p = open_page(ctx, BASE + '/clock-line.html?mock_uid=U77&api=/api&view=sched')   # 只為了讓各家 mock 資料檔先建好
-    for api in ('/api', '/api/hq', '/api/mztjs', '/api/mztrg'):
+    for api in ('/api', '/api/hq', '/api/mztjs', '/api/mztrg', '/api/mztwx'):
         p.evaluate("u => fetch(u, {method:'POST', body: JSON.stringify({action:'req_info', id_token:'MOCK_ID_TOKEN_U77'})})", api)
     p.close()
     def load_(c): return json.load(open(files[c], encoding='utf-8'))
@@ -222,7 +222,7 @@ def phase_hqjoin(ctx):
     p.wait_for_function("(n) => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === n", arg=rg_name, timeout=10000)
     c = calls(p); acts = [x['action'] for x in c]
     ji = max(i for i, a in enumerate(acts) if a == 'line_hub_req_join')
-    ok('其他單位：加入成功 → 緊接著直接問光復重讀開頁資料', acts[ji + 1] == 'line_hub_req_init' and c[ji + 1]['url'].endswith('/api'), acts[ji:])
+    ok('其他單位：加入成功 → 用加入回應帶的最新店別清單、不再打 line_hub_req_init（#244 掛勾）', 'line_hub_req_init' not in acts[ji:] and acts[ji + 1] == 'req_info', acts[ji:])
     ok('其他單位：選到瑞光、讀瑞光的資料（req_info 打到 /api/mztrg）', [x for x in c[ji:] if x['action'] == 'req_info' and x['url'].endswith('/api/mztrg')], c[ji:])
     labels = p.evaluate("() => [...document.querySelectorAll('#reqView select.rq-store optgroup option')].map(o => o.textContent)")
     top = p.evaluate("() => [...document.querySelectorAll('#reqView select.rq-store > option')].map(o => o.textContent)")
@@ -231,6 +231,17 @@ def phase_hqjoin(ctx):
     ok('其他單位：瑞光名冊多一列支援帳號（姓名＝總部那列、src_store＝hq、綁了 LINE）', len(row) == 1 and row[0]['name'] == '測試七' and row[0]['src_store'] == 'hq' and row[0]['active'] is True, row)
     no_undefined(p, '加入後')
     p.screenshot(path=os.path.join(SHOTS, '其他單位_加入後.jpg'), type='jpeg', quality=80)
+    # 4b. 上一次加入建了帳號、沒綁成（own）：文心名冊先放一列「在職、沒綁 LINE、src_store=hq、同名」→ 加入＝綁這一列、不再建新列；加入回應不經 req_init
+    d = load_('mztwx'); d['roster'] = [r for r in d['roster'] if r['emp_id'] != 'OWN77'] + [dict(person('OWN77', '測試七', ''), src_store='hq', line_bound_at='')]; save_('mztwx', d)
+    p.reload()
+    p.wait_for_selector('#reqView select.rq-store optgroup', state='attached', timeout=10000)
+    init_before = len([x for x in calls(p) if x['action'] == 'line_hub_req_init'])
+    wxv = p.evaluate("n => [...document.querySelectorAll('#reqView select.rq-store optgroup option')].find(o => o.textContent === n).value", STORES['mztwx']['name'])
+    p.select_option('#reqView select.rq-store', wxv)
+    p.wait_for_function("(n) => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === n", arg=STORES['mztwx']['name'], timeout=10000)
+    wx = [r for r in load_('mztwx')['roster'] if r.get('line_user_id') == 'U77']
+    ok('其他單位：上次沒綁成的同名支援列 → 綁它、不建新列', len(wx) == 1 and wx[0]['emp_id'] == 'OWN77' and len([r for r in load_('mztwx')['roster'] if r.get('src_store') == 'hq']) == 1, wx)
+    ok('其他單位：加入後不再打 line_hub_req_init', len([x for x in calls(p) if x['action'] == 'line_hub_req_init']) == init_before)
     # 5. 送一張忘打卡到瑞光（先替新帳號補一張 D1 上班卡，才有「補下班卡」可選）
     eid = row[0]['emp_id']
     d = load_('mztrg')

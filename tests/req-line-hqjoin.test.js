@@ -77,17 +77,22 @@ function load(opts) {
   const reply = (url, body) => {
     calls.push({ url, action: body.action, body });
     switch (body.action) {
-      case 'line_hub_req_init': return { ok: true, lite: true, stores: (joined && opts.initAfterJoin) ? opts.initAfterJoin : opts.stores, punch_store: null, leave_types: LT, comp: null, quota: [] };
+      case 'line_hub_req_init': return { ok: true, lite: true, stores: opts.stores, punch_store: null, leave_types: LT, comp: null, quota: [] };
       case 'line_hub_req_quota': return { ok: true, quota: [], comp: null };
       case 'req_info': return { ok: true, requests: [], seg2_kinds: [], day: null };
       case 'line_hub_req_more': return opts.more === undefined ? { ok: false, error: 'unknown_action' } : opts.more;
-      case 'line_hub_req_join': { const r = opts.join; if (r && r.ok === true) joined = true; return r; }
+      case 'req_submit': return { ok: true, request: { id: 'Q1', kind: 'leave' }, summary: '事假 8 小時' };
+      case 'line_hub_req_join': { const r = opts.join; if (r && r.ok === true) joined = true; return (r && r.ok === true && opts.initAfterJoin) ? Object.assign({ stores: opts.initAfterJoin }, r) : r; }   // initAfterJoin＝加入回應帶的最新店別清單（j.stores）
     }
     return { ok: false, error: 'unknown_action' };
   };
   const E = { HUB_API: HUB, MINI_REQ_API: '', REQ_MIRROR: false, STORES: STORES_DEF,
     storeApi: (d) => 'https://store.test/' + (d.code || 'gf'), relogin: () => 'stuck',
-    post: (url, body) => (opts.postThrow && opts.postThrow(body) ? Promise.reject(new Error('連不上')) : Promise.resolve(reply(url, body))),
+    post: (url, body) => {
+      if (opts.postThrow && opts.postThrow(body)) return Promise.reject(new Error('連不上'));
+      const hold = opts.hold && opts.hold[body.action];   // 暫緩某個動作的回應：hold[action] = Promise（放行後才回）
+      return hold ? hold.then(() => reply(url, body)) : Promise.resolve(reply(url, body));
+    },
     readRetry: (url, body) => Promise.resolve(reply(url, body)) };
   const document = { createElement: (t) => new Node_(t), createTextNode: (t) => ({ nodeType: 3, textContent: String(t), parentNode: null }),
     getElementById: (id) => (id === 'reqView' ? reqView : null), activeElement: null, body: ROOT_NODE };
@@ -101,7 +106,7 @@ function load(opts) {
   sb.window.window = sb.window;
   vm.createContext(sb);
   if (code.indexOf(TAIL) < 0) throw new Error('req-line.js 檔尾的寫法變了，請更新這支測試的出口');
-  vm.runInContext(code.replace(TAIL, TAIL + ' window.__t = { st: st, homeOnlyBlock: typeof homeOnlyBlock === "function" ? homeOnlyBlock : null, moreList: typeof moreList === "function" ? moreList : null };'), sb, { filename: 'req-line.js' });
+  vm.runInContext(code.replace(TAIL, TAIL + ' window.__t = { st: st, homeOnlyBlock: typeof homeOnlyBlock === "function" ? homeOnlyBlock : null, moreList: typeof moreList === "function" ? moreList : null, submitBtn: submitBtn };'), sb, { filename: 'req-line.js' });
   return { sb, reqView, calls, alerts, confirms, store, T: sb.window.__t, open: (o) => sb.window.ReqLine.open(Object.assign({ tab: 'mine' }, o || {})) };
 }
 const sel = (c) => c.reqView.querySelector('select.rq-store');
@@ -168,7 +173,7 @@ const baseHtml = async (stores) => { const b = load({ src: BASE_SRC, stores }); 
   });
 
   /* F4 */
-  await ok('F4 join 成功 → 直接問光復重讀清單（不經 mini）、新店被選上、接著讀那家的「我的申請」；加入的店從「其他單位」移到上面', async () => {
+  await ok('F4 join 成功 → 用加入回應帶的最新店別清單（不再打 req_init）、新店被選上、接著讀那家的「我的申請」；加入的店從「其他單位」移到上面', async () => {
     const c = load({ stores: [S.hqHome, S.js], more: MORE, join: JOIN_RG, initAfterJoin: [S.hqHome, S.js, S.rg] }); c.open(); await settle();
     choose(c, 'm0');
     assert.strictEqual(c.reqView.querySelectorAll('.rq-joining').length, 1, '加入中…'); assert(/加入「墨竹亭 新竹瑞光」中…/.test(c.reqView.querySelector('.rq-joining').textContent));
@@ -176,7 +181,8 @@ const baseHtml = async (stores) => { const b = load({ src: BASE_SRC, stores }); 
     await settle();
     const j = gcalls(c, 'line_hub_req_join'); assert.strictEqual(j.length, 1); assert.strictEqual(j[0].body.store, 'mztrg'); assert.strictEqual(j[0].url, HUB);
     const ji = actions(c).indexOf('line_hub_req_join');
-    assert.strictEqual(c.calls[ji + 1].action, 'line_hub_req_init', '加入後馬上重讀開頁資料'); assert.strictEqual(c.calls[ji + 1].url, HUB);
+    assert.strictEqual(gcalls(c, 'line_hub_req_init').length, 1, '加入後不再打 line_hub_req_init（服務中那份的 req_init 會進 #244 加綁掛勾）；店別清單用加入回應帶的 stores');
+    assert.strictEqual(c.calls[ji + 1].action, 'req_info', '加入後直接讀新店的「我的申請」');
     assert.strictEqual(c.T.st.store.code, 'mztrg'); assert.strictEqual(selText(c), '墨竹亭 新竹瑞光');
     const last = c.calls.filter((x) => x.action === 'req_info').pop(); assert.strictEqual(last.url, 'https://store.test/mztrg', 'loadInfo 打到新店');
     assert.strictEqual(c.reqView.querySelectorAll('.rq-joining').length, 0); assert.strictEqual(sel(c).attrs.disabled, undefined);
@@ -184,8 +190,8 @@ const baseHtml = async (stores) => { const b = load({ src: BASE_SRC, stores }); 
     assert.strictEqual(c.reqView.querySelectorAll('optgroup')[0].children.length, 2, '其他單位只剩兩家');
     assert(c.T.st.init.fresh > 0, 'st.init 換成最新的（送出前確認不會要求再按一次）'); assert.deepStrictEqual(c.alerts, []);
     assert.strictEqual(c.T.st.storeManual, true);
-    // 重讀光復沒帶到新店：用加入回應補一家，照樣選到新店
-    const c2 = load({ stores: [S.hqHome, S.js], more: MORE, join: JOIN_RG, initAfterJoin: [S.hqHome, S.js] }); c2.open(); await settle();
+    // 加入回應沒帶 stores（或帶的不含新店）：用目前清單補一家，照樣選到新店
+    const c2 = load({ stores: [S.hqHome, S.js], more: MORE, join: JOIN_RG }); c2.open(); await settle();
     choose(c2, 'm0'); await settle(); assert.strictEqual(c2.T.st.store.code, 'mztrg'); assert.strictEqual(selText(c2), '墨竹亭 新竹瑞光');
     // 加入回的是「已經加入」（already）一樣處理；只綁總部一家的人有「其他單位」就有下拉
     const c3 = load({ stores: [S.hqHome], more: MORE, join: Object.assign({ already: true }, JOIN_RG), initAfterJoin: [S.hqHome, S.rg] }); c3.open(); await settle();
@@ -246,5 +252,40 @@ const baseHtml = async (stores) => { const b = load({ src: BASE_SRC, stores }); 
     const nonHq = load({ stores: [S.jsHome, S.hqSup], flag: true }); nonHq.open({ tab: 'mine' }); await settle(); choose(nonHq, '1'); nonHq.T.st.tab = 'leave';
     assert.strictEqual(nonHq.T.homeOnlyBlock(), null, '非總部同仁不受影響');
   });
+
+  /* 送出途中切店（審查 A-7b）*/
+  const LEAVE_BODY = () => ({ kind: 'leave', leave_type: '事假', date: '2026-12-20', hours: 8, reason: 'x' });
+  const defer = () => { let go; const p = new Promise((r) => { go = r; }); return { p, go }; };
+  const mkBtn = (c, build) => { const out = new Node_('div'); const reset = () => {}; return { out, btn: c.T.submitBtn(out, build, reset) }; };
+  await ok('R-A7b join 進行中：送出鈕停用、按了也不送（不組資料、不送 req_submit）；join 放行後店別是新店、再送就送新店', async () => {
+    const hold = defer(), c = load({ stores: [S.hqHome], more: MORE, join: JOIN_RG, initAfterJoin: [S.hqHome, S.rg], hold: { line_hub_req_join: hold.p } }); c.open(); await settle();
+    choose(c, 'm0'); await settle(); assert.strictEqual(c.T.st.joining, '墨竹亭 新竹瑞光');
+    let built = 0; const { btn } = mkBtn(c, () => { built++; return Promise.resolve(LEAVE_BODY()); });
+    assert.strictEqual(btn.attrs.disabled, '', '加入中新建的送出鈕是停用的');
+    btn.fire('click'); await settle(); assert.strictEqual(built, 0); assert.strictEqual(gcalls(c, 'req_submit').length, 0, '加入進行中按送出不送');
+    assert.strictEqual(sel(c).attrs.disabled, '', '加入進行中下拉也停用');
+    hold.go(); await settle(); assert.strictEqual(c.T.st.store.code, 'mztrg'); assert.strictEqual(c.T.st.joining, null);
+    const b2 = mkBtn(c, () => Promise.resolve(LEAVE_BODY())).btn; b2.fire('click'); await settle();
+    assert.strictEqual(gcalls(c, 'req_submit').pop().url, 'https://store.test/mztrg');
+  });
+  await ok('R-A7b 送出進行中（附件上傳還沒回來）：店別下拉停用、選「其他單位」不送 join；就算店別被改（模擬舊版會中招的時序），req_submit 仍送到「送出開始時」的那家', async () => {
+    const up = defer(), c = load({ stores: [S.hqHome, S.js], more: MORE, join: JOIN_RG }); c.open(); await settle();
+    assert.strictEqual(c.T.st.store.code, 'hq');
+    const { btn } = mkBtn(c, () => up.p.then(() => LEAVE_BODY()));   // 組資料＝等附件上傳
+    btn.fire('click'); await settle();
+    assert.strictEqual(sel(c).disabled, true, '送出進行中下拉停用');
+    choose(c, 'm0'); await settle();   // 就算硬要選「其他單位」
+    assert.strictEqual(gcalls(c, 'line_hub_req_join').length, 0, '送出進行中不開始加入'); assert.strictEqual(c.confirms.length, 0);
+    assert.strictEqual(sel(c).attrs.disabled, '', '重畫後下拉仍然停用');
+    // 模擬舊版的毛病：上傳期間店別被換成別家
+    c.T.st.store = c.T.st.init.stores.filter((x) => x.code === 'mztjs')[0];
+    up.go(); await settle();
+    const sent = gcalls(c, 'req_submit'); assert.strictEqual(sent.length, 1); assert.strictEqual(sent[0].url, 'https://store.test/hq', '送到送出開始時的那家（總部），不是中途變的店');
+    // 失敗路徑也要放開下拉
+    const f = load({ stores: [S.hqHome, S.js], more: MORE }); f.open(); await settle();
+    const bb = mkBtn(f, () => Promise.reject(new Error('組資料失敗'))).btn; bb.fire('click'); await settle();
+    assert.strictEqual(sel(f).disabled, false, '失敗後下拉放開');
+  });
+
   console.log('\n通過 ' + n + ' 條，失敗 0');
 })().catch((e) => { console.error(e); process.exit(1); });

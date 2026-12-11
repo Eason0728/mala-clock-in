@@ -823,6 +823,17 @@ def register(ns):
             return next((r for r in load_data()["roster"] if str(r.get("active")).lower() == "true"
                          and r.get("line_user_id") == uid and not str(r.get("src_store") or "").strip()), None)
 
+    def hub_stores_now(uid):
+        """加入成功回應帶的最新店別清單（同 HqJoin.gs hqJoinStoresNow_：只讀名冊、不經過 req_init）"""
+        out = []
+        for code in [""] + list(STORE_TABLE.keys()):
+            with store_context(code or None):
+                me = next((r for r in load_data()["roster"] if str(r.get("active")).lower() == "true" and r.get("line_user_id") == uid), None)
+                if me:
+                    out.append({"code": code, "name": "小辛辣 新竹光復" if code == "" else STORE_TABLE[code]["name"], "emp_id": me["emp_id"],
+                                "emp_name": me["name"], "support": bool(str(me.get("src_store") or "").strip())})
+        return out
+
     def hub_more(data, body):
         if not data.get("mock_hq_join"):
             return {"ok": False, "error": "unknown_action"}
@@ -863,11 +874,21 @@ def register(ns):
                 if str(have.get("active")).lower() != "true":
                     return {"ok": False, "error": "removed_before", "message": "你之前在這家店被移除過，不能自己加入；需要的話請找店長。"}
                 return {"ok": True, "already": True, "store": {"code": code, "name": name, "emp_id": have["emp_id"], "emp_name": have["name"], "support": True}}
+            # own（mini 回 own:true）：上一次本流程自己建、沒綁成的列（在職、沒綁 LINE、src_store=hq、姓名跟總部那列逐字相同）→ 直接綁它，不再建新列
+            own = next((r for r in sd["roster"] if str(r.get("active")).lower() == "true" and not r.get("line_user_id")
+                        and r.get("src_store") == "hq" and r.get("name") and r.get("name") == home.get("name")), None)
+            if own:
+                own["line_user_id"] = uid
+                own["line_bound_at"] = iso_now()
+                save_data(sd)
+                return {"ok": True, "store": {"code": code, "name": name, "emp_id": own["emp_id"], "emp_name": own["name"], "support": True},
+                        "stores": hub_stores_now(uid)}
             eid = "HQJ" + (code or "gf").upper()
             sd["roster"].append({"emp_id": eid, "name": home["name"], "key": "hqjkey_" + (code or "gf"), "device_id": "", "device_bound_at": "",
                                  "active": True, "line_user_id": uid, "line_bound_at": iso_now(), "src_store": "hq", "created_by": "LINE 自動（首次支援）"})
             save_data(sd)
-        return {"ok": True, "store": {"code": code, "name": name, "emp_id": eid, "emp_name": home["name"], "support": True}}
+        return {"ok": True, "store": {"code": code, "name": name, "emp_id": eid, "emp_name": home["name"], "support": True},
+                "stores": hub_stores_now(uid)}
 
     def hub_attach_put(data, body):
         if not verify(body.get("id_token")):

@@ -10,7 +10,9 @@ function extract(src, name) {
   for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && --d === 0) { j++; break; } }
   return src.slice(i, j);
 }
-const SRC = ['Liff.gs', 'LineHub.gs', 'HqJoin.gs'].map(f => fs.readFileSync(ROOT + '/apps-script/' + f, 'utf8'))
+// HQ_TEST_LINEHUB＝改用別的 LineHub 檔（例：光復服務中那份加 2 行，驗證 HqJoin 與含 PR #244 的版本相容）；沒設就用這個 repo 的 LineHub.gs
+const LH_FILE = process.env.HQ_TEST_LINEHUB || ROOT + '/apps-script/LineHub.gs';
+const SRC = [ROOT + '/apps-script/Liff.gs', LH_FILE, ROOT + '/apps-script/HqJoin.gs'].map(f => fs.readFileSync(f, 'utf8'))
   .concat([extract(codeSrc, 'lastCountedEvent'), extract(codeSrc, 'normShiftTime')]).join('\n');
 const BASE_COMMIT = 'c0b6545';   // 改版前的 origin/main（#332 合併點）；反向對照用。淺層 clone 取不到這個 commit 時跳過對照（其他斷言照跑）
 const MAIN_SRC = (() => {
@@ -113,13 +115,13 @@ const codes = (r) => r.more.map(x => x.code);
 const ALL_BUT_HQ = STORES.map(s => s.code).filter(c => c !== 'hq');
 const NO_WRITE = (m) => { assert.strictEqual(m.storeCalls.length, 0, '不可呼叫任何店的 liff_bind'); };
 
-ok('H1 總部同仁：more＝全部店扣掉已綁的與總部；mini 只問一次 hq_check（欄位照契約），30 分鐘內不重問', () => {
+ok('H1 總部同仁：more＝全部店扣掉已綁的與總部；mini 只問一次 hq_check（欄位照契約），5 分鐘內不重問', () => {
   const m = scene(); const r = more(m);
   assert.strictEqual(r.ok, true); assert.deepStrictEqual(codes(r).sort(), ALL_BUT_HQ.slice().sort());
   assert(r.more.every(x => typeof x.name === 'string' && x.name));
   assert.strictEqual(m.hubCalls.length, 1);
   assert.deepStrictEqual(m.hubCalls[0].body, { hub_key: P.STAFF_HUB_KEY, mode: 'hq_check', src_store: 'hq', src_emp_id: 'H01' });
-  assert.strictEqual(m.ttl['hqm:U1:H01'], 1800);
+  assert.strictEqual(m.ttl['hqm:U1:H01'], 300, '「是總部」最長快取 5 分鐘');
   more(m); assert.strictEqual(m.hubCalls.length, 1, '快取');
   // 已經綁在瑞光（支援列）→ 從清單拿掉
   const m2 = scene(); m2.sheets.mztrg.roster.push(R({ emp_id: 'R1', key: 'kR', src_store: 'hq' }));
@@ -143,7 +145,7 @@ ok('H3 mini 判不是總部：more 空（失敗只快取 5 分鐘＝不顯示）
   // mini 回拒絕／開關關著（hq_join_off）／連不上／回壞資料：全部＝空清單，快取 5 分鐘
   [{ ok: false, error: 'hq_join_off' }, { ok: false, error: 'unauthorized' }, 'not json at all', { ok: true }].forEach((rep, i) => {
     const x = scene({ hubReply: () => rep }); assert.deepStrictEqual(more(x), { ok: true, more: [] }, 'case ' + i);
-    assert.strictEqual(x.ttl['hqm:U1:H01'], rep && rep.ok === true ? 1800 : 300, 'case ' + i);
+    assert.strictEqual(x.ttl['hqm:U1:H01'], rep && rep.ok === true ? 1800 : 300, 'case ' + i);   // 「不是總部」30 分鐘；拒絕／壞資料 5 分鐘
     const jj = join(x, 'mztrg'); assert.strictEqual(jj.ok, false); NO_WRITE(x); assert.strictEqual(x.sheets.mztrg.roster.length, 0);
   });
   const t = scene({ hubThrow: true }); assert.deepStrictEqual(more(t), { ok: true, more: [] }); assert.strictEqual(t.ttl['hqm:U1:H01'], 300);
@@ -254,6 +256,62 @@ ok('H13 全程不呼叫 lineHubBindAwayNotify_／lineHubAutoSupport_，也不打
   assert.strictEqual(m.sheets.mztrg.roster[0].line_user_id, 'U1');
   // 加入後再選一次＝already，不再問 mini
   const calls = m.hubCalls.length; assert.strictEqual(join(m, 'mztrg').already, true); assert.strictEqual(m.hubCalls.length, calls);
+});
+ok('R-A1 快取：「是總部」最長 5 分鐘、「不是總部」30 分鐘；join 一律不吃快取（暖著 y 或 n 都照樣即時問 mini）', () => {
+  const y = scene(); more(y); assert.strictEqual(y.ttl['hqm:U1:H01'], 300);
+  const n0 = scene({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq: false } : { ok: true, emp_id: 'J1' } }); more(n0); assert.strictEqual(n0.ttl['hqm:U1:H01'], 1800);
+  // 暖著 y：join 仍然問 mini（mode:'hq'），而且 mini 說不行就是不行
+  const w = scene({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq: true } : { ok: false, error: 'not_hq' } }); more(w);
+  assert.strictEqual(w.cache['hqm:U1:H01'], 'y'); assert.strictEqual(join(w, 'mztrg').error, 'not_hq'); assert.strictEqual(w.hubCalls.filter(c => c.body.mode === 'hq').length, 1); NO_WRITE(w);
+  // 暖著 n：join 也不看它，照樣問 mini、mini 說可以就加入
+  const c = scene({ hubReply: (b) => { if (b.mode === 'hq_check') return { ok: true, hq: false };
+      c.sheets.mztrg.roster.push({ emp_id: 'J1', name: '測試甲', key: 'kJ', active: 'true', line_user_id: '', src_store: 'hq' }); return { ok: true, emp_id: 'J1' }; } });
+  more(c); assert.strictEqual(c.cache['hqm:U1:H01'], 'n'); assert.strictEqual(join(c, 'mztrg').ok, true);
+});
+ok('R-A1 mini 回 hq_join_off／write_disabled／不是總部：該人暖著的 y 清掉，下一次 more 重問 mini → 空清單', () => {
+  ['hq_join_off', 'write_disabled', 'not_hq'].forEach(e => {
+    let off = false;
+    const m = scene({ hubReply: (b) => b.mode === 'hq_check' ? (off ? { ok: false, error: 'hq_join_off' } : { ok: true, hq: true }) : { ok: false, error: e } });
+    assert.strictEqual(more(m).more.length, ALL_BUT_HQ.length); assert.strictEqual(m.cache['hqm:U1:H01'], 'y');
+    off = true;   // mini 的開關被關掉
+    assert.strictEqual(more(m).more.length, ALL_BUT_HQ.length, '還沒被拒絕之前，5 分鐘內的快取照舊');
+    assert.strictEqual(join(m, 'mztrg').error, e); assert.strictEqual(m.cache['hqm:U1:H01'], undefined, e + '：y 被清掉');
+    const before = m.hubCalls.length; assert.deepStrictEqual(more(m), { ok: true, more: [] }, e); assert.strictEqual(m.hubCalls.length, before + 1, '重問 mini');
+    assert.strictEqual(m.ttl['hqm:U1:H01'], 300); assert.strictEqual(m.cache['hqm:U1:H01'], 'n');
+  });
+});
+ok('R-A1 名冊索引舊了：總部原單位列剛被解除綁定／停用／變支援列 → more 當場讀總部名冊，立刻回空（不問 mini）', () => {
+  [{ line_user_id: '' }, { active: 'false' }, { src_store: 'mztjs' }].forEach((patch, i) => {
+    const m = scene(); assert.strictEqual(more(m).more.length, ALL_BUT_HQ.length);   // 這一輪把索引（最長舊 5 分鐘）建好
+    Object.assign(m.sheets.hq.roster[0], patch);
+    const calls = m.hubCalls.length; assert.deepStrictEqual(more(m), { ok: true, more: [] }, 'case ' + i); assert.strictEqual(m.hubCalls.length, calls);
+  });
+  const m = scene(); m.sheets.hq = {}; assert.deepStrictEqual(more(m), { ok: true, more: [] }, '讀不到總部名冊＝不列');
+});
+ok('R-A4 own:true（mini 說是上一次本流程自己建、沒綁成的列）：姓名逐字相同且非空才綁；空字串、不同、重複 key、重複工號、已被別人綁都不綁；成功回應不再需要 req_init', () => {
+  const own = (row, extra) => { const m = scene({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq: true } : { ok: true, emp_id: 'E1', existing: true, own: true } });
+    m.sheets.mztrg.roster.push(row); (extra || []).forEach(r => m.sheets.mztrg.roster.push(r)); return m; };
+  const base = { emp_id: 'E1', name: '測試甲', key: 'kE', active: 'true', line_user_id: '', src_store: 'hq' };
+  const bad = { 姓名不同: [Object.assign({}, base, { name: '測試乙' })], 已被別人綁: [Object.assign({}, base, { line_user_id: 'U9' })], 離職: [Object.assign({}, base, { active: 'false' })],
+    重複key: [base, { emp_id: 'E2', name: '別人', key: 'kE', active: 'true', line_user_id: '', src_store: '' }], 重複工號: [base, Object.assign({}, base, { key: 'kE2' })] };
+  Object.keys(bad).forEach(k => { const m = own(bad[k][0], bad[k].slice(1)); const j = join(m, 'mztrg'); assert.strictEqual(j.ok, false, k); assert.strictEqual(j.error, 'bind_failed', k); NO_WRITE(m); });
+  // 兩列姓名都是空字串：不綁
+  const e = scene({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq: true } : { ok: true, emp_id: 'E1', own: true } });
+  e.sheets.hq.roster[0].name = ''; e.sheets.mztrg.roster.push(Object.assign({}, base, { name: '' })); assert.strictEqual(join(e, 'mztrg').error, 'bind_failed'); NO_WRITE(e);
+  const e2 = scene({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq: true } : { ok: true, emp_id: 'E1', own: true } });
+  e2.sheets.mztrg.roster.push(Object.assign({}, base, { name: '' })); assert.strictEqual(join(e2, 'mztrg').error, 'bind_failed', '只有店端空字串也不綁'); NO_WRITE(e2);
+  // 成功
+  const m = own(Object.assign({}, base)); let initCalls = 0; const orig = m.sb.handleLineHubReqInit_; m.sb.handleLineHubReqInit_ = function () { initCalls++; return orig.apply(this, arguments); };
+  const j = join(m, 'mztrg'); assert.strictEqual(j.ok, true, JSON.stringify(j)); assert.strictEqual(j.store.emp_id, 'E1'); assert.strictEqual(m.sheets.mztrg.roster.length, 1, '沒有再建新列');
+  assert.strictEqual(m.sheets.mztrg.roster[0].line_user_id, 'U1'); assert.strictEqual(m.storeCalls[0].body.key, 'kE');
+  assert.strictEqual(initCalls, 0, 'join 不經過 handleLineHubReqInit_（服務中那份的 req_init 會進 #244 加綁掛勾）');
+  assert.deepStrictEqual(j.stores.map(x => x.code).sort(), ['hq', 'mztrg']); assert.deepStrictEqual(j.stores.map(x => x.support).sort(), [false, true]);
+  assert.deepStrictEqual(Object.keys(j.stores[0]).sort(), ['code', 'emp_id', 'emp_name', 'name', 'support']);
+});
+ok('R-A6 join 成功回應帶最新的店別清單 stores（店別順序、同 req_init 的欄位）；欄位與店別順序同 req_init', () => {
+  const m = scene(); const j = join(m, 'mztrg'); assert.strictEqual(j.ok, true);
+  assert.deepStrictEqual(j.stores.map(x => x.code), STORES.map(s => s.code).filter(c => c === 'hq' || c === 'mztrg'));
+  const hqE = j.stores.find(x => x.code === 'hq'); assert.deepStrictEqual(hqE, { code: 'hq', name: STORES.find(s => s.code === 'hq').name, emp_id: 'H01', emp_name: '測試甲', support: false });
 });
 ok('H14 連帶停用：總部列設離職→加入的那一列一起停；加入的那一列設離職→總部列不受影響', () => {
   const at = new Date(NOW + 8 * 3600000).toISOString().replace('Z', '+08:00');
