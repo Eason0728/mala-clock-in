@@ -10,7 +10,7 @@
  *   ③ 2026-12 以前的月份不乘眷屬（PAY_HDEP_FROM，主管 2026-12-11 決定「維持12月起」，payHealthDed_ 跟 main 逐字相同）。
  *      轉換後才重算 11 月（本人 500＋眷屬 1 → 只扣 500）＝少扣；不在程式裡乘回去，改由 ① 在 11 月鎖定時擋下（跟 10 月已鎖定的 1,000 比），由會計處理。
  *      11 月沒鎖就跳過去鎖 12 月：12 月跟 11 月比，11 月不是整月已鎖定＝沒有可比的數字 → 不擋（12 月照乘，金額本身正確）。
- *   沒有人填眷屬：任何月份金額跟 main（90d02c7，PR 318 上線版）逐元相同；沒填眷屬的主檔讀寫回應也逐位元組相同。
+ *   沒有人填眷屬：任何月份金額跟 main（2026-12-11 合併後改成 cdeeb63＝含 #329 鎖月擋；原本 90d02c7，PR 318 上線版）逐元相同；沒填眷屬的主檔讀寫回應也逐位元組相同。
  *   有填眷屬、2026-11 以前的月份：payCalcOne 整份結果跟 main 逐位元組相同（③ 不乘）。
  *
  * 手算對照（本人金額先取整再乘口數）：
@@ -40,7 +40,7 @@ const chk = (n, got, want) => {
 const J = (x) => JSON.parse(JSON.stringify(x));
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 const git = (args) => { try { return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch (e) { return null; } };
-const BASE = process.env.HG_BASE || '90d02c7';
+const BASE = process.env.HG_BASE || 'cdeeb63';   // 2026-12-11 合進 main cdeeb63（含 #329 鎖月擋、#330、#331）後，對照基準改成那一版（原本 90d02c7）
 const MAIN_GS = git(['show', BASE + ':apps-script/Payroll.gs']), MAIN_HTML = git(['show', BASE + ':payroll.html']);
 if (!MAIN_GS || !MAIN_HTML) { console.log('✗ 讀不到 ' + BASE + ' 的 Payroll.gs／payroll.html（不跳過，跳過會假綠燈）'); console.log('\n❌ 0 過、1 失敗'); process.exit(1); }
 const ON_BASE = process.env.HG_SRC === 'base';
@@ -66,7 +66,9 @@ const world = (src, master, ym, prevHealth, opt) => {
   const calc = J(s.call('handlePayrollCalc', { admin_key: 'k', ym: ym, store: 'SSLGF' }));
   const r = (calc.results || []).find((x) => x.emp_id === 'E1');
   const hl = r && r.ded.find((x) => x.item_key === 'health_ins');
-  const lock = (extra) => J(s.call('PAYROLL_HANDLERS.payroll_finalize', Object.assign({ admin_key: 'k', store: 'SSLGF', ym: ym, lock: true, operator: '測試' }, extra || {})));
+  // 每次鎖定＝Apps Script 一次新的執行：全域旗標 PAY_SF_READ_BAD（班表查不到放行用，記這次執行的缺頁／讀失敗）要清掉；
+  // 沙盒跨呼叫會留著上一次的旗標（合 #329 後鎖月擋會讀 xmap，第二次鎖定會被上一次留下的 missing|xmap 誤擋成 sched_missing）
+  const lock = (extra) => J((vm.runInContext('PAY_SF_READ_BAD = {};', s), s.call('PAYROLL_HANDLERS.payroll_finalize', Object.assign({ admin_key: 'k', store: 'SSLGF', ym: ym, lock: true, operator: '測試' }, extra || {}))));
   return { s, calc, hl: hl ? [hl.qty, hl.rate, hl.amount] : null, net: r ? r.net : null, lock };
 };
 const emp = (o) => [Object.assign(H.ftEmp({ emp_id: 'E1', name: '測試甲' }), o)];

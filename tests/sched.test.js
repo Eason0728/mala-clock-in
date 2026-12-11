@@ -20,7 +20,8 @@ const sb = {
   verifyLineIdToken_: (t) => (t === 'good' ? 'U1' : null),
   lineHubThrottled_: () => false,
   lineHubMine_: () => mine,
-  CacheService: { getScriptCache: () => ({ get: (k) => cacheStore[k] || null, put: (k, v) => { cacheStore[k] = v; }, remove: (k) => { delete cacheStore[k]; } }) },
+  CacheService: { getScriptCache: () => ({ get: (k) => cacheStore[k] || null, put: (k, v) => { cacheStore[k] = v; }, remove: (k) => { delete cacheStore[k]; },
+    getAll: (ks) => { const o = {}; ks.forEach((k) => { if (cacheStore[k]) o[k] = cacheStore[k]; }); return o; }, putAll: (o) => { Object.keys(o).forEach((k) => { cacheStore[k] = o[k]; }); }, removeAll: (ks) => { ks.forEach((k) => { delete cacheStore[k]; }); } }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null }) },
   UrlFetchApp: { fetch: () => { fetchCalls++; return { getResponseCode: () => fetchCode, getContentText: () => fetchBody }; } },
   Utilities: { formatDate: (d, tz, f) => (f === 'yyyy-MM-dd' ? sb.__date : sb.__hm) },
@@ -266,9 +267,9 @@ ok('GPT 5：讀發布資料時拿不到鎖就只讀不寫快取（不會把舊�
   const out = J(sb.schedPubLoad_());
   sb.LockService = orig;
   assert.ok(out['|T01'], '照樣讀得到');
-  assert.strictEqual(cacheStore['schedpub:v1'], undefined, '沒拿到鎖不寫快取');
+  assert.strictEqual(cacheStore['schedpub:v2'], undefined, '沒拿到鎖不寫快取');
   J(sb.schedPubLoad_());
-  assert.ok(cacheStore['schedpub:v1'], '拿到鎖才寫快取');
+  assert.ok(cacheStore['schedpub:v2'], '拿到鎖才寫快取');
 });
 ok('期別換算與營運系統一致', () => {
   assert.strictEqual(sb.schedPubPeriodOf_('2026-10-04'), 'T00');

@@ -150,8 +150,8 @@ const PRE_GUARDS = [
   "  return out;\n}\n\n/* ── 選舉假名單的投票日清單（2026-11-22 Eason 選項 7B）──"
  ],
  [
-  "  }\n  payTmMark_('fin.recheck_cmp');\n  /* 健保扣款跟上個月已鎖定的不同 → 先確認再鎖（Codex 2026-12-11 擋項①，見 payHchgList_）。放在重算比對之後：草稿已確定是用最新主檔算的。解鎖不擋。 */\n  let HCHG_NOTE = '';\n  if (lock && String(ym) >= PAY_HCHG_FROM) {\n    const hc = payHchgList_(payRead('run'), payRead('item'), ym, stF);\n    if (hc.list.length && String(body.confirm_health || '') !== hc.sig)\n      return { ok: false, error: 'health_changed', list: hc.list, sig: hc.sig, prev_ym: hc.prev_ym, message: payHchgMsg_(hc) };\n    if (hc.list.length) HCHG_NOTE = '健保扣款跟上月不同已確認：' + hc.list.map(function (o) { return o.emp_id + ' ' + o.prev + '→' + o.now; }).join('、');\n  }\n  /* 補休帳是負的不能鎖定（Eason 2026-11-01：不自動扣，擋住鎖定）。解鎖不擋。 */\n  if (lock && ym >= PAY_COMP_MONTHLY_FROM) {",
-  "  }\n  payTmMark_('fin.recheck_cmp');\n  /* 補休帳是負的不能鎖定（Eason 2026-11-01：不自動扣，擋住鎖定）。解鎖不擋。 */\n  if (lock && ym >= PAY_COMP_MONTHLY_FROM) {"
+  "  payTmMark_('fin.g_recon');   // 打卡正本對帳\n  /* 健保扣款跟上個月已鎖定的不同 → 先確認再鎖（Codex 2026-12-11 擋項①，見 payHchgList_）。解鎖不擋。\n     放在所有「擋下不能鎖」的檢查（重算比對、補休、重複、缺單、有打卡沒核定、請假對帳、核定之後又核准的單 redo_days、疑似曠職、打卡正本對帳）之後、寫入鎖之前：\n     ①草稿已確定是用最新主檔算的；②會計只在其他檢查都過了才被問，按確定後重送仍會把上面每一道再檢查一次（confirm_health 只放行這一道）；\n     ③被上面任何一道擋下時還沒走到這裡，不會先問健保又被擋、白白用掉確認（2026-12-11 合 #329 鎖月擋時移到這裡，原本在重算比對之後）。 */\n  let HCHG_NOTE = '';\n  if (lock && String(ym) >= PAY_HCHG_FROM) {\n    const hc = payHchgList_(payRead('run'), payRead('item'), ym, stF);\n    if (hc.list.length && String(body.confirm_health || '') !== hc.sig)\n      return { ok: false, error: 'health_changed', list: hc.list, sig: hc.sig, prev_ym: hc.prev_ym, message: payHchgMsg_(hc) };\n    if (hc.list.length) HCHG_NOTE = '健保扣款跟上月不同已確認：' + hc.list.map(function (o) { return o.emp_id + ' ' + o.prev + '→' + o.now; }).join('、');\n  }\n  let n = 0, savedSnap = null, already = false, elecChanged = false, runChanged = false;",
+  "  payTmMark_('fin.g_recon');   // 打卡正本對帳\n  let n = 0, savedSnap = null, already = false, elecChanged = false, runChanged = false;"
  ],
  [
   "    if (!n) return;\n    payAppend('audit', [{ ts: nowTaipeiIso(), ym: ym, action: lock ? 'lock' : 'unlock',\n                          operator: String(body.operator || 'admin'), reason: String(body.reason || '') + (HCHG_NOTE ? (body.reason ? '；' : '') + HCHG_NOTE : ''), store: stF }]);\n    /* 損益系統快照（T14，Eason 2026-09-25 選方案 C）：只在「鎖定」（不是解鎖）且前端有送\n       cost_snapshot 時才寫新快照。鎖定本身在上面已經完成了，快照寫入失敗絕對不可以讓鎖定",
@@ -172,5 +172,18 @@ module.exports = function stripHealthDep(src) {
     s = s.replace(p[0], function () { return p[1]; });
   });
   if (/health_dep|payHealthDed_|PAY_HDEP_|payHdepStale_|PAY_HCHG_|hdep_v/.test(s)) throw new Error('strip-health-dep：拿完還有健保眷屬人數的字樣');
+  return s;
+};
+/* 只拿掉 2026-12-11 三道防線（PRE_GUARDS），保留 #318 健保眷屬人數本身：給「本版＝90d02c7（#318）＋別的功能＋防線」的逐字比對用（tests/redo-lock.test.js ⑤）。
+ * 沒有防線字樣＝原樣回傳；有就每段剛好 1 次，對不上丟錯；拿完不可再有防線字樣。 */
+module.exports.guards = function stripHdepGuards(src) {
+  let s = String(src);
+  if (!/payHdepStale_|PAY_HCHG_FROM/.test(s)) return s;
+  PRE_GUARDS.forEach(function (p, i) {
+    const n = s.split(p[0]).length - 1;
+    if (n !== 1) throw new Error('strip-health-dep.guards：防線第 ' + (i + 1) + ' 段應該剛好出現 1 次，實際 ' + n + ' 次');
+    s = s.replace(p[0], function () { return p[1]; });
+  });
+  if (/payHdepStale_|PAY_HCHG_|hdep_v|HCHG_NOTE/.test(s)) throw new Error('strip-health-dep.guards：拿完還有防線字樣');
   return s;
 };

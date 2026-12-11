@@ -391,6 +391,13 @@ const snapState = (c) => clone({ STATUS: c.STATUS, COST_SNAP: c.COST_SNAP, RESUL
     const t3 = await flow({ fin: hc });
     await t3.ctx.toggleLock(); await settle();
     eq(bodies.slice(2), [''], 'F14c 確認的指紋只用一次：下次按鎖定不會自動帶上');
+    /* F14d 合 #329 鎖月擋（2026-12-11）：後端健保確認排在所有擋下檢查之後，正常不會先問健保再被 redo_days 擋；
+       但按確定到重送之間剛好多了「核定之後又核准的單」→ 重送被 redo_days 擋：照一般被擋顯示（lockBlockedBox）、不再自動送第三次、仍是草稿 */
+    bodies.length = 0;
+    const rd = (b, srv) => b.confirm_health ? (bodies.push(b.confirm_health), { ok: false, error: 'redo_days', list: [], message: '下面 1 天核定之後又核准了單、還沒重新核定，不能鎖定' }) : hc(b, srv);
+    const t4 = await flow({ fin: rd });
+    eq([t4.after.filter(a => a === 'payroll_finalize').length, bodies, t4.ctx.STATUS, t4.log.alerts.filter(x => x === 'box:redo_days').length, t4.ctx.LOCK_BUSY],
+      [2, ['', 'E01:1000>2000'], 'draft', 1, false], 'F14d 確認健保後重送被 redo_days 擋 → 顯示被擋視窗、不再送、仍是草稿');
   }
 
   console.log('══ 原文檢查 ══');

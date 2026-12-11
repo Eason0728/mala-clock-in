@@ -11,11 +11,17 @@
  *   ‧曠職排除代號（2026-11-26，曠職合約 v1.2）：cell 選填 x，只在 W 格、而且是 Code.gs KZ_PUB_X_ 的代號之一（v1.3 起五個：dir／hq_off／away／late／hol）才存，其他丟掉。
  *     只給薪資掃疑似曠職用（Payroll.gs payKzScan_）；同仁看的班表（schedPubDay_）不輸出。不改版本號（舊版直接丟掉這欄）。
  * 存放：光復打卡試算表分頁 sched_pub，一店一期一列：store｜period｜seq｜data｜last_op｜updated_at。
- * 讀取（出勤班表）：schedPubLoad_()，快取 SCHED_PUB_CACHE_SEC 秒，寫入時清快取。 */
+ * 讀取（出勤班表）：schedPubLoad_()，快取 SCHED_PUB_CACHE_SEC 秒，寫入時清快取。
+ * 快取（2026-12-10 改分塊）：CacheService 單一值上限 100KB，已發布班表總量過 90KB（2026-11-29 起）後舊的「整包一個鍵」寫不進去、快取全失效，
+ *   每次讀都鎖＋讀整張 sched_pub＋全部 JSON.parse。現在依「店|期」切成每塊 ≤ SCHED_PUB_CHUNK_MAX 位元組，另一個索引鍵（SCHED_PUB_CACHE_KEY）記版本與各塊的鍵、長度；
+ *   先寫各塊、最後才寫索引，所以索引在＝各塊都寫完；任何一塊缺、長度對不上、解析失敗 → 整包當沒有快取、退回讀表重建。寫入班表時清索引（連各塊一起清）。 */
 var SCHED_PUB_SHEET = 'sched_pub';
 var SCHED_PUB_HEAD = ['store', 'period', 'seq', 'data', 'last_op', 'updated_at'];
-var SCHED_PUB_CACHE_KEY = 'schedpub:v1';
+var SCHED_PUB_CACHE_KEY = 'schedpub:v2';          // 索引鍵：{v:2, t:版本, k:[各塊的鍵], l:[各塊字元數]}
+var SCHED_PUB_CACHE_CHUNK = 'schedpub:v2:c:';      // 各塊的鍵 ＝ 前綴＋版本＋':'＋序號
 var SCHED_PUB_CACHE_SEC = 120;
+var SCHED_PUB_CHUNK_MAX = 90000;                   // 每塊上限（UTF-8 位元組；CacheService 單值上限 100KB）
+var SCHED_PUB_CHUNK_N_MAX = 50;                    // 超過這麼多塊（約 4.5MB）就不快取，照舊每次讀表
 var SCHED_PUB_STATION_ID_MAX = 32;
 var SCHED_PUB_STATION_NAME_MAX = 20;
 var SCHED_PUB_MAX_CHARS = 45000;   // 試算表一格上限 50000 字元
@@ -127,7 +133,7 @@ function schedPubWrite_(b, kind) {
     var row = [b.store, b.period, b.seq, data, b.op_id, new Date().toISOString()];
     var rng = at > 0 ? sh.getRange(at + 1, 1, 1, row.length) : sh.getRange(sh.getLastRow() + 1, 1, 1, row.length);
     rng.setNumberFormat('@').setValues([row]);    // 文字格式：光復的店別是空字串、期別 T01 不能被轉型
-    try { CacheService.getScriptCache().remove(SCHED_PUB_CACHE_KEY); } catch (e) { /* 快取清不掉最多晚兩分鐘 */ }
+    schedPubCacheClear_();
     return { ok: true, seq: b.seq };
   } finally { lock.releaseLock(); }
 }
@@ -137,14 +143,14 @@ function handleSchedUnpublish_(b) { return schedPubWrite_(b, 'unpublish'); }
 /** 全部已發布的班表：{ 'store|period': {start, shifts, rows} }（墓碑不列） */
 function schedPubLoad_() {
   var cache = CacheService.getScriptCache();
-  var hit = cache.get(SCHED_PUB_CACHE_KEY);
-  if (hit) { try { return JSON.parse(hit); } catch (e) { /* 重讀 */ } }
+  var hit = schedPubCacheGet_(cache);
+  if (hit) return hit;
   // 沒快取：跟寫入用同一把鎖再讀表、寫快取，避免「讀到舊的 → 寫入者清快取 → 再把舊的塞回快取」（GPT 上線前審查 5）
   var lock = LockService.getScriptLock();
   var locked = false;
   try { locked = lock.tryLock(10000); } catch (e) { locked = false; }
   try {
-    if (locked) { hit = cache.get(SCHED_PUB_CACHE_KEY); if (hit) { try { return JSON.parse(hit); } catch (e) { /* 重讀 */ } } }
+    if (locked) { hit = schedPubCacheGet_(cache); if (hit) return hit; }
     return schedPubReadSheet_(cache, locked);
   } finally { if (locked) lock.releaseLock(); }
 }
@@ -159,9 +165,56 @@ function schedPubReadSheet_(cache, mayCache) {
       try { out[String(vals[r][0]) + '|' + String(vals[r][1])] = JSON.parse(d); } catch (e) { /* 壞列略過 */ }
     }
   }
-  var s = JSON.stringify(out);
-  if (mayCache && unescape(encodeURIComponent(s)).length < 90000) { try { cache.put(SCHED_PUB_CACHE_KEY, s, SCHED_PUB_CACHE_SEC); } catch (e) { /* 快取失敗照樣回應 */ } }   // 沒拿到鎖就只讀不寫快取
+  if (mayCache) schedPubCachePut_(cache, out);   // 沒拿到鎖就只讀不寫快取
   return out;
+}
+
+/** 快取讀：索引與各塊都在、長度對得上、解析成功才回整包（跟讀表同形狀的新物件）；任何一處不對回 null（呼叫端退回讀表） */
+function schedPubCacheGet_(cache) {
+  try {
+    var ix = cache.get(SCHED_PUB_CACHE_KEY);
+    if (!ix) return null;
+    var m = JSON.parse(ix);
+    if (!m || m.v !== 2 || !m.t || !Array.isArray(m.k) || !Array.isArray(m.l) || m.k.length !== m.l.length) return null;
+    var got = m.k.length ? cache.getAll(m.k) : {};
+    var out = {};
+    for (var i = 0; i < m.k.length; i++) {
+      var c = got[m.k[i]];
+      if (typeof c !== 'string' || c.length !== m.l[i]) return null;
+      var part = JSON.parse(c);
+      Object.keys(part).forEach(function (k) { out[k] = part[k]; });
+    }
+    return out;
+  } catch (e) { return null; }
+}
+/** 快取寫：依「店|期」依序裝塊（每塊 ≤ SCHED_PUB_CHUNK_MAX 位元組）；單一「店|期」自己就超過、或超過 SCHED_PUB_CHUNK_N_MAX 塊就不快取。先寫各塊、最後寫索引 */
+function schedPubCachePut_(cache, out) {
+  try {
+    var chunks = [], parts = [], size = 2, keys = Object.keys(out);
+    for (var i = 0; i < keys.length; i++) {
+      var piece = JSON.stringify(keys[i]) + ':' + JSON.stringify(out[keys[i]]);
+      var pb = unescape(encodeURIComponent(piece)).length;
+      if (pb + 2 > SCHED_PUB_CHUNK_MAX) return false;
+      var add = pb + (parts.length ? 1 : 0);
+      if (parts.length && size + add > SCHED_PUB_CHUNK_MAX) { chunks.push('{' + parts.join(',') + '}'); parts = []; size = 2; add = pb; }
+      parts.push(piece); size += add;
+    }
+    if (parts.length) chunks.push('{' + parts.join(',') + '}');
+    if (chunks.length > SCHED_PUB_CHUNK_N_MAX) return false;
+    var t = Date.now().toString(36) + Math.random().toString(36).slice(2, 8), names = [], lens = [], obj = {};
+    for (var j = 0; j < chunks.length; j++) { names.push(SCHED_PUB_CACHE_CHUNK + t + ':' + j); lens.push(chunks[j].length); obj[names[j]] = chunks[j]; }
+    if (chunks.length) cache.putAll(obj, SCHED_PUB_CACHE_SEC);
+    cache.put(SCHED_PUB_CACHE_KEY, JSON.stringify({ v: 2, t: t, k: names, l: lens }), SCHED_PUB_CACHE_SEC);
+    return true;
+  } catch (e) { return false; }   // 快取失敗照樣回應
+}
+/** 寫入班表後清快取：先清索引（讀的人看到索引沒了就退回讀表），各塊再盡力清；清不掉最多晚兩分鐘 */
+function schedPubCacheClear_() {
+  var cache = null, names = [];
+  try { cache = CacheService.getScriptCache(); } catch (e) { return; }
+  try { var m = JSON.parse(cache.get(SCHED_PUB_CACHE_KEY) || 'null'); if (m && Array.isArray(m.k)) names = m.k; } catch (e) { /* 只清索引 */ }
+  try { cache.remove(SCHED_PUB_CACHE_KEY); } catch (e) { /* 快取清不掉最多晚兩分鐘 */ }
+  try { if (names.length) cache.removeAll(names); } catch (e) { /* 各塊自己會過期 */ }
 }
 
 /* ── 期別換算（與營運系統 web/modules/schedule/period.js 同一套：2026-11-01＝T01 第 1 天，每期 28 天）── */

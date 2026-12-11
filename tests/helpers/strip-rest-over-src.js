@@ -7,7 +7,7 @@ const NEW_LOOP = "    if (!payHasClock(s.code)) return;\n    const src = srcOf(s
 const OLD_HEAD = "function payRestOverList_(date) {\n  const stores = [];\n";
 const OLD_LOOP = "    if (!payHasClock(s.code)) return;\n";
 module.exports = function stripRestOverSrc(src) {
-  let s = String(src);
+  let s = require('./strip-redo-lock')(String(src));   // 2026-12-10 鎖月擋（核定之後又核准的單）一起拿掉：整條 strip 鏈從這裡開始
   const a = s.split(NEW_HEAD).length - 1, b = s.split(NEW_LOOP).length - 1;
   if (a === 0 && b === 0) return s;
   if (a !== 1 || b !== 1) throw new Error('strip-rest-over-src：段落出現次數 ' + a + '/' + b + '（要各剛好 1 次，或都 0 次）');
