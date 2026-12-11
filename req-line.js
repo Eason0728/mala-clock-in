@@ -23,7 +23,11 @@
  *   ②讀不到不空白：開頁失敗有「重新讀取」；等光復超過 8 秒寫「還在讀取」；額度還沒到寫「額度讀取中…」、讀不到寫「送出時系統會再檢查」。
  * 2026-11-21 加班一次最多四段（Eason：門市加班常被切成三、四段，以前要拆兩張單送）：只有加班；請假、出差仍最多兩段。
  *   req_info 的 ot_segments_max（4）決定加班能「＋ 加一段」到第幾段（舊後端回 2＝只能加到第二段，沒這欄也當 2）；多段時每一段都有「刪除這段」；
- *   前端兩兩檢查重疊、接在一起、合計 10 小時（後端照樣全部再檢查一次）；送出後「我的申請」同一次送出的標「第 N 段／共 M 段」。資料欄位不變。 */
+ *   前端兩兩檢查重疊、接在一起、合計 10 小時（後端照樣全部再檢查一次）；送出後「我的申請」同一次送出的標「第 N 段／共 M 段」。資料欄位不變。
+ * 2026-12-12 總部同仁不到場選任何店（後端 apps-script/HqJoin.gs；設計＝加盟名單平台 _brain_out/hq-anystore-1212/design.md 第 8 節 C）：
+ *   開頁資料裡有「總部原單位」（code 'hq'、support:false）那一家才去問光復 line_hub_req_more；回非空清單，下拉才多一組「其他單位」。
+ *   選了其中一家→確認框→line_hub_req_join（後端請管理系統確認他屬於總部、在那家店建支援帳號並綁 LINE）→直接問光復重讀開頁資料→選到那家→讀「我的申請」。
+ *   後端沒有這個動作（舊版光復 unknown_action）、回錯誤、逾時、清單是空的 → 畫面跟改版前逐字相同；前端自己不產生店家清單，只接受後端回的、而且本頁認得的店。 */
 (function () {
   'use strict';
   /* 送出／取消先走 Mac mini 的開關（2026-11-21，Eason 決定：mini 停機時同仁照樣送得出去）。
@@ -37,11 +41,16 @@
      Mac mini 那邊另有一道：不是「mini 正本」的店一律回 mini_off，手機照舊改送 Google；這裡的開關是讓沒切的店連那一趟都不走。 */
   var SUBMIT_MINI_STORES = ['mztmc'];   // 2026-12-07 美村（考勤正本搬 mini 第一家）：只在美村 ops/duty-master.sh on mztmc --go 成功後才合併；退回美村要先改回 [] 再合併
   var SUBMIT_MINI_NOT_BEFORE = { mztrg: '2027-01-01', mztwx: '2027-01-01' };
+  /* 總部同仁選到支援店時「請假」「出差」改請他送總部（2026-12-12，設計紅燈 R1）。預設 false＝四個分頁跟現在一樣。
+     原因：薪資只讀薪資那家（總部）的請假、出差單；支援店的假只提醒不扣錢、支援店的出差不算出差加給。
+     true 會改變總部同仁「已經有的支援帳號」的現行行為與以後扣錢的地方，要主管同意才打開。 */
+  var HQ_LEAVE_HOME_ONLY = false;
   var E, $root, st = { init: null, store: null, info: null, tab: 'leave', busy: false,
                       quotaReady: false, quota: null, infoErr: false, touched: false, storeManual: false,
                       src: {}, peekAt: {}, infoReal: false, tm: null,
                       infoSeq: 0, syncing: false, cancelling: {}, cancelErr: null, flash: null, syncNote: '',
-                      initWait: null, quotaWait: null, infoWait: null, initFailed: false, quotaErr: false, gateWait: false, gateNote: null, gateSkip: false, openSeq: 0 };   // 送出前確認（2026-11-18）   // 送出／取消後「先畫結果、背景重讀」用（2026-11-18）
+                      initWait: null, quotaWait: null, infoWait: null, initFailed: false, quotaErr: false, gateWait: false, gateNote: null, gateSkip: false, openSeq: 0,
+                      more: [], moreFor: -1, joining: null };   // 其他單位（2026-12-12）：more＝後端回的可加入清單；moreFor＝這次開頁問過了（openSeq）；joining＝加入中的店名   // 送出前確認（2026-11-18）   // 送出／取消後「先畫結果、背景重讀」用（2026-11-18）
   var TABS = [['leave', '請假'], ['ot', '加班'], ['trip', '出差'], ['miss', '忘打卡'], ['mine', '我的申請']];
   var MISS_REASONS = ['忘記按', '手機沒電', '定位抓不到被擋', '按錯上下班', '其他'];
   var STATUS = { pending: ['審核中', 'wait'], approved: ['已核准', 'ok'], rejected: ['已退回', 'no'], cancelled: ['已取消', 'off'], voided: ['已作廢', 'off'] };
@@ -292,6 +301,7 @@
     st.src = {}; st.peekAt = {}; st.infoReal = false; st.tm = { t0: Date.now(), ms: {}, src: {}, sent: false };
     st.syncing = false; st.cancelling = {}; st.cancelErr = null; st.flash = null; st.syncNote = '';
     st.initWait = null; st.quotaWait = null; st.infoWait = null; st.initFailed = false; st.quotaErr = false; st.gateWait = false; st.gateNote = null; st.gateSkip = false;
+    st.more = []; st.moreFor = -1; st.joining = null;
     var seq = ++st.openSeq; st.openOpts = opts;
     if (!tmHooked) { tmHooked = true; window.addEventListener('pagehide', function () { tmSend(); }); }   // 沒等到三樣都出來就關掉：送已經量到的
     $root.hidden = false;
@@ -332,7 +342,7 @@
       st.init = { stores: d.stores, punch_store: d.punch_store, leave_types: d.leave_types, quota: [], comp: null, fresh: 0 };
       st.src.init = 'mini'; drawn = true;
       st.store = pickStore(st.init.stores, [opts.store, d.punch_store]);
-      applyQuota(); render();
+      applyQuota(); render(); askMore(seq);
       if (guess === undefined || st.store.code !== guess) peekInfo(st.store.code);
       loadInfoNow().then(refresh);
     });
@@ -342,7 +352,7 @@
       st.init = { stores: cached.stores, punch_store: cached.punch_store, leave_types: cached.leave_types, quota: [], comp: null, fresh: 0 };
       st.store = pickStore(st.init.stores, [opts.store, cached.last_store, cached.punch_store]);
       applyQuota();
-      render();
+      render(); askMore(seq);
       loadInfoNow().then(refresh);
     } else {
       $root.appendChild(h('div', { class: 'rq-loading', text: '讀取中…' }));
@@ -376,9 +386,10 @@
       applyQuota();
       // 預設店別＝打卡的那家（2026-10-29）：從打卡畫面按進來用剛打卡的店，從選單開用後台查到最近一張卡的店；都沒有才用第一家。
       // 已經用記住的店畫好：同仁還沒動過表單才換成後台查到的那家；那家已經不在名單（解除綁定）一定換。
-      var keep = prev !== null && (st.storeManual || st.touched) ? prev : null;
+      var keep = prev !== null && (st.storeManual || st.touched || storeFrozen()) ? prev : null;   // 送出／補附／加入進行中，開頁資料更新也不換店（原店還在名單上時）
       st.store = pickStore(r.stores, keep !== null ? [keep] : [opts.store, r.punch_store, prev]);
       cachePut();
+      askMore(seq);
       if (prev === null || st.store.code !== prev) { st.info = null; st.infoErr = false; st.infoReal = false; render(); loadInfoNow().then(refresh); }
       else refresh();
     }, function () {
@@ -387,6 +398,68 @@
       if (drawn) { refresh(); return; }
       $root.innerHTML = ''; retryBox('連線失敗，請檢查網路。');
     });
+  }
+  /* ── 其他單位（2026-12-12，總部同仁不到場選任何店）── */
+  /** 這次畫面上的店別清單裡有沒有「總部原單位」（code 'hq'、support 明確是 false）。舊後端沒有 support 欄位＝undefined＝不算，不問。 */
+  function hasHqHome() {
+    return !!st.init && (st.init.stores || []).some(function (s) { return String(s.code) === 'hq' && s.support === false; });
+  }
+  /** 下拉要多列的「其他單位」：後端回的、本頁認得的店、還沒在名單裡、不是總部；總部原單位不在了就一律空（畫面跟改版前一樣）。 */
+  function moreList() {
+    if (!st.init || !hasHqHome() || !st.more || !st.more.length) return [];
+    var have = {};
+    st.init.stores.forEach(function (s) { have[String(s.code)] = true; });
+    return st.more.filter(function (m) { return !have[String(m.code)] && storeDef(m.code); });
+  }
+  /** 開頁資料到手後（記住的、Mac mini 的、光復最新的都算）：有總部原單位才背景問光復「還能加入哪些單位」。每次開頁只問一次。
+   *  任何失敗（沒這個動作、錯誤、逾時、格式怪）＝不顯示，什麼都不說。 */
+  function askMore(seq) {
+    if (!hasHqHome() || st.moreFor === seq) return;
+    st.moreFor = seq;
+    var p;
+    try { p = E.post(E.HUB_API, { action: 'line_hub_req_more', id_token: liff.getIDToken() }); } catch (e) { return; }
+    p.then(function (r) {
+      if (seq !== st.openSeq || !r || r.ok !== true || !Array.isArray(r.more)) return;
+      var seen = {};
+      st.more = r.more.filter(function (m) {
+        var ok = m && typeof m.code === 'string' && typeof m.name === 'string' && m.name && m.code !== 'hq' && !seen[m.code]; if (ok) seen[m.code] = true; return ok;
+      }).map(function (m) { return { code: m.code, name: m.name }; });
+      if (moreList().length) refresh();
+    }, function () {});
+  }
+  /** 選了「其他單位」的某一家：確認→請光復加入→重讀開頁資料→選到那家。取消或失敗＝選擇回到原本那家（render 會重畫）。 */
+  function joinMore(tgt) {
+    if (st.joining) return;
+    if (st.busy) return;   // 送出（含附件上傳、補附證明）進行中不能換店
+    var back = function (msg) { st.joining = null; if (msg) alert(msg); render(); };
+    if (!window.confirm('要把你加入「' + tgt.name + '」的打卡名冊（支援），之後才能送申請到那裡。確定嗎？')) { render(); return; }
+    var seq = st.openSeq;
+    st.joining = tgt.name; render();
+    // 光復開頁資料還沒回來（畫面是記住的）：先等它回來，免得它晚到把剛加入的店蓋掉
+    var wait = st.init && !st.init.fresh && !st.initFailed && st.initWait ? Promise.resolve(st.initWait).then(null, function () {}) : Promise.resolve();
+    wait.then(function () {
+      return E.post(E.HUB_API, { action: 'line_hub_req_join', id_token: liff.getIDToken(), store: tgt.code }, 45000);   // 後端要請管理系統建帳號、再綁定，比一般讀取久
+    }).then(function (j) {
+      if (seq !== st.openSeq) return;
+      if (!j || j.ok !== true || !j.store || typeof j.store.code !== 'string') { back((j && j.message) || '加入沒有成功，請稍後再試；一直不行請找店長。'); return; }
+      var newCode = j.store.code;
+      // 店別清單用加入回應裡光復剛讀的最新名冊（j.stores）；沒帶或格式不對就用目前的清單補一家。不再另外打 line_hub_req_init：
+      // 服務中那份光復的 req_init 會進 PR #244 的「不到場加綁主店」掛勾（LINE_BIND_HOME_ON／NOTIFY 開著時可能加綁、發通知），加入流程不該碰到它。
+      var okList = Array.isArray(j.stores) && j.stores.length && j.stores.every(function (x) { return x && typeof x.code === 'string' && typeof x.name === 'string'; })
+                   && j.stores.some(function (x) { return x.code === newCode; });
+      var stores = okList ? j.stores : st.init.stores.filter(function (x) { return String(x.code) !== newCode; }).concat([j.store]);
+      st.init = { stores: stores, punch_store: st.init.punch_store, leave_types: st.init.leave_types, fresh: Date.now(), quota: [], comp: null, ft: null };
+      applyQuota();   // 額度與補休帳另外讀過的（st.quota）接回去
+      st.store = stores.filter(function (x) { return String(x.code) === newCode; })[0];
+      st.info = null; st.infoErr = false; st.infoReal = false; st.peekAt.info = 0; st.storeManual = true; st.dayCache = {}; st.joining = null;
+      cachePut(); render();
+      return loadInfo().then(render, function () { alert('讀不到這家店的資料'); });
+    }).then(null, function () { if (seq === st.openSeq && st.joining) back('加入沒有成功，請檢查網路後再試。'); });
+  }
+  /** 紅燈 R1：HQ_LEAVE_HOME_ONLY 開著，總部同仁選到支援店時，請假、出差改請他送總部（預設關、關著這裡一律 null）。 */
+  function homeOnlyBlock() {
+    if (!HQ_LEAVE_HOME_ONLY || (st.tab !== 'leave' && st.tab !== 'trip') || !st.store || st.store.support !== true || !hasHqHome()) return null;
+    return st.init.stores.filter(function (s) { return String(s.code) === 'hq' && s.support === false; })[0] || null;
   }
   /** 開頁讀不到：說明＋「重新讀取」（不用關掉重開；2026-11-18） */
   function retryBox(text) {
@@ -404,6 +477,12 @@
     return stores[0];
   }
   function storeDef(code) { if (code === undefined) code = st.store.code; return E.STORES.filter(function (s) { return s.code === code; })[0]; }
+  /** 送出、補附這兩條路徑明確指定目標店（2026-12-12，審查第二輪 A-N2）：在「同步」的範圍內把 st.store 暫時換成按下當下的店再還原，
+   *  讓 storeDef()／submitMiniOn() 維持與 origin/main 逐字相同的語意（沒指定＝畫面上現在選的店）；範圍外（取消、讀取…）一律取畫面上的店。 */
+  function withStore(store, fn) { var prev = st.store; st.store = store; try { return fn(); } finally { st.store = prev; } }
+  /** 送出／補附證明／加入其他單位進行中：st.store 不准被任何自動切店改掉（storeHint、忘打卡選店、「改送到…」鈕、切回總部鈕、開頁資料更新）。
+   *  st.lockedStore＝送出／補附按下當下鎖住的店（只用來凍結，不影響 storeDef()）。 */
+  function storeFrozen() { return !!(st.lockedStore || st.joining); }
   function loadInfo() {
     var code = st.store.code;
     return infoFor(code).then(function (r) {
@@ -536,7 +615,7 @@
       if (!res || !box.isConnected || box.dataset.key !== key) return;
       if (st.tab === 'ot' && otAbsorb(res, st.init.stores, date === taipeiToday(0) ? nowMinTaipei() : null)) { box.textContent = ''; box.className = ''; return; }   // 兩家合計超過 8 小時：以防呆（otAbsorbHint）為準，不再自動換店、不寫「送到這家」
       var dc = storeByDay(res, st.store.code, date, range), picked = pickedOn(date);
-      if (dc.pick !== null && !picked) { switchStore(dc.pick); render(); return; }      // 光復的店代碼是空字串，不能用 truthy 判斷（2026-11-16）
+      if (dc.pick !== null && !picked) { if (st.lockedStore || st.joining) { box.textContent = ''; box.className = ''; return; } switchStore(dc.pick); render(); return; }   // 送出／補附／加入進行中不自動換店（A-N2）      // 光復的店代碼是空字串，不能用 truthy 判斷（2026-11-16）
       box.textContent = ''; box.className = '';
       if (!dc.note) return;
       if (dc.note.kind === 'multi') {
@@ -544,6 +623,7 @@
         box.appendChild(document.createTextNode(shortMd(date) + ' 你在 ' + dc.note.all.join('、') + ' 都有打卡，' + (picked ? '確認上面選的「' + st.store.name + '」是對的' : '請選這張要送到哪一家：')));
         if (!picked) box.appendChild(chips(res.filter(function (x) { return dc.expect.indexOf(x.code) !== -1; }).map(function (x) { return x.name; }), '', function (name) {
           var c = res.filter(function (x) { return x.name === name; })[0];
+          if (st.lockedStore || st.joining) return;   // 同 storeFrozen()（這個函式會被單獨抽出來測，不能呼叫別的函式）
           st.picked = st.picked || {}; st.picked[date] = c.code; switchStore(c.code); render();
         }));
       } else if (dc.expect.indexOf(st.store.code) !== -1) {
@@ -557,7 +637,8 @@
   }
   /** 送出前核對（加班、請假、出差）：要自己選卻還沒選 → 擋；選的店那天（那段時間）沒打卡、別家有 → 確認。
    *  兩段（body.segments，2026-11-18）：兩段在不同家店打卡 → 擋，請分開送（兩張單會送到同一家店）；否則兩段合起來照同一套看。 */
-  function storeGuard(body) {
+  function storeGuard(body, store) {
+    store = store || st.store;   // 送出時鎖定的那家店（不看當下的 st.store）
     if (!body || body.kind === 'miss' || st.init.stores.length < 2) return Promise.resolve(body);
     var two = body.segments && body.segments.length >= 2;
     var ranges = two ? body.segments.map(function (g) { return [g.start, g.end]; }) : [body.start && body.end ? [body.start, body.end] : null];
@@ -566,14 +647,14 @@
       if (two) { var sp = segStoreSplit(res, body.date, body.segments); if (sp) throw new Error(sp.message); }
       var picked = pickedOn(body.date), expect = [], must = null;
       ranges.forEach(function (rg) {
-        var dc = storeByDay(res, st.store.code, body.date, rg);
+        var dc = storeByDay(res, store.code, body.date, rg);
         if (dc.must && !must) must = dc;
         dc.expect.forEach(function (c) { if (expect.indexOf(c) < 0) expect.push(c); });
       });
       if (must && !picked) throw new Error(shortMd(body.date) + ' 你在 ' + must.note.all.join('、') + ' 都有打卡，請先在上面選這張要送到哪一家');
-      if (expect.length && expect.indexOf(st.store.code) === -1) {
+      if (expect.length && expect.indexOf(store.code) === -1) {
         var names = res.filter(function (x) { return expect.indexOf(x.code) !== -1; }).map(function (x) { return x.name; }).join('、');
-        if (!window.confirm((ranges[0] ? '這段時間' : shortMd(body.date) + ' ') + '你是在' + names + '打卡，確定要送到「' + st.store.name + '」嗎？')) throw new Error('沒有送出：請在上面改成要送的店');
+        if (!window.confirm((ranges[0] ? '這段時間' : shortMd(body.date) + ' ') + '你是在' + names + '打卡，確定要送到「' + store.name + '」嗎？')) throw new Error('沒有送出：請在上面改成要送的店');
       }
       return body;
     });
@@ -823,6 +904,7 @@
       box.appendChild(document.createTextNode(shortMd(date) + ' 你在' + ab.home.name + '上班 ' + r2(ab.home.h) + ' 小時、' + ab.name + ' ' + r2(ab.here) + ' 小時，合計約 ' + r2(ab.total)
         + ' 小時，超過 8 小時的加班單要開在被支援的「' + ab.name + '」，不是目前選的「' + st.store.name + '」。'));
       box.appendChild(h('div', { class: 'rq-chips' }, [h('button', { type: 'button', class: 'rq-chip rq-absorb-switch', text: '改送到「' + ab.name + '」', on: { click: function () {
+        if (storeFrozen()) return;
         st.picked = st.picked || {}; st.picked[date] = ab.code; st.storeManual = true; switchStore(ab.code); render();
       } } })]));
     });
@@ -832,15 +914,20 @@
   function render() {
     $root.innerHTML = '';
     var head = h('div', { class: 'rq-head' }, [h('b', { text: st.store.emp_name || '' }), ' ']);
-    if (st.init.stores.length > 1) {
+    var moreOpts = moreList();   // 其他單位（2026-12-12）：只有總部同仁、後端回了清單才有；空的時候下面所有畫面跟改版前一樣
+    if (st.init.stores.length > 1 || moreOpts.length) {
       head.appendChild(h('span', { class: 'rq-store-lbl', text: '申請單位：' }));   // 2026-11-27 讓同仁看得出單位可以點開切換
-      var sel = h('select', { class: 'rq-store rq-dd', on: { change: function () {
+      var sel = h('select', { class: 'rq-store rq-dd', disabled: !!(st.joining || st.busy), on: { change: function () {
+        if (st.busy || st.joining) { sel.value = String(st.init.stores.indexOf(st.store)); return; }   // 送出／補附證明／送出前確認進行中不換店（選擇改回原店）
+        if (/^m\d+$/.test(sel.value)) { var tgt = moreOpts[+sel.value.slice(1)]; if (tgt) joinMore(tgt); else render(); return; }
         st.store = st.init.stores[+sel.value]; st.info = null; st.infoErr = false; st.infoReal = false; st.peekAt.info = 0; st.storeManual = true; cachePut();
         var dNow = ({ leave: lv.date, ot: ot.date, trip: tp.date })[st.tab]; if (dNow) { st.picked = st.picked || {}; st.picked[dNow] = st.store.code; }      // 這一天手動選過店：不再自動換（2026-11-15）
         if (st.tab === 'miss') render();   // 忘打卡：各店那天的卡已經一起查好了，先換畫面
         loadInfo().then(render, function () { alert('讀不到這家店的資料'); });
       } } }, st.init.stores.map(function (s, i) { return h('option', { value: i, text: s.name, selected: s === st.store }); }));
+      if (moreOpts.length) sel.appendChild(h('optgroup', { label: '其他單位（第一次選會幫你加入）' }, moreOpts.map(function (m, i) { return h('option', { value: 'm' + i, text: m.name }); })));
       head.appendChild(sel);
+      if (st.joining) head.appendChild(h('span', { class: 'rq-muted rq-joining', text: '加入「' + st.joining + '」中…' }));
     } else head.appendChild(h('span', { class: 'rq-muted', text: st.store.name }));
     $root.appendChild(head);
     var hqS = st.init.stores.length > 1 && st.store.code !== 'hq' ? st.init.stores.filter(function (s) { return s.code === 'hq'; })[0] : null;
@@ -854,7 +941,15 @@
     if (st.gateNote && st.gateNote.tab === st.tab) $root.appendChild(msgBox(st.gateNote.text, 'err rq-gate-note'));   // 送出前確認：最新資料跟畫面不一樣（2026-11-18）
     var panel = h('div', { class: 'rq-panel' });
     $root.appendChild(panel);
-    ({ leave: renderLeave, ot: renderOt, trip: renderTrip, miss: renderMiss, mine: renderMine })[st.tab](panel);
+    var homeOnly = homeOnlyBlock();
+    if (homeOnly) {   // 紅燈 R1（HQ_LEAVE_HOME_ONLY 預設 false；關著 homeOnly 一定是 null）
+      panel.appendChild(h('div', { class: 'rq-box warn rq-home-only', text: '總部同仁的' + (st.tab === 'leave' ? '請假' : '出差') + '請送總部。' }));
+      panel.appendChild(h('button', { type: 'button', class: 'primary rq-home-switch', text: '切換到「' + homeOnly.name + '」', on: { click: function () {
+        if (storeFrozen()) return;
+        st.store = homeOnly; st.info = null; st.infoErr = false; st.infoReal = false; st.peekAt.info = 0; st.storeManual = true; cachePut();
+        render(); loadInfo().then(render, function () { alert('讀不到這家店的資料'); });
+      } } }));
+    } else ({ leave: renderLeave, ot: renderOt, trip: renderTrip, miss: renderMiss, mine: renderMine })[st.tab](panel);
     var pa = [st.peekAt.quota, st.peekAt.info].filter(function (x) { return x > 0; });   // 畫面上有 Mac mini 記住的資料：最下面小字標時間
     if (pa.length) $root.appendChild(h('div', { class: 'rq-muted rq-fresh', text: '資料更新於 ' + hhmm(Math.min.apply(null, pa)) + ((st.peekAt.quota > 0 && st.quotaErr) ? '，最新的暫時讀不到（送出時系統會再檢查）' : '，正在更新…') }));
     tmMark('form', st.src.init);
@@ -1196,7 +1291,7 @@
       })).then(function (res) {
         if (!st.days || st.days.date !== date || st.missDate !== date) return;   // 等的時候改了日期
         var by = {}; res.forEach(function (x) { by[x.code] = x.day; });
-        var dc = list.length > 1 ? decideStore(res, st.store.code, date) : { pick: null, note: null };
+        var dc = list.length > 1 && !storeFrozen() ? decideStore(res, st.store.code, date) : { pick: null, note: null };   // 送出／補附／加入進行中不自動換店（A-N2）；照常顯示這一天的紀錄
         st.days = { date: date, by: by, note: dc.note };
         if (dc.pick !== null) {
           st.store = st.init.stores.filter(function (s) { return s.code === dc.pick; })[0];
@@ -1394,22 +1489,26 @@
       on: { click: function () { fi.click(); } } });
     var msg = h('div', {});
     fi.addEventListener('change', function () {
-      var f = fi.files[0]; if (!f || st.busy) return;
-      st.busy = true; btn.disabled = true; msg.innerHTML = ''; msg.appendChild(h('div', { class: 'rq-muted', text: '上傳中…' }));
+      var f = fi.files[0]; if (!f || st.busy || st.joining) return;
+      st.busy = true; btn.disabled = true;
+      var lockStore = st.store; st.lockedStore = lockStore; lockStoreSel(true);   // 按下當下鎖定店：上傳完才送 req_attach，這中間店別變了也送回原店（2026-12-12；送的時候用 withStore(lockStore, …)）
+      msg.innerHTML = ''; msg.appendChild(h('div', { class: 'rq-muted', text: '上傳中…' }));
       withAttach(f).then(function (aid) {
         // 同一次送出的兩段：上傳一次，兩張各呼叫一次 req_attach（後端不改）；一張就跟以前一樣
         return members.reduce(function (pr, m) {
           return pr.then(function (acc) {
             if (acc && acc.ok === false) return acc;
-            return sendReq('attach', E.storeApi(storeDef()), { action: 'req_attach', id_token: liff.getIDToken(), id: m.id, attach_id: aid });   // 開關關＝sendReq 第一行就是 E.post(url, body)，跟以前逐字相同
+            return withStore(lockStore, function () {
+              return sendReq('attach', E.storeApi(storeDef()), { action: 'req_attach', id_token: liff.getIDToken(), id: m.id, attach_id: aid });   // 開關關＝sendReq 第一行就是 E.post(url, body)，跟以前逐字相同
+            });
           });
         }, Promise.resolve({ ok: true }));
       }).then(function (x) {
-        st.busy = false; btn.disabled = false;
+        st.busy = false; st.lockedStore = null; btn.disabled = false; lockStoreSel(false);
         if (x && x.ok) return loadInfo().then(function () { render(); $root.insertBefore(msgBox('✓ 證明已補上，等主管審核', 'ok'), $root.children[2]); });
         msg.innerHTML = ''; msg.appendChild(msgBox((x && x.message) || '補附沒有成功，請再試一次', 'err'));
       }, function (e) {
-        st.busy = false; btn.disabled = false; msg.innerHTML = '';
+        st.busy = false; st.lockedStore = null; btn.disabled = false; lockStoreSel(false); msg.innerHTML = '';
         msg.appendChild(msgBox(e && e.message && !/fetch|network|abort/i.test(e.message) ? e.message : '連線失敗，請再試一次', 'err'));
       });
     });
@@ -1418,25 +1517,30 @@
   }
 
   /* ── 送出 ── */
+  /** 送出進行中（含附件上傳）停用店別下拉（連「其他單位」一起）；結束再放開。join 進行中由 render 停用。 */
+  function lockStoreSel(on) { var s = $root && $root.querySelector && $root.querySelector('select.rq-store'); if (s) s.disabled = !!on || !!st.joining; }
   function submitBtn(out, build, reset) {
-    var btn = h('button', { type: 'button', class: 'primary', text: st.gateWait ? '確認最新資料中…' : st.syncing ? '更新清單中…' : '送出申請', disabled: st.syncing || st.gateWait });
+    var btn = h('button', { type: 'button', class: 'primary', text: st.gateWait ? '確認最新資料中…' : st.syncing ? '更新清單中…' : '送出申請', disabled: st.syncing || st.gateWait || !!st.joining });
     btn._rqSubmit = true;
     btn.addEventListener('click', function () {
-      if (st.busy || st.syncing) return;
+      if (st.busy || st.syncing || st.joining) return;   // 加入其他單位進行中不能送（店別還沒定）
       // 送出前確認（2026-11-18）：畫面上還有記住的資料 → 先等最新的，一樣才送
       if (!st.gateSkip && gateNeeded()) { gateThen(btn, out); return; }
       st.gateSkip = false; st.gateNote = null;
       st.busy = true; btn.disabled = true; out.innerHTML = ''; out.appendChild(h('div', { class: 'rq-muted', text: '送出中…' }));
-      var sentCode = st.store ? st.store.code : null;
+      var sentStore = st.store, sentCode = st.store ? st.store.code : null;   // 送出開始就鎖定目標店：含附件上傳、storeGuard、req_submit 全用這個，中途店別變了也不會送錯店（2026-12-12）
+      st.lockedStore = sentStore; lockStoreSel(true);
       // 組資料那一步就算當場出錯（不是回被拒絕的 Promise），也要走到下面的錯誤處理、把忙碌旗標放掉（2026-11-11）；
       // 原本錯誤直接丟出去，畫面停在「送出中…」、按鈕一直是灰的。
       var built;
       try { built = build(); } catch (err) { built = Promise.reject(err); }
-      Promise.resolve(built).then(storeGuard).then(function (body) {
+      Promise.resolve(built).then(function (body) { return storeGuard(body, sentStore); }).then(function (body) {
         body.action = 'req_submit'; body.id_token = liff.getIDToken();
-        return sendReq('submit', E.storeApi(storeDef()), body);
+        return withStore(sentStore, function () {   // 明確用按下當下的店（sentStore），不靠全域 storeDef() 的預設值
+          return sendReq('submit', E.storeApi(storeDef()), body);
+        });
       }).then(function (r) {
-        st.busy = false; btn.disabled = false; out.innerHTML = '';
+        st.busy = false; st.lockedStore = null; btn.disabled = false; out.innerHTML = ''; lockStoreSel(false);
         if (r && r.error === 'invalid_id_token') {   // 送出時逾時：不自動重整（填的內容會不見），讓同仁自己按（2026-10-30）
           out.appendChild(msgBox('LINE 登入逾時，這張還沒送出。\n按「重新連線」後要再填一次。', 'err'));
           var rb = h('button', { type: 'button', class: 'rq-link', text: '重新連線', on: { click: function () {
@@ -1461,7 +1565,7 @@
         reloadBg('已送出，清單稍後更新');
         render();
       }, function (e) {
-        st.busy = false; btn.disabled = false; out.innerHTML = '';
+        st.busy = false; st.lockedStore = null; btn.disabled = false; out.innerHTML = ''; lockStoreSel(false);
         if (e && e.seg) markSegBad(e.seg);
         out.appendChild(msgBox(e && e.message && !/fetch|network|abort/i.test(e.message) ? e.message : '連線失敗：不確定有沒有送出，請先看「我的申請」再決定要不要重送', 'err'));
       });
