@@ -188,7 +188,6 @@
   function submitMiniOn() {
     if (!E || !E.MINI_REQ_API) return false;
     var code = st && st.store ? st.store.code : null;   // 現在選的那家店（送出、取消、補證明的網址都是 storeDef() 這家）；還沒選＝null，只看總開關
-    if (st && st.lockedStore) code = st.lockedStore.code;   // 送出進行中：用送出開始時鎖定的店（2026-12-12）
     var held = code !== null && Object.prototype.hasOwnProperty.call(SUBMIT_MINI_NOT_BEFORE, code) && taipeiToday(0) < SUBMIT_MINI_NOT_BEFORE[code];
     if (!held) {
       if (SUBMIT_MINI) return true;
@@ -387,7 +386,7 @@
       applyQuota();
       // 預設店別＝打卡的那家（2026-10-29）：從打卡畫面按進來用剛打卡的店，從選單開用後台查到最近一張卡的店；都沒有才用第一家。
       // 已經用記住的店畫好：同仁還沒動過表單才換成後台查到的那家；那家已經不在名單（解除綁定）一定換。
-      var keep = prev !== null && (st.storeManual || st.touched) ? prev : null;
+      var keep = prev !== null && (st.storeManual || st.touched || storeFrozen()) ? prev : null;   // 送出／補附／加入進行中，開頁資料更新也不換店（原店還在名單上時）
       st.store = pickStore(r.stores, keep !== null ? [keep] : [opts.store, r.punch_store, prev]);
       cachePut();
       askMore(seq);
@@ -477,8 +476,13 @@
     }
     return stores[0];
   }
-  /* 沒給代碼＝現在選的店；送出進行中＝送出開始時鎖定的店（st.lockedStore，見 submitBtn，2026-12-12） */
-  function storeDef(code) { if (code === undefined) code = (st.lockedStore || st.store).code; return E.STORES.filter(function (s) { return s.code === code; })[0]; }
+  function storeDef(code) { if (code === undefined) code = st.store.code; return E.STORES.filter(function (s) { return s.code === code; })[0]; }
+  /** 送出、補附這兩條路徑明確指定目標店（2026-12-12，審查第二輪 A-N2）：在「同步」的範圍內把 st.store 暫時換成按下當下的店再還原，
+   *  讓 storeDef()／submitMiniOn() 維持與 origin/main 逐字相同的語意（沒指定＝畫面上現在選的店）；範圍外（取消、讀取…）一律取畫面上的店。 */
+  function withStore(store, fn) { var prev = st.store; st.store = store; try { return fn(); } finally { st.store = prev; } }
+  /** 送出／補附證明／加入其他單位進行中：st.store 不准被任何自動切店改掉（storeHint、忘打卡選店、「改送到…」鈕、切回總部鈕、開頁資料更新）。
+   *  st.lockedStore＝送出／補附按下當下鎖住的店（只用來凍結，不影響 storeDef()）。 */
+  function storeFrozen() { return !!(st.lockedStore || st.joining); }
   function loadInfo() {
     var code = st.store.code;
     return infoFor(code).then(function (r) {
@@ -611,7 +615,7 @@
       if (!res || !box.isConnected || box.dataset.key !== key) return;
       if (st.tab === 'ot' && otAbsorb(res, st.init.stores, date === taipeiToday(0) ? nowMinTaipei() : null)) { box.textContent = ''; box.className = ''; return; }   // 兩家合計超過 8 小時：以防呆（otAbsorbHint）為準，不再自動換店、不寫「送到這家」
       var dc = storeByDay(res, st.store.code, date, range), picked = pickedOn(date);
-      if (dc.pick !== null && !picked) { switchStore(dc.pick); render(); return; }      // 光復的店代碼是空字串，不能用 truthy 判斷（2026-11-16）
+      if (dc.pick !== null && !picked) { if (st.lockedStore || st.joining) { box.textContent = ''; box.className = ''; return; } switchStore(dc.pick); render(); return; }   // 送出／補附／加入進行中不自動換店（A-N2）      // 光復的店代碼是空字串，不能用 truthy 判斷（2026-11-16）
       box.textContent = ''; box.className = '';
       if (!dc.note) return;
       if (dc.note.kind === 'multi') {
@@ -619,6 +623,7 @@
         box.appendChild(document.createTextNode(shortMd(date) + ' 你在 ' + dc.note.all.join('、') + ' 都有打卡，' + (picked ? '確認上面選的「' + st.store.name + '」是對的' : '請選這張要送到哪一家：')));
         if (!picked) box.appendChild(chips(res.filter(function (x) { return dc.expect.indexOf(x.code) !== -1; }).map(function (x) { return x.name; }), '', function (name) {
           var c = res.filter(function (x) { return x.name === name; })[0];
+          if (st.lockedStore || st.joining) return;   // 同 storeFrozen()（這個函式會被單獨抽出來測，不能呼叫別的函式）
           st.picked = st.picked || {}; st.picked[date] = c.code; switchStore(c.code); render();
         }));
       } else if (dc.expect.indexOf(st.store.code) !== -1) {
@@ -899,6 +904,7 @@
       box.appendChild(document.createTextNode(shortMd(date) + ' 你在' + ab.home.name + '上班 ' + r2(ab.home.h) + ' 小時、' + ab.name + ' ' + r2(ab.here) + ' 小時，合計約 ' + r2(ab.total)
         + ' 小時，超過 8 小時的加班單要開在被支援的「' + ab.name + '」，不是目前選的「' + st.store.name + '」。'));
       box.appendChild(h('div', { class: 'rq-chips' }, [h('button', { type: 'button', class: 'rq-chip rq-absorb-switch', text: '改送到「' + ab.name + '」', on: { click: function () {
+        if (storeFrozen()) return;
         st.picked = st.picked || {}; st.picked[date] = ab.code; st.storeManual = true; switchStore(ab.code); render();
       } } })]));
     });
@@ -912,7 +918,7 @@
     if (st.init.stores.length > 1 || moreOpts.length) {
       head.appendChild(h('span', { class: 'rq-store-lbl', text: '申請單位：' }));   // 2026-11-27 讓同仁看得出單位可以點開切換
       var sel = h('select', { class: 'rq-store rq-dd', disabled: !!(st.joining || st.busy), on: { change: function () {
-        if (st.busy) { sel.value = String(st.init.stores.indexOf(st.store)); return; }   // 送出／補附證明／送出前確認進行中不換店（選擇改回原店）
+        if (st.busy || st.joining) { sel.value = String(st.init.stores.indexOf(st.store)); return; }   // 送出／補附證明／送出前確認進行中不換店（選擇改回原店）
         if (/^m\d+$/.test(sel.value)) { var tgt = moreOpts[+sel.value.slice(1)]; if (tgt) joinMore(tgt); else render(); return; }
         st.store = st.init.stores[+sel.value]; st.info = null; st.infoErr = false; st.infoReal = false; st.peekAt.info = 0; st.storeManual = true; cachePut();
         var dNow = ({ leave: lv.date, ot: ot.date, trip: tp.date })[st.tab]; if (dNow) { st.picked = st.picked || {}; st.picked[dNow] = st.store.code; }      // 這一天手動選過店：不再自動換（2026-11-15）
@@ -939,6 +945,7 @@
     if (homeOnly) {   // 紅燈 R1（HQ_LEAVE_HOME_ONLY 預設 false；關著 homeOnly 一定是 null）
       panel.appendChild(h('div', { class: 'rq-box warn rq-home-only', text: '總部同仁的' + (st.tab === 'leave' ? '請假' : '出差') + '請送總部。' }));
       panel.appendChild(h('button', { type: 'button', class: 'primary rq-home-switch', text: '切換到「' + homeOnly.name + '」', on: { click: function () {
+        if (storeFrozen()) return;
         st.store = homeOnly; st.info = null; st.infoErr = false; st.infoReal = false; st.peekAt.info = 0; st.storeManual = true; cachePut();
         render(); loadInfo().then(render, function () { alert('讀不到這家店的資料'); });
       } } }));
@@ -1284,7 +1291,7 @@
       })).then(function (res) {
         if (!st.days || st.days.date !== date || st.missDate !== date) return;   // 等的時候改了日期
         var by = {}; res.forEach(function (x) { by[x.code] = x.day; });
-        var dc = list.length > 1 ? decideStore(res, st.store.code, date) : { pick: null, note: null };
+        var dc = list.length > 1 && !storeFrozen() ? decideStore(res, st.store.code, date) : { pick: null, note: null };   // 送出／補附／加入進行中不自動換店（A-N2）；照常顯示這一天的紀錄
         st.days = { date: date, by: by, note: dc.note };
         if (dc.pick !== null) {
           st.store = st.init.stores.filter(function (s) { return s.code === dc.pick; })[0];
@@ -1484,14 +1491,16 @@
     fi.addEventListener('change', function () {
       var f = fi.files[0]; if (!f || st.busy || st.joining) return;
       st.busy = true; btn.disabled = true;
-      st.lockedStore = st.store; lockStoreSel(true);   // 按下當下鎖定店：上傳完才送 req_attach，這中間店別變了也送回原店（2026-12-12；storeDef() 在 lockedStore 有值時取它）
+      var lockStore = st.store; st.lockedStore = lockStore; lockStoreSel(true);   // 按下當下鎖定店：上傳完才送 req_attach，這中間店別變了也送回原店（2026-12-12；送的時候用 withStore(lockStore, …)）
       msg.innerHTML = ''; msg.appendChild(h('div', { class: 'rq-muted', text: '上傳中…' }));
       withAttach(f).then(function (aid) {
         // 同一次送出的兩段：上傳一次，兩張各呼叫一次 req_attach（後端不改）；一張就跟以前一樣
         return members.reduce(function (pr, m) {
           return pr.then(function (acc) {
             if (acc && acc.ok === false) return acc;
-            return sendReq('attach', E.storeApi(storeDef()), { action: 'req_attach', id_token: liff.getIDToken(), id: m.id, attach_id: aid });   // 開關關＝sendReq 第一行就是 E.post(url, body)，跟以前逐字相同
+            return withStore(lockStore, function () {
+              return sendReq('attach', E.storeApi(storeDef()), { action: 'req_attach', id_token: liff.getIDToken(), id: m.id, attach_id: aid });   // 開關關＝sendReq 第一行就是 E.post(url, body)，跟以前逐字相同
+            });
           });
         }, Promise.resolve({ ok: true }));
       }).then(function (x) {
@@ -1527,7 +1536,9 @@
       try { built = build(); } catch (err) { built = Promise.reject(err); }
       Promise.resolve(built).then(function (body) { return storeGuard(body, sentStore); }).then(function (body) {
         body.action = 'req_submit'; body.id_token = liff.getIDToken();
-        return sendReq('submit', E.storeApi(storeDef()), body);   // storeDef() 在送出進行中＝鎖定的 sentStore（st.lockedStore）
+        return withStore(sentStore, function () {   // 明確用按下當下的店（sentStore），不靠全域 storeDef() 的預設值
+          return sendReq('submit', E.storeApi(storeDef()), body);
+        });
       }).then(function (r) {
         st.busy = false; st.lockedStore = null; btn.disabled = false; out.innerHTML = ''; lockStoreSel(false);
         if (r && r.error === 'invalid_id_token') {   // 送出時逾時：不自動重整（填的內容會不見），讓同仁自己按（2026-10-30）

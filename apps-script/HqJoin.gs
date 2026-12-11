@@ -17,8 +17,8 @@
  * 沒有光復端自己的開關：要退回就關 mini 的 HQ_JOIN_ON（見設計第 10 節）。
  */
 var HQ_JOIN_HQ_CODE = 'hq';
-var HQ_JOIN_CHECK_YES_SEC = 300;     // mini 說「是總部」：最長快取 5 分鐘（與名冊索引同量級；人事異動、離職、關開關後最晚 5 分鐘不再列店。join 一律不吃這個快取）
-var HQ_JOIN_CHECK_NO_SEC = 1800;     // mini 說「不是總部」：快取 30 分鐘（不會多給任何東西）
+// 「是總部」不快取（2026-12-12 審查第二輪 A-1）：每次 more 都問 mini，人事異動、離職、關開關的下一次開頁就不再列店；join 也從不吃快取。
+var HQ_JOIN_CHECK_NO_SEC = 1800;     // mini 說「不是總部」：快取 30 分鐘（只會少列店；「不是→變成是」最多晚這麼久才看到，不是安全問題）
 var HQ_JOIN_CHECK_FAIL_SEC = 300;    // 問不到（連不上、mini 拒絕、開關關著）快取 5 分鐘，免得每次開頁都等一輪
 
 /** 光復這邊設定好才做（同 7A：兩個屬性任一個沒設＝跳過）；回 {url,key} 或 null。 */
@@ -81,14 +81,14 @@ function handleLineHubReqMore_(body) {
   if (!hqRows || !hqRows.some(function (r) {
     return String(r.emp_id) === String(home.row.emp_id) && lineHubActive_(r) && String(r.line_user_id || '') === String(userId) && !String(r.src_store || '').trim();
   })) return none;
-  var cache = CacheService.getScriptCache(), ck = hqJoinCheckKey_(userId, home.row.emp_id), hit = cache.get(ck);
-  if (hit !== 'y' && hit !== 'n') {
-    var j = hqJoinCallMini_(hub, { mode: 'hq_check', src_store: HQ_JOIN_HQ_CODE, src_emp_id: String(home.row.emp_id) });
-    var isHq = !!(j && j.ok === true && j.hq === true);   // 連不上、mini 拒絕（含加入開關沒開）、判定不是總部＝都不顯示
-    hit = isHq ? 'y' : 'n';
-    cache.put(ck, hit, !(j && j.ok === true) ? HQ_JOIN_CHECK_FAIL_SEC : isHq ? HQ_JOIN_CHECK_YES_SEC : HQ_JOIN_CHECK_NO_SEC);
+  // 只有「不是總部／問不到」會被快取（只會少列店）；「是總部」每次都問 mini，不留任何會讓人事異動後繼續列店的快取
+  var cache = CacheService.getScriptCache(), ck = hqJoinCheckKey_(userId, home.row.emp_id);
+  if (cache.get(ck) === 'n') return none;
+  var j = hqJoinCallMini_(hub, { mode: 'hq_check', src_store: HQ_JOIN_HQ_CODE, src_emp_id: String(home.row.emp_id) });
+  if (!(j && j.ok === true && j.hq === true)) {   // 連不上、mini 拒絕（含加入開關沒開）、判定不是總部＝都不顯示
+    cache.put(ck, 'n', !(j && j.ok === true) ? HQ_JOIN_CHECK_FAIL_SEC : HQ_JOIN_CHECK_NO_SEC);
+    return none;
   }
-  if (hit !== 'y') return none;
   var bound = {};
   mine.forEach(function (m) { bound[String(m.st.code)] = true; });
   var more = lineHubStores_().filter(function (st) { return !bound[String(st.code)] && hqJoinStoreOk_(st); })
@@ -157,7 +157,7 @@ function handleLineHubReqJoin_(body) {
                                  op_id: lineHubSupportOpId_(storeCode, userId) });
   if (!j) return hqJoinFail_('unreachable', '連不上管理系統，請稍後再試；一直不行請找主管。');
   if (j.ok !== true) {
-    try { CacheService.getScriptCache().remove(hqJoinCheckKey_(userId, home.emp_id)); } catch (e) { /* 清不掉最多 5 分鐘 */ }   // mini 拒絕（含開關關了、不是總部）：這個人暖著的「是總部」不再採用，下次 more 重問 mini
+    try { CacheService.getScriptCache().remove(hqJoinCheckKey_(userId, home.emp_id)); } catch (e) { /* 清不掉最多 5 分鐘 */ }   // mini 拒絕（含開關關了、不是總部）：清掉這個人的快取，下一次 more 重問 mini用，下次 more 重問 mini
     var err = typeof j.error === 'string' && /^[a-z_]{1,40}$/.test(j.error) ? j.error : 'denied';
     return hqJoinFail_(err, HQ_JOIN_MSG[err] || '沒辦法直接加入「' + st.name + '」，請稍後再試；一直不行請找店長或人資。');
   }
@@ -185,6 +185,13 @@ function handleLineHubReqJoin_(body) {
   var bj = lineHubCallStore_(st, { action: 'liff_bind', id_token: body.id_token, key: String(row.key), via: 'auto' });
   if (!bj || !bj.ok) return hqJoinFail_('bind_failed', '加入沒有完成，請稍後再試；一直不行請找店長。');
   lineHubForget_(userId);
+  // 核對店端實際綁到的是不是我們檢查過的那一列（店端 liff_bind 在加鎖後才依 key 重查；名冊在檢查之後被改名／重配 key 時會綁到別列）。
+  // 店端回應本來就帶 emp_id 與 name（Liff.gs liffBindLocked_）：有帶就必須與預期逐字相同；不一致回 bind_failed 並記錄。
+  // 不自動解綁（沒有安全的回滾：解綁要店長權限）；已寫入的綁定留給店長在名冊處理。回應沒帶這兩欄＝沒得核對，照舊。
+  if ((typeof bj.emp_id === 'string' && bj.emp_id !== empId) || (typeof bj.name === 'string' && bj.name !== String(row.name == null ? '' : row.name))) {
+    try { console.error('hq-join 綁定核對不符：store=' + String(st.code) + ' 預期工號=' + empId + ' 店端回工號=' + String(bj.emp_id)); } catch (e) { /* 記錄失敗不影響回應 */ }
+    return hqJoinFail_('bind_failed', '加入沒有完成，請找店長協助。');
+  }
   var out = { ok: true, store: hqJoinStoreOut_(st, row) };
   var stores = hqJoinStoresNow_(userId);
   if (stores) out.stores = stores;   // 申請頁用它換清單，不必再打 line_hub_req_init（服務中那份的 req_init 會進 #244 的加綁掛勾）

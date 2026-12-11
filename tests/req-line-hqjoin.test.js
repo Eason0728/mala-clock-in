@@ -77,9 +77,13 @@ function load(opts) {
   const reply = (url, body) => {
     calls.push({ url, action: body.action, body });
     switch (body.action) {
-      case 'line_hub_req_init': return { ok: true, lite: true, stores: opts.stores, punch_store: null, leave_types: LT, comp: null, quota: [] };
+      case 'line_hub_req_init': return { ok: true, lite: true, stores: opts.stores, punch_store: opts.punch ? opts.punch.v : null, leave_types: LT, comp: null, quota: [] };
       case 'line_hub_req_quota': return { ok: true, quota: [], comp: null };
-      case 'req_info': return { ok: true, requests: [], seg2_kinds: [], day: null };
+      case 'req_info': {
+        if (body.day_only) { const d = opts.day ? opts.day(String(url).split('/').pop(), body.date) : null; return d ? { ok: true, day: d } : { ok: false, error: 'no_day' }; }   // opts.day(店代碼, 日期) → 那天的卡
+        return { ok: true, requests: opts.requests ? opts.requests(String(url).split('/').pop()) : [], seg2_kinds: [], day: null };
+      }
+      case 'req_cancel': return { ok: true };
       case 'line_hub_req_more': return opts.more === undefined ? { ok: false, error: 'unknown_action' } : opts.more;
       case 'line_hub_attach_put': return { ok: true, attach_id: 'A1' };
       case 'req_attach': return { ok: true };
@@ -95,7 +99,7 @@ function load(opts) {
       const hold = opts.hold && opts.hold[body.action];   // 暫緩某個動作的回應：hold[action] = Promise（放行後才回）
       return hold ? hold.then(() => reply(url, body)) : Promise.resolve(reply(url, body));
     },
-    readRetry: (url, body) => Promise.resolve(reply(url, body)) };
+    readRetry: (url, body) => { const hold = opts.hold && opts.hold[body.action]; return hold ? hold.then(() => reply(url, body)) : Promise.resolve(reply(url, body)); } };
   const document = { createElement: (t) => new Node_(t), createTextNode: (t) => ({ nodeType: 3, textContent: String(t), parentNode: null }),
     getElementById: (id) => (id === 'reqView' ? reqView : null), activeElement: null, body: ROOT_NODE };
   const store = {};
@@ -109,7 +113,7 @@ function load(opts) {
   sb.window.window = sb.window;
   vm.createContext(sb);
   if (code.indexOf(TAIL) < 0) throw new Error('req-line.js 檔尾的寫法變了，請更新這支測試的出口');
-  vm.runInContext(code.replace(TAIL, TAIL + ' window.__t = { st: st, homeOnlyBlock: typeof homeOnlyBlock === "function" ? homeOnlyBlock : null, moreList: typeof moreList === "function" ? moreList : null, submitBtn: submitBtn, proofBox: proofBox };'), sb, { filename: 'req-line.js' });
+  vm.runInContext(code.replace(TAIL, TAIL + ' window.__t = { st: st, homeOnlyBlock: typeof homeOnlyBlock === "function" ? homeOnlyBlock : null, moreList: typeof moreList === "function" ? moreList : null, submitBtn: submitBtn, proofBox: proofBox, render: render, storeHint: storeHint, otAbsorbHint: otAbsorbHint, loadInfo: loadInfo };'), sb, { filename: 'req-line.js' });
   return { sb, reqView, calls, alerts, confirms, store, T: sb.window.__t, open: (o) => sb.window.ReqLine.open(Object.assign({ tab: 'mine' }, o || {})) };
 }
 const sel = (c) => c.reqView.querySelector('select.rq-store');
@@ -314,6 +318,109 @@ const baseHtml = async (stores) => { const b = load({ src: BASE_SRC, stores }); 
     const hold = defer(), j = load({ stores: [S.hqHome], more: MORE, join: JOIN_RG, initAfterJoin: [S.hqHome, S.rg], hold: { line_hub_req_join: hold.p } }); j.open(); await settle();
     choose(j, 'm0'); await settle(); j.T.st.info = { ok: true, requests: [PROOF_REQ] }; pickFile(j, j.T.proofBox(PROOF_REQ)); await settle();
     assert.strictEqual(gcalls(j, 'line_hub_attach_put').length, 0, '加入進行中不補附'); hold.go(); await settle();
+  });
+
+  /* ───────── 審查第二輪 A-N2：送出／補附／加入進行中，任何自動切店都不動作；取消、讀取一律取畫面上的店 ───────── */
+  const ymd = (off) => new Date(Date.now() + 8 * 3600000 + off * 86400000).toISOString().slice(0, 10);
+  const Y = ymd(-1);
+  const punches = (hm) => ({ date: Y, punches: [{ hm: hm || '09:00', type: 'in', status: 'ok' }], missing: { spans: [], options: [] } });
+  const noPunch = () => ({ date: Y, punches: [], missing: { spans: [], options: [] } });
+  const PENDING = (id) => ({ id, kind: 'leave', status: 'pending', leave_type: '事假', date: '2026-12-20', hours: 8, need_proof: false });
+  const dm = { mode: 'js' };   // 各店那天的卡：js＝只有金山有卡（會自動轉去金山）；both＝兩家都有（要同仁自己選）；absorb＝總部上班 8 小時＋金山 2 小時
+  const dayOf = (code) => {
+    if (dm.mode === 'js') return code === 'mztjs' ? punches('09:00') : noPunch();
+    if (dm.mode === 'both') return punches(code === 'hq' ? '09:00' : '10:00');
+    if (dm.mode === 'absorb') return { date: Y, punches: [{ hm: '09:00', type: 'in', status: 'ok' }], missing: { options: [], spans: code === 'hq' ? [{ in: '09:00', out: '17:00' }] : code === 'mztjs' ? [{ in: '17:00', out: '19:00' }] : [] } };
+    return noPunch();
+  };
+  const SU = { home: S.hqHome, js: Object.assign({}, S.js, { support: true }) };
+  const inRoot = (c) => { const n = new Node_('div'); c.reqView.appendChild(n); return n; };
+  const findBtn = (n, re) => n.querySelectorAll('button').filter((b) => re.test(b.textContent))[0];
+  /** 三種「進行中」：補附證明上傳中／送出中（組資料還沒回來）／加入其他單位中。engage 之後 st.store 必須凍結；release 放行。 */
+  const LOCKS = {
+    attach: async (c, hold) => { c.T.st.info = { ok: true, requests: [PROOF_REQ] }; pickFile(c, c.T.proofBox(PROOF_REQ)); await settle(); assert.strictEqual(c.T.st.busy, true); },
+    submit: async (c, hold) => { c.T.st.gateSkip = true; mkBtn(c, () => hold.up.p.then(() => LEAVE_BODY())).btn.fire('click'); await settle(); assert.strictEqual(c.T.st.busy, true); },
+    join: async (c, hold) => { choose(c, 'm0'); await settle(); assert.strictEqual(c.T.st.joining, '墨竹亭 新竹瑞光'); },
+  };
+  const holdOf = (lock) => { const up = defer(), h = {}; if (lock === 'attach') h.line_hub_attach_put = up.p; if (lock === 'join') h.line_hub_req_join = up.p; return { up, h }; };
+  const mkScene = (lock, startCode, extra) => {
+    const { up, h } = holdOf(lock), P = { v: null };
+    const c = load(Object.assign({ stores: [SU.home, SU.js], more: MORE, join: JOIN_RG, initAfterJoin: [SU.home, SU.js, S.rg], hold: h, day: (code) => dayOf(code), punch: P,
+      requests: () => [PENDING('P1')], flag: false }, extra || {}));
+    return { c, up, h, P };
+  };
+  const OPS = {
+    miss: { start: 'hq', run: async (c) => { dm.mode = 'js'; c.T.st.tab = 'miss'; c.T.st.missDate = Y; c.T.st.days = null; c.T.render(); await settle(); } },
+    hint: { start: 'hq', run: async (c) => { dm.mode = 'js'; c.T.st.tab = 'leave'; const b = inRoot(c); c.T.storeHint(b, Y, null); await settle(); } },
+    chips: { start: 'hq', run: async (c) => {
+      dm.mode = 'both'; c.T.st.tab = 'leave'; const b = inRoot(c); c.T.storeHint(b, Y, null); await settle();
+      const chip = b.querySelectorAll('button').filter((x) => /金山/.test(x.textContent))[0]; assert(chip, '兩家都有卡時有選店的鈕'); chip.fire('click'); await settle(); } },
+    absorb: { start: 'hq', run: async (c) => {
+      dm.mode = 'absorb'; c.T.st.tab = 'ot'; const holder = inRoot(c), anchor = new Node_('div'); holder.appendChild(anchor); const b = new Node_('div'); b.dataset = {};
+      c.T.otAbsorbHint(b, anchor, Y); await settle();
+      const btn = findBtn(holder, /改送到/); assert(btn, '總部 8 小時＋金山 2 小時：有「改送到」鈕'); btn.fire('click'); await settle(); } },
+    home: { start: 'mztjs', flag: true, run: async (c) => {
+      c.T.st.tab = 'leave'; c.T.render(); await settle(); const btn = c.reqView.querySelector('button.rq-home-switch'); assert(btn, '總部同仁在支援店：HQ_LEAVE_HOME_ONLY 開著有「切換到」鈕'); btn.fire('click'); await settle(); } },
+    dropdown: { start: 'hq', run: async (c) => { choose(c, '1'); await settle(); } },
+    init: { start: 'hq', reopen: true, run: async (c, ctx) => { ctx.P.v = 'mztjs'; ctx.initGo(); await settle(); } },
+  };
+  const expectStay = async (lock, opName) => {
+    const op = OPS[opName], start = op.start;
+    const { up, h } = holdOf(lock), P = { v: null }; const initHold = defer();
+    const hh = Object.assign({}, h);
+    const c = load({ stores: [SU.home, SU.js], more: MORE, join: JOIN_RG, initAfterJoin: [SU.home, SU.js, S.rg], hold: hh, day: (code) => dayOf(code), punch: P, requests: () => [PENDING('P1')], flag: op.flag === true ? true : false });
+    c.open(start === 'mztjs' ? { store: 'mztjs' } : {}); await settle();
+    assert.strictEqual(c.T.st.store.code, start, opName + '：起始店');
+    if (op.reopen) { hh.line_hub_req_init = initHold.p; c.open(start === 'mztjs' ? { store: 'mztjs' } : {}); await settle(); assert.strictEqual(c.T.st.store.code, start); }
+    await LOCKS[lock](c, { up });
+    await op.run(c, { P, initGo: () => initHold.go() });
+    assert.strictEqual(c.T.st.store.code, start, lock + ' 進行中 × ' + opName + '：店別不可被自動切走（畫面上的店要等於按下當下的店）');
+    // 進行中的取消：永遠取畫面上的店（與 origin/main 相同），而畫面上的店＝按下當下的店
+    c.T.st.tab = 'mine'; c.T.st.info = { ok: true, requests: [PENDING('P1')] }; c.T.render(); await settle();
+    const cb = findBtn(c.reqView, /取消這筆申請/); assert(cb, '有取消鈕'); cb.fire('click'); await settle();
+    const cc = gcalls(c, 'req_cancel'); assert.strictEqual(cc.length, 1, lock + ' × ' + opName + '：取消送出一次');
+    assert.strictEqual(cc[0].url, 'https://store.test/' + start, lock + ' × ' + opName + '：取消送到畫面上的店');
+    // 進行中的讀取（我的申請）：取畫面上的店
+    const before = gcalls(c, 'req_info').filter((x) => !x.body.day_only).length;
+    c.T.loadInfo().then(null, () => {}); await settle();
+    const rd = gcalls(c, 'req_info').filter((x) => !x.body.day_only); assert(rd.length > before, '有讀 req_info'); assert.strictEqual(rd[rd.length - 1].url, 'https://store.test/' + start, '讀取取畫面上的店');
+    // 放行：送出／補附送到「按下當下的店」
+    if (lock !== 'join') { up.go(); await settle(); const k = gcalls(c, lock === 'attach' ? 'req_attach' : 'req_submit'); assert.strictEqual(k.length, 1); assert.strictEqual(k[0].url, 'https://store.test/' + start, lock + ' × ' + opName + '：放行後送到按下當下的店'); assert.strictEqual(c.T.st.lockedStore, null); }
+    else { up.go(); await settle(); assert.strictEqual(c.T.st.joining, null); assert.strictEqual(gcalls(c, 'line_hub_req_join').length, 1, 'join 只有開始時那一次（其他路不會多開一次）'); }
+  };
+  await ok('R-N2a（審查者的重現）A 店補附上傳暫緩 → 忘打卡選只在 B 店有卡的日期：頁面不自動轉去 B 店；到「我的申請」取消 → req_cancel 送畫面上的店（A）；補附放行送 A', async () => {
+    dm.mode = 'js';
+    const up = defer(), c = load({ stores: [SU.home, SU.js], more: MORE, hold: { line_hub_attach_put: up.p }, day: (code) => dayOf(code), requests: () => [PENDING('P1')] }); c.open(); await settle();
+    assert.strictEqual(c.T.st.store.code, 'hq');
+    // 對照組：沒有進行中的補附時，同一個日期會自動轉去金山（證明這個情境真的會觸發自動切店）
+    const ctl = load({ stores: [SU.home, SU.js], more: MORE, day: (code) => dayOf(code), requests: () => [PENDING('P1')] }); ctl.open(); await settle();
+    ctl.T.st.tab = 'miss'; ctl.T.st.missDate = Y; ctl.T.render(); await settle(); assert.strictEqual(ctl.T.st.store.code, 'mztjs', '對照組：沒有進行中的補附 → 自動轉去有卡的金山');
+    c.T.st.info = { ok: true, requests: [PROOF_REQ] }; pickFile(c, c.T.proofBox(PROOF_REQ)); await settle(); assert.strictEqual(c.T.st.busy, true);
+    c.T.st.tab = 'miss'; c.T.st.missDate = Y; c.T.st.days = null; c.T.render(); await settle();
+    assert(gcalls(c, 'req_info').some((x) => x.body.day_only && x.url.endsWith('/mztjs')), '有去查金山那天的卡（自動切店的判斷有跑）');
+    assert.strictEqual(c.T.st.store.code, 'hq', '補附進行中不自動切店');
+    c.T.st.tab = 'mine'; c.T.st.info = { ok: true, requests: [PENDING('P1')] }; c.T.render(); await settle();
+    findBtn(c.reqView, /取消這筆申請/).fire('click'); await settle();
+    assert.strictEqual(gcalls(c, 'req_cancel')[0].url, 'https://store.test/hq', '取消送畫面上的店');
+    // 就算店別被硬改（模擬舊版會中招的時序）：取消仍然取「畫面上現在的店」，不是補附鎖定的店
+    c.T.st.store = c.T.st.init.stores.filter((x) => x.code === 'mztjs')[0]; c.T.st.tab = 'mine'; c.T.st.info = { ok: true, requests: [PENDING('P2')] }; c.T.render(); await settle();
+    findBtn(c.reqView, /取消這筆申請/).fire('click'); await settle();
+    assert.strictEqual(gcalls(c, 'req_cancel')[1].url, 'https://store.test/mztjs', '取消取畫面上現在的店（storeDef() 沒有全域鎖定覆寫）');
+    up.go(); await settle(); assert.strictEqual(gcalls(c, 'req_attach')[0].url, 'https://store.test/hq', '補附仍送按下當下的店');
+  });
+  await ok('R-N2b 窮舉：三種進行中（補附上傳、送出、加入）× 會改 st.store 的七條路（忘打卡選日、加班／請假的店別提示、選店鈕、改送到鈕、切回總部鈕、普通下拉、開頁資料更新）＋取消、讀取：店別都不動，目標店＝按下當下的店', async () => {
+    for (const lock of ['attach', 'submit', 'join']) for (const opName of Object.keys(OPS)) await expectStay(lock, opName);
+  });
+  await ok('R-N2c 對照組：沒有進行中時，這幾條自動切店的路都真的會換店（確認 R-N2b 不是因為情境沒觸發才綠）', async () => {
+    const trig = async (opName, expectCode) => {
+      const op = OPS[opName], P = { v: null }, hold = {}, initHold = defer();
+      const c = load({ stores: [SU.home, SU.js], more: MORE, hold, day: (code) => dayOf(code), punch: P, requests: () => [], flag: op.flag === true });
+      c.open(op.start === 'mztjs' ? { store: 'mztjs' } : {}); await settle();
+      if (op.reopen) { hold.line_hub_req_init = initHold.p; c.open({}); await settle(); }
+      await op.run(c, { P, initGo: () => initHold.go() });
+      assert.strictEqual(c.T.st.store.code, expectCode, opName + '：沒有進行中時會換店');
+    };
+    await trig('miss', 'mztjs'); await trig('hint', 'mztjs'); await trig('chips', 'mztjs'); await trig('absorb', 'mztjs'); await trig('home', 'hq'); await trig('dropdown', 'mztjs'); await trig('init', 'mztjs');
   });
 
   console.log('\n通過 ' + n + ' 條，失敗 0');

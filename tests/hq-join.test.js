@@ -28,7 +28,7 @@ const HUB_URL = 'https://mini.test/platform/svc/auto-support';
 const P = { STAFF_HUB_URL: HUB_URL, STAFF_HUB_KEY: 'TEST-HUB-KEY-0123456789' };
 
 function make(opts) {
-  const storeCalls = [], hubCalls = [], pushCalls = [], cache = {}, ttl = {}, spies = { notify: 0, autoSupport: 0 };
+  const storeCalls = [], hubCalls = [], pushCalls = [], cache = {}, ttl = {}, spies = { notify: 0, autoSupport: 0 }, logs = [];
   const props = Object.assign({}, opts.props || {});
   const sheets = opts.sheets;
   const fakeSheet = (rows) => { const H = [...new Set(rows.flatMap(o => Object.keys(o)))];
@@ -40,7 +40,7 @@ function make(opts) {
   };
   class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(NOW); } static now() { return NOW; } }
   const sb = {
-    console, Date: FakeDate, JSON, Math, String, Number, isNaN, isFinite, parseInt, Object, Array,
+    console: { log: console.log, warn: () => {}, error: (m) => { logs.push(String(m)); } }, Date: FakeDate, JSON, Math, String, Number, isNaN, isFinite, parseInt, Object, Array,
     CONFIG: { LINE_CHANNEL_ID: '2011292256', ALTERNATION_LOOKBACK_HOURS: 12 },
     LINE_HUB_STORES_CONFIG: STORES.map(s => ({ code: s.code, name: s.name, api: 'https://' + (s.code || 'gf') + '/exec', ss_id: 'SS_' + s.code, lat: s.lat, lng: s.lng, radius_m: s.radius_m })),
     LINE_HUB_BOT_TOKEN: 'BOT',
@@ -82,7 +82,9 @@ function make(opts) {
     if (p.action === 'liff_bind') {   // 模擬店端綁定：金鑰對到的列寫上 line_user_id（假的 id_token TOK_<uid> → uid）
       const row = Object.values(sheets).flatMap(s => s.roster || []).find(r => r.key === p.key);
       if (opts.bindFail) return { ok: false, error: 'line_account_in_use' };
-      if (row) { row.line_user_id = p.id_token.slice(4); return { ok: true }; }
+      if (opts.atBind) opts.atBind(sheets);   // 光復檢查之後、店端加鎖之前，名冊被人改了（改名、重配 key…）
+      const hit = Object.values(sheets).flatMap(s => s.roster || []).find(r => r.key === p.key && String(r.active).toLowerCase() === 'true');   // 店端 liffBindLocked_：依 key 找第一個在職的匹配
+      if (hit) { hit.line_user_id = p.id_token.slice(4); return opts.bindBare ? { ok: true } : { ok: true, name: hit.name, emp_id: hit.emp_id }; }   // 真的回應帶 name、emp_id（Liff.gs liffBindLocked_）
       return { ok: false, error: 'invalid_key' };
     }
     return { ok: true };
@@ -92,7 +94,7 @@ function make(opts) {
   const origNotify = sb.lineHubBindAwayNotify_, origAuto = sb.lineHubAutoSupport_;
   sb.lineHubBindAwayNotify_ = function () { spies.notify++; return origNotify.apply(this, arguments); };
   sb.lineHubAutoSupport_ = function () { spies.autoSupport++; return origAuto.apply(this, arguments); };
-  return { sb, storeCalls, hubCalls, pushCalls, cache, ttl, spies, sheets };
+  return { sb, storeCalls, hubCalls, pushCalls, cache, ttl, spies, sheets, logs };
 }
 const R = (x) => Object.assign({ emp_id: 'H01', name: '測試甲', key: 'kH', active: 'true', line_user_id: 'U1', src_store: '' }, x || {});
 /** 預設情境：測試甲（U1）綁在總部原單位列 H01；瑞光（mztrg）名冊空；mini 判定是總部。mini 建列時代為寫進 mztrg 名冊（模擬 svc_add）。 */
@@ -115,14 +117,14 @@ const codes = (r) => r.more.map(x => x.code);
 const ALL_BUT_HQ = STORES.map(s => s.code).filter(c => c !== 'hq');
 const NO_WRITE = (m) => { assert.strictEqual(m.storeCalls.length, 0, '不可呼叫任何店的 liff_bind'); };
 
-ok('H1 總部同仁：more＝全部店扣掉已綁的與總部；mini 只問一次 hq_check（欄位照契約），5 分鐘內不重問', () => {
+ok('H1 總部同仁：more＝全部店扣掉已綁的與總部；mini 每次 more 問一次 hq_check（欄位照契約），「是總部」不快取', () => {
   const m = scene(); const r = more(m);
   assert.strictEqual(r.ok, true); assert.deepStrictEqual(codes(r).sort(), ALL_BUT_HQ.slice().sort());
   assert(r.more.every(x => typeof x.name === 'string' && x.name));
   assert.strictEqual(m.hubCalls.length, 1);
   assert.deepStrictEqual(m.hubCalls[0].body, { hub_key: P.STAFF_HUB_KEY, mode: 'hq_check', src_store: 'hq', src_emp_id: 'H01' });
-  assert.strictEqual(m.ttl['hqm:U1:H01'], 300, '「是總部」最長快取 5 分鐘');
-  more(m); assert.strictEqual(m.hubCalls.length, 1, '快取');
+  assert.strictEqual(m.ttl['hqm:U1:H01'], undefined, '「是總部」不快取（審查第二輪 A-1）');
+  more(m); assert.strictEqual(m.hubCalls.length, 2, '每次 more 都問 mini');
   // 已經綁在瑞光（支援列）→ 從清單拿掉
   const m2 = scene(); m2.sheets.mztrg.roster.push(R({ emp_id: 'R1', key: 'kR', src_store: 'hq' }));
   assert.deepStrictEqual(codes(more(m2)).sort(), ALL_BUT_HQ.filter(c => c !== 'mztrg').sort());
@@ -257,28 +259,39 @@ ok('H13 全程不呼叫 lineHubBindAwayNotify_／lineHubAutoSupport_，也不打
   // 加入後再選一次＝already，不再問 mini
   const calls = m.hubCalls.length; assert.strictEqual(join(m, 'mztrg').already, true); assert.strictEqual(m.hubCalls.length, calls);
 });
-ok('R-A1 快取：「是總部」最長 5 分鐘、「不是總部」30 分鐘；join 一律不吃快取（暖著 y 或 n 都照樣即時問 mini）', () => {
-  const y = scene(); more(y); assert.strictEqual(y.ttl['hqm:U1:H01'], 300);
+ok('R-A1 快取：「是總部」不快取、「不是總部」30 分鐘、問不到 5 分鐘；join 一律不吃快取（暖著 n 照樣即時問 mini）', () => {
+  const y = scene(); more(y); assert.strictEqual(y.cache['hqm:U1:H01'], undefined, '「是總部」不留任何快取'); assert.strictEqual(y.ttl['hqm:U1:H01'], undefined);
+  const f = scene({ hubThrow: true }); more(f); assert.strictEqual(f.ttl['hqm:U1:H01'], 300, '問不到：5 分鐘');
   const n0 = scene({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq: false } : { ok: true, emp_id: 'J1' } }); more(n0); assert.strictEqual(n0.ttl['hqm:U1:H01'], 1800);
-  // 暖著 y：join 仍然問 mini（mode:'hq'），而且 mini 說不行就是不行
+  // 「是總部」之後 join 仍然問 mini（mode:'hq'），而且 mini 說不行就是不行
   const w = scene({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq: true } : { ok: false, error: 'not_hq' } }); more(w);
-  assert.strictEqual(w.cache['hqm:U1:H01'], 'y'); assert.strictEqual(join(w, 'mztrg').error, 'not_hq'); assert.strictEqual(w.hubCalls.filter(c => c.body.mode === 'hq').length, 1); NO_WRITE(w);
+  assert.strictEqual(w.cache['hqm:U1:H01'], undefined); assert.strictEqual(join(w, 'mztrg').error, 'not_hq'); assert.strictEqual(w.hubCalls.filter(c => c.body.mode === 'hq').length, 1); NO_WRITE(w);
   // 暖著 n：join 也不看它，照樣問 mini、mini 說可以就加入
   const c = scene({ hubReply: (b) => { if (b.mode === 'hq_check') return { ok: true, hq: false };
       c.sheets.mztrg.roster.push({ emp_id: 'J1', name: '測試甲', key: 'kJ', active: 'true', line_user_id: '', src_store: 'hq' }); return { ok: true, emp_id: 'J1' }; } });
   more(c); assert.strictEqual(c.cache['hqm:U1:H01'], 'n'); assert.strictEqual(join(c, 'mztrg').ok, true);
 });
-ok('R-A1 mini 回 hq_join_off／write_disabled／不是總部：該人暖著的 y 清掉，下一次 more 重問 mini → 空清單', () => {
+ok('R-A1 mini 回 hq_join_off／write_disabled／不是總部：下一次 more 就是空清單（沒有「是總部」的快取可吃）；join 被拒後快取清掉、再 more 重問 mini', () => {
   ['hq_join_off', 'write_disabled', 'not_hq'].forEach(e => {
     let off = false;
     const m = scene({ hubReply: (b) => b.mode === 'hq_check' ? (off ? { ok: false, error: 'hq_join_off' } : { ok: true, hq: true }) : { ok: false, error: e } });
-    assert.strictEqual(more(m).more.length, ALL_BUT_HQ.length); assert.strictEqual(m.cache['hqm:U1:H01'], 'y');
+    assert.strictEqual(more(m).more.length, ALL_BUT_HQ.length);
     off = true;   // mini 的開關被關掉
-    assert.strictEqual(more(m).more.length, ALL_BUT_HQ.length, '還沒被拒絕之前，5 分鐘內的快取照舊');
-    assert.strictEqual(join(m, 'mztrg').error, e); assert.strictEqual(m.cache['hqm:U1:H01'], undefined, e + '：y 被清掉');
-    const before = m.hubCalls.length; assert.deepStrictEqual(more(m), { ok: true, more: [] }, e); assert.strictEqual(m.hubCalls.length, before + 1, '重問 mini');
+    const c0 = m.hubCalls.length; assert.deepStrictEqual(more(m), { ok: true, more: [] }, e + '：馬上就不列了'); assert.strictEqual(m.hubCalls.length, c0 + 1, '有重問 mini');
     assert.strictEqual(m.ttl['hqm:U1:H01'], 300); assert.strictEqual(m.cache['hqm:U1:H01'], 'n');
+    assert.strictEqual(join(m, 'mztrg').error, e); assert.strictEqual(m.cache['hqm:U1:H01'], undefined, e + '：join 被拒＝清掉快取');
+    const before = m.hubCalls.length; assert.deepStrictEqual(more(m), { ok: true, more: [] }, e); assert.strictEqual(m.hubCalls.length, before + 1, '重問 mini');
   });
+});
+ok('R-A1b（審查者的重現）先 more 暖過，再把主要單位改成門市但總部名冊原列還在：重開頁（5 分鐘內）立刻回空清單；「不是→變成是」最多晚 30 分鐘才看到（只會少列，不是安全問題）', () => {
+  let hq = true;
+  const m = scene({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq } : { ok: false, error: 'not_hq' } });
+  assert.strictEqual(more(m).more.length, ALL_BUT_HQ.length, '暖快取那一輪：列得出來');
+  hq = false;   // 主要單位改成門市（mini 的 hq_check 現在回 hq:false），總部名冊那一列沒動
+  assert.strictEqual(m.sheets.hq.roster[0].active, 'true'); assert.strictEqual(m.sheets.hq.roster[0].line_user_id, 'U1');
+  const c0 = m.hubCalls.length; assert.deepStrictEqual(more(m), { ok: true, more: [] }, '重開頁馬上是空'); assert.strictEqual(m.hubCalls.length, c0 + 1, '有重問 mini（沒有吃舊的「是總部」）');
+  hq = true; assert.deepStrictEqual(more(m), { ok: true, more: [] }, '「不是」快取 30 分鐘內仍是空（只會少列）'); assert.strictEqual(m.ttl['hqm:U1:H01'], 1800);
+  delete m.cache['hqm:U1:H01']; assert.strictEqual(more(m).more.length, ALL_BUT_HQ.length, '快取過期後又看得到');
 });
 ok('R-A1 名冊索引舊了：總部原單位列剛被解除綁定／停用／變支援列 → more 當場讀總部名冊，立刻回空（不問 mini）', () => {
   [{ line_user_id: '' }, { active: 'false' }, { src_store: 'mztjs' }].forEach((patch, i) => {
@@ -369,5 +382,20 @@ ok('反向：非總部同仁（門市原單位、無總部列）的 more 空；i
   // 非總部同仁以外也一樣：總部同仁的 init 回應跟 origin/main 逐欄相同（本案不改 init）
   const hqA = scene(), hqB = make({ sheets: scene().sheets, props: P, src: MAIN_SRC }); stubInit(hqA); stubInit(hqB);
   assert.deepStrictEqual(RT(hqA.sb.handleLineHubReqInit_({ id_token: 'TOK_U1', lite: true })), RT(hqB.sb.handleLineHubReqInit_({ id_token: 'TOK_U1', lite: true })));
+});
+ok('R-A3 店端 liff_bind 回應的 emp_id／name 必須與光復檢查過的那一列逐字相同：檢查後被改名、或被重配 key 而綁到別列 → bind_failed 並記錄（不自動解綁、不再多打任何店端動作）；回應沒帶這兩欄＝沒得核對、照舊', () => {
+  const mk = (extra) => scene(Object.assign({ hubReply: (b) => b.mode === 'hq_check' ? { ok: true, hq: true } : { ok: true, emp_id: 'E1', own: true } }, extra || {}));
+  const base = { emp_id: 'E1', name: '測試甲', key: 'kE', active: 'true', line_user_id: '', src_store: '' };
+  const withRow = (m) => { m.sheets.mztrg.roster.push(Object.assign({}, base)); return m; };
+  const okm = withRow(mk()); assert.strictEqual(join(okm, 'mztrg').ok, true); assert.strictEqual(okm.logs.length, 0);
+  const rn = withRow(mk({ atBind: (sh) => { sh.mztrg.roster[0].name = '測試乙'; } })); const jr = join(rn, 'mztrg');
+  assert.strictEqual(jr.ok, false); assert.strictEqual(jr.error, 'bind_failed'); assert(rn.logs.some(l => /綁定核對不符/.test(l)), '有記錄');
+  assert.deepStrictEqual(rn.storeCalls.map(c => c.body.action), ['liff_bind'], '不自動解綁、沒有別的店端動作');
+  const rk = withRow(mk({ atBind: (sh) => { sh.mztrg.roster[0].key = 'kNEW'; sh.mztrg.roster.push({ emp_id: 'E2', name: '別人', key: 'kE', active: 'true', line_user_id: '', src_store: '' }); } })); const jk = join(rk, 'mztrg');
+  assert.strictEqual(jk.ok, false); assert.strictEqual(jk.error, 'bind_failed'); assert(rk.logs.some(l => /綁定核對不符/.test(l) && /E1/.test(l) && /E2/.test(l)), '記錄預期與實際工號');
+  assert.deepStrictEqual(rk.storeCalls.map(c => c.body.action), ['liff_bind']);
+  assert.strictEqual(jk.stores, undefined); assert.strictEqual(jk.store, undefined);
+  const bare = withRow(mk({ bindBare: true })); assert.strictEqual(join(bare, 'mztrg').ok, true);
+  const fr = scene({ atBind: (sh) => { sh.mztrg.roster[0].name = '改名了'; } }); const jf = join(fr, 'mztrg'); assert.strictEqual(jf.error, 'bind_failed');
 });
 console.log('\n通過 ' + n + ' 條，失敗 0');
