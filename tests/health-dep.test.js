@@ -6,13 +6,13 @@
  *   主檔「健保費」health_ins＝本人一口的整月金額（不乘在職比例，同改版前）。主檔多一欄「健保眷屬人數」health_dep（試算表 payroll_master 最後一欄）。
  *   健保扣款＝本人金額先四捨五入成整數 ×（1＋眷屬人數）。眷屬人數只收空白或 0、1、2、3（空白＝0）：
  *   4 以上、負數、小數、文字 → 存主檔整批不存（畫面先擋、後端 bad_dep 是最後防線），提示「眷屬最多 3 人」。
- *   任何月份都乘（2026-12-11 擋項③改；原本早於 2026-12 不看）。項目名稱仍是「健保費」，有眷屬時小字「N 口 × 單價」。
+ *   薪資月早於 2026-12（PAY_HDEP_FROM）不看眷屬人數。項目名稱仍是「健保費」，有眷屬時小字「N 口 × 單價」。
  *
  * 手算對照（本人 500，2026-12）：空白 500｜0 500｜1 人 1,000（2 口 × 500）｜2 人 1,500｜3 人 2,000（4 口 × 500）
  *   本人 443.4、3 人 → 443×4＝1,772（不是 round(1773.6)＝1,774）｜本人 443.5、1 人 → 444×2＝888
- *   2026-11 填 3 人 → 2,000（擋項③起；原本 500）｜計時 2 人 → 1,500｜12/16 到職正職 1 人 → 1,000（健保不折算）｜健保費空白填 2 人 → 不出列
+ *   2026-11 填 3 人 → 500（早於起算月）｜計時 2 人 → 1,500｜12/16 到職正職 1 人 → 1,000（健保不折算）｜健保費空白填 2 人 → 不出列
  *
- * 不變式（擋項標準）：沒填眷屬（沒欄／空白／0）→ 跟改版前（HDEP_BASE，預設＝本分支與 origin/main 的分岔點）逐位元組相同：
+ * 不變式（擋項標準）：沒填眷屬（沒欄／空白／0）、或薪資月早於 2026-12 → 跟改版前（HDEP_BASE，預設＝本分支與 origin/main 的分岔點）逐位元組相同：
  *   payCalcOne 整份結果、整條鏈（handlePayrollCalc 回應、run／item 分頁、後端與前端損益）、主檔讀寫回應與試算表格子。
  *   改版前那一版已含本功能（合併之後）就改用「本版拿掉健保眷屬人數」（helpers/strip-health-dep.js）；沒合併前另驗「本版拿掉＝分岔點逐字相同」。
  * 用法：node tests/health-dep.test.js（HDEP_N＝整條鏈隨機世界數，預設 150；HDEP_SEED；HDEP_BASE＝基準 commit）
@@ -69,8 +69,8 @@ const FT5 = (dep, over) => H.ftEmp(Object.assign({ health_ins: 500 }, dep === un
   chk('C7 本人 443.4、3 人 → 先取整 443 再 ×4＝1,772（不是 1,774）', HL(FT5(3, { health_ins: 443.4 }), '2026-12'), ['健保費', 4, 443, 1772]);
   chk('C8 本人 443.5、1 人 → 444 × 2＝888', HL(FT5(1, { health_ins: 443.5 }), '2026-12'), ['健保費', 2, 444, 888]);
   chk('C8b 本人「470」（字串）、1 人 → 940', HL(FT5('1', { health_ins: '470' }), '2026-12'), ['健保費', 2, 470, 940]);
-  chk('C9 2026-11（早於起算月）填 3 人 → 2,000（4 口 × 500；擋項③：轉換後重算 11 月＝轉換前合計，不少扣）', HL(FT5(3), '2026-11'), ['健保費', 4, 500, 2000]);
-  chk('C9b 2026-06 填 2 人 → 1,500（3 口 × 500，同上）', HL(FT5(2), '2026-06'), ['健保費', 3, 500, 1500]);
+  chk('C9 2026-11（早於起算月）填 3 人 → 500，不乘', HL(FT5(3), '2026-11'), ['健保費', null, null, 500]);
+  chk('C9b 2026-06 填 2 人 → 500，不乘', HL(FT5(2), '2026-06'), ['健保費', null, null, 500]);
   chk('C10 2027-01 填 2 人 → 1,500', HL(FT5(2), '2027-01'), ['健保費', 3, 500, 1500]);
   chk('C11 計時同仁 2 人 → 1,500（計時一樣適用）', HL(H.ptEmp({ health_ins: 500, health_dep: 2 }), '2026-12'), ['健保費', 3, 500, 1500]);
   const mid = calc(FT5(1, { hire_date: '2026-12-16', labor_ins: 600 }), '2026-12', { hours: 88 });
@@ -227,8 +227,7 @@ const chance = (p) => rnd() < p;
   chk('4a engine-diff 基準 vs 本版 --strict 結束碼 0（' + out.trim().split('\n').slice(-2).join(' ｜ ').slice(0, 150) + '）', code, 0);
 }
 {
-  // 4b. payCalcOne 單人隨機 4000 組：①沒填眷屬（沒鍵／空白／0／'0'／null）任何月份 → 整份結果跟基準逐位元組相同
-  //     ②早於 2026-12 填眷屬（2026-12-11 擋項③起也乘）→ 同 ③
+  // 4b. payCalcOne 單人隨機 4000 組：①沒填眷屬（沒鍵／空白／0／'0'／null）任何月份 ②早於 2026-12 填任何值 → 整份結果跟基準逐位元組相同
   //     ③2026-12 以後填 1～3：只有健保那一列不同（金額＝取整本人×口數），扣款、實付差同一個數，其他每一列都相同
   const YMS = ['2026-06', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02'];
   let n1 = 0, bad1 = 0, n2 = 0, bad2 = 0, n3 = 0, bad3 = 0; const ex = [];
@@ -245,26 +244,24 @@ const chance = (p) => rnd() < p;
       const k = pick(['none', '', 0, '0', null]); const en = Object.assign({}, e); if (k !== 'none') en.health_dep = k;
       const a = calc(en, ym, att, S), b = calc(e, ym, att, SB);
       n1++; if (!same(a, b)) { bad1++; if (ex.length < 3) ex.push(['①', ym, k, hl(a), hl(b)]); }
-    } else {
-      /* ②早於 2026-12（fix/hdep-guards-1211 擋項③起：早於起算月也乘，跟 ③ 同一條；試算表髒值「5」當 3 口、-1 當 0）
-         ③2026-12 以後填 1～3 */
-      const early = ym < '2026-12';
-      const dv = early ? pick([1, 2, 3, '3', '5', -1]) : pick([1, 2, 3]);
-      const k = { 1: 1, 2: 2, 3: 3, 5: 3, '-1': 0 }[String(dv)];
-      const a = calc(Object.assign({}, e, { health_dep: dv }), ym, att, S), b = calc(e, ym, att, SB);
+    } else if (ym < '2026-12') {   // ②早於起算月，填什麼都一樣
+      const en = Object.assign({}, e, { health_dep: pick([1, 2, 3, '3', '5', -1]) });
+      const a = calc(en, ym, att, S), b = calc(e, ym, att, SB);
+      n2++; if (!same(a, b)) { bad2++; if (ex.length < 3) ex.push(['②', ym, en.health_dep, hl(a), hl(b)]); }
+    } else {   // ③2026-12 以後填 1～3
+      const k = pick([1, 2, 3]); const a = calc(Object.assign({}, e, { health_dep: k }), ym, att, S), b = calc(e, ym, att, SB);
       const Hn = Number(String(e.health_ins).replace(/,/g, '')) || 0;
-      const want = Hn > 0 && k > 0 ? Math.round(Hn) * (1 + k) : null;
+      const want = Hn > 0 ? Math.round(Hn) * (1 + k) : null;
       const ha = hl(a), hb = hl(b);
       const strip = (r) => Object.assign({}, r, { ded: r.ded.filter((x) => x.item_key !== 'health_ins'), deduction: 0, net: 0 });
       const diff = (ha ? ha.amount : 0) - (hb ? hb.amount : 0);
       const ok = same(strip(a), strip(b)) && (want == null ? same(ha, hb) : (ha.amount === want && ha.qty === 1 + k && ha.rate === Math.round(Hn) && ha.item_label === '健保費'))
         && a.deduction - b.deduction === diff && b.net - a.net === diff && a.ded.map((x) => x.item_key).join() === b.ded.map((x) => x.item_key).join();
-      if (early) { n2++; if (!ok) { bad2++; if (ex.length < 3) ex.push(['②', ym, dv, e.health_ins, ha, hb]); } }
-      else { n3++; if (!ok) { bad3++; if (ex.length < 3) ex.push(['③', ym, k, e.health_ins, ha, hb]); } }
+      n3++; if (!ok) { bad3++; if (ex.length < 3) ex.push(['③', ym, k, e.health_ins, ha, hb]); }
     }
   }
   chk('4b① 沒填眷屬（沒鍵／空白／0／「0」／null）' + n1 + ' 組，任何月份：payCalcOne 整份結果跟基準逐位元組相同（不同 ' + bad1 + '）' + (ex.length ? ' 例：' + JSON.stringify(ex) : ''), [bad1, n1 > 1000], [0, true]);
-  chk('4b② 早於 2026-12 填 1～3／「5」／−1 共 ' + n2 + ' 組（擋項③起早於起算月也乘）：只有健保列不同（取整本人×口數；「5」當 3 人、−1 當 0＝跟基準相同），扣款與實付差同一個數（不對 ' + bad2 + '）', [bad2, n2 > 500], [0, true]);
+  chk('4b② 早於 2026-12 填 1～3／5／−1 共 ' + n2 + ' 組：跟基準逐位元組相同（不同 ' + bad2 + '）', [bad2, n2 > 500], [0, true]);
   chk('4b③ 2026-12 起填 1～3 共 ' + n3 + ' 組：只有健保列不同（取整本人×口數）、扣款與實付差同一個數，其他每一列相同（不對 ' + bad3 + '）', [bad3, n3 > 500], [0, true]);
 }
 
@@ -332,19 +329,14 @@ function runCalc(w, sc, master) {
   for (let it = 0; it < NW; it++) {
     const sc = scenario();
     const mN = J(sc.master).map((m) => { const k = pick(['none', '', 0, 1, 2, 3]); if (k !== 'none') m.health_dep = k; if (k && k !== 'none') withDep++; return m; });
-    /* 擋項③（2026-12-11）起 11 月也乘：基準那份用「轉換前」的主檔＝健保費填合計（取整本人 ×（1＋眷屬））、沒有眷屬欄。
-       兩邊金額必須逐元相同；唯一差別是健保那一列多了 qty／rate（N 口 × 本人金額），比之前先拿掉。沒填眷屬的人兩邊主檔一模一樣。 */
-    const mO = J(sc.master).map((m, i) => { const k = Number(mN[i].health_dep) || 0; return k > 0 && Number(m.health_ins) > 0 ? Object.assign(m, { health_ins: Math.round(Number(m.health_ins)) * (1 + k) }) : m; });
-    const o = runCalc(WO, sc, mO), n = runCalc(WN, sc, mN);
+    const o = runCalc(WO, sc, sc.master), n = runCalc(WN, sc, mN);
     if (!o.res.ok || !n.res.ok) { calcFail++; if (exW.length < 3) exW.push(['calc', it, o.res.error, n.res.error]); continue; }
     nw++;
     if (o.res.results.some((r) => r.ded.some((x) => x.item_key === 'health_ins'))) hasIns++;
-    const nq = (x, blank) => { const c = J(x); const f = (d) => { if (d && d.item_key === 'health_ins') { d.qty = blank; d.rate = blank; } };
-      if (Array.isArray(c)) c.forEach(f); else (c.results || []).forEach((r) => (r.ded || []).forEach(f)); return c; };
-    const ok = same(nq(o.res, null), nq(n.res, null)) && same(o.run, n.run) && same(nq(o.item, ''), nq(n.item, '')) && same(o.pnl, n.pnl) && same(FRO.stable(o.res.results, mO, o.cfg), FRN.stable(n.res.results, mN, n.cfg));
+    const ok = same(o.res, n.res) && same(o.run, n.run) && same(o.item, n.item) && same(o.pnl, n.pnl) && same(FRO.stable(o.res.results, sc.master, o.cfg), FRN.stable(n.res.results, mN, n.cfg));
     if (!ok) { badW++; if (exW.length < 3) exW.push([it]); }
   }
-  chk('4c 整條鏈 ' + nw + ' 個世界（' + withDep + ' 人次填了 1～3；擋項③起 11 月也乘，基準用轉換前合計）：計算回應、run、item（健保列 qty／rate 除外）、後端損益、前端損益分類跟基準逐位元組相同（不同 ' + badW + '）' + (exW.length ? ' 例：' + JSON.stringify(exW) : ''),
+  chk('4c 整條鏈 ' + nw + ' 個世界（' + withDep + ' 人次填了 1～3，11 月不算）：計算回應、run、item、後端損益、前端損益分類跟基準逐位元組相同（不同 ' + badW + '）' + (exW.length ? ' 例：' + JSON.stringify(exW) : ''),
     [badW, calcFail, nw === NW, withDep > 200, hasIns > NW / 2], [0, 0, true, true, true]);
 }
 

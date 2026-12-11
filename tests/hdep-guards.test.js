@@ -7,15 +7,20 @@
  *      員工設定存檔時：這次新填眷屬人數的人先跳確認框，提醒健保費要填本人一口的金額。
  *   ② 舊分頁覆蓋：主檔讀出時，有填眷屬的人多帶 hdep_v（「健保費|眷屬」）；存檔時健保費、眷屬兩欄跟試算表現值比，
  *      在你讀出之後被別人改過、而你送的又跟現值不同 → 整批不存（master_health_stale），不會存成「舊合計 × 新口數」。
- *   ③ 2026-12 以前的月份解鎖重算（或 11 月沒鎖就先轉換）：眷屬也照乘，本人 500＋眷屬 1 → 1,000＝轉換前那筆合計，不會少扣。
+ *   ③ 2026-12 以前的月份不乘眷屬（PAY_HDEP_FROM，主管 2026-12-11 決定「維持12月起」，payHealthDed_ 跟 main 逐字相同）。
+ *      轉換後才重算 11 月（本人 500＋眷屬 1 → 只扣 500）＝少扣；不在程式裡乘回去，改由 ① 在 11 月鎖定時擋下（跟 10 月已鎖定的 1,000 比），由會計處理。
+ *      11 月沒鎖就跳過去鎖 12 月：12 月跟 11 月比，11 月不是整月已鎖定＝沒有可比的數字 → 不擋（12 月照乘，金額本身正確）。
  *   沒有人填眷屬：任何月份金額跟 main（90d02c7，PR 318 上線版）逐元相同；沒填眷屬的主檔讀寫回應也逐位元組相同。
+ *   有填眷屬、2026-11 以前的月份：payCalcOne 整份結果跟 main 逐位元組相同（③ 不乘）。
  *
  * 手算對照（本人金額先取整再乘口數）：
  *   H1 11 月已鎖 1,000；12 月主檔 1,000＋眷屬 1 → 草稿 2,000 → 鎖定擋，列「上月 1,000 → 本月 2,000」
  *   H2 11 月已鎖 1,000；12 月主檔 500＋眷屬空白 → 草稿 500 → 鎖定擋，列「上月 1,000 → 本月 500」
  *   H3 11 月已鎖 1,000；12 月主檔 500＋眷屬 1 → 1,000 → 不擋
- *   H4 主檔 500＋眷屬 1，重算 2026-11 → 1,000（2 口 × 500）；10 月已鎖 1,000 → 不擋
- *   H5 主檔 1,000＋眷屬 1，重算 2026-11 → 2,000；10 月已鎖 1,000 → 擋
+ *   H4 主檔 500＋眷屬 1，重算 2026-11 → 500（11 月不乘）；10 月已鎖 1,000 → 鎖定擋，列「上月 1,000 → 本月 500」
+ *   H4' 會計按確定 → 11 月鎖成 500；12 月 500＋眷屬 1 → 1,000，跟 11 月 500 不同 → 再擋一次，列「上月 500 → 本月 1,000（2 口 × 500）」
+ *   H5 主檔 1,000＋眷屬 1，重算 2026-11 → 1,000（不乘）＝10 月 1,000 → 不擋；12 月 → 2,000 → 擋（同 H1）
+ *   H7 11 月還沒鎖（草稿）、主檔 500＋眷屬 1、直接鎖 12 月 → 1,000、沒有可比的上月 → 不擋
  *   H6 舊分頁 B（讀出時 1,000、沒眷屬）在 A 存 500＋1 之後存 → 不存，試算表仍是 500＋1（12 月扣 1,000）
  *
  * 用法：node tests/hdep-guards.test.js
@@ -202,19 +207,32 @@ function part2() {
   part3();
 }
 
-/* ═════ 擋項③ 轉換後重算 2026-11 ═════ */
+/* ═════ 擋項③ 轉換後重算 2026-11（主管 2026-12-11「維持12月起」：11 月以前不乘，由 ① 擋） ═════ */
 function part3() {
-  console.log('\n══ 擋項③ 轉換後重算 12 月以前的月份 ══');
+  console.log('\n══ 擋項③ 轉換後重算 12 月以前的月份（不乘眷屬，由鎖定前比對擋下） ══');
   const a = world(GS, emp({ health_ins: 500, health_dep: 1 }), '2026-11', 1000);
-  chk('③a H4 主檔 500＋眷屬 1，重算 2026-11 → 1,000（2 口 × 500）（修前：500，少扣 500）', a.hl, [2, 500, 1000]);
-  chk('③a 10 月已鎖 1,000＝11 月 1,000 → 鎖得下', a.lock().ok, true);
+  const fa = a.lock();
+  chk('③a H4 主檔 500＋眷屬 1，重算 2026-11 → 500（11 月不乘，跟 main 相同）', a.hl, [null, null, 500]);
+  chk('③a H4 11 月鎖定被擋 health_changed、列「上月 1,000 → 本月 500」、11 月仍是草稿',
+    [fa.ok, fa.error, fa.prev_ym, J(fa.list || []).map((x) => [x.emp_id, x.prev, x.now, x.qty]), /測試甲（E1）：上月 1,000 → 本月 500\n/.test(fa.message || ''), statusOf(a.s, '2026-11')],
+    [false, 'health_changed', '2026-10', [['E1', 1000, 500, null]], true, ['draft']]);
+  const fa2 = a.lock({ confirm_health: fa.sig });
+  const aud = (a.s.__DATA.audit || []).filter((x) => x.action === 'lock').pop() || {};
+  chk('③a 會計按確定 → 11 月照草稿鎖成 500（程式不改金額）、操作紀錄寫「E1 1000→500」', [fa2.ok, statusOf(a.s, '2026-11'), /健保扣款跟上月不同已確認：E1 1000→500/.test(aud.reason || '')], [true, ['final'], true]);
+  const a12 = world(GS, emp({ health_ins: 500, health_dep: 1 }), '2026-12', 500);
+  const fa12 = a12.lock();
+  chk('③a H4\' 接著 12 月：500＋眷屬 1 → 1,000，跟 11 月已鎖的 500 不同 → 再擋一次、列「上月 500 → 本月 1,000（2 口 × 500）」',
+    [a12.hl, fa12.error, J(fa12.list || []).map((x) => [x.prev, x.now, x.qty, x.rate]), /上月 500 → 本月 1,000（2 口 × 500）/.test(fa12.message || '')],
+    [[2, 500, 1000], 'health_changed', [[500, 1000, 2, 500]], true]);
   const b = world(GS, emp({ health_ins: 1000, health_dep: 1 }), '2026-11', 1000);
-  const fb = b.lock();
-  chk('③b H5 11 月沒鎖、轉換只填了眷屬（1,000＋1）→ 重算 2,000、鎖定擋（跟 10 月 1,000 不同）', [b.hl, fb.error], [[2, 1000, 2000], 'health_changed']);
+  chk('③b H5 11 月轉換只填了眷屬（1,000＋1）→ 11 月不乘＝1,000＝10 月 → 不擋（多扣要到 12 月才出現，由 ①a 擋）', [b.hl, b.lock().ok], [[null, null, 1000], true]);
   const c = world(GS, emp({ health_ins: 500 }), '2026-11', 1000);
-  chk('③c 11 月沒鎖、只把健保費改成 500 → 草稿 500、鎖定擋', [c.hl, c.lock().error], [[null, null, 500], 'health_changed']);
+  chk('③c 11 月只把健保費改成 500、眷屬空白 → 草稿 500、鎖定擋', [c.hl, c.lock().error], [[null, null, 500], 'health_changed']);
   const d = world(GS, emp({ health_ins: 500, health_dep: 1 }), '2026-06');
-  chk('③d 更早的月份（2026-06）解鎖重算也一樣：500＋1 → 1,000', d.hl, [2, 500, 1000]);
+  chk('③d 更早的月份（2026-06）解鎖重算：500＋1 → 500（不乘）', d.hl, [null, null, 500]);
+  const e = world(GS, emp({ health_ins: 500, health_dep: 1 }), '2026-12', 500, { prevDraft: true });
+  const fe = e.lock();
+  chk('③e H7 11 月還沒鎖（草稿）就直接鎖 12 月：12 月 1,000、上月不是整月已鎖定＝沒有可比的數字 → 不擋、鎖定成功', [e.hl, fe.ok, fe.error, statusOf(e.s, '2026-12')], [[2, 500, 1000], true, undefined, ['final']]);
   part4();
 }
 
@@ -247,6 +265,22 @@ function part4() {
     const a = world(GS, emp({ health_ins: 1000 }), '2026-12', 1000), b = world(MAIN_GS, emp({ health_ins: 1000 }), '2026-12', 1000);
     const fa = a.lock(), fb = b.lock();
     chk('④d 健保跟上月相同（沒眷屬）→ 鎖定回應、run、item、操作紀錄跟 main 逐位元組相同', [fa.ok, same(fa, fb), same(a.s.__DATA.run, b.s.__DATA.run), same(a.s.__DATA.item, b.s.__DATA.item), same(a.s.__DATA.audit, b.s.__DATA.audit)], [true, true, true, true, true]);
+  }
+  {
+    // ④e 有填眷屬（1～3、試算表髒值「5」「-1」「1.0」）、2026-11 以前的月份：payCalcOne 整份結果跟 main 逐位元組相同（③ 維持12月起，不乘）
+    let n2 = 0, bad2 = 0; const ex2 = [];
+    for (let i = 0; i < 3000; i++) {
+      const ft = rnd() < 0.7, ym = pick(['2026-01', '2026-06', '2026-09', '2026-10', '2026-11']);
+      const dep = pick([1, 2, 3, '1', '3', '５', '5', -1, '1.0', 4]);
+      const e = (ft ? H.ftEmp : H.ptEmp)({ health_ins: pick([0, '', 470, 500, 443.4, 443.5, 1000, -500, '826']), labor_ins: pick([0, 700]), health_dep: dep,
+        hire_date: pick(['2020-01-01', ym + '-16', ym + '-01']), leave_date: rnd() < 0.1 ? ym + '-20' : '' });
+      const att = H.baseAtt({ hours: pick([0, 88, 176, 190]), personal_h: pick([0, 0, 8]), sick_h: pick([0, 0, 4]) });
+      const a = J(SN.call('payCalcOne', J(e), ym, J(att), H.cfg, 9)), b = J(SB.call('payCalcOne', J(e), ym, J(att), H.cfg, 9));
+      n2++; if (!same(a, b)) { bad2++; if (ex2.length < 3) ex2.push([ym, e.health_ins, dep, a.net, b.net]); }
+    }
+    chk('④e payCalcOne 隨機 ' + n2 + ' 組（有填眷屬 1～3／髒值；2026-01～2026-11）：整份結果跟 main 逐位元組相同（不同 ' + bad2 + '）' + (ex2.length ? ' 例：' + JSON.stringify(ex2) : ''), bad2, 0);
+    const a = world(GS, emp({ health_ins: 500, health_dep: 1 }), '2026-11', 1000), b = world(MAIN_GS, emp({ health_ins: 500, health_dep: 1 }), '2026-11', 1000);
+    chk('④f 整條鏈（算草稿）2026-11、500＋眷屬 1：回應、run、item 跟 main 相同（都是 500）', [same(a.calc, b.calc), same(a.s.__DATA.run, b.s.__DATA.run), same(a.s.__DATA.item, b.s.__DATA.item), a.hl], [true, true, true, [null, null, 500]]);
   }
   console.log(`\n${fail ? '❌' : '✅'} ${pass} 過、${fail} 失敗` + (fail ? '：' + fails.join('；') : ''));
   process.exit(fail ? 1 : 0);

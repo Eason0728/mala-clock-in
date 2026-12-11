@@ -1881,13 +1881,10 @@ function payR0(v) { return Math.round(v); }
 /* ── 健保自付（健保眷屬人數 health_dep，主管 2026-12-07 定案）──
  * 主檔「健保費」health_ins＝本人一口的整月金額（會計照健保署負擔金額表填，不乘在職比例，同改版前）。
  * 扣款＝本人金額先四捨五入成整數 ×（1＋眷屬人數）；眷屬人數只認 0～3（存檔時已擋；試算表被直接改成別的值：4 以上的整數當 3、其他不合當 0）。
- * 眷屬 0／空白 → 回跟改版前一模一樣的列（qty、rate 都是 null，金額 payR0(本人金額)）。
+ * 薪資月早於 PAY_HDEP_FROM、或眷屬 0／空白 → 回跟改版前一模一樣的列（qty、rate 都是 null，金額 payR0(本人金額)）。
  * 有眷屬：同一個 item_key／item_label「健保費」（人事成本分類依 label 分組，不可改名），qty＝口數（含本人）、rate＝本人金額 → 薪資單小字「4 口 × 500」。
- * 本人金額是負數（不是正常填法）也照改版前，不乘。只在 payNum(e.health_ins) 不是 0 時呼叫。
- * 2026-12 以前的月份也乘（Codex 2026-12-11 擋項③）：主檔填了眷屬＝會計已把健保費從「合計」改成「本人一口」，
- *   這時解鎖重算 11 月（或 11 月還沒鎖就先轉換）若不乘，只扣本人一口＝少扣眷屬那幾口；乘回去＝轉換前那筆合計。
- *   沒填眷屬的人任何月份都跟改版前逐元相同。PAY_HDEP_FROM 只剩「鎖定前檢查眷屬值」從哪個月開始（payMasterAmountMissing_）。 */
-var PAY_HDEP_FROM = '2026-12';   // 主管：「從12月開始」＝從 12 月起由會計填眷屬人數、鎖定前檢查眷屬值；計算本身不分月份（見上）
+ * 本人金額是負數（不是正常填法）也照改版前，不乘。只在 payNum(e.health_ins) 不是 0 時呼叫。 */
+var PAY_HDEP_FROM = '2026-12';   // 主管：「從12月開始」。之前的月份就算解鎖重算也不看眷屬人數
 var PAY_HDEP_CAP = 3;            // 主管：「眷屬上限只能填三個人」
 /** 存檔與計算共用的眷屬人數解析：合格回 '' 或 0～3 的整數；不合格（4 以上、負數、小數含「1.0」、文字）回 null。全形數字照轉半形。
  *  放在引擎區段（function payR0 之後）：有幾支測試只抽 payR0～Handlers 這段來跑。 */
@@ -1909,7 +1906,7 @@ function payHdepCount_(v) {
 }
 function payHealthDed_(e, ym) {
   const H = payNum(e.health_ins);
-  const k = H > 0 ? payHdepCount_(e.health_dep) : 0;   // ym 不再看（擋項③，見上）；參數留著，呼叫處不用改
+  const k = (String(ym) >= PAY_HDEP_FROM && H > 0) ? payHdepCount_(e.health_dep) : 0;
   if (!k) return { item_key: 'health_ins', item_label: '健保費', qty: null, rate: null, amount: payR0(H) };
   const one = payR0(H);
   return { item_key: 'health_ins', item_label: '健保費', qty: 1 + k, rate: one, amount: one * (1 + k) };
@@ -5184,8 +5181,10 @@ function payMasterAmountMissing_(masterRows, rows, ym, st, wageOvr) {
  *   上個月這家店整月已鎖定、這個人上個月有薪資列、上個月主檔算出來的健保（item_key health_ins、不含手動調整）> 0、跟這個月草稿不同 → 列出。
  *   上個月沒鎖、沒有這個人、上個月沒有健保扣款 → 不比。手動明細（source manual）不算在內。
  * 列出就擋（health_changed）；畫面請會計看過按確定，送回同一份清單的指紋（confirm_health＝sig）才鎖，確認內容寫進鎖定那筆操作紀錄。
- * 金額一律照草稿，這裡不改任何數字。 */
-var PAY_HCHG_FROM = '2026-11';   // 11 月也比：11 月還沒鎖就先轉換、而且只做一半，11、12 月會錯成同一個數，只比 12 月抓不到
+ * 金額一律照草稿，這裡不改任何數字。
+ * 2026-11 以前的月份不乘眷屬（PAY_HDEP_FROM，主管 2026-12-11 決定「維持12月起」）：轉換後才重算 11 月（500＋眷屬 1 → 只扣 500）
+ *   會跟 10 月已鎖定的 1,000 不同 → 這裡擋下、列「上月 1,000 → 本月 500」，由會計處理（不在程式裡乘回去）。 */
+var PAY_HCHG_FROM = '2026-11';   // 11 月也比：轉換後才重算 11 月的少扣、或 11 月就只做一半的轉換，都在 11 月鎖定時擋下
 function payHchgList_(runs, items, ym, st) {
   ym = String(ym);
   const y = Number(ym.slice(0, 4)), mo = Number(ym.slice(5, 7));
