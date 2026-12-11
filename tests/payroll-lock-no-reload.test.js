@@ -230,7 +230,7 @@ function mk(T, o) {
     ATT_DIRTY: false, CFGSRC: {}, QUOTA: { x: 1 }, QUOTA_KEY: 'S|2026', RESULTS: [], STATUS: 'draft', ASOF: null, COST_SNAP: null, STORES_OK: true, LOCK_BUSY: false, LT_VER: 0, LEV_VER: 0, LT_LIST: [], LT_ST: '', LEV_LIST: [], LEV_ST: '',
     ATT: {}, BONUS: [], MASTER: [], CFG: {}, CFG_DIRTY: {}, STORE_LIST: [], ATT_KEY: '', BONUS_KEY: '', MASTER_ST: '', CFG_ST: '', RUN_FP: null, VCACHE: { x: 1 },
     $: (id) => ({ disabled: false, style: {}, textContent: '', classList: { add: noop, remove: noop, contains: (c) => c === 'on' && (o.panelsOn || []).indexOf(id) >= 0 } }),
-    toast: (t, bad) => log.toasts.push((bad ? '!' : '') + t), alert: (t) => log.alerts.push(t), confirm: () => true, prompt: () => '原因',
+    toast: (t, bad) => log.toasts.push((bad ? '!' : '') + t), alert: (t) => log.alerts.push(t), confirm: (t) => { log.alerts.push('confirm:' + String(t).slice(0, 12)); return o.confirm ? o.confirm(t) : true; }, prompt: () => '原因',
     CALC_INPUTS: () => ({}), attCalcBody: () => [{}, []], attQtrStop: () => false, costTotals: () => ({}), costStable: () => ({ total: 9 }), costDetail: () => ({}),
     setBusy: noop, vClear: () => { ctx.VCACHE = {}; ctx.VGEN++; log.renders.push('vClear'); }, elecBtns: noop, showLoadError: noop, hideLoadError: noop, showClockMode: noop, renderStoreSel: noop,
     attFmtFrom: noop, clearAttDirty: () => { ctx.ATT_DIRTY = false; }, cfgShown: () => false, loadLeaveTypes: noop, loadLeaveEvents: noop, closeQuota: () => log.renders.push('closeQuota'), loadStaffSync: noop, applyHol: noop,
@@ -375,6 +375,22 @@ const snapState = (c) => clone({ STATUS: c.STATUS, COST_SNAP: c.COST_SNAP, RESUL
     const now = await run(H);
     ok(now === await run(OLD), 'F13 解鎖：照舊重讀（解鎖不走這次的捷徑）', now);
     eq(JSON.parse(now), [['payroll_finalize', 'payroll_month'], 'draft'], 'F13 解鎖序列＝解鎖、重讀');
+  }
+
+  /* 健保扣款跟上月不同（Codex 2026-12-11 擋項①，fix/hdep-guards-1211）：後端回 health_changed → 跳確認框；
+     按確定＝同一個店月帶回指紋 confirm_health 再鎖一次；按取消＝不鎖、不再送 */
+  { const bodies = [];
+    const hc = (b, srv) => { bodies.push(b.confirm_health || ''); if (b.confirm_health !== 'E01:1000>2000') return { ok: false, error: 'health_changed', sig: 'E01:1000>2000', list: [{ emp_id: 'E01', prev: 1000, now: 2000 }], message: '下面這幾位的健保扣款跟上個月不同' };
+      srv.status = 'final'; return { ok: true, ym: b.ym, status: 'final', count: 1, run_fp: 'v1:aaa', cost_snap: clone(SNAP) }; };
+    const t = await flow({ fin: hc });
+    eq([t.after.filter(a => a === 'payroll_finalize').length, bodies, t.ctx.STATUS, t.log.alerts.filter(x => /^confirm:下面這幾位的健保扣款/.test(x)).length], [2, ['', 'E01:1000>2000'], 'final', 1], 'F14 health_changed → 確認框按確定 → 帶指紋再鎖一次 → 已鎖定');
+    bodies.length = 0;
+    const t2 = await flow({ fin: hc, confirm: () => false });
+    eq([t2.after.filter(a => a === 'payroll_finalize').length, bodies, t2.ctx.STATUS, t2.ctx.LOCK_BUSY], [1, [''], 'draft', false], 'F14b 按取消 → 不鎖、不再送');
+    bodies.length = 0;
+    const t3 = await flow({ fin: hc });
+    await t3.ctx.toggleLock(); await settle();
+    eq(bodies.slice(2), [''], 'F14c 確認的指紋只用一次：下次按鎖定不會自動帶上');
   }
 
   console.log('══ 原文檢查 ══');
