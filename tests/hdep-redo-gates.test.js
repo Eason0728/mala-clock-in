@@ -6,14 +6,14 @@
  *   先後：redo_days 是「擋下不能鎖」，健保是「看過按確定就能鎖」。健保確認排在所有擋下檢查（含 redo_days）之後、寫入鎖之前。
  *     → 兩道都中：先回 redo_days，不會先問健保；重核、重算後再按鎖定，才問健保。
  *   互不放行：confirm_health 只放行健保那一道，帶了正確指紋 redo_days 照擋；PAY_REDO_BYPASS＝'1' 只跳過 redo_days，健保照問。
- *   指紋不會被 redo_days 用掉：後端不記「已確認」，指紋＝這一刻的清單（工號:上月>本月）；被 redo_days 擋下時不寫任何東西，
+ *   指紋不會被 redo_days 用掉：後端不記「已確認」，指紋＝這一刻的清單（店｜月｜工號:種類:上月>本月…）；被 redo_days 擋下時不寫任何東西，
  *     同一份清單的指紋在重核之後照樣有效（清單變了指紋就對不上，要重新確認）。
  *   都沒中（沒人填眷屬、健保跟上月相同、沒有核定後才核准的單）：計算、鎖定、重送鎖定、解鎖的回應與 run／audit／item 跟 main cdeeb63 逐位元組相同。
  *
  * 手算對照（台中美村 MZTMC，代號甲 MZTMC01；11 月已鎖定、健保 1,000）：
  *   G1 12 月 1,000＋眷屬 1＝2,000、有 12/2、12/4 兩天要重核 → 鎖定回 redo_days（不是 health_changed），仍草稿、沒寫稽核
- *   G2 同 G1 帶正確指紋「MZTMC01:1000>2000」→ 仍 redo_days
- *   G3 重核、重算 → 鎖定回 health_changed、指紋仍是「MZTMC01:1000>2000」；帶 G2 那個指紋 → 鎖定，稽核寫「MZTMC01 1000→2000」
+ *   G2 同 G1 帶正確指紋→ 仍 redo_days
+ *   G3 重核、重算 → 鎖定回 health_changed、指紋仍是同一份（MZTMC|2026-12|MZTMC01:diff:1000>2000=2x1000）；帶 G2 那個指紋 → 鎖定，稽核寫「MZTMC01 1000→2000」
  *   G4 同 G1 但 PAY_REDO_BYPASS＝'1' → 回 health_changed（緊急關閉不繞過健保）；帶指紋 → 鎖定
  *   G5 只有要重核的日子（健保 1,000、沒眷屬＝跟上月相同）→ redo_days，回應跟 main 逐位元組相同；重核後鎖定，稽核沒有健保字樣
  *   G6 只有健保變動（沒有要重核的日子）→ health_changed；main 同樣資料直接鎖（對照：這道是 #332 新加的）；帶指紋 → 鎖定
@@ -105,7 +105,7 @@ const redo = (s) => {   // 美村重核：12/2 扣掉 15:00–16:00、12/4 核�
 };
 const st = (s, ym) => s.__DATA.run.filter((r) => r.ym === ym).map((r) => r.status);
 const lockAud = (s) => (s.__DATA.audit || []).filter((x) => x.action === 'lock');
-const SIG = 'MZTMC01:1000>2000';
+const SIG = 'MZTMC|2026-12|MZTMC01:diff:1000>2000=2x1000';   // 第二輪（Codex r2 C）起指紋＝店｜月｜工號:種類:上月>本月=口數x本人金額
 
 console.log('══ 兩道都中 ══');
 {

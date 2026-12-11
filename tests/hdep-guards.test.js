@@ -3,7 +3,7 @@
  * 規則白話版（這支測試守的事）：
  *   ① 轉換只做一半（只填眷屬、健保費仍是含眷屬合計；或只把健保費改成本人金額、眷屬沒填）＝健保扣款跟上個月已鎖定的數字不同。
  *      2026-11 起鎖定前比「這個月草稿的健保扣款」跟「上個月已鎖定的健保扣款」：不同就擋（health_changed），列出每人上月→本月；
- *      會計看過按確定（送回同一份清單的指紋 confirm_health）才鎖，確定的內容寫進鎖定那筆操作紀錄。上個月沒鎖、上個月沒有健保扣款、上個月沒有這個人＝不比。
+ *      會計看過按確定（送回同一份清單的指紋 confirm_health）才鎖，確定的內容寫進鎖定那筆操作紀錄。上個月沒鎖、上個月沒有健保扣款、上個月沒有這個人＝不比（沒填眷屬的人；有填眷屬的人第二輪起「沒得比」也要確認，見 part5）。
  *      員工設定存檔時：這次新填眷屬人數的人先跳確認框，提醒健保費要填本人一口的金額。
  *   ② 舊分頁覆蓋：主檔讀出時，有填眷屬的人多帶 hdep_v（「健保費|眷屬」）；存檔時健保費、眷屬兩欄跟試算表現值比，
  *      在你讀出之後被別人改過、而你送的又跟現值不同 → 整批不存（master_health_stale），不會存成「舊合計 × 新口數」。
@@ -49,7 +49,7 @@ const HTML = ON_BASE ? MAIN_HTML : fs.readFileSync(path.join(ROOT, 'payroll.html
 console.log('受測：' + (ON_BASE ? BASE + '（main，修前）' : '工作目錄') + '；對照：' + BASE);
 
 const H = require('./helpers/payroll-vm');
-const YM_PREV = { '2026-12': '2026-11', '2026-11': '2026-10', '2027-01': '2026-12' };
+const YM_PREV = { '2026-12': '2026-11', '2026-11': '2026-10', '2026-10': '2026-09', '2027-01': '2026-12' };
 /* 一家店（SSLGF）一個月：主檔、上個月已鎖定的 run＋健保明細、本月紅字天數。先算草稿（handlePayrollCalc）再鎖定。 */
 const world = (src, master, ym, prevHealth, opt) => {
   opt = opt || {};
@@ -60,7 +60,9 @@ const world = (src, master, ym, prevHealth, opt) => {
     if (prevHealth) item.push({ ym: pv, emp_id: 'E1', store: 'SSLGF', item_key: 'health_ins', item_label: '健保費', item_type: 'deduction', qty: '', rate: '', amount: prevHealth, source: 'auto' });
     if (opt.prevManual) item.push({ ym: pv, emp_id: 'E1', store: 'SSLGF', item_key: 'health_ins', item_label: '健保費調整', item_type: 'deduction', qty: '', rate: '', amount: opt.prevManual, source: 'manual' });
   }
-  const s = H.load({ payrollSrc: src, today: '2027-01-05', data: { master: J(master), run, item,
+  // opt.prevOther：上個月這家店整月已鎖定、但只有別人（E2）的薪資列＝E1 上月沒有薪資列（新進、復職）
+  if (opt.prevOther) run.push({ ym: pv, emp_id: 'E2', name: '測試乙', store: 'SSLGF', status: 'final', net: 1 });
+  const s = H.load({ payrollSrc: src, today: opt.today || '2027-01-05', data: { master: J(master), run, item,
     holiday: [{ ym: ym, store: '', red_days: 9, dates: '' }] } });
   vm.runInContext("CONFIG.ADMIN_KEY = 'k';", s);
   const calc = J(s.call('handlePayrollCalc', { admin_key: 'k', ym: ym, store: 'SSLGF' }));
@@ -215,8 +217,8 @@ function part3() {
   const a = world(GS, emp({ health_ins: 500, health_dep: 1 }), '2026-11', 1000);
   const fa = a.lock();
   chk('③a H4 主檔 500＋眷屬 1，重算 2026-11 → 500（11 月不乘，跟 main 相同）', a.hl, [null, null, 500]);
-  chk('③a H4 11 月鎖定被擋 health_changed、列「上月 1,000 → 本月 500」、11 月仍是草稿',
-    [fa.ok, fa.error, fa.prev_ym, J(fa.list || []).map((x) => [x.emp_id, x.prev, x.now, x.qty]), /測試甲（E1）：上月 1,000 → 本月 500\n/.test(fa.message || ''), statusOf(a.s, '2026-11')],
+  chk('③a H4 11 月鎖定被擋 health_changed、列「上月 1,000 → 本月扣 500；本月不乘眷屬」（r2：有填眷屬的人 12 月以前一律列）、11 月仍是草稿',
+    [fa.ok, fa.error, fa.prev_ym, J(fa.list || []).map((x) => [x.emp_id, x.prev, x.now, x.qty]), /測試甲（E1）：上月 1,000 → 本月扣 500；本月不乘眷屬（主檔健保費（本人）500＋眷屬 1/.test(fa.message || ''), statusOf(a.s, '2026-11')],
     [false, 'health_changed', '2026-10', [['E1', 1000, 500, null]], true, ['draft']]);
   const fa2 = a.lock({ confirm_health: fa.sig });
   const aud = (a.s.__DATA.audit || []).filter((x) => x.action === 'lock').pop() || {};
@@ -227,15 +229,162 @@ function part3() {
     [a12.hl, fa12.error, J(fa12.list || []).map((x) => [x.prev, x.now, x.qty, x.rate]), /上月 500 → 本月 1,000（2 口 × 500）/.test(fa12.message || '')],
     [[2, 500, 1000], 'health_changed', [[500, 1000, 2, 500]], true]);
   const b = world(GS, emp({ health_ins: 1000, health_dep: 1 }), '2026-11', 1000);
-  chk('③b H5 11 月轉換只填了眷屬（1,000＋1）→ 11 月不乘＝1,000＝10 月 → 不擋（多扣要到 12 月才出現，由 ①a 擋）', [b.hl, b.lock().ok], [[null, null, 1000], true]);
+  const fb3 = b.lock();
+  chk('③b H5 11 月轉換只填了眷屬（1,000＋1）→ 11 月不乘＝1,000＝10 月；r2 起有填眷屬的人 12 月以前一律列（nodep），按確定照 1,000 鎖（第一輪是不擋）',
+    [b.hl, fb3.error, J(fb3.list || []).map((x) => [x.why, x.prev, x.now]), b.lock({ confirm_health: fb3.sig }).ok], [[null, null, 1000], 'health_changed', [['nodep', 1000, 1000]], true]);
   const c = world(GS, emp({ health_ins: 500 }), '2026-11', 1000);
   chk('③c 11 月只把健保費改成 500、眷屬空白 → 草稿 500、鎖定擋', [c.hl, c.lock().error], [[null, null, 500], 'health_changed']);
   const d = world(GS, emp({ health_ins: 500, health_dep: 1 }), '2026-06');
   chk('③d 更早的月份（2026-06）解鎖重算：500＋1 → 500（不乘）', d.hl, [null, null, 500]);
   const e = world(GS, emp({ health_ins: 500, health_dep: 1 }), '2026-12', 500, { prevDraft: true });
   const fe = e.lock();
-  chk('③e H7 11 月還沒鎖（草稿）就直接鎖 12 月：12 月 1,000、上月不是整月已鎖定＝沒有可比的數字 → 不擋、鎖定成功', [e.hl, fe.ok, fe.error, statusOf(e.s, '2026-12')], [[2, 500, 1000], true, undefined, ['final']]);
-  part4();
+  chk('③e H7 11 月還沒鎖（草稿）就直接鎖 12 月：12 月 1,000、上月不是整月已鎖定＝沒得比；r2 起有填眷屬的人沒得比要確認（nocmp），按確定照 1,000 鎖（第一輪是不擋）',
+    [e.hl, fe.ok, fe.error, J(fe.list || []).map((x) => [x.why, x.prev, x.now, x.qty, x.rate]), statusOf(e.s, '2026-12')], [[2, 500, 1000], false, 'health_changed', [['nocmp', null, 1000, 2, 500]], ['draft']]);
+  chk('③e 按確定 → 12 月鎖成 1,000', [e.lock({ confirm_health: fe.sig }).ok, statusOf(e.s, '2026-12')], [true, ['final']]);
+  part5();
+}
+
+/* ═════ 第二輪（Codex 2026-12-11 r2）：A 有填眷屬沒得比、B 健保費改了存檔確認、C 指紋綁店月與內容 ═════
+ * 規則白話版：
+ *   A 有填眷屬（主檔眷屬欄不是空白／0）的人，鎖定時只要「這個月的健保扣款沒有被上月已鎖定的同一個數字證實」就列出確認：
+ *     - 2026-12 以前的月份（不乘眷屬）：一律列（不管上月有沒有、是多少）——這些月份算出來的必定只有本人一口，系統無從判斷那個月該不該含眷屬。
+ *     - 2026-12 起：上月整月沒鎖、上月沒有這個人、上月健保扣 0 → 列（沒得比）；上月已鎖定且相同 → 不列；不同 → 照原本列。
+ *     沒填眷屬的人一律照原本（只在上月已鎖定且不同時列），鎖定回應跟 main 逐位元組相同（④、G7）。
+ *   B 員工設定存檔：健保費或眷屬人數這次有改的人，先跳確認框列出結果（眷屬空白＝只扣本人一口）；只改別的欄不問。
+ *   C 確認指紋＝店｜月｜每人（工號:種類:上月>本月=口數x本人金額@主檔兩欄），別的店月、別的口數組合用不上。
+ * 手算對照（本人金額先取整再乘）：
+ *   A1 10 月已鎖、E1 健保 0；11 月主檔 500＋眷屬 1 → 11 月扣 500（不乘）→ 列「本月扣 500；本月不乘眷屬」（Codex r2 ③）
+ *   A5 10 月已鎖 1,000；11 月主檔 1,000＋眷屬 1 → 1,000＝上月 → 仍列（不乘眷屬的月份一律列）
+ *   A9 11 月已鎖、E1 健保 0；12 月主檔 500＋眷屬 1 → 1,000（2 口 × 500）→ 列「上月沒有可比」
+ *   A13 11 月已鎖 1,000；12 月 500＋眷屬 1 → 1,000 → 不列
+ *   B1 健保費 1,000 → 500、眷屬空白 → 確認框「健保費 500，眷屬人數空白＝只扣本人一口」 */
+function part5() {
+  console.log('\n══ A 有填眷屬：沒得比也要確認（Codex r2 ③） ══');
+  const dep1 = (ins, d) => emp({ health_ins: ins, health_dep: d === undefined ? 1 : d });
+  // [代號, 月份, 主檔, 上月健保（undefined＝E1 上月沒有列）, 選項, 要列的 [why, prev, now] 或 null＝不列]
+  const T = [
+    ['A1 10 月已鎖、E1 健保扣 0（尚未加保）', '2026-11', dep1(500), 0, {}, ['nodep', null, 500]],
+    ['A2 10 月已鎖、E1 沒有薪資列（新進／復職）', '2026-11', dep1(500), undefined, { prevOther: true }, ['nodep', null, 500]],
+    ['A3 10 月還沒整月鎖定（草稿）', '2026-11', dep1(500), 1000, { prevDraft: true }, ['nodep', null, 500]],
+    ['A4 10 月完全沒有資料', '2026-11', dep1(500), undefined, {}, ['nodep', null, 500]],
+    ['A5 10 月已鎖 1,000、11 月 1,000＋眷屬 1 → 1,000（相同也列）', '2026-11', dep1(1000), 1000, {}, ['nodep', 1000, 1000]],
+    ['A6 10 月已鎖 1,000、11 月 500＋眷屬 1 → 500', '2026-11', dep1(500), 1000, {}, ['nodep', 1000, 500]],
+    ['A7 2026-10 解鎖重鎖、9 月已鎖健保 0（PAY_HCHG_FROM 以前的月份也列）', '2026-10', dep1(500), 0, {}, ['nodep', null, 500]],
+    ['A8 11 月主檔健保費 0＋眷屬 1、10 月沒資料 → 扣 0 也列', '2026-11', dep1(0), undefined, {}, ['nodep', null, 0]],
+    ['A9 11 月已鎖、E1 健保扣 0；12 月 500＋眷屬 1', '2026-12', dep1(500), 0, {}, ['nocmp', null, 1000]],
+    ['A10 11 月已鎖、E1 沒有薪資列；12 月 500＋眷屬 1', '2026-12', dep1(500), undefined, { prevOther: true }, ['nocmp', null, 1000]],
+    ['A11 11 月還沒鎖（H7）；12 月 500＋眷屬 1', '2026-12', dep1(500), 500, { prevDraft: true }, ['nocmp', null, 1000]],
+    ['A12 11 月完全沒有資料；12 月 500＋眷屬 1', '2026-12', dep1(500), undefined, {}, ['nocmp', null, 1000]],
+    ['A13 11 月已鎖 1,000；12 月 500＋眷屬 1＝1,000（相同）→ 不列', '2026-12', dep1(500), 1000, {}, null],
+    ['A14 12 月已鎖 1,500；2027-01 500＋眷屬 2＝1,500 → 不列', '2027-01', dep1(500, 2), 1500, { today: '2027-02-05' }, null],
+  ];
+  for (const [nm, ym, master, prev, opt, want] of T) {
+    const w = world(GS, master, ym, prev, opt);
+    const f1 = w.lock();
+    if (!want) { chk(nm + '：直接鎖定', [f1.ok, f1.error, statusOf(w.s, ym).slice(-1)], [true, undefined, ['final']]); continue; }
+    const got = [f1.ok, f1.error, J(f1.list || []).map((x) => [x.emp_id, x.why || 'diff', x.prev, x.now]), statusOf(w.s, ym).slice(-1)];
+    chk(nm + '：鎖定擋 health_changed、列 ' + JSON.stringify(want) + '、仍草稿', got, [false, 'health_changed', [['E1'].concat(want)], ['draft']]);
+    const f2 = w.lock({ confirm_health: f1.sig });
+    const aud = (w.s.__DATA.audit || []).filter((x) => x.action === 'lock').pop() || {};
+    chk(nm + '：按確定（同一份指紋）→ 照草稿鎖定、操作紀錄有這位', [f2.ok, statusOf(w.s, ym).slice(-1), /健保扣款.*已確認：.*E1 /.test(aud.reason || '')], [true, ['final'], true]);
+  }
+  {
+    const w = world(GS, dep1(500), '2026-11', 0);
+    const m = w.lock().message || '';
+    chk('A1 訊息寫明「本月不乘眷屬」、扣多少、主檔兩欄、12 月起才乘、要補扣怎麼做',
+      [/測試甲（E1）：本月扣 500；本月不乘眷屬（主檔健保費（本人）500＋眷屬 1，2026-12 起的月份才乘）/.test(m), /回報主管決定怎麼補扣/.test(m)], [true, true]);
+    const w9 = world(GS, dep1(500), '2026-12', 0);
+    const m9 = w9.lock().message || '';
+    chk('A9 訊息寫明「上月沒有已鎖定的健保扣款可比」與口數', /測試甲（E1）：本月扣 1,000（2 口 × 500）；上月沒有已鎖定的健保扣款可比/.test(m9), true);
+  }
+  // 對照：沒填眷屬（沒鍵、空白、0）在上面每一種「沒得比」情境：鎖定回應、run、item、操作紀錄跟 main 逐位元組相同（A 的新規則只碰有填眷屬的人）
+  {
+    const P = [['上月已鎖、健保 0', 0, {}], ['上月沒有這個人', undefined, { prevOther: true }], ['上月草稿', 500, { prevDraft: true }], ['上月沒資料', undefined, {}], ['上月已鎖 500（相同）', 500, {}]];
+    let n = 0, bad = []; 
+    for (const ym of ['2026-10', '2026-11', '2026-12']) for (const [pn, pv, po] of P) for (const d of [undefined, '', 0]) {
+      const ms = emp(Object.assign({ health_ins: 500 }, d === undefined ? {} : { health_dep: d }));
+      const a = world(GS, ms, ym, pv, po), b = world(MAIN_GS, ms, ym, pv, po);
+      const fa = a.lock(), fb = b.lock();
+      n++;
+      if (!(fa.ok && same(fa, fb) && same(a.s.__DATA.run, b.s.__DATA.run) && same(a.s.__DATA.item, b.s.__DATA.item) && same(a.s.__DATA.audit, b.s.__DATA.audit))) bad.push(ym + ' ' + pn + ' 眷屬=' + JSON.stringify(d));
+    }
+    chk('A 對照：沒填眷屬（沒鍵／空白／0）× 2026-10～12 × 5 種上月情境（' + n + ' 組）：鎖定回應、run、item、操作紀錄跟 main 逐位元組相同', bad, []);
+  }
+
+  console.log('\n══ B 只改健保費、眷屬空白（Codex r2 ①） ══');
+  {
+    // B0：Codex ① 的情境（11 月已鎖 500、12 月主檔 500＋眷屬空白）在 main 也是直接鎖 500：系統不知道家裡多了眷屬（資料漏填），不是這個 PR 造成
+    const a = world(GS, emp({ health_ins: 500 }), '2026-12', 500), b = world(MAIN_GS, emp({ health_ins: 500 }), '2026-12', 500);
+    const fa = a.lock(), fb = b.lock();
+    chk('B0 反證：11 月已鎖 500、12 月主檔 500（眷屬空白）→ 本版與 main 都直接鎖成 500，回應、run、item、操作紀錄逐位元組相同', [fa.ok, fb.ok, a.hl, same(fa, fb), same(a.s.__DATA.run, b.s.__DATA.run), same(a.s.__DATA.item, b.s.__DATA.item), same(a.s.__DATA.audit, b.s.__DATA.audit)], [true, true, [null, null, 500], true, true, true, true]);
+  }
+  const sliceHtml = (src, a0, b0) => { const i = src.indexOf(a0); const j = src.indexOf(b0, i); if (i < 0 || j < 0) throw new Error('切不到 ' + a0); return src.slice(i, j + b0.length); };
+  let sent = null, asked = [], answer = false;
+  const sb = { String, Object, Array, Number, Math, JSON, RegExp, Promise, WeakMap,
+    MASTER: [{ emp_id: 'T01', name: '測甲', is_full_time: 'true', base: 30000, health_ins: 1000, active: 'true' },
+             { emp_id: 'T02', name: '測乙', is_full_time: 'true', base: 30000, health_ins: 500, health_dep: 1, hdep_v: '500|1', active: 'true' },
+             { emp_id: 'T03', name: '測丙', is_full_time: 'false', wage: 200, health_ins: 470, active: 'true' }],
+    MASTER_ST: 'S', STORE: 'S', MSYNC_RUN: null, MASTER_WAIT: false, WRITING: 0, readBusy: () => false, syncCurStore: () => 'S',
+    loadingStop: () => false, dataStop: () => false, writeFence() {}, toast() {}, renderEmp() { sb.MASTER.forEach((e) => sb.hSnap(e)); },
+    confirm: (t) => { asked.push(t); return answer; },
+    saveFX: async (btn, label, fn) => fn(), wpost: async (a0, body) => { sent = J(body); return { ok: true, hdep_v: { T02: '500|1' } }; }, SAVE_UNSURE_MSG: '' };
+  vm.createContext(sb);
+  const fe = (async () => {
+    vm.runInContext([sliceHtml(HTML, 'const n=v=>{', '};'), sliceHtml(HTML, 'const nf=v=>', ';'), sliceHtml(HTML, 'function hdepVal(v){', '\n}'),
+      HTML.indexOf('const HORIG=new WeakMap();') < 0 ? 'function hSnap(){}' : sliceHtml(HTML, 'const HORIG=new WeakMap();', 'HORIG.set(e,{ins:e.health_ins,dep:e.health_dep}); }'), 'this.hSnap=hSnap;',   // 修前沒有 hSnap：放空函式，照樣跑存檔流程看它問不問
+      sliceHtml(HTML, 'async function saveMaster(btn){', '\n  });\n}')].join('\n'), sb);
+    chk('B renderEmp 畫每一列時記下讀出時的健保兩欄（hSnap）', /typeof hSnap==='function'&&hSnap\(e\)/.test(sliceHtml(HTML, 'function renderEmp(){', "\n  }).join('');\n}")), true);
+    sb.renderEmp();   // 讀出後第一次畫面＝記下 T01 1,000、T02 500＋1、T03 470
+    sb.MASTER[0].health_ins = 500;   // B1：只把健保費 1,000 改成 500，眷屬留空
+    const r1 = await vm.runInContext('saveMaster', sb)(null);
+    chk('B1 健保費 1,000 → 500、眷屬空白：存檔前先問，寫明「眷屬人數空白＝只扣本人一口」；沒改的測乙、測丙不列；按取消不送（修前：直接送出）',
+      [asked.length, /測甲（T01）：健保費 500，眷屬人數空白＝只扣本人一口（健保費 1,000 → 500）/.test(asked[0] || ''), /測乙|測丙/.test(asked[0] || ''), r1, sent], [1, true, false, false, null]);
+    answer = true; asked = [];
+    const r2 = await vm.runInContext('saveMaster', sb)(null);
+    chk('B1 按確定 → 送出', [r2 !== false, !!sent && sent.master[0].health_ins], [true, 500]);
+    asked = []; sent = null;
+    await vm.runInContext('saveMaster', sb)(null);
+    chk('B2 存好之後同一頁再存（健保沒再改）→ 不再問', [asked.length, !!sent], [0, true]);
+    asked = []; sent = null; sb.MASTER[2].meal_allow = 100;
+    await vm.runInContext('saveMaster', sb)(null);
+    chk('B3 只改別的欄（餐費）→ 不問', [asked.length, !!sent], [0, true]);
+    asked = []; sent = null; sb.MASTER[1].health_ins = 1000;
+    await vm.runInContext('saveMaster', sb)(null);
+    chk('B4 有眷屬的人健保費 500 → 1,000（眷屬 1 不變）→ 問，列「1,000 × 2 口 ＝ 2,000（健保費 500 → 1,000）」',
+      [asked.length, /測乙（T02）：健保費 1,000 × 2 口 ＝ 2,000（健保費 500 → 1,000）/.test(asked[0] || '')], [1, true]);
+    asked = []; sent = null; sb.MASTER[1].health_dep = '2';
+    await vm.runInContext('saveMaster', sb)(null);
+    chk('B5 只改眷屬 1 → 2（健保費仍是上次存的 1,000）→ 問，列「1,000 × 3 口 ＝ 3,000（眷屬 1 → 2）」', [asked.length, /測乙（T02）：健保費 1,000 × 3 口 ＝ 3,000（眷屬 1 → 2）/.test(asked[0] || '')], [1, true]);
+    asked = []; sent = null; sb.MASTER[0].health_ins = 700; sb.MASTER[0].health_ins = '500'; sb.MASTER[2].health_dep = '';
+    await vm.runInContext('saveMaster', sb)(null);
+    chk('B6 改了又改回上次存好的值（500）、或眷屬欄從沒鍵變空白（金額不變）→ 不問', [asked.length, !!sent], [0, true]);
+    chk('B7 讀出時的值記在畫面記憶體（WeakMap），不會跟著主檔送到後端變成新欄', JSON.stringify(sent || {}).indexOf('HORIG') < 0 && !Object.keys((sent || { master: [{}] }).master[0]).some((k) => /orig|snap/i.test(k)), true);
+  })().catch((e) => { chk('B 前端沙盒', String(e && e.message || e), ''); });
+
+  fe.then(() => {
+    console.log('\n══ C 確認指紋綁店月與內容（Codex r2 殘餘） ══');
+    const x12 = world(GS, emp({ health_ins: 1000, health_dep: 1 }), '2026-12', 1000), f12 = x12.lock();
+    const x01 = world(GS, emp({ health_ins: 1000, health_dep: 1 }), '2027-01', 1000, { today: '2027-02-05' }), f01 = x01.lock();
+    chk('C1 12 月與 2027-01 同樣「上月 1,000 → 本月 2,000」：指紋不同（含店、月）', [f12.error, f01.error, f12.sig !== f01.sig, /^SSLGF\|2026-12\|/.test(f12.sig || ''), /^SSLGF\|2027-01\|/.test(f01.sig || '')], ['health_changed', 'health_changed', true, true, true]);
+    const r01 = x01.lock({ confirm_health: f12.sig });
+    chk('C1 拿 12 月的指紋送 2027-01 → 照擋、仍草稿（修前：放行）', [r01.ok, r01.error, statusOf(x01.s, '2027-01')], [false, 'health_changed', ['draft']]);
+    const y = world(GS, emp({ health_ins: 500, health_dep: 3 }), '2026-12', 1000), fy = y.lock();
+    const ry = y.lock({ confirm_health: f12.sig });
+    chk('C2 同店同月、同樣「1,000 → 2,000」但 4 口 × 500：2 口 × 1,000 的指紋用不上（修前：放行）', [y.hl, fy.error, fy.sig !== f12.sig, ry.ok, ry.error], [[4, 500, 2000], 'health_changed', true, false, 'health_changed']);
+    chk('C3 舊格式指紋「E1:1000>2000」→ 照擋', x12.lock({ confirm_health: 'E1:1000>2000' }).error, 'health_changed');
+    const runs = [{ ym: '2026-11', emp_id: 'E1', store: 'SSLGF', status: 'final' }, { ym: '2026-12', emp_id: 'E1', store: 'SSLGF', status: 'draft' },
+      { ym: '2026-11', emp_id: 'E1', store: 'HQ', status: 'final' }, { ym: '2026-12', emp_id: 'E1', store: 'HQ', status: 'draft' }];
+    const items = [];
+    ['SSLGF', 'HQ'].forEach((st) => { items.push({ ym: '2026-11', emp_id: 'E1', store: st, item_key: 'health_ins', amount: 1000, source: 'auto' }, { ym: '2026-12', emp_id: 'E1', store: st, item_key: 'health_ins', amount: 2000, qty: 2, rate: 1000, source: 'auto' }); });
+    const ss = H.load({ payrollSrc: GS });
+    const hsig = (st) => { try { return J(ss.call('payHchgList_', runs, items, '2026-12', st, [])).sig; } catch (e) { return null; } };   // main 沒有這支＝null（照樣記失敗、不中斷）
+    const sa = hsig('SSLGF'), sh = hsig('HQ');
+    chk('C4 兩家店同一人同樣變動：指紋不同（別店的確認用不上）', [!!sa, !!sh, sa !== sh], [true, true, true]);
+    const w5 = world(GS, dep1(500), '2026-11', 0), f5 = w5.lock();
+    const w5b = world(GS, dep1(500, 2), '2026-11', 0), f5b = w5b.lock();
+    chk('C5 不乘眷屬的月份：同樣扣 500，主檔眷屬 1 與 2 的指紋不同（主檔兩欄進指紋）', [f5.error, f5b.error, f5.sig !== f5b.sig, w5b.lock({ confirm_health: f5.sig }).error], ['health_changed', 'health_changed', true, 'health_changed']);
+    part4();
+  });
 }
 
 /* ═════ 對照：沒人填眷屬 → 金額跟 main 逐元相同 ═════ */

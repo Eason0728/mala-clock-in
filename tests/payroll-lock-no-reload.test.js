@@ -380,10 +380,10 @@ const snapState = (c) => clone({ STATUS: c.STATUS, COST_SNAP: c.COST_SNAP, RESUL
   /* 健保扣款跟上月不同（Codex 2026-12-11 擋項①，fix/hdep-guards-1211）：後端回 health_changed → 跳確認框；
      按確定＝同一個店月帶回指紋 confirm_health 再鎖一次；按取消＝不鎖、不再送 */
   { const bodies = [];
-    const hc = (b, srv) => { bodies.push(b.confirm_health || ''); if (b.confirm_health !== 'E01:1000>2000') return { ok: false, error: 'health_changed', sig: 'E01:1000>2000', list: [{ emp_id: 'E01', prev: 1000, now: 2000 }], message: '下面這幾位的健保扣款跟上個月不同' };
+    const hc = (b, srv) => { bodies.push(b.confirm_health || ''); if (b.confirm_health !== 'SSLGF|2026-11|E01:diff:1000>2000') return { ok: false, error: 'health_changed', sig: 'SSLGF|2026-11|E01:diff:1000>2000', list: [{ emp_id: 'E01', prev: 1000, now: 2000 }], message: '下面這幾位的健保扣款跟上個月不同' };
       srv.status = 'final'; return { ok: true, ym: b.ym, status: 'final', count: 1, run_fp: 'v1:aaa', cost_snap: clone(SNAP) }; };
     const t = await flow({ fin: hc });
-    eq([t.after.filter(a => a === 'payroll_finalize').length, bodies, t.ctx.STATUS, t.log.alerts.filter(x => /^confirm:下面這幾位的健保扣款/.test(x)).length], [2, ['', 'E01:1000>2000'], 'final', 1], 'F14 health_changed → 確認框按確定 → 帶指紋再鎖一次 → 已鎖定');
+    eq([t.after.filter(a => a === 'payroll_finalize').length, bodies, t.ctx.STATUS, t.log.alerts.filter(x => /^confirm:下面這幾位的健保扣款/.test(x)).length], [2, ['', 'SSLGF|2026-11|E01:diff:1000>2000'], 'final', 1], 'F14 health_changed → 確認框按確定 → 帶指紋再鎖一次 → 已鎖定');
     bodies.length = 0;
     const t2 = await flow({ fin: hc, confirm: () => false });
     eq([t2.after.filter(a => a === 'payroll_finalize').length, bodies, t2.ctx.STATUS, t2.ctx.LOCK_BUSY], [1, [''], 'draft', false], 'F14b 按取消 → 不鎖、不再送');
@@ -397,7 +397,7 @@ const snapState = (c) => clone({ STATUS: c.STATUS, COST_SNAP: c.COST_SNAP, RESUL
     const rd = (b, srv) => b.confirm_health ? (bodies.push(b.confirm_health), { ok: false, error: 'redo_days', list: [], message: '下面 1 天核定之後又核准了單、還沒重新核定，不能鎖定' }) : hc(b, srv);
     const t4 = await flow({ fin: rd });
     eq([t4.after.filter(a => a === 'payroll_finalize').length, bodies, t4.ctx.STATUS, t4.log.alerts.filter(x => x === 'box:redo_days').length, t4.ctx.LOCK_BUSY],
-      [2, ['', 'E01:1000>2000'], 'draft', 1, false], 'F14d 確認健保後重送被 redo_days 擋 → 顯示被擋視窗、不再送、仍是草稿');
+      [2, ['', 'SSLGF|2026-11|E01:diff:1000>2000'], 'draft', 1, false], 'F14d 確認健保後重送被 redo_days 擋 → 顯示被擋視窗、不再送、仍是草稿');
   }
 
   console.log('══ 原文檢查 ══');

@@ -419,6 +419,8 @@ console.log('\n══ ⑥ 班表齊全的人：跟改版前逐位元組相同 �
        正式環境 payRead 同一次執行有快取（PAY_READ_CACHE；這兩張表在鎖定前重算時已讀過），不多讀試算表；這裡的假表每次呼叫都記數，扣掉這兩次再比。 */
     const cntB = Object.assign({}, b.__COUNT);
     if (/PAY_HCHG_FROM = '2026-11'/.test(NEWP) && rb.ok === true) { cntB['payRead:run']--; cntB['payRead:item']--; }   // 鎖定成功＝一定走過這一段
+    // 第二輪（Codex r2 ③）：鎖定時另讀 payRead('master') 看誰有填眷屬；同一次執行前面「主檔金額未填」檢查已讀過（正式環境有快取），扣掉這一次再比
+    if (/const mstH = lock \? payRead\('master'\) : null;/.test(NEWP) && rb.ok === true) cntB['payRead:master']--;
     eq([JSON.stringify(cb) === JSON.stringify(ca), JSON.stringify(rb) === JSON.stringify(ra), JSON.stringify(b.__DATA) === JSON.stringify(a.__DATA), JSON.stringify(cntB) === JSON.stringify(a.__COUNT)],
       [true, true, true, true], `⑥${lb}：試算回應、鎖定回應（${rb.ok ? '成功' : rb.error}）、全部分頁、讀表次數跟改版前逐位元組相同`);
   });

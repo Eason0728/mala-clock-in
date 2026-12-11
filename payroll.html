@@ -3215,6 +3215,10 @@ function hdepNoteUpd(i){
   const el=typeof document!=='undefined'?document.getElementById('hdepNote'+i):null;
   if(el&&MASTER[i]) el.innerHTML=hdepNote(MASTER[i]);
 }
+/* 健保兩欄「讀出時的值」（Codex 2026-12-11 第二輪 B）：renderEmp 畫每一列時記下（第一次畫＝剛讀出或剛存好的值），存檔前比對「這次有沒有改健保費／眷屬人數」。
+   用 WeakMap 掛在列物件上，不加進 MASTER 的欄位（不會跟著 payroll_master_set 送出、在試算表長出新欄）；MASTER 整份換掉＝新物件、自然重記。存檔成功後刪掉、下一次畫面重記。 */
+const HORIG=new WeakMap();
+function hSnap(e){ if(e&&typeof e==='object'&&!HORIG.has(e)) HORIG.set(e,{ins:e.health_ins,dep:e.health_dep}); }
 function renderEmp(){
   // 在職但底薪、時薪都空白（差異清單「帶入」的新人就是這樣）：結算會是 0 元，標紅提醒（2026-10-29；放在函式裡，output-escaping 測試會單獨抽 renderEmp 跑）
   function empPayBlank(e){ return (String(e.active)==='true'||e.active===true)&&!n(e.base)&&!n(e.wage); }
@@ -3222,6 +3226,7 @@ function renderEmp(){
   const bb=$('bootstrapBtn');
   if(bb){ bb.disabled=!HAS_CLOCK; bb.title=HAS_CLOCK?'':'此門市尚未連結打卡系統，請用「＋ 新增同仁」手動建立'; }
   $('empList').innerHTML=MASTER.map((e,i)=>{
+    typeof hSnap==='function'&&hSnap(e);   // 記下健保兩欄讀出時的值（存檔前確認框用；output-escaping、health-dep 測試只抽 renderEmp，沒有 hSnap 就跳過）
     const ft=isFT(e);
     return `<div class="card" style="background:#fdfcfb">
       <div class="row" style="margin-bottom:12px">
@@ -3360,20 +3365,26 @@ async function saveMaster(btn){
   // 健保眷屬人數（2026-12-07）：只收空白或 0～3 的整數，不合就不送（後端 payMasterDepBad_ 是最後防線）。寫在這裡面：有測試只抽 saveMaster 出來跑
   const depBad=MASTER.filter(e=>e&&Object.prototype.hasOwnProperty.call(e,'health_dep')&&e.health_dep!=null&&!(typeof e.health_dep==='number'?(Number.isInteger(e.health_dep)&&e.health_dep>=0&&e.health_dep<=3):/^[0-3]?$/.test(String(e.health_dep).replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).trim())));
   if(depBad.length){ toast('眷屬最多 3 人：健保眷屬人數只能留空或填 0、1、2、3，這次沒有儲存。請改這幾格：'+depBad.map(e=>String(e.name||'')+'（'+String(e.emp_id||'')+'）健保眷屬人數不合格：'+String(e.health_dep)).join('、'),true); return false; }
-  /* 這次新填健保眷屬人數的人（讀出時沒有 hdep_v＝當時沒眷屬）：先確認健保費是本人一口的金額（Codex 2026-12-11 擋項①：只填眷屬、健保費仍是合計＝重複扣）。
-     沒有 confirm（測試只抽這支）就不問；後端鎖定前另有「健保扣款跟上月不同」確認。 */
+  /* 健保兩欄這次有改的人：存檔前列出改完每月扣多少，按確定才送（只改別的欄不問）。
+     ①這次新填眷屬人數（讀出時沒有 hdep_v＝當時沒眷屬；Codex 2026-12-11 擋項①：只填眷屬、健保費仍是合計＝重複扣）；
+     ②健保費或眷屬人數跟讀出時（hSnap 記在 HORIG）不同（第二輪 B：只把健保費改成本人一口、眷屬留空＝只扣本人一口；沒填眷屬的人健保費改了也問）。
+     沒有 confirm（測試只抽這支）就不問；後端不加擋（舊畫面照存），鎖定前另有「健保扣款」確認（跟上月不同、有填眷屬卻沒得比）。 */
   if(typeof confirm==='function'&&typeof hdepVal==='function'){
-    const nw=MASTER.filter(e=>e&&!e.hdep_v&&hdepVal(e.health_dep)>0&&n(e.health_ins)>0);
-    if(nw.length&&!confirm('下面這幾位這次新填了健保眷屬人數。「健保費（本人）」要填本人一口的金額，不是本人＋眷屬的合計，否則會重複扣：\n'
-      +nw.map(e=>{const H=Math.round(n(e.health_ins)),k=hdepVal(e.health_dep);return String(e.name||'')+'（'+String(e.emp_id||'')+'）：健保費 '+nf(H)+' × '+(1+k)+' 口 ＝ '+nf(H*(1+k));}).join('\n')
-      +'\n\n金額對就按「確定」儲存；健保費還是合計的話按「取消」，改成本人一口的金額再存。')) return false;
+    const HO=typeof HORIG!=='undefined'?HORIG:null, dv=v=>hdepVal(v)||0, ds=v=>dv(v)?String(dv(v)):'空白';
+    const nw=MASTER.filter(e=>{ if(!e) return false; const o=HO&&HO.get(e), k=dv(e.health_dep);
+      return (!e.hdep_v&&k>0&&n(e.health_ins)>0)||(!!o&&(n(o.ins)!==n(e.health_ins)||dv(o.dep)!==k)); });
+    if(nw.length&&!confirm('下面這幾位的健保費或健保眷屬人數這次有改，請先確認每月扣款。「健保費（本人）」要填本人一口的金額，不是本人＋眷屬的合計（否則會重複扣）；有眷屬要另填眷屬人數，眷屬人數空白＝只扣本人一口：\n'
+      +nw.map(e=>{ const o=HO&&HO.get(e), H=Math.round(n(e.health_ins)), k=dv(e.health_dep);
+        const ch=o?[n(o.ins)!==n(e.health_ins)?'健保費 '+nf(Math.round(n(o.ins)))+' → '+nf(H):'',dv(o.dep)!==k?'眷屬 '+ds(o.dep)+' → '+ds(e.health_dep):''].filter(Boolean).join('、'):'';
+        return String(e.name||'')+'（'+String(e.emp_id||'')+'）：'+(k>0?'健保費 '+nf(H)+' × '+(1+k)+' 口 ＝ '+nf(H*(1+k)):'健保費 '+nf(H)+'，眷屬人數空白＝只扣本人一口')+(ch?'（'+ch+'）':''); }).join('\n')
+      +'\n\n金額對就按「確定」儲存；不對（例如健保費還是合計、或忘了填眷屬人數）按「取消」，改好再存。')) return false;
   }
   return saveFX(btn,'儲存主檔',async()=>{
     writeFence();   // 寫入柵欄（送出時，2026-11-23）
     const sentM=MASTER;
     const r=await wpost('payroll_master_set',{master:MASTER});
     // 健保兩欄存好後的值（後端 payHdepTokMap_，Codex 2026-12-11 擋項②）：換上，同一頁再存才不會被當成舊分頁；回應沒帶＝沒人填眷屬（或舊後端）→ 拿掉
-    if(r.ok) sentM.forEach(e=>{ if(!e) return; const t=r.hdep_v&&r.hdep_v[String(e.emp_id==null?'':e.emp_id).trim()]; if(t) e.hdep_v=t; else delete e.hdep_v; });
+    if(r.ok) sentM.forEach(e=>{ if(!e) return; const t=r.hdep_v&&r.hdep_v[String(e.emp_id==null?'':e.emp_id).trim()]; if(t) e.hdep_v=t; else delete e.hdep_v; if(typeof HORIG!=='undefined') HORIG.delete(e); });   // 存好＝新的「讀出時的值」，下面 renderEmp 重記
     if(!r.ok){toast('儲存失敗：'+(r.message||r.error||''),true);return false}
     writeFence();   // 寫入柵欄（成功時）
     renderEmp();toast('主檔已儲存');return true;
