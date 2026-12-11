@@ -299,6 +299,7 @@ const baseHtml = async (stores) => { const b = load({ src: BASE_SRC, stores }); 
     c.T.st.info = { ok: true, requests: [PROOF_REQ] };
     const box = c.T.proofBox(PROOF_REQ); pickFile(c, box); await settle();
     assert.strictEqual(c.T.st.busy, true); assert.strictEqual(sel(c).disabled, true, '補附上傳中下拉停用');
+    assert(/上傳中…/.test(box.textContent), '補附上傳中畫面要有「上傳中…」（曾被行尾註解吃掉）');
     choose(c, 'm0'); await settle(); assert.strictEqual(gcalls(c, 'line_hub_req_join').length, 0, '補附進行中不開始加入'); assert.strictEqual(c.confirms.length, 0);
     choose(c, '1'); await settle(); assert.strictEqual(c.T.st.store.code, 'hq', '普通店別下拉在 busy 時也不動作');
     c.T.st.store = c.T.st.init.stores.filter((x) => x.code === 'mztjs')[0];   // 模擬舊版會中招的時序：上傳期間店別被換成別家

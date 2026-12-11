@@ -1484,7 +1484,8 @@
     fi.addEventListener('change', function () {
       var f = fi.files[0]; if (!f || st.busy || st.joining) return;
       st.busy = true; btn.disabled = true;
-      st.lockedStore = st.store; lockStoreSel(true);   // 按下當下鎖定店：上傳完才送 req_attach，這中間店別變了也送回原店（2026-12-12；storeDef() 在 lockedStore 有值時取它） msg.innerHTML = ''; msg.appendChild(h('div', { class: 'rq-muted', text: '上傳中…' }));
+      st.lockedStore = st.store; lockStoreSel(true);   // 按下當下鎖定店：上傳完才送 req_attach，這中間店別變了也送回原店（2026-12-12；storeDef() 在 lockedStore 有值時取它）
+      msg.innerHTML = ''; msg.appendChild(h('div', { class: 'rq-muted', text: '上傳中…' }));
       withAttach(f).then(function (aid) {
         // 同一次送出的兩段：上傳一次，兩張各呼叫一次 req_attach（後端不改）；一張就跟以前一樣
         return members.reduce(function (pr, m) {
