@@ -276,6 +276,41 @@ function payTmWrap_(handlers) {
   });
 }
 
+/* ═══════════════════ 請假選項計時（2026-12-12，只量不改；請求欄位 tm_probe）BEGIN ═══════════════════
+ * 只包 payroll_leave_options。開關＝這次請求 body.tm_probe === true（布林 true；'true'、1 等其他值一律當沒帶）。不讀 PAY_TIMING、不讀任何屬性。
+ * 帶了、是管理金鑰（見下）、回應 ok:true、不是 lock_only → 回應最後多一個 _timing（格式同 PAY_TIMING resp，段落名 lo.*）＋一行 PAY_TIMING 執行紀錄。
+ * 沒帶（現有所有呼叫端）→ 直接呼叫原 handler，跟改版前逐位元組相同。不寫試算表、不寫屬性、不碰 CacheService；計時出錯一律吞掉。
+ * 不能併進 PAY_TM_ACTIONS_：payBrWrap_ 也照那份清單包（會把請假選項帶進一次讀回多張）；PAY_TIMING 已是 resp 時副本對帳會整包不一致。
+ * 只給管理金鑰（2026-12-12 外部審查擋項）：_timing 有別店申請分頁列數、集團主檔列數、別店家數，主管只該看本店額度。
+ *   所以先判「是不是不帶範圍的管理金鑰」（同 checkAdmin：只比 CONFIG.ADMIN_KEY 常數，不讀屬性、不碰試算表、不寫紀錄），
+ *   不是（主管金鑰、同仁、金鑰錯、帶門市範圍的會計）＝跟沒帶旗標一樣直接呼叫原 handler，不開計時、不讀時鐘、不多寫紀錄。 */
+function payTmProbeAdmin_(body) {
+  try { return (body.scope === undefined || body.scope === '*') && checkAdmin(body) === true; } catch (e) { return false; }
+}
+function payTmBeginProbe_(action, body) {
+  if (PAY_TM_) return null;
+  try {
+    const t = payTmClock_();
+    if (typeof t !== 'number' || !isFinite(t)) return null;
+    PAY_TM_ = { action: payTmKey_(action), mode: 2, t0: t, last: t, seg: {}, io: {}, cnt: {}, oth: {}, body: body, st: undefined, bad: false };
+    return PAY_TM_;
+  } catch (e) { PAY_TM_ = null; return null; }
+}
+function payTmProbeWrap_(handlers) {
+  const action = 'payroll_leave_options', inner = handlers[action];
+  if (typeof inner !== 'function') return;
+  handlers[action] = function (body) {
+    if (!body || typeof body !== 'object' || body.tm_probe !== true || body.lock_only === true || !payTmProbeAdmin_(body)) return inner(body);
+    const fr = payTmBeginProbe_(action, body);
+    if (!fr) return inner(body);
+    let res, out = null, threw = true;
+    try { res = inner(body); threw = false; }
+    finally { out = payTmEnd_(fr, threw ? undefined : res, threw); }
+    return (res && typeof res === 'object' && res.ok === true) ? payTmAttach_(fr, out, res) : res;
+  };
+}
+/* ═══════════════════ 請假選項計時 END ═══════════════════ */
+
 /* ═══════════════════ 分頁工具 ═══════════════════ */
 
 function paySheet(kind) {
@@ -10986,6 +11021,7 @@ function handlePayrollLeaveOptions(body) {
   const st = payStore(body.store);
   const deny = payLeaveAuth_(body, st);
   if (deny) return deny;
+  payTmMark_('lo.auth');   // 請假選項計時
 
   const ym = /^\d{4}-\d{2}$/.test(String(body.ym || '')) ? body.ym : nowTaipeiIso().slice(0, 7);
   // lock_only（2026-11-15，鎖月後考勤不能再動）：營運系統每次核定前只想知道「這家店這個月鎖了沒」，
@@ -11000,11 +11036,13 @@ function handlePayrollLeaveOptions(body) {
   const kzHide = !!payKzFrom_();
   const types = payLeaveTypes(st).filter(function (t) { return (compOn || !payIsCompType(t)) && !(kzHide && payIsKzType(t)); });
   const cfg = payConfig(st);
+  payTmMark_('lo.types_cfg');   // 請假選項計時
   const master = payRead('master').filter(function (m) {
     return String(m.active).toLowerCase() === 'true' && payStore(m.store) === st;
   });
   let spans = [];
   try { spans = payRead('leave_span'); } catch (err) { spans = []; }
+  payTmMark_('lo.master_span');   // 請假選項計時
 
   // 額度要看「整個曆年」，含本月已請的——與計薪的 used_before 不同，這裡是給主管當下判斷用
   const dayH = payLeaveDayHours(cfg);
@@ -11012,9 +11050,11 @@ function handlePayrollLeaveOptions(body) {
   master.forEach(function (e) { nameToEmp[String(e.name).trim()] = String(e.emp_id); });
   // leave 分頁 ＋ 手動工時兩個來源（見 payLeaveFlatRows）。同仁端走同一支，兩邊數字保證一致。
   const flat = payLeaveFlatRows(st, types, nameToEmp, payLeavePicker_(st, master, master), ym);
+  payTmMark_('lo.flat');   // 請假選項計時
   const quotas = {};
   let compBook = null;
   try { compBook = compOn ? payCompMonthBook(ym) : null; } catch (err) { compBook = null; }
+  payTmMark_('lo.book_new');   // 請假選項計時
   const compCode = (types.filter(payIsCompType)[0] || {}).code || PAY_COMP_CODE;   // 表上自訂的補休列 code 可能不是 comp
   master.forEach(function (e) {
     quotas[String(e.emp_id)] = payLeaveUsage(String(e.emp_id), ym, types, cfg, null, flat, spans);
@@ -11023,6 +11063,7 @@ function handlePayrollLeaveOptions(body) {
       const ftv = payFtOfRows_(master.filter(function (x) { return String(x.emp_id) === String(e.emp_id); }));   // 空白、同店同工號說法不一＝不給（不擋）
       if (ftv !== null) quotas[String(e.emp_id)].menstrual.ft = ftv;
     }
+    payTmMark_('lo.usage');   // 請假選項計時
     // 補休帳（2026-11-01 改每月加減結算）：值班核定頁的下拉標「本月剩 N 小時」；只有計時反灰，餘額不夠也照常核定（可以先休後補）
     if (compBook) {
       try {
@@ -11031,11 +11072,14 @@ function handlePayrollLeaveOptions(body) {
         quotas[String(e.emp_id)][compCode] = cs;
       } catch (err) { /* 算不出來就沒有額度提示，不擋核定 */ }
     }
+    payTmMark_('lo.comp');   // 請假選項計時
   });
   // locked（2026-11-13，營運系統「人資退回給店長重核」，Eason 鎖月 A）：這家店這個月薪資是否已「鎖定本月」（payroll_run status=final）。唯讀，不影響任何計算；
   //   讀不到 payroll_run 就不給這欄（營運系統當作「不知道」，照樣可退回但提示）
   let locked;
   try { locked = payMonthLocked_(payRead('run'), ym, st); } catch (err) { locked = undefined; }
+  payTmMark_('lo.locked');   // 請假選項計時
+  payTmCnt_('lo.emp', master.length);   // 請假選項計時
   return Object.assign({ ok: true, store: st, ym: ym, types: types, quotas: quotas,
            day_hours: dayH, rule_parental: PAY_PARENTAL,
            // 期限規則要用：某人某假別的事件日（結婚登記日／分娩日…），前端據此擋過期的假
@@ -11690,6 +11734,7 @@ const PAYROLL_HANDLERS = {
 payScopeWrap_(PAYROLL_HANDLERS);
 payBrWrap_(PAYROLL_HANDLERS);   // 一次讀回多張（PAY_BATCH_READ，2026-12-06）：只包 payroll_month／calc／finalize／input_set（＋payroll_status 帶 batch_read 時附比對紀錄）；關＝直接呼叫原 handler
 payTmWrap_(PAYROLL_HANDLERS);   // 分段計時（PAY_TIMING，2026-11-29）：只包 payroll_month／calc／finalize／input_set；沒開＝直接呼叫原 handler
+payTmProbeWrap_(PAYROLL_HANDLERS);   // 請假選項計時（2026-12-12）：只包 payroll_leave_options，body.tm_probe===true 才量；沒帶＝直接呼叫原 handler
 PAYROLL_HANDLERS.redo_lock_bypass_set = handlePayRedoBypassSet_;   // 緊急關閉「核定之後又核准的單」鎖月擋（2026-12-10；光復指令碼屬性滿 50 個，同 trip_cover_set 掛在包裝之後、自己驗金鑰與範圍）
 
 // ---------- 損益系統唯讀端點（T14，mala-pnl-auto#15） ----------

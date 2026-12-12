@@ -159,6 +159,7 @@ const PRE_GUARDS = [
  ]
 ];
 module.exports = function stripHealthDep(src) {
+  src = require('./strip-lo-timing')(String(src));   // 2026-12-12 請假選項計時（perf/leave-opt-timing）疊在最上面，先拿掉；原始碼本來就沒有＝原樣
   if (!/health_dep|payHealthDed_/.test(src)) return src;
   let s = src;
   if (/payHdepStale_|PAY_HCHG_FROM/.test(s)) PRE_GUARDS.forEach(function (p, i) {
@@ -177,7 +178,7 @@ module.exports = function stripHealthDep(src) {
 /* 只拿掉 2026-12-11 三道防線（PRE_GUARDS），保留 #318 健保眷屬人數本身：給「本版＝90d02c7（#318）＋別的功能＋防線」的逐字比對用（tests/redo-lock.test.js ⑤）。
  * 沒有防線字樣＝原樣回傳；有就每段剛好 1 次，對不上丟錯；拿完不可再有防線字樣。 */
 module.exports.guards = function stripHdepGuards(src) {
-  let s = String(src);
+  let s = require('./strip-lo-timing')(String(src));   // 2026-12-12 請假選項計時：同上先拿掉
   if (!/payHdepStale_|PAY_HCHG_FROM/.test(s)) return s;
   PRE_GUARDS.forEach(function (p, i) {
     const n = s.split(p[0]).length - 1;
