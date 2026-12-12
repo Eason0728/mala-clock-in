@@ -4,7 +4,11 @@
  * 不可降的標準（主管硬界線：會影響薪資金額的都要擋）：這次只加計時記號與一個「由請求欄位 tm_probe===true 啟用」的包裝；
  *   ・沒帶旗標（或旗標不是布林 true：'true'、1、{}、false、null…）的請求，回應與改版前逐位元組相同，
  *     連試算表格子、開表／找分頁／讀格子的順序與次數、getProperty、CacheService、console 都相同；
- *   ・帶旗標：回應 ＝ 改版前的回應 ＋ 最後多一個 _timing；其餘逐位元組相同；整個過程不讀任何屬性（尤其 PAY_TIMING）；
+ *   ・帶旗標＋管理金鑰（不帶門市範圍或範圍 '*'）：回應 ＝ 改版前的回應 ＋ 最後多一個 _timing；其餘逐位元組相同；
+ *     屬性呼叫不新增、跟基準相同（原 handler 本來就會讀 KUANGZHI_FROM，所以不是「零次 getProperty」），探針自己不讀 PAY_TIMING；
+ *     _timing 的欄位是 v、action、ms、res、seg、io、cnt（不是只有 seg／io／cnt）；
+ *   ・帶旗標但不是管理金鑰（主管金鑰、金鑰錯、帶門市範圍的會計…）：跟沒帶旗標完全一樣（外部審查 2026-12-12 擋項：
+ *     _timing 有別店申請分頁列數、集團主檔列數、別店家數，不能給主管看）；
  *   ・薪資試算、開月、鎖定、存工時等其他動作帶旗標，也完全不受影響。
  * 基準固定 origin/main 8907935（Payroll.gs sha1 13ffa16d…＝光復服務中 @382）。假 Apps Script＝tests/helpers/gs-sandbox.js。全部虛構資料。
  * 環境變數 LO_TIMING_NEW＝改拿別的 Payroll.gs 當「新版」（突變驗證用：把包裝改成不看旗標一律加 _timing，B 要紅）。
@@ -194,7 +198,7 @@ VARIANTS.forEach(([vn, xm]) => TIMINGS.forEach((tm) => {
 console.log('\n══ C 帶旗標 ══');
 const FAKE_CLOCK = 'payTmClock_ = (function () { var n = 0; return function () { n += 5; return 1000000 + n; }; })();';
 const KEY_RE = /^[a-z0-9_.]{1,60}$/;
-const OKREQS = REQS.filter(([rn]) => /^(管理金鑰 本店 1[01] 月|管理金鑰 本店 沒帶|管理金鑰 支援店|主管金鑰 本店|主管金鑰 支援店)/.test(rn));
+const OKREQS = REQS.filter(([rn]) => /^(管理金鑰 本店 1[01] 月|管理金鑰 本店 沒帶|管理金鑰 支援店)/.test(rn)).concat([['管理金鑰 範圍 *', LEAVE({ scope: '*' })]]);
 VARIANTS.forEach(([vn, xm]) => TIMINGS.forEach((tm) => {
   const A = mkWorld(BASE_SRC, xm, tm), N = mkWorld(NEW_SRC, xm, tm);
   N.run(FAKE_CLOCK);
@@ -241,27 +245,32 @@ VARIANTS.forEach(([vn, xm]) => TIMINGS.forEach((tm) => {
     [true, true, true, true], 'C 有支援店帳號的世界：_timing 的 io 有 open.self、read.*、clock.own／other.*，stores_other ≥ 1（既有掛勾真的記到）');
 }
 
-// ───────────── D：帶旗標但沒過金鑰、或 lock_only ─────────────
-console.log('\n══ D 帶旗標但 unauthorized／lock_only／no_clock_ss ══');
+// ───────────── D：帶旗標但不是管理金鑰（含主管金鑰成功）、沒過金鑰、或 lock_only ─────────────
+console.log('\n══ D 帶旗標但不是管理金鑰／unauthorized／lock_only／no_clock_ss ══');
 VARIANTS.forEach(([vn, xm]) => {
   const A = mkWorld(BASE_SRC, xm, 'resp'), N = mkWorld(NEW_SRC, xm, 'resp');
   let clockCalls = 0;
   N.run(FAKE_CLOCK + ' var __orig = payTmClock_; globalThis.__cc = 0; payTmClock_ = function () { globalThis.__cc++; return __orig(); };');
-  const DREQS = REQS.filter(([rn]) => /^(lock_only|沒帶任何金鑰|管理金鑰打錯|主管金鑰打錯|主管金鑰 未建門市)/.test(rn));
-  const bad = [], lockCon = [], clk = [];
+  const DREQS = REQS.filter(([rn]) => /^(主管金鑰 本店|主管金鑰 支援店|lock_only|沒帶任何金鑰|管理金鑰打錯|主管金鑰打錯|主管金鑰 未建門市)/.test(rn)).concat([
+    ['管理金鑰＋負責門市範圍（會計，SSLGF）', LEAVE({ scope: ['SSLGF'] })],
+    ['管理金鑰＋負責門市範圍（會計，支援店 SSLHQ）', LEAVE({ store: 'SSLHQ', scope: ['SSLHQ'] })],
+    ['管理金鑰＋空範圍', LEAVE({ scope: [] })],
+    ['主管金鑰＋假冒範圍 *（沒有管理金鑰）', MGR({ scope: '*' })],
+    ['主管金鑰＋管理金鑰打錯', MGR({ admin_key: 'NOPE' })],
+    ['管理金鑰型別不對（數字）', LEAVE({ admin_key: 123 })],
+  ]);
+  const bad = [], clk = [], okMgr = [];
   DREQS.forEach(([rn, body]) => {
-    const a = obs(A, body), n = obs(N, withFlag(body, true));
-    if (n.text !== a.text || n.snap !== a.snap || /_timing/.test(n.text)) bad.push(rn + '：回應或格子與基準不同');
-    ['log', 'val', 'prop', 'cache'].forEach((k) => { if (JSON.stringify(n[k]) !== JSON.stringify(a[k])) bad.push(rn + '：' + k + ' 不同'); });
+    const a = obs(A, body), c0 = N.run('globalThis.__cc'), n = obs(N, withFlag(body, true));
+    if (N.run('globalThis.__cc') !== c0) clk.push(rn);
+    if (/"ok":true/.test(a.text) && /"quotas"/.test(a.text)) okMgr.push(rn);
+    if (/_timing/.test(n.text)) bad.push(rn + '：回應出現 _timing');
+    const d = diffKeys(a, n); if (d.length) bad.push(rn + '：' + d.join(','));
     if (n.tm !== null) bad.push(rn + '：PAY_TM_ 沒歸零');
-    if (/^lock_only/.test(rn)) { if (JSON.stringify(n.con) !== JSON.stringify(a.con)) lockCon.push(rn); }
-    else if (n.con.length !== a.con.length + 1 || !/^PAY_TIMING /.test(n.con[n.con.length - 1])) lockCon.push(rn + '（錯誤回應只多一行執行紀錄）');
   });
-  eq(bad, [], 'D ' + vn + '：帶 tm_probe:true 但 unauthorized／no_clock_ss／lock_only → 回應、格子、讀表跟基準逐位元組相同、沒有 _timing');
-  eq(lockCon, [], 'D ' + vn + '：lock_only 完全不計時（console 不變、不讀時鐘）；錯誤回應最多多一行 PAY_TIMING 執行紀錄');
-  const before = N.run('globalThis.__cc');
-  obs(N, withFlag(LEAVE({ lock_only: true }), true)); obs(N, withFlag(MGR({ lock_only: true }), true));
-  eq(N.run('globalThis.__cc') - before, 0, 'D ' + vn + '：lock_only 帶旗標時一次時鐘都沒讀');
+  eq(bad, [], 'D ' + vn + '：帶 tm_probe:true 但不是管理金鑰（主管金鑰成功也算）／unauthorized／no_clock_ss／lock_only／帶範圍 → 回應、格子、開表／讀格子順序與次數、屬性、快取、console 跟基準逐位元組相同、沒有 _timing');
+  eq(clk, [], 'D ' + vn + '：以上請求帶旗標時一次時鐘都沒讀（沒開計時）');
+  eq(okMgr.filter((x) => /^主管金鑰 (本店|支援店)|範圍（會計/.test(x)).length >= 3, true, 'D ' + vn + '：比對不是空轉（主管金鑰／會計範圍成功拿到額度 ' + okMgr.length + ' 筆）');
 });
 
 // ───────────── E：計時自己出錯，業務不受影響 ─────────────

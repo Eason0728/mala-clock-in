@@ -278,9 +278,15 @@ function payTmWrap_(handlers) {
 
 /* ═══════════════════ 請假選項計時（2026-12-12，只量不改；請求欄位 tm_probe）BEGIN ═══════════════════
  * 只包 payroll_leave_options。開關＝這次請求 body.tm_probe === true（布林 true；'true'、1 等其他值一律當沒帶）。不讀 PAY_TIMING、不讀任何屬性。
- * 帶了、回應 ok:true（過了金鑰）、不是 lock_only → 回應最後多一個 _timing（格式同 PAY_TIMING resp，段落名 lo.*）＋一行 PAY_TIMING 執行紀錄。
+ * 帶了、是管理金鑰（見下）、回應 ok:true、不是 lock_only → 回應最後多一個 _timing（格式同 PAY_TIMING resp，段落名 lo.*）＋一行 PAY_TIMING 執行紀錄。
  * 沒帶（現有所有呼叫端）→ 直接呼叫原 handler，跟改版前逐位元組相同。不寫試算表、不寫屬性、不碰 CacheService；計時出錯一律吞掉。
- * 不能併進 PAY_TM_ACTIONS_：payBrWrap_ 也照那份清單包（會把請假選項帶進一次讀回多張）；PAY_TIMING 已是 resp 時副本對帳會整包不一致。 */
+ * 不能併進 PAY_TM_ACTIONS_：payBrWrap_ 也照那份清單包（會把請假選項帶進一次讀回多張）；PAY_TIMING 已是 resp 時副本對帳會整包不一致。
+ * 只給管理金鑰（2026-12-12 外部審查擋項）：_timing 有別店申請分頁列數、集團主檔列數、別店家數，主管只該看本店額度。
+ *   所以先判「是不是不帶範圍的管理金鑰」（同 checkAdmin：只比 CONFIG.ADMIN_KEY 常數，不讀屬性、不碰試算表、不寫紀錄），
+ *   不是（主管金鑰、同仁、金鑰錯、帶門市範圍的會計）＝跟沒帶旗標一樣直接呼叫原 handler，不開計時、不讀時鐘、不多寫紀錄。 */
+function payTmProbeAdmin_(body) {
+  try { return (body.scope === undefined || body.scope === '*') && checkAdmin(body) === true; } catch (e) { return false; }
+}
 function payTmBeginProbe_(action, body) {
   if (PAY_TM_) return null;
   try {
@@ -294,7 +300,7 @@ function payTmProbeWrap_(handlers) {
   const action = 'payroll_leave_options', inner = handlers[action];
   if (typeof inner !== 'function') return;
   handlers[action] = function (body) {
-    if (!body || typeof body !== 'object' || body.tm_probe !== true || body.lock_only === true) return inner(body);
+    if (!body || typeof body !== 'object' || body.tm_probe !== true || body.lock_only === true || !payTmProbeAdmin_(body)) return inner(body);
     const fr = payTmBeginProbe_(action, body);
     if (!fr) return inner(body);
     let res, out = null, threw = true;
