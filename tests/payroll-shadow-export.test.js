@@ -273,7 +273,7 @@ console.log('══ 2) 白名單 ══');
   chk('  w2 的 hol_emp 只有 ym、date、store、emp_id（不抄 name／note／updated_at）', wl.hol_emp, ['ym', 'date', 'store', 'emp_id']);
   chk('  w2 的 input 不抄兩個 label、bonus 不抄 label／memo、leave_span 不抄 name／memo',
     [wl.input.filter((c) => /label|updated_at/.test(c)), wl.bonus.filter((c) => /label|memo|updated_at/.test(c)), wl.leave_span.filter((c) => /name|memo|updated_at/.test(c))], [[], [], []]);
-  chk('  版本號不認得 → whitelist_version_mismatch（w3 2026-12-07 起認得，改用 w4）', ask(w, { whitelist_version: 'w4' }), { ok: false, error: 'whitelist_version_mismatch' });
+  chk('  版本號不認得 → whitelist_version_mismatch（w3 2026-12-07、w4 2026-12-12 起認得，改用 w5）', ask(w, { whitelist_version: 'w5' }), { ok: false, error: 'whitelist_version_mismatch' });
   chk('  沒帶版本號 → whitelist_version_mismatch', ask(w, { whitelist_version: undefined }), { ok: false, error: 'whitelist_version_mismatch' });
   chk('  版本號是物件原型上的名字（constructor）→ 不認', ask(w, { whitelist_version: 'constructor' }), { ok: false, error: 'whitelist_version_mismatch' });
 }

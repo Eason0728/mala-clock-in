@@ -148,7 +148,7 @@ console.log('══ 1) 沒呼叫 w3 時，其餘行為與改版前（' + BASE.sl
     ['w1 匯出 2026-11', { action: 'payroll_shadow_export', admin_key: ADMIN, ym: '2026-11', whitelist_version: 'w1' }],
     ['w2 錯金鑰', { action: 'payroll_shadow_export', admin_key: 'WRONG', ym: '2026-11', whitelist_version: 'w2' }],
     ['w2 壞月份', { action: 'payroll_shadow_export', admin_key: ADMIN, ym: '2026-13', whitelist_version: 'w2' }],
-    ['不認得的版本 w4', { action: 'payroll_shadow_export', admin_key: ADMIN, ym: '2026-11', whitelist_version: 'w4' }],
+    ['不認得的版本 w5（w4 2026-12-12 起認得）', { action: 'payroll_shadow_export', admin_key: ADMIN, ym: '2026-11', whitelist_version: 'w5' }],
     ['payroll_get', { action: 'payroll_get', admin_key: ADMIN, ym: '2026-11' }],
     ['payroll_calc 試算（dry_run）', { action: 'payroll_calc', admin_key: ADMIN, ym: '2026-11', store: 'SSLGF', dry_run: true }],
     ['payroll_month', { action: 'payroll_month', admin_key: ADMIN, ym: '2026-10', store: 'SSLGF' }],
@@ -159,14 +159,14 @@ console.log('══ 1) 沒呼叫 w3 時，其餘行為與改版前（' + BASE.sl
     try { ra = a.post(body); } catch (e) { ra = { threw: String(e && e.message) }; }
     try { rb = b.post(body); } catch (e) { rb = { threw: String(e && e.message) }; }
     chk('  ' + lab + '：回應逐字相同', JSON.stringify(rb) === JSON.stringify(ra), true);
-    if (!/錯金鑰|壞月份|w4/.test(lab)) chk('  ' + lab + '：是成功的回應（比的是有內容的東西）', [rb && rb.ok, JSON.stringify(rb).length > 200], [true, true]);
+    if (!/錯金鑰|壞月份|w5/.test(lab)) chk('  ' + lab + '：是成功的回應（比的是有內容的東西）', [rb && rb.ok, JSON.stringify(rb).length > 200], [true, true]);
     chk('  ' + lab + '：跑完後分頁、屬性、觸發器、寫入紀錄逐字相同', [snapOf(b) === snapOf(a), JSON.stringify(b.writes) === JSON.stringify(a.writes)], [true, true]);
   }
   const a = world(baseSheets(), OLD), b = world(baseSheets());
   chk('  w1／w2 白名單常數與改版前相同', [b.F('JSON.stringify(PAY_SHADOW_W1_)') === a.F('JSON.stringify(PAY_SHADOW_W1_)'), b.F('JSON.stringify(PAY_SHADOW_W2_)') === a.F('JSON.stringify(PAY_SHADOW_W2_)')], [true, true]);
   const fnSrc = (src, name) => { const i = src.indexOf('function ' + name + '('); return src.slice(i, src.indexOf('\n}\n', i)); };
-  chk('  handlePayrollShadowExport 本體只多一行 w3 分流', fnSrc(GS, 'handlePayrollShadowExport').split('\n').filter((l) => fnSrc(OLD.P, 'handlePayrollShadowExport').split('\n').indexOf(l) < 0).map((l) => l.trim()),
-    ["if (ver === 'w3') return payShadowExportW3_(ym, curYm);   // w3 另走一支（w1／w2 下面的程式一個字沒動）"]);
+  chk('  handlePayrollShadowExport 本體只多 w3、w4 兩行分流（w4＝2026-12-12 加；W3 上線前的基準版沒有這兩行）', fnSrc(GS, 'handlePayrollShadowExport').split('\n').filter((l) => fnSrc(OLD.P, 'handlePayrollShadowExport').split('\n').indexOf(l) < 0).map((l) => l.trim()),
+    ["if (ver === 'w3') return payShadowExportW3_(ym, curYm);   // w3 另走一支（w1／w2 下面的程式一個字沒動）", "if (ver === 'w4') return payShadowExportW3_(ym, curYm, 'w4');   // w4＝w3 的讀法與轉換，只有白名單多 master.health_dep（同一支，傳版本）"]);
 }
 
 console.log('══ 2) 誰能呼叫 ══');

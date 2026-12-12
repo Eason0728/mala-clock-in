@@ -33,7 +33,8 @@ eq(sha1(BASE_SRC).slice(0, 8), '13ffa16d', 'A 基準 8907935 的 Payroll.gs sha1
 eq(/tm_probe|payTmProbeWrap_|payTmBeginProbe_|lo\.auth/.test(BASE_SRC), false, 'A 基準本來就沒有 tm_probe／包裝／記號');
 eq(/function payTmProbeWrap_\(/.test(NEW_SRC) && /payTmProbeWrap_\(PAYROLL_HANDLERS\)/.test(NEW_SRC), true, 'A 新版有包裝與掛載（比對不是空轉）');
 let strippedNew = null, stripErr = '';
-try { strippedNew = require('./helpers/strip-lo-timing')(NEW_SRC); } catch (e) { stripErr = e.message; }
+try { strippedNew = require('./helpers/strip-lo-timing')(require('./helpers/strip-shadow-w4')(NEW_SRC)); }   // 影子匯出 w4（2026-12-12）先拿掉，基準 8907935 沒有它
+   catch (e) { stripErr = e.message; }
 eq(stripErr, '', 'F strip-lo-timing 對新版不丟錯（區段、掛載、9 行記號各剛好一處）');
 eq(strippedNew === BASE_SRC, true, 'F strip-lo-timing(新版) 與 8907935 逐位元組相同');
 eq(strippedNew && sha1(strippedNew).slice(0, 8), '13ffa16d', 'F 拿掉之後 sha1 開頭 ＝ 13ffa16d');

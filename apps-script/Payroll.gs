@@ -12631,13 +12631,23 @@ const PAY_SHADOW_W3_ = (function () {
   o.props = ['key', 'value'];
   return o;
 })();
+/* w4（2026-12-12；主管 12/10「w4 匯出白名單加健保眷屬人數」）＝w3＋master.health_dep（健保眷屬人數，2026-12-11 上線，payHealthDed_ 讀它算健保自付）。就這一欄，其他表、其他欄一個都沒動。
+ *   主檔分頁還沒有 health_dep 欄（沒人填過、欄還沒建）＝不放這個鍵（payShadowPick_／payShadowReadBounded_ 的既有規則），w4 回應就跟 w3 逐欄相同。
+ *   值照主檔儲存格原樣出（不轉型、不正規化：「0.0」「-0」「4」照原樣給，解析與上限一樣由計算端 payHdepParse_ 做）。
+ *   w1／w2／w3 的回應與改版前逐位元組相同（tests/payroll-shadow-export-w4.test.js）。權限檢查（checkAdmin、PAY_SCOPE_ADMIN_ONLY）、版本與月份檢查一個字沒動。 */
+const PAY_SHADOW_W4_ = (function () {
+  const o = {};
+  Object.keys(PAY_SHADOW_W3_).forEach(function (t) { o[t] = PAY_SHADOW_W3_[t].slice(); });
+  o.master = o.master.concat(['health_dep']);
+  return o;
+})();
 /* 匯出的指令碼屬性白名單（逐一列名，不用排除法）：薪資試算路徑（handlePayrollCalc）會讀、而且不是金鑰的開關。
  *   KUANGZHI_FROM：曠職生效日（Code.gs kzFrom_，會動曠職扣款與績效歸零）；PAY_HOL_SOURCE：節日來源（缺節日列時決定回哪一種訊息）。
  *   不出：金鑰類（*_KEY／*_TOKEN／*_SECRET）、PAY_DIR_LIST（總監名單，含姓名；只影響提醒、不動金額）、計時與比對紀錄類（PAY_TIMING、PAY_BATCH_READ*）。
  *   要加一個鍵＝先問主管、兩邊（mini 端白名單）一起加。 */
 const PAY_SHADOW_PROPS_ = ['KUANGZHI_FROM', 'PAY_HOL_SOURCE'];
 const PAY_SHADOW_HIST_BACK_ = 12;
-const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_ };
+const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_, w4: PAY_SHADOW_W4_ };
 /* 每張表怎麼讀：month＝'ym' 只回這個月；'win13' 只回 ym 往前 12 個月 ～ 台北本月（手填工時；主管 2026-11-23 定案方案 b＋大腦補請求月之後到本月，見 PAY_SHADOW_INPUT_EARLY_）；false＝整張。need＝分頁不存在要回 no_sheet（其他分頁不存在＝空陣列）。
    max＝筆數上限（超過回 too_many_rows、不截斷）；master／config／store／run 2,000、item 60,000 照契約 4.2b，其餘依各表性質另定。 */
 const PAY_SHADOW_TABLES_ = {
@@ -12663,6 +12673,7 @@ function handlePayrollShadowExport(body) {
   const curYm = String(todayTaipeiStr()).slice(0, 7);   // 台北本月：月份檢查與手填工時範圍（win13 的上界）共用這一個時鐘
   if (!payShadowYmOk_(ym, curYm)) return { ok: false, error: 'bad_ym' };
   if (ver === 'w3') return payShadowExportW3_(ym, curYm);   // w3 另走一支（w1／w2 下面的程式一個字沒動）
+  if (ver === 'w4') return payShadowExportW3_(ym, curYm, 'w4');   // w4＝w3 的讀法與轉換，只有白名單多 master.health_dep（同一支，傳版本）
   const wl = PAY_SHADOW_WHITELISTS_[ver];
   const names = Object.keys(wl);
   const raw = {};
@@ -12759,8 +12770,8 @@ const PAY_SHADOW_W3_READ_ = [
 ];
 const PAY_SHADOW_W3_MAX_ = { run_hist: 30000, payout_hist: 20000, emp_stores: 20000, marriage_event: 5000 };
 
-function payShadowExportW3_(ym, curYm) {
-  const wl = PAY_SHADOW_W3_;
+function payShadowExportW3_(ym, curYm, ver) {
+  const wl = ver === 'w4' ? PAY_SHADOW_W4_ : PAY_SHADOW_W3_;
   const plan = PAY_SHADOW_W3_READ_;
   const raw = {};
   let changed = 0;
@@ -12874,7 +12885,7 @@ function payShadowExportW3_(ym, curYm) {
     if (tables[extra[i]].length > PAY_SHADOW_W3_MAX_[extra[i]]) return { ok: false, error: 'too_many_rows', table: extra[i], limit: 'rows' };
   }
   extra.concat(['props']).forEach(function (t) { counts[t] = tables[t].length; });
-  return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: 'w3', ym: ym,
+  return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: ver === 'w4' ? 'w4' : 'w3', ym: ym,
            generated_at: nowTaipeiIso(), counts: counts, flags: flags, tables: tables };
 }
 /** 打卡試算表 ID → SHA-256 前 16 碼（小寫十六進位）；空白＝''；前後有空白＝'!'（計入 flags.store_clock_ws，見 PAY_SHADOW_W3_ 註解）。不出原 ID。 */

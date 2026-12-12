@@ -160,6 +160,7 @@ const PRE_GUARDS = [
 ];
 module.exports = function stripHealthDep(src) {
   src = require('./strip-lo-timing')(String(src));   // 2026-12-12 請假選項計時（perf/leave-opt-timing）疊在最上面，先拿掉；原始碼本來就沒有＝原樣
+  src = require('./strip-shadow-w4')(src);   // 2026-12-12 影子匯出 w4（feat/payshadow-w4）：同上先拿掉；原始碼本來就沒有＝原樣
   if (!/health_dep|payHealthDed_/.test(src)) return src;
   let s = src;
   if (/payHdepStale_|PAY_HCHG_FROM/.test(s)) PRE_GUARDS.forEach(function (p, i) {
@@ -179,6 +180,7 @@ module.exports = function stripHealthDep(src) {
  * 沒有防線字樣＝原樣回傳；有就每段剛好 1 次，對不上丟錯；拿完不可再有防線字樣。 */
 module.exports.guards = function stripHdepGuards(src) {
   let s = require('./strip-lo-timing')(String(src));   // 2026-12-12 請假選項計時：同上先拿掉
+  s = require('./strip-shadow-w4')(s);   // 2026-12-12 影子匯出 w4：同上先拿掉
   if (!/payHdepStale_|PAY_HCHG_FROM/.test(s)) return s;
   PRE_GUARDS.forEach(function (p, i) {
     const n = s.split(p[0]).length - 1;
