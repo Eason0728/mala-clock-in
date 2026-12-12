@@ -290,6 +290,7 @@ console.log('\n════ 七、邊界：同名、跨店太多、mini 引擎�
     w.run(base ? cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/RelayG.gs'], { encoding: 'utf8' }) : fs.readFileSync(path.join(ROOT, 'apps-script', 'RelayG.gs'), 'utf8'));
     if (thr) { const real = w.sb.PropertiesService.getScriptProperties; w.sb.PropertiesService.getScriptProperties = () => { const pp = real(); return Object.assign({}, pp, { getProperty: (k) => { if (k === 'REQ_RELAX_DOC' && thr.n++ >= thr.from) throw new Error('讀不到'); return pp.getProperty(k); } }); }; }
     const r = w.sb.handleRelayPull_({ relay_key: 'RK-0123456789abcdef', with: { props: true } });
+    if (r && r.props) { delete r.props.REQ_BIND_FROM; delete r.props.REQ_STRICT_FROM; }   // 2026-12-09：REQ_BIND_FROM、REQ_STRICT_FROM 進了白名單，夾具設的值會被帶出去，這裡測別的東西所以拿掉再比（新鍵的測試在 relay-pull-seg2-props.test.js）
     return JSON.stringify(Object.assign({}, r, { now: '' }));
   };
   const rb = relay(true, { REQ_RELAX_DOC: null });

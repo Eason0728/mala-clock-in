@@ -17,7 +17,22 @@ var RELAYG_EVENT_COLS_ = ['ts', 'emp_id', 'type', 'lat', 'lng', 'distance_m', 'w
 var RELAYG_ROSTER_COLS_ = ['emp_id', 'name', 'key', 'device_id', 'device_bound_at', 'active', 'shift_in', 'shift_out', 'removed_at', 'line_user_id', 'line_bound_at', 'line_ok_at'];
 var RELAYG_PULL_MAX_ = 4000;           // relay_pull 一次最多回幾列
 var RELAYG_SHEETS_ = ['ot_month', 'sched_pub'];   // mini 擋卡規則會讀的其他分頁（Rest.gs 加班上限、Cap10.gs 班表）
-var RELAYG_PROPS_ = ['REST_RULE_ON', 'REST_CAP_ON', 'REST_OT_ON', 'KUANGZHI_FROM'];   // KUANGZHI_FROM（2026-11-26 曠職生效日）：mini 核定引擎跟 Google 同一個開關（有設才帶）
+/* mini 核定／擋卡引擎的指令碼屬性「只」來自 relay_pull 的 props：白名單內、Google 有設才帶（沒設＝不帶，回應跟沒這個鍵時逐字相同）。
+   會影響核定時數、遲到、假別、權限的開關／日期／名單一律要在這裡，否則 mini 讀不到就照預設值判，跟 Google 判得不一樣（2026-12-09 PR 491 演練：REQ_SEG2_KINDS；其餘八個＋名單類同日補齊）。
+   刻意不帶：金鑰類（RELAY_KEY、QR_SECRET、*_KEY、*_TOKEN）、資料夾／試算表 ID（REQ_ATTACH_FOLDER）、Google 自己的狀態（G_*、DUTY_AUTH、ATT_*、REFRESH_*）、薪資頁專用（PAY_*、KUANGZHI_LOCK_BLOCK）、只影響畫面的（SCHED_STORE_FROM、DZY_LINE_LIFF_URL）。
+   另有特例各自判定後才帶：CAP8_REST_ON、REQ_CARD_TRIP_COVER（只有 '1'）、REQ_RELAX_DOC（reqRelaxOn_）、DUTY_VER_STRICT（relayGVerStrictOut_）。 */
+var RELAYG_PROPS_ = [
+  'REST_RULE_ON', 'REST_CAP_ON', 'REST_OT_ON',
+  'KUANGZHI_FROM',                                   // 2026-11-26 曠職生效日：mini 核定引擎跟 Google 同一個開關
+  'REQ_SEG2_KINDS',                                  // 一次填兩段的類別（ot,leave,trip）：讀不到＝mini 回 seg2_off、申請頁不給「加第二段」
+  'REQ_BIND_FROM', 'REQ_STRICT_FROM', 'REQ_FT8_FROM', 'REQ_OT_PUNCH_FROM', 'REQ_CARD_REASON_FROM',   // 核定用的生效日／off 開關（沒設＝程式內預設日；填 off 才關）
+  'REQ_GAP_LATE_FROM', 'REQ_GAP_LATE_SCOPE',         // 缺口遲到（預設關）與範圍
+  'REQ_MENS_RULES', 'REQ_SICK_USED_UP',              // 生理假新規則、病假額度用完擋單（off 才關）
+  'REQ_PEND_BLOCK', 'REQ_LONE_OVER',                 // 保護性擋核定（off 才關）
+  'REQ_UPPER_ON', 'REQ_UPPER_EMPS',                  // 值班主管本人的單改由上層審：總開關＋跨店名單（權限）
+  'REQ_DEPT_EMPS', 'REQ_HOME_EMPS',                  // 部門同仁／不算本店支援的名單（emp_id JSON）
+  'REQ_DEPT_EMPS_LAST', 'REQ_HOME_EMPS_LAST'         // 上面兩份名單讀壞時 Google 退回用的上一份（Requests.gs reqEmpListProp_）
+];
 // P2-B 開頁只問 mini（2026-11-21）：公告副本跟 sheets 同一趟帶。只給打卡頁要的欄（不給 created_by）；分頁不存在也回表頭（mini 才知道「這家店沒有公告」）
 var RELAYG_NOTICE_COLS_ = ['id', 'text', 'active', 'ends_on', 'created_at'];
 // P3-1 原始列副本（2026-11-21，契約 dzy-mini-playbook docs/clock-to-mini/contracts/r-line.md）：with.rows／with.fp 才回，沒帶＝回應不變。
@@ -236,15 +251,24 @@ function relayGNoticesOut_(ss) {
    （沒設、空白、0／off／false／no 都是關；回應跟以前逐字相同，引擎讀到 null＝關，同一個判斷）。
    ⚠ 不帶 DUTY_AUTH 本身：引擎看到 mini 會對自己（沒簽名的呼叫）回 moved_to_mini＝切店後全擋。
    DutyFeed.gs 沒載入（這家店沒有 strict 這回事）＝不帶。props 一次整份換掉，所以 Google 關掉後下一次帶 props 引擎就跟著關。 */
-function relayGVerStrictOut_(p, props) {
+function relayGVerStrictOut_(all, props) {   // all＝relay_pull 那一次 getProperties() 整份（不再各自 getProperty，見 handleRelayPull_ 的屬性讀取預算）
   if (typeof dutyOnVal_ !== 'function' || typeof dutyAuthCfgOf_ !== 'function') return;
-  var on = dutyOnVal_(p.getProperty('DUTY_VER_STRICT')) || dutyAuthCfgOf_({ DUTY_AUTH: p.getProperty('DUTY_AUTH') }).mini;
+  var on = dutyOnVal_(relayGPropOf_(all, 'DUTY_VER_STRICT')) || dutyAuthCfgOf_({ DUTY_AUTH: relayGPropOf_(all, 'DUTY_AUTH') }).mini;
   if (on) props.DUTY_VER_STRICT = '1';
+}
+/* 屬性讀取預算（2026-12-13，PR 327 外部審查擋項）：Apps Script 每日屬性讀取額度 5 萬次（DutyFeed.gs 另有記），主要店 mini 每 30 秒拉一次（一天 2,880 次）。
+   白名單 22 鍵若逐鍵 getProperty，一次拉回就是 29 次讀取＝一天 83,520 次，超額後 relayKey_ 讀不到金鑰、relay_append 也被拒（mini 收的卡抄不回 Google）。
+   所以 relay_pull 帶 props 時屬性整份一次 getProperties() 取回，白名單、特例鍵、DUTY_VER_STRICT／DUTY_AUTH 都從這一份挑；語意跟逐鍵 getProperty 相同：
+   沒這個鍵（getProperty 回 null）＝不帶，空字串照帶。 */
+function relayGPropOf_(all, k) {   // 等於 getProperty(k)：整份裡沒有 → null
+  if (!all || !Object.prototype.hasOwnProperty.call(all, k)) return null;
+  var v = all[k];
+  return v === undefined ? null : v;
 }
 function handleRelayPull_(body) {
   if (!relayKeyOk_(body.relay_key)) return { ok: false, error: 'unauthorized' };
   relayGWatchSeen_();   // P2-D：記「mini 剛來過」（光復的停機通知觸發器看這個）
-  var ss = getSS(), key = relayKey_(), sh = ss.getSheetByName('events');
+  var ss = getSS(), key = body.relay_key, sh = ss.getSheetByName('events');   // relayKeyOk_ 已驗 body.relay_key === relayKey_()，不再多讀一次屬性（屬性讀取預算）
   var w = body['with'] || {};
   var out = { ok: true, v: RELAYG_VERSION, now: relayIsoNow_(), events: [], total: 0 };
   if (sh) {
@@ -289,15 +313,20 @@ function handleRelayPull_(body) {
   }
   if (w.props) {
     out.props = {};
+    // 屬性讀取預算：整份一次 getProperties()（算 1 次讀取），下面每個鍵都從這份挑。以前逐鍵 getProperty＝每次拉回讀 26 次（白名單 22＋特例 4）再加金鑰 2 次、RELAX 判斷 1 次＝29 次（RELAX 開時 30 次）；現在 3 次（RELAX 開時 4 次）（見 relayGPropOf_ 的說明）。
+    // 逐鍵時 CAP8／TRIP 兩行的讀屬性錯誤是吞掉的、白名單那行的讀屬性錯誤會往外丟：這裡維持同樣的行為（讀整份失敗 → 特例鍵略過，到白名單那步才丟）。
+    var all = null, allErr = null;
+    try { all = PropertiesService.getScriptProperties().getProperties(); } catch (e) { allErr = e; }
     // 休息日 8 小時（2026-12-03，Cap10.gs）：只有剛好是 '1'（開）才帶給 mini；其他值＝關＝不帶（relay_pull 回應跟改版前一樣，審查第 1 輪）
-    try { if (PropertiesService.getScriptProperties().getProperty('CAP8_REST_ON') === '1') out.props.CAP8_REST_ON = '1'; } catch (e) {}
+    if (relayGPropOf_(all, 'CAP8_REST_ON') === '1') out.props.CAP8_REST_ON = '1';
     // 出差單蓋住卡差（2026-12-07，Requests.gs reqTripCoverOn_）：同上，只有剛好是 '1' 才帶給 mini 核定引擎；關／沒設／填錯＝不帶（回應跟改版前一樣）
-    try { if (PropertiesService.getScriptProperties().getProperty('REQ_CARD_TRIP_COVER') === '1') out.props.REQ_CARD_TRIP_COVER = '1'; } catch (e) {}
-    var p = PropertiesService.getScriptProperties();
-    RELAYG_PROPS_.forEach(function (k) { var v = p.getProperty(k); if (v !== null) out.props[k] = v; });
-    relayGVerStrictOut_(p, out.props);   // 審查第 10 項：Google 實際採用的「版本讀不到就擋」（關＝不帶，回應不變）
+    if (relayGPropOf_(all, 'REQ_CARD_TRIP_COVER') === '1') out.props.REQ_CARD_TRIP_COVER = '1';
+    if (allErr) throw allErr;
+    RELAYG_PROPS_.forEach(function (k) { var v = relayGPropOf_(all, k); if (v !== null) out.props[k] = v; });
+    relayGVerStrictOut_(all, out.props);   // 審查第 10 項：Google 實際採用的「版本讀不到就擋」（關＝不帶，回應不變）
     // 考勤第 4 批 A01 開關（2026-12-03 Codex 擋項 5）：只有 Google 判定為「開」（Requests.gs reqRelaxOn_）才帶 REQ_RELAX_DOC；關／沒設／認不得＝不帶這個鍵，props 跟改之前完全相同，mini 拿不到鍵＝照擋
-    if (typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC')) { var rr = null; try { rr = p.getProperty('REQ_RELAX_DOC'); } catch (e) { rr = null; } if (rr !== null) out.props.REQ_RELAX_DOC = String(rr).trim(); }
+    // reqRelaxOn_ 自己讀一次屬性（reqProp_，1 次）；不改它的判定，所以這一個沒併進整份。判開之後值本身照舊再讀一次（只有開才多這 1 次；讀不到＝不帶鍵、不中斷，既有測試 att-ux-b4 RELAY-throw2 釘住）。
+    if (typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC')) { var rr = null; try { rr = PropertiesService.getScriptProperties().getProperty('REQ_RELAX_DOC'); } catch (e) { rr = null; } if (rr !== null) out.props.REQ_RELAX_DOC = String(rr).trim(); }
   }
   if (w.rows || w.fp) relayGRowsOut_(ss, out, !!w.rows, w.m_rows === true);   // P3-1：沒帶就完全不讀這幾張；with.m_rows:true（考勤正本）才多兩張打回留底
   if (w.mark === 'on' || w.mark === 'off') out.mark = relayGMarkOut_(ss, w.mark);   // P5-1：表頭註記（沒帶＝不碰）
