@@ -60,7 +60,7 @@ function world(src, { storeList, store, results, payday }) {
     document: { createElement: () => ({ click() {} }), body: { appendChild() {} } },
     URL: { createObjectURL: b => { blobs.push(b); return 'blob:x'; } },
     toast() {}, window: { print() {} },
-    costTotals: () => ({}), costRows: () => [], monUnsureStop: () => false, elecPending: () => false,
+    costTotals: () => ({}), costRows: () => [], monUnsureStop: () => false, readExportStop: () => false, elecPending: () => false,
   };
   vm.createContext(ctx);
   const consts = ['n', 'r2', 'nf', 'rf', 'esc', 'xlsText', 'ym', 'isExpHoury', 'expQtyUnit'].map(k => constOf(src, k));
