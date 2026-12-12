@@ -83,7 +83,7 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
 
 <nav class="tabs" aria-label="本頁目錄">
   <div class="tabrow">
-    <a href="#before">開始前</a><a href="#s1">1 員工設定</a><a href="#s2">2 參數設定</a><a href="#s3">3 打卡紀錄</a><a href="#s4">4 出勤資料</a><a href="#s5">5 獎金計算</a><a href="#s6">6 薪資計算</a><a href="#s7">7 薪資單</a><a href="#s8">8 匯出</a><a href="#lock">鎖定擋住時</a><a href="#rules">計算規則</a><a href="#fix">常見狀況</a>
+    <a href="#before">開始前</a><a href="#switch">切換門市或月份</a><a href="#s1">1 員工設定</a><a href="#s2">2 參數設定</a><a href="#s3">3 打卡紀錄</a><a href="#s4">4 出勤資料</a><a href="#s5">5 獎金計算</a><a href="#s6">6 薪資計算</a><a href="#s7">7 薪資單</a><a href="#s8">8 匯出</a><a href="#lock">鎖定擋住時</a><a href="#rules">計算規則</a><a href="#fix">常見狀況</a>
   </div>
 </nav>
 
@@ -93,6 +93,15 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
       <div><h3>從哪裡進去</h3><p>登入管理系統，左側「人資部門」，點「薪酬計算」。財務部同仁（含兼任）自動看得到全部門市和集團總覽；剛調進財務部後要登出再登入一次。其他人要找系統管理者開權限。</p></div>
       <div><h3>先選門市和月份</h3><p>畫面上方選門市，「薪資月份」選要結算的月份。結算 11 月薪資，就選 2026-11。</p></div>
       <div><h3>什麼時候開始</h3><p>等門市主管把當月工時都核定完再開始。鎖定是在下個月做，月底當下還沒鎖是正常的。</p></div>
+    </div>
+  </section>
+
+  <section id="switch">
+    <h2>切換門市或月份時</h2>
+    <div class="start">
+      <div><h3>灰底的是上次看過的資料</h3><p>切回看過的門市或月份，畫面會先顯示灰底的上次內容，上面標「這是幾點幾分看過的資料」。灰底的畫面不能操作，新資料一到會自動換成最新的，不用手動重新整理。</p></div>
+      <div><h3>等太久怎麼辦</h3><p>讀取超過 20 秒會出現「重試」，可以按重試，或先切到別的門市或月份再切回來。切換時整頁不會鎖住，不必等它讀完。</p></div>
+      <div><h3>灰底或讀取中不能存檔</h3><p>灰底或還在讀取時，存出勤、鎖定、獎金、員工設定等所有存檔，以及列印、匯出，都會擋下並提示「讀取中…」。等畫面換成最新資料（灰底消失）再操作，才不會用舊數字存檔。上次看過的畫面只暫存在這個分頁，登出或整頁重新載入就清掉。</p></div>
     </div>
   </section>
 
