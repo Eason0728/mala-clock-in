@@ -1742,7 +1742,8 @@
   function payLine(x) {
     var sub = '';
     if (x.qty != null) {
-      sub = ' <span style="color:#8a817a;font-size:12px">' + payR2(x.qty) + (HOURY.indexOf(x.item_key) !== -1 ? 'H' : '') + (x.rate ? ' × ' + (+x.rate).toLocaleString('zh-TW', { maximumFractionDigits: 2 }) : '') + '</span>';
+      // 健保費有眷屬時 qty＝口數（含本人）：「4 口 × 500」（2026-12-07）
+      sub = ' <span style="color:#8a817a;font-size:12px">' + payR2(x.qty) + (x.item_key === 'health_ins' ? ' 口' : (HOURY.indexOf(x.item_key) !== -1 ? 'H' : '')) + (x.rate ? ' × ' + (+x.rate).toLocaleString('zh-TW', { maximumFractionDigits: 2 }) : '') + '</span>';
     }
     return '<tr><td>' + payEsc(x.item_label) + sub + '</td><td>' + payNf(x.amount) + '</td></tr>';
   }

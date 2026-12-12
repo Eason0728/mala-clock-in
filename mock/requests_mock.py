@@ -769,8 +769,11 @@ def register(ns):
                 sd = load_data()
                 me = next((r for r in sd["roster"] if str(r.get("active")).lower() == "true" and r.get("line_user_id") == uid), None)
                 if me:
-                    stores.append({"code": code, "name": "小辛辣 新竹光復" if code == "" else STORE_TABLE[code]["name"],
-                                   "emp_id": me["emp_id"], "emp_name": me["name"]})
+                    item = {"code": code, "name": "小辛辣 新竹光復" if code == "" else STORE_TABLE[code]["name"],
+                            "emp_id": me["emp_id"], "emp_name": me["name"]}
+                    if data.get("mock_hq_join"):   # 2026-12-12：後端有「其他單位」功能時開頁資料帶 support（名冊 src_store 有值＝支援帳號），同 LineHub.gs
+                        item["support"] = bool(str(me.get("src_store") or "").strip())
+                    stores.append(item)
         if not stores:
             return {"ok": False, "error": "not_bound"}
         # 預設店別（2026-10-29，同 LineHub.gs lineHubLastPunchStore_）：綁兩家以上 → 最近一張卡（被擋的不算）在哪家
@@ -812,6 +815,80 @@ def register(ns):
             return {"ok": False, "error": "invalid_id_token"}
         comp = data.get("mock_comp") or {"allowed": True, "known": True, "ot_h": 2, "used_h": 4, "balance_h": -2, "ym": date.today().strftime("%Y-%m")}
         return {"ok": True, "quota": hub_quota_rows(data), "comp": comp}
+
+    # ── 總部同仁不到場選任何店（2026-12-12，同 HqJoin.gs 合約；mini 的把關在 mock 裡簡化成「總部名冊有他的原單位列」）──
+    # 光復 mock 資料 mock_hq_join 沒開＝模擬還沒換的舊後端（unknown_action）；mock_hq_join_deny＝加入一律被拒（模擬 mini 拒絕）。
+    def hq_origin_row(uid):
+        with store_context("hq"):
+            return next((r for r in load_data()["roster"] if str(r.get("active")).lower() == "true"
+                         and r.get("line_user_id") == uid and not str(r.get("src_store") or "").strip()), None)
+
+    def hub_stores_now(uid):
+        """加入成功回應帶的最新店別清單（同 HqJoin.gs hqJoinStoresNow_：只讀名冊、不經過 req_init）"""
+        out = []
+        for code in [""] + list(STORE_TABLE.keys()):
+            with store_context(code or None):
+                me = next((r for r in load_data()["roster"] if str(r.get("active")).lower() == "true" and r.get("line_user_id") == uid), None)
+                if me:
+                    out.append({"code": code, "name": "小辛辣 新竹光復" if code == "" else STORE_TABLE[code]["name"], "emp_id": me["emp_id"],
+                                "emp_name": me["name"], "support": bool(str(me.get("src_store") or "").strip())})
+        return out
+
+    def hub_more(data, body):
+        if not data.get("mock_hq_join"):
+            return {"ok": False, "error": "unknown_action"}
+        uid = verify(body.get("id_token"))
+        if not uid:
+            return {"ok": False, "error": "invalid_id_token"}
+        if not hq_origin_row(uid):
+            return {"ok": True, "more": []}
+        out = []
+        for code in [""] + list(STORE_TABLE.keys()):
+            if code == "hq":
+                continue
+            with store_context(code or None):
+                if any(str(r.get("active")).lower() == "true" and r.get("line_user_id") == uid for r in load_data()["roster"]):
+                    continue
+            out.append({"code": code, "name": "小辛辣 新竹光復" if code == "" else STORE_TABLE[code]["name"]})
+        return {"ok": True, "more": out}
+
+    def hub_join(data, body):
+        if not data.get("mock_hq_join"):
+            return {"ok": False, "error": "unknown_action"}
+        uid = verify(body.get("id_token"))
+        if not uid:
+            return {"ok": False, "error": "invalid_id_token"}
+        code = body.get("store")
+        if not isinstance(code, str) or code == "hq" or (code != "" and code not in STORE_TABLE):
+            return {"ok": False, "error": "bad_store", "message": "找不到這個單位，請重新整理申請頁再試。"}
+        home = hq_origin_row(uid)
+        if not home:
+            return {"ok": False, "error": "not_hq", "message": "只有總部同仁可以直接加入其他單位。"}
+        if data.get("mock_hq_join_deny"):
+            return {"ok": False, "error": "duplicate_name", "message": "名冊已經有同名的同仁，請店長協助。"}
+        name = "小辛辣 新竹光復" if code == "" else STORE_TABLE[code]["name"]
+        with store_context(code or None):
+            sd = load_data()
+            have = next((r for r in sd["roster"] if r.get("line_user_id") == uid), None)
+            if have:
+                if str(have.get("active")).lower() != "true":
+                    return {"ok": False, "error": "removed_before", "message": "你之前在這家店被移除過，不能自己加入；需要的話請找店長。"}
+                return {"ok": True, "already": True, "store": {"code": code, "name": name, "emp_id": have["emp_id"], "emp_name": have["name"], "support": True}}
+            # own（mini 回 own:true）：上一次本流程自己建、沒綁成的列（在職、沒綁 LINE、src_store=hq、姓名跟總部那列逐字相同）→ 直接綁它，不再建新列
+            own = next((r for r in sd["roster"] if str(r.get("active")).lower() == "true" and not r.get("line_user_id")
+                        and r.get("src_store") == "hq" and r.get("name") and r.get("name") == home.get("name")), None)
+            if own:
+                own["line_user_id"] = uid
+                own["line_bound_at"] = iso_now()
+                save_data(sd)
+                return {"ok": True, "store": {"code": code, "name": name, "emp_id": own["emp_id"], "emp_name": own["name"], "support": True},
+                        "stores": hub_stores_now(uid)}
+            eid = "HQJ" + (code or "gf").upper()
+            sd["roster"].append({"emp_id": eid, "name": home["name"], "key": "hqjkey_" + (code or "gf"), "device_id": "", "device_bound_at": "",
+                                 "active": True, "line_user_id": uid, "line_bound_at": iso_now(), "src_store": "hq", "created_by": "LINE 自動（首次支援）"})
+            save_data(sd)
+        return {"ok": True, "store": {"code": code, "name": name, "emp_id": eid, "emp_name": home["name"], "support": True},
+                "stores": hub_stores_now(uid)}
 
     def hub_attach_put(data, body):
         if not verify(body.get("id_token")):
@@ -864,5 +941,5 @@ def register(ns):
                           "mgr_req_decide_batch": mgr_decide_batch, "mgr_req_void": mgr_void,
                           "mgr_qr_token": mgr_qr, "liff_punch": liff_punch,
                           "mgr_pending_approvals": pending_plus})
-    ns["LINE_HUB_ACTIONS"].update({"line_hub_req_init": hub_init, "line_hub_req_quota": hub_quota, "line_hub_attach_put": hub_attach_put,
+    ns["LINE_HUB_ACTIONS"].update({"line_hub_req_init": hub_init, "line_hub_req_quota": hub_quota, "line_hub_req_more": hub_more, "line_hub_req_join": hub_join, "line_hub_attach_put": hub_attach_put,
                                    "line_hub_attach_get": hub_attach_get})

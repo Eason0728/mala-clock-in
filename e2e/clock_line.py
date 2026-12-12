@@ -156,6 +156,123 @@ def pick_time(p, nth, hm):
     box.locator('select.rq-mm').select_option(hm[3:])
 
 
+def phase_hqjoin(ctx):
+    """總部同仁不到場選任何店（2026-12-12，apps-script/HqJoin.gs＋req-line.js「其他單位」）。
+    總部同仁（U77，只綁總部原單位）→ 下拉多一組「其他單位」→ 選瑞光、確認 → 光復建支援帳號＋綁 LINE → 清單重讀、選到瑞光 →
+    送一張忘打卡 → 「我的申請」看得到、瑞光 requests 多一筆。反向：門市同仁（U78）看不到其他單位也不送 more；舊後端（unknown_action）、
+    加入被拒（模擬 mini 回 duplicate_name）→ 畫面不變／訊息＋改回原店。mock 的 mini 把關簡化成「總部名冊有他的原單位列」。"""
+    from datetime import datetime, timedelta, timezone
+    D1 = (datetime.now(timezone(timedelta(hours=8))) - timedelta(days=1)).strftime('%Y-%m-%d')
+    files = {c: os.path.join(ROOT, 'mock', 'mock_data%s.json' % ('_' + c if c else '')) for c in ('', 'hq', 'mztjs', 'mztrg', 'mztwx')}
+    p = open_page(ctx, BASE + '/clock-line.html?mock_uid=U77&api=/api&view=sched')   # 只為了讓各家 mock 資料檔先建好
+    for api in ('/api', '/api/hq', '/api/mztjs', '/api/mztrg', '/api/mztwx'):
+        p.evaluate("u => fetch(u, {method:'POST', body: JSON.stringify({action:'req_info', id_token:'MOCK_ID_TOKEN_U77'})})", api)
+    p.close()
+    def load_(c): return json.load(open(files[c], encoding='utf-8'))
+    def save_(c, d): json.dump(d, open(files[c], 'w', encoding='utf-8'), ensure_ascii=False)
+    def person(eid, name, uid):
+        return {'emp_id': eid, 'name': name, 'key': 'k' + eid, 'device_id': '', 'device_bound_at': '', 'active': True, 'line_user_id': uid}
+    d = load_(''); d['mock_hq_join'] = True; save_('', d)
+    d = load_('hq'); d['roster'] = [r for r in d['roster'] if r['emp_id'] != 'E77'] + [person('E77', '測試七', 'U77')]; save_('hq', d)
+    d = load_('mztjs'); d['roster'] = [r for r in d['roster'] if r['emp_id'] != 'E78'] + [person('E78', '測試八', 'U78')]; save_('mztjs', d)
+    rg_name = STORES['mztrg']['name']
+    u7 = BASE + '/clock-line.html?mock_uid=U77&api=/api&in_client=1&retry_ms=100&view=req&tab=miss'
+    store_of = lambda pg: pg.evaluate("() => { const s = document.querySelector('#reqView select.rq-store'); return s.options[s.selectedIndex].text; }")
+    # 1. 門市同仁（U78，只綁金山）：沒有下拉、也不問 more（跟改版前一樣）
+    p = open_page(ctx, BASE + '/clock-line.html?mock_uid=U78&api=/api&in_client=1&retry_ms=100&view=req&tab=leave')
+    p.wait_for_selector('#reqView .rq-chip', timeout=10000)
+    ok('其他單位：門市同仁看不到下拉、沒有「其他單位」', p.locator('#reqView select.rq-store').count() == 0 and p.locator('#reqView optgroup').count() == 0)
+    ok('其他單位：門市同仁不送 line_hub_req_more', not [x for x in calls(p) if x['action'] == 'line_hub_req_more'], calls(p))
+    p.close()
+    # 2. 舊後端（還沒換的光復，回 unknown_action）：總部同仁畫面不變
+    p = open_page(ctx, u7, "window.__fake['line_hub_req_more'] = {ok: false, error: 'unknown_action'};")
+    p.wait_for_selector('#reqView select.rq-date', timeout=10000)
+    p.wait_for_function("() => window.__calls.some(c => c.action === 'line_hub_req_more')", timeout=10000)
+    ok('其他單位：舊後端 unknown_action → 總部同仁沒有下拉（只綁總部一家，跟以前一樣）', p.locator('#reqView select.rq-store').count() == 0 and p.locator('#reqView optgroup').count() == 0)
+    p.close()
+    # 3. 總部同仁：出現其他單位；取消＝改回原店；加入被拒＝跳訊息、改回原店
+    p = open_page(ctx, u7)
+    p.set_viewport_size({'width': 375, 'height': 812})
+    p.wait_for_selector('#reqView select.rq-store optgroup', state='attached', timeout=10000)
+    labels = p.evaluate("() => [...document.querySelectorAll('#reqView select.rq-store optgroup option')].map(o => o.textContent)")
+    ok('其他單位：總部同仁下拉多一組「其他單位」，列出瑞光與光復、沒有總部自己', rg_name in labels and '小辛辣 新竹光復' in labels and STORES['hq']['name'] not in labels and len(labels) == 8, labels)
+    ok('其他單位：群組標題', p.evaluate("() => document.querySelector('#reqView select.rq-store optgroup').label") == '其他單位（第一次選會幫你加入）')
+    p.screenshot(path=os.path.join(SHOTS, '其他單位_下拉.jpg'), type='jpeg', quality=80)
+    rgv = p.evaluate("n => [...document.querySelectorAll('#reqView select.rq-store optgroup option')].find(o => o.textContent === n).value", rg_name)
+    dialogs = []
+    def on_dialog(dlg):
+        dialogs.append(dlg.message); (dlg.dismiss() if len(dialogs) == 1 else dlg.accept())
+    p.on('dialog', on_dialog)
+    p.select_option('#reqView select.rq-store', rgv)   # 第一次：確認框按取消
+    p.wait_for_function("() => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === '%s'" % STORES['hq']['name'], timeout=5000)
+    ok('其他單位：確認框寫「要把你加入「瑞光」的打卡名冊（支援）…」', dialogs and dialogs[0] == '要把你加入「%s」的打卡名冊（支援），之後才能送申請到那裡。確定嗎？' % rg_name, dialogs)
+    ok('其他單位：按取消 → 選擇改回總部、沒有送 line_hub_req_join', not [x for x in calls(p) if x['action'] == 'line_hub_req_join'], calls(p))
+    p.evaluate("() => { window.__fake['line_hub_req_join'] = {ok: false, error: 'duplicate_name', message: '名冊已經有同名的同仁，請店長協助。'}; }")
+    p.select_option('#reqView select.rq-store', rgv)   # 第二次：確認，但被拒（模擬 mini 回 duplicate_name）
+    p.wait_for_function("() => window.__calls.some(c => c.action === 'line_hub_req_join')", timeout=10000)
+    for _ in range(50):
+        if len(dialogs) >= 3: break
+        time.sleep(0.1)
+    ok('其他單位：加入被拒 → 跳出後端訊息', len(dialogs) >= 3 and dialogs[-1] == '名冊已經有同名的同仁，請店長協助。', dialogs)
+    p.wait_for_function("() => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === '%s'" % STORES['hq']['name'], timeout=5000)
+    ok('其他單位：被拒 → 選擇改回總部、瑞光名冊沒多任何列', not [r for r in load_('mztrg')['roster'] if r.get('line_user_id') == 'U77'])
+    # 4. 加入成功
+    p.evaluate("() => { window.__fake['line_hub_req_join'] = 'real'; }")
+    p.select_option('#reqView select.rq-store', rgv)
+    p.wait_for_function("(n) => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === n", arg=rg_name, timeout=10000)
+    c = calls(p); acts = [x['action'] for x in c]
+    ji = max(i for i, a in enumerate(acts) if a == 'line_hub_req_join')
+    ok('其他單位：加入成功 → 用加入回應帶的最新店別清單、不再打 line_hub_req_init（#244 掛勾）', 'line_hub_req_init' not in acts[ji:] and acts[ji + 1] == 'req_info', acts[ji:])
+    ok('其他單位：選到瑞光、讀瑞光的資料（req_info 打到 /api/mztrg）', [x for x in c[ji:] if x['action'] == 'req_info' and x['url'].endswith('/api/mztrg')], c[ji:])
+    labels = p.evaluate("() => [...document.querySelectorAll('#reqView select.rq-store optgroup option')].map(o => o.textContent)")
+    top = p.evaluate("() => [...document.querySelectorAll('#reqView select.rq-store > option')].map(o => o.textContent)")
+    ok('其他單位：瑞光移到上面的清單、「其他單位」少一家', rg_name in top and rg_name not in labels and len(labels) == 7, (top, labels))
+    row = [r for r in load_('mztrg')['roster'] if r.get('line_user_id') == 'U77']
+    ok('其他單位：瑞光名冊多一列支援帳號（姓名＝總部那列、src_store＝hq、綁了 LINE）', len(row) == 1 and row[0]['name'] == '測試七' and row[0]['src_store'] == 'hq' and row[0]['active'] is True, row)
+    no_undefined(p, '加入後')
+    p.screenshot(path=os.path.join(SHOTS, '其他單位_加入後.jpg'), type='jpeg', quality=80)
+    # 4b. 上一次加入建了帳號、沒綁成（own）：文心名冊先放一列「在職、沒綁 LINE、src_store=hq、同名」→ 加入＝綁這一列、不再建新列；加入回應不經 req_init
+    d = load_('mztwx'); d['roster'] = [r for r in d['roster'] if r['emp_id'] != 'OWN77'] + [dict(person('OWN77', '測試七', ''), src_store='hq', line_bound_at='')]; save_('mztwx', d)
+    p.reload()
+    p.wait_for_selector('#reqView select.rq-store optgroup', state='attached', timeout=10000)
+    init_before = len([x for x in calls(p) if x['action'] == 'line_hub_req_init'])
+    wxv = p.evaluate("n => [...document.querySelectorAll('#reqView select.rq-store optgroup option')].find(o => o.textContent === n).value", STORES['mztwx']['name'])
+    p.select_option('#reqView select.rq-store', wxv)
+    p.wait_for_function("(n) => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === n", arg=STORES['mztwx']['name'], timeout=10000)
+    wx = [r for r in load_('mztwx')['roster'] if r.get('line_user_id') == 'U77']
+    ok('其他單位：上次沒綁成的同名支援列 → 綁它、不建新列', len(wx) == 1 and wx[0]['emp_id'] == 'OWN77' and len([r for r in load_('mztwx')['roster'] if r.get('src_store') == 'hq']) == 1, wx)
+    ok('其他單位：加入後不再打 line_hub_req_init', len([x for x in calls(p) if x['action'] == 'line_hub_req_init']) == init_before)
+    # 5. 送一張忘打卡到瑞光（先替新帳號補一張 D1 上班卡，才有「補下班卡」可選）
+    eid = row[0]['emp_id']
+    d = load_('mztrg')
+    d['events'] = d.get('events', []) + [{'ts': D1 + 'T17:00:00+08:00', 'emp_id': eid, 'type': 'in', 'status': 'ok', 'lat': 0, 'lng': 0, 'distance_m': 1, 'accuracy_m': 10,
+                                           'device_id': 'line:U77', 'device_match': True, 'within_range': True}]
+    save_('mztrg', d)
+    p.close()
+    p = open_page(ctx, u7)
+    p.set_viewport_size({'width': 375, 'height': 812})
+    p.wait_for_selector('#reqView select.rq-date', timeout=10000)
+    ok('其他單位：下次開頁，瑞光已經在清單裡（不用再加入）', rg_name in p.evaluate("() => [...document.querySelectorAll('#reqView select.rq-store > option')].map(o => o.textContent)"))
+    if store_of(p) != rg_name:
+        p.select_option('#reqView select.rq-store', label=rg_name)
+        p.wait_for_function("() => document.querySelector('#reqView select.rq-date')", timeout=5000)
+    p.select_option('#reqView select.rq-date', D1)
+    p.wait_for_selector('#reqView .rq-rec', timeout=10000)
+    pick_time(p, 0, '22:00')
+    p.click('#reqView .rq-chip:has-text("忘記按")')
+    p.click('#reqView button.primary')
+    p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+    sent = [x for x in calls(p) if x['action'] == 'req_submit']
+    ok('其他單位：忘打卡送到瑞光（/api/mztrg req_submit）', sent and sent[-1]['url'].endswith('/api/mztrg'), sent)
+    dj = load_('mztrg')
+    ok('其他單位：瑞光 requests 多一筆、工號是新帳號', any(r['emp_id'] == eid and r['date'] == D1 for r in dj['requests']))
+    p.click('#reqView .rq-tabs button:has-text("我的申請")')
+    p.wait_for_function("() => document.getElementById('reqView').textContent.includes('忘打卡')", timeout=10000)
+    ok('其他單位：「我的申請」看得到這張忘打卡', '忘打卡' in p.inner_text('#reqView'), p.inner_text('#reqView')[:200])
+    p.close()
+    d = load_(''); d.pop('mock_hq_join', None); save_('', d)   # 還原：後面的階段照舊（開頁資料不帶 support）
+
+
 def main():
     os.makedirs(SHOTS, exist_ok=True)
     proc = start_mock()
@@ -164,6 +281,11 @@ def main():
             br = pw.chromium.launch()
             ctx = br.new_context()
             hq = (HQ['lat'], HQ['lng'])
+            if os.environ.get('E2E_ONLY') == 'hqjoin':   # 只跑「總部同仁不到場選任何店」這一段（2026-12-12）
+                phase_hqjoin(ctx)
+                br.close()
+                print(f'\n✅ phase_hqjoin 通過 ({n}/{n})')
+                return
 
             # 1. 第一次使用：總部回沒綁定 → 改問光復 → 顯示綁定框 → 輸入全名綁定 → 直接問總部變 ready
             p = open_page(ctx, url(hq))
@@ -625,6 +747,7 @@ Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
             phase_leave_proof(ctx, (HQ['lat'], HQ['lng']))
             phase_miss_store(ctx)
             phase_miss_break(ctx)
+            phase_hqjoin(ctx)
             phase_relay(ctx, (HQ['lat'], HQ['lng']))
             phase_g(ctx, (HQ['lat'], HQ['lng']))
             phase_open(ctx, (HQ['lat'], HQ['lng']))

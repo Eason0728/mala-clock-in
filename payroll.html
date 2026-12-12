@@ -2085,15 +2085,19 @@ function dirWarnRows(list){
   if(none.length) out.push(`<li style="color:var(--muted)">管理系統總監名單有 ${none.length} 位在總部三個計薪單位的員工設定找不到同名的人：${none.join('、')}（不在這裡發薪就不用處理）</li>`);
   return out;
 }
-/* 這個月有薪資列、主檔金額卻沒填的人（純函式；規則同後端 payMasterAmountMissing_：正職底薪 ≤ 0；計時時薪 ≤ 0、本月有時數、也沒填本月時薪）。 */
+/* 這個月有薪資列、主檔金額卻沒填的人（純函式；規則同後端 payMasterAmountMissing_：正職底薪 ≤ 0；計時時薪 ≤ 0、本月有時數、也沒填本月時薪）。
+   健保眷屬人數不合格（試算表被直接改成 4 以上、負數、小數、「03」、文字；2026-12-07）也列 {field:'health_dep', value:原值}：
+   判斷用 hdepVal（跟存檔前檢查、後端 payHdepParse_ 同一條）；沒有 hdepVal（測試只抽這支）就不看。 */
 function amtMissing(results,master,att){
   const by={}; (master||[]).forEach(e=>{ by[String(e&&e.emp_id!=null?e.emp_id:'').trim()]=e; });
   const out=[];
   (results||[]).forEach(r=>{
     const id=String(r&&r.emp_id!=null?r.emp_id:'').trim(), e=by[id]; if(!e) return;
     const ft=String(e.is_full_time).toLowerCase()==='true'||e.is_full_time===true;
-    if(ft){ if(!(n(e.base)>0)) out.push({emp_id:id,name:e.name||'',field:'base'}); return; }
-    if(!(n(e.wage)>0)&&!(n(((att||{})[id]||{}).wage_override)>0)&&n(r.total_hours)>0) out.push({emp_id:id,name:e.name||'',field:'wage'});
+    if(ft){ if(!(n(e.base)>0)) out.push({emp_id:id,name:e.name||'',field:'base'}); }
+    else if(!(n(e.wage)>0)&&!(n(((att||{})[id]||{}).wage_override)>0)&&n(r.total_hours)>0) out.push({emp_id:id,name:e.name||'',field:'wage'});
+    if(typeof hdepVal==='function'&&Object.prototype.hasOwnProperty.call(e,'health_dep')&&hdepVal(e.health_dep)===null) out.push({emp_id:id,name:e.name||'',field:'health_dep',value:String(e.health_dep)});
+    else if(typeof hdepVal==='function'&&Object.prototype.hasOwnProperty.call(e,'health_dep')&&hdepVal(e.health_dep)>0&&!(n(e.health_ins)>0)) out.push({emp_id:id,name:e.name||'',field:'health_ins_dep'});   // 有眷屬、本人健保費空白（Codex 第一輪擋項 1）
   });
   return out;
 }
@@ -2109,7 +2113,11 @@ function renderOtInfo(t){
   ROSTER_MISS.forEach(x=>rows.push(`<li><b class="bad">${esc(x.name)}</b>：薪資主檔工號 ${esc(x.emp_id)} 在打卡名冊找不到，打卡時數和班表都對不到這個人`
     +(x.roster_ids&&x.roster_ids.length?`——名冊上同名的人是 <b>${x.roster_ids.map(esc).join('、')}</b>，請到「員工設定」把工號改成一樣`:'——請確認工號')+`</li>`));
   // 主檔金額沒填（同仁名單自動帶入的新人金額是空白，2026-12-02）：算出來是 0 元；2026-12 起鎖定會擋（後端 payMasterAmountMissing_）
-  (typeof amtMissing==='function'?amtMissing(RESULTS,MASTER,ATT):[]).forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：薪資主檔的${x.field==='base'?'正職底薪':'計時時薪'}沒填，這個月算出來是 0 元。請到「員工設定」填好、儲存後重新計算（沒填不能鎖定）</li>`));
+  (typeof amtMissing==='function'?amtMissing(RESULTS,MASTER,ATT):[]).forEach(x=>rows.push(x.field==='health_dep'
+    ?`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：健保眷屬人數不合格：${esc(x.value)}（只能留空或填 0、1、2、3）。請到「員工設定」改好、儲存後重新計算（2026-12 起不改不能鎖定）</li>`
+    :x.field==='health_ins_dep'
+    ?`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：有填健保眷屬人數但健保費（本人）空白，這個月不會扣健保。請到「員工設定」填好、儲存後重新計算（2026-12 起不填不能鎖定）</li>`
+    :`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：薪資主檔的${x.field==='base'?'正職底薪':'計時時薪'}沒填，這個月算出來是 0 元。請到「員工設定」填好、儲存後重新計算（沒填不能鎖定）</li>`));
   // 主檔已停用、離職日不在本月、本月卻有時數：沒有進薪資（薪酬挑錯第 2 項，2026-11-11）
   NOT_IN_PAY.forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>：本月有 ${esc(r2(Number(x.hours)||0))} 小時，但主檔已取消在職、離職日沒填或早於這個月，沒有算進薪資。這個月還有上班的話，請到員工設定填正確的離職日</li>`));
   // 在職天數 0 卻有一列薪資：照舊算，提醒確認主檔日期（薪酬挑錯第 2 項補洞，2026-11-11）
@@ -2183,9 +2191,13 @@ async function toggleLock(){
   const tick=()=>{ if(lb) lb.textContent=(lock?'結轉中':'解鎖中')+'… '+sec+' 秒'; };
   if(lb){ lb.disabled=true; tick(); timer=setInterval(()=>{sec++;tick()},1000); }
   LOCK_BUSY=true;
+  let again=null;
   try{
     const body={ym:ym(),lock,reason,operator:'Eason'};
     if(lock){ body.inputs=CALC_INPUTS(); Object.assign(body,attCalcBody(body.inputs)[0]); }   // 後端鎖定前重算要用和畫面相同的工時（新版頁面另帶 att_fmt／att_edit，後端同一條時數規則）
+    // 健保扣款跟上月不同、會計已按確定（Codex 2026-12-11 擋項①）：送回後端給的那份清單指紋；只用一次、只認同一個店月
+    const hcOk=toggleLock.hchg; toggleLock.hchg=null;
+    if(lock&&hcOk&&hcOk.key===lockKey) body.confirm_health=hcOk.sig;
     // 損益系統唯讀端點（T14）：只有在「鎖定」（不是解鎖）且畫面上已經有算好的結果時，
     // 才把 costStable() 的快照隨這次請求一起送出去；後端只存不算，見 costStable() 的註解。
     // 沒有 RESULTS（還沒按過計算）就不送，後端保持沒有這個月快照，pnlPayroll 端點
@@ -2235,6 +2247,8 @@ async function toggleLock(){
     // 補休帳是負的不能鎖定（2026-11-01）：名單可能好幾行，用對話框列清楚
     else if(lock&&(r.error==='comp_negative'||r.error==='comp_over'||r.error==='ot_form_missing'||r.error==='sched_missing'||r.error==='unapproved'||r.error==='leave_mismatch'||r.error==='dup_xacct'||r.error==='dup_xacct_check_failed')) alert(r.message);
     else if(lock&&r.error==='stale_run'){ alert(r.message+'\n\n按確定後系統會自動重新計算，請看過新數字再按一次鎖定。'); await doCalcAfterLoad(lockKey); }
+    // 健保扣款跟上個月已鎖定的不同（Codex 2026-12-11 擋項①：轉換只改一欄會多扣或少扣）：列出每人上月→本月，按確定才帶指紋再鎖一次；取消＝不鎖
+    else if(lock&&r.error==='health_changed'){ if(typeof confirm==='function'&&confirm(r.message+'\n\n按「確定」＝這些變動是對的，照這個數字鎖定；按「取消」＝先不鎖。')) again={key:lockKey,sig:String(r.sig||'')}; }
     else if(lock&&r.message) lockBlockedBox(r.error,r.message);   // 待辦 17（Eason 2026-11-22 選 5A）：鎖定被擋改成要按「知道了」才關的視窗（原本紅字 2.6 秒就消失）
   } finally {
     LOCK_BUSY=false;
@@ -2242,6 +2256,7 @@ async function toggleLock(){
     if(lb){ lb.disabled=false; lb.textContent=label(); }
     elecBtns();
   }
+  if(again&&STORE+'|'+ym()===again.key){ toggleLock.hchg=again; return toggleLock(); }   // 健保變動已確認：同一個店月帶指紋再鎖一次（畫面已切到別的店月就不鎖）
 }
 /* 鎖完不重讀（2026-12-06 主管選甲；不變式：畫面上顯示的一定等於鎖進去的那份）。
    以前鎖定成功一律再讀一次這個月（payroll_month，總部約 11 秒）。現在下面每一項都成立才不重讀，有一項不成立就回 false、照舊重讀：
@@ -3339,7 +3354,7 @@ function renderSup(){
    儲存時整列照送（payroll_master_set 整店取代），所以不會被清空；2026-10 以前（SUP_CLAIM_FROM 之前）跨店請款快照重算仍讀它。 */
 const EF=[['name','姓名','text'],['wage','時薪'],['base','底薪'],['ot_rate','加班費率'],
  ['skill_allow','職能津貼'],['job_allow','職務加給'],['night_allow','夜間津貼'],['mgr_allow','店長津貼'],
- ['attend_cap','績效獎金上限'],['meal_allow','餐費補助/日'],['labor_ins','勞保費'],['health_ins','健保費'],['group_ins','團保費'],
+ ['attend_cap','績效獎金上限'],['meal_allow','餐費補助/日'],['labor_ins','勞保費'],['health_ins','健保費（本人）'],['health_dep','健保眷屬人數','dep'],['group_ins','團保費'],
  ['pension','退休金'],['dormitory','宿舍費'],['co_labor','公司負擔勞保'],['co_health','公司負擔健保'],['co_pension','公司負擔退休金'],
  ['yearend_months','年終月數'],['hire_date','到職日','date'],['leave_date','離職日','date']];
 /** 手動新增一位同仁（未連打卡的門市必用；有打卡的門市也可以補新人）。
@@ -3363,6 +3378,32 @@ function addEmpRow(){
   const el=document.querySelector('#empList .card:last-child input');
   if(el) el.focus();
 }
+/* 健保眷屬人數（health_dep，主管 2026-12-07：「眷屬上限只能填三個人」「從12月開始」）。
+   只收空白或 0、1、2、3（全形數字照轉）；4 以上、負數、小數、文字 → 存檔前擋下（後端 payMasterDepBad_ 同一條，是最後防線）。
+   hdepVal：合格回 '' 或 0～3，不合格回 null。hdepNote：欄位下方小字（扣款試算；不合格、有眷屬但健保費空白 → 紅字）。
+   ⚠ 試算只在 2026-12 以後的薪資月才乘（後端 PAY_HDEP_FROM）；這裡只示意算法，實際金額以月結為準。 */
+function hdepVal(v){
+  if(v==null) return '';
+  if(typeof v==='number') return (Number.isInteger(v)&&v>=0&&v<=3)?v:null;
+  const t=String(v).replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).trim();
+  if(t==='') return '';
+  return /^[0-3]$/.test(t)?Number(t):null;
+}
+function hdepNote(e){
+  const k=hdepVal(e.health_dep), H=Math.round(n(e.health_ins));
+  if(k===null) return '<span style="color:#c0392b;font-weight:700">眷屬最多 3 人：健保眷屬人數只能留空或填 0、1、2、3</span>';
+  if(!k) return '';
+  if(!(H>0)) return '<span style="color:#c0392b;font-weight:700">填了健保眷屬人數，但健保費（本人）是空白，不會扣健保</span>';
+  return '健保扣款（2026-12 起）：'+nf(H)+' × '+(1+k)+' 口 ＝ '+nf(H*(1+k));
+}
+function hdepNoteUpd(i){
+  const el=typeof document!=='undefined'?document.getElementById('hdepNote'+i):null;
+  if(el&&MASTER[i]) el.innerHTML=hdepNote(MASTER[i]);
+}
+/* 健保兩欄「讀出時的值」（Codex 2026-12-11 第二輪 B）：renderEmp 畫每一列時記下（第一次畫＝剛讀出或剛存好的值），存檔前比對「這次有沒有改健保費／眷屬人數」。
+   用 WeakMap 掛在列物件上，不加進 MASTER 的欄位（不會跟著 payroll_master_set 送出、在試算表長出新欄）；MASTER 整份換掉＝新物件、自然重記。存檔成功後刪掉、下一次畫面重記。 */
+const HORIG=new WeakMap();
+function hSnap(e){ if(e&&typeof e==='object'&&!HORIG.has(e)) HORIG.set(e,{ins:e.health_ins,dep:e.health_dep}); }
 function renderEmp(){
   // 在職但底薪、時薪都空白（差異清單「帶入」的新人就是這樣）：結算會是 0 元，標紅提醒（2026-10-29；放在函式裡，output-escaping 測試會單獨抽 renderEmp 跑）
   function empPayBlank(e){ return (String(e.active)==='true'||e.active===true)&&!n(e.base)&&!n(e.wage); }
@@ -3370,6 +3411,7 @@ function renderEmp(){
   const bb=$('bootstrapBtn');
   if(bb){ bb.disabled=!HAS_CLOCK; bb.title=HAS_CLOCK?'':'此門市尚未連結打卡系統，請用「＋ 新增同仁」手動建立'; }
   $('empList').innerHTML=MASTER.map((e,i)=>{
+    typeof hSnap==='function'&&hSnap(e);   // 記下健保兩欄讀出時的值（存檔前確認框用；output-escaping、health-dep 測試只抽 renderEmp，沒有 hSnap 就跳過）
     const ft=isFT(e);
     return `<div class="card" style="background:#fdfcfb">
       <div class="row" style="margin-bottom:12px">
@@ -3386,10 +3428,76 @@ function renderEmp(){
       EF.filter(([k])=>!( (!ft&&['base','ot_rate','attend_cap','meal_allow','skill_allow','job_allow','night_allow','mgr_allow'].includes(k))
                         || (ft&&k==='wage') ))
         .map(([k,lb,ty])=>`<div class="fld"><label>${lb}</label>
-          <input type="${ty||'number'}" value="${esc(e[k]??'')}"
-            onchange="MASTER[${i}]['${k}']=${ty==='text'||ty==='date'?'this.value':'n(this.value)'}"></div>`).join('')+
-      '</div></div>';
+          <input type="${ty==='dep'?'text':(ty||'number')}"${ty==='dep'?' inputmode="numeric" placeholder="0～3"':''} value="${esc(e[k]??'')}"
+            onchange="MASTER[${i}]['${k}']=${ty==='text'||ty==='date'||ty==='dep'?'this.value':'n(this.value)'}${k==='health_dep'||k==='health_ins'?`;hdepNoteUpd(${i})`:''}"></div>`).join('')+
+      `</div><div id="hdepNote${i}" style="font-size:calc(12.5px * var(--fz));color:var(--muted);margin-top:6px">${typeof hdepNote==='function'?hdepNote(e):''}</div>`+(typeof empBankHtml==='function'?empBankHtml(e,i):'')+'</div>';
   }).join('');
+}
+/* ═════ 匯款帳戶（2026-12-09，管理系統匯款清單「薪資」分頁用；docs/remit-salary/progress.md）═════
+   帳戶存在主檔 bank_json 欄，但不跟「儲存主檔」一起存：每位同仁卡片下方一行＋「設定帳戶」按鈕，各自存（payroll_bank_set，後端記改前改後）。
+   資料另外讀（payroll_bank_get），主檔回應不帶帳戶；讀不到（舊後端、沒權限）就顯示「帳戶讀不到」，不影響員工設定其他功能。 */
+let BANKS={store:'',by:null,loading:false,err:''};
+/* 後端（payroll_bank_get）只給遮中段的帳號 acct_mask，這頁永遠拿不到全碼；全碼只能在管理系統匯款清單按「看帳號全碼」（每次留紀錄） */
+function bankText(b){ return b?[b.bank_code,b.bank_name,b.branch,b.acct_mask].filter(Boolean).join(' ')+(b.acct_name?'（戶名 '+b.acct_name+'）':''):''; }
+async function loadEmpBanks(force){
+  const st=STORE;
+  if(!force&&(BANKS.loading||BANKS.store===st)) return;
+  BANKS={store:st,by:null,loading:true,err:''};
+  let r=null;
+  try{ r=await post('payroll_bank_get',{store:st},{noToast:true,quiet:true}); }catch(e){ r=null; }
+  if(BANKS.store!==st) return;   // 等的時候換了門市：這份不要
+  const by={};
+  if(r&&r.ok&&Array.isArray(r.rows)) r.rows.forEach(x=>{ by[String(x.emp_id)]=x; });
+  BANKS={store:st,by:(r&&r.ok)?by:null,loading:false,err:(r&&r.ok)?'':((r&&r.error)||'讀不到')};
+  /* 只換每張卡片的帳戶那一行（不整個 renderEmp：正在打字、還沒離焦的欄位不會被洗掉） */
+  if(typeof document!=='undefined') document.querySelectorAll('[data-role="emp-bank"]').forEach(el=>{ const i=Number(el.dataset.i); if(MASTER[i]) el.outerHTML=empBankHtml(MASTER[i],i); });
+}
+function empBankHtml(e,i){
+  if(BANKS.store!==STORE&&!BANKS.loading) setTimeout(()=>loadEmpBanks(),0);
+  const x=BANKS.by&&BANKS.by[String(e.emp_id)];
+  let t;
+  if(BANKS.loading||BANKS.store!==STORE) t='<span style="color:var(--muted)">讀取中…</span>';
+  else if(!BANKS.by) t='<span style="color:var(--muted)">帳戶讀不到</span>';
+  else if(!x) t='<span style="color:var(--muted)">先儲存主檔才能設定</span>';
+  else if(x.bank_bad) t='<span style="color:#c0392b;font-weight:700">帳戶資料格式壞了，請重新設定</span>';
+  else if(!x.bank) t='<span style="color:#c0392b">還沒設定</span>';
+  else t=esc(bankText(x.bank));
+  const can=!!(BANKS.by&&x);
+  return `<div class="row" style="margin-top:10px;font-size:calc(12.5px * var(--fz));gap:8px" data-role="emp-bank" data-i="${i}">
+    <span style="color:var(--muted);font-weight:700">匯款帳戶</span><span>${t}</span>
+    ${can?`<button type="button" class="btn ghost" style="padding:3px 10px;font-size:calc(12px * var(--fz))" onclick="openBankBox(${i})">設定帳戶</button>`:''}</div>`;
+}
+function openBankBox(i){
+  const e=MASTER[i]; if(!e) return;
+  const x=BANKS.by&&BANKS.by[String(e.emp_id)]; if(!x) return;
+  const old=x.bank||null, st=STORE, id=String(e.emp_id);
+  const prev=$('bankBox'); if(prev) prev.remove();
+  const mask=document.createElement('div'); mask.className='qz-mask'; mask.id='bankBox';
+  const f=(k,lb,ph,mx)=>`<div class="fld"><label>${lb}</label><input type="text" data-k="${k}" maxlength="${mx}" placeholder="${ph}"></div>`;
+  mask.innerHTML='<div class="qz-box" role="dialog" aria-modal="true"><div class="qz-bd" style="padding:18px 20px 16px">'
+    +'<b id="bankBoxTitle" style="font-size:calc(15px * var(--fz))"></b>'
+    +'<div class="grid2" style="margin-top:12px">'+f('bank_code','銀行代碼（3 碼）','例 004',3)+f('bank_name','銀行名稱','選填',30)+f('branch','分行','選填',30)+f('acct_name','戶名','空白＝同姓名',60)+'</div>'
+    +'<div class="fld" style="margin-top:8px"><label>帳號</label><input type="text" data-k="acct_no" inputmode="numeric" maxlength="24" placeholder="6～16 位數字，可用 - 分段"><span id="bankBoxNoHint" style="font-size:calc(11.5px * var(--fz));color:var(--muted)"></span></div>'
+    +'<p style="font-size:calc(12px * var(--fz));color:var(--muted);margin:10px 0 4px">每次修改都會留紀錄（誰、何時、改前改後）。全部欄位清空再存＝刪掉帳戶。</p>'
+    +'<div id="bankBoxLog" style="font-size:calc(12px * var(--fz));color:var(--muted)"></div>'
+    +'<div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn ghost" type="button" id="bankBoxNo">取消</button><button class="btn" type="button" id="bankBoxOk">儲存帳戶</button></div></div></div>';
+  mask.querySelector('#bankBoxTitle').textContent=(e.name||id)+'（'+id+'）的匯款帳戶';
+  mask.querySelectorAll('input[data-k]').forEach(inp=>{ inp.value=(old&&inp.dataset.k!=='acct_no')?String(old[inp.dataset.k]||''):''; });   // 帳號不預填（這頁沒有全碼）
+  if(old&&old.acct_mask) mask.querySelector('#bankBoxNoHint').textContent='目前 '+old.acct_mask+'；留空＝帳號不改，要換帳號才重打完整帳號';
+  const lg=mask.querySelector('#bankBoxLog');
+  (x.log||[]).forEach(l=>{ const d=document.createElement('div'); d.textContent=String(l.ts||'').slice(0,16).replace('T',' ')+' '+(l.operator||'')+'：'+(l.before||'')+' → '+(l.after||''); lg.appendChild(d); });
+  mask.querySelector('#bankBoxNo').onclick=()=>mask.remove();
+  mask.querySelector('#bankBoxOk').onclick=async()=>{
+    const b={}; mask.querySelectorAll('input[data-k]').forEach(inp=>{ b[inp.dataset.k]=inp.value.trim(); });
+    const empty=Object.keys(b).every(k=>!b[k]);
+    if(!empty&&!b.acct_name) b.acct_name=String(e.name||'');
+    const btn=mask.querySelector('#bankBoxOk'); btn.disabled=true; btn.textContent='存取中…';
+    const r=await post('payroll_bank_set',{store:st,emp_id:id,bank:empty?null:b,rev:String(x.rev||'')});
+    btn.disabled=false; btn.textContent='儲存帳戶';
+    if(!r||!r.ok){ if(r&&r.error==='conflict') { mask.remove(); loadEmpBanks(true); } return; }
+    mask.remove(); toast(empty?'已刪掉帳戶':'已儲存匯款帳戶'); loadEmpBanks(true);
+  };
+  document.body.appendChild(mask); const first=mask.querySelector('input'); if(first) first.focus();
 }
 /* 統一的儲存回饋：按下顯示「存取中…」，成功顯示「✓ 存檔完成」，1.8 秒後還原（同儲存工時） */
 async function saveFX(btn,label,fn){
@@ -3439,9 +3547,29 @@ async function saveMaster(btn){
   if(MSYNC_RUN&&MSYNC_RUN.st===syncCurStore()&&WRITING===1&&!readBusy()) return saveMasterAfterSync(btn);
   if(loadingStop()) return false;   // 規則一
   if(dataStop(MASTER_ST!==STORE,SAVE_UNSURE_MSG)) return false;   // 主檔是別店的或沒讀到：不送（後端整店取代，2026-11-23）
+  // 健保眷屬人數（2026-12-07）：只收空白或 0～3 的整數，不合就不送（後端 payMasterDepBad_ 是最後防線）。寫在這裡面：有測試只抽 saveMaster 出來跑
+  const depBad=MASTER.filter(e=>e&&Object.prototype.hasOwnProperty.call(e,'health_dep')&&e.health_dep!=null&&!(typeof e.health_dep==='number'?(Number.isInteger(e.health_dep)&&e.health_dep>=0&&e.health_dep<=3):/^[0-3]?$/.test(String(e.health_dep).replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).trim())));
+  if(depBad.length){ toast('眷屬最多 3 人：健保眷屬人數只能留空或填 0、1、2、3，這次沒有儲存。請改這幾格：'+depBad.map(e=>String(e.name||'')+'（'+String(e.emp_id||'')+'）健保眷屬人數不合格：'+String(e.health_dep)).join('、'),true); return false; }
+  /* 健保兩欄這次有改的人：存檔前列出改完每月扣多少，按確定才送（只改別的欄不問）。
+     ①這次新填眷屬人數（讀出時沒有 hdep_v＝當時沒眷屬；Codex 2026-12-11 擋項①：只填眷屬、健保費仍是合計＝重複扣）；
+     ②健保費或眷屬人數跟讀出時（hSnap 記在 HORIG）不同（第二輪 B：只把健保費改成本人一口、眷屬留空＝只扣本人一口；沒填眷屬的人健保費改了也問）。
+     沒有 confirm（測試只抽這支）就不問；後端不加擋（舊畫面照存），鎖定前另有「健保扣款」確認（跟上月不同、有填眷屬卻沒得比）。 */
+  if(typeof confirm==='function'&&typeof hdepVal==='function'){
+    const HO=typeof HORIG!=='undefined'?HORIG:null, dv=v=>hdepVal(v)||0, ds=v=>dv(v)?String(dv(v)):'空白';
+    const nw=MASTER.filter(e=>{ if(!e) return false; const o=HO&&HO.get(e), k=dv(e.health_dep);
+      return (!e.hdep_v&&k>0&&n(e.health_ins)>0)||(!!o&&(n(o.ins)!==n(e.health_ins)||dv(o.dep)!==k)); });
+    if(nw.length&&!confirm('下面這幾位的健保費或健保眷屬人數這次有改，請先確認每月扣款。「健保費（本人）」要填本人一口的金額，不是本人＋眷屬的合計（否則會重複扣）；有眷屬要另填眷屬人數，眷屬人數空白＝只扣本人一口：\n'
+      +nw.map(e=>{ const o=HO&&HO.get(e), H=Math.round(n(e.health_ins)), k=dv(e.health_dep);
+        const ch=o?[n(o.ins)!==n(e.health_ins)?'健保費 '+nf(Math.round(n(o.ins)))+' → '+nf(H):'',dv(o.dep)!==k?'眷屬 '+ds(o.dep)+' → '+ds(e.health_dep):''].filter(Boolean).join('、'):'';
+        return String(e.name||'')+'（'+String(e.emp_id||'')+'）：'+(k>0?'健保費 '+nf(H)+' × '+(1+k)+' 口 ＝ '+nf(H*(1+k)):'健保費 '+nf(H)+'，眷屬人數空白＝只扣本人一口')+(ch?'（'+ch+'）':''); }).join('\n')
+      +'\n\n金額對就按「確定」儲存；不對（例如健保費還是合計、或忘了填眷屬人數）按「取消」，改好再存。')) return false;
+  }
   return saveFX(btn,'儲存主檔',async()=>{
     writeFence();   // 寫入柵欄（送出時，2026-11-23）
+    const sentM=MASTER;
     const r=await wpost('payroll_master_set',{master:MASTER});
+    // 健保兩欄存好後的值（後端 payHdepTokMap_，Codex 2026-12-11 擋項②）：換上，同一頁再存才不會被當成舊分頁；回應沒帶＝沒人填眷屬（或舊後端）→ 拿掉
+    if(r.ok) sentM.forEach(e=>{ if(!e) return; const t=r.hdep_v&&r.hdep_v[String(e.emp_id==null?'':e.emp_id).trim()]; if(t) e.hdep_v=t; else delete e.hdep_v; if(typeof HORIG!=='undefined') HORIG.delete(e); });   // 存好＝新的「讀出時的值」，下面 renderEmp 重記
     if(!r.ok){toast('儲存失敗：'+(r.message||r.error||''),true);return false}
     writeFence();   // 寫入柵欄（成功時）
     renderEmp();toast('主檔已儲存');return true;
@@ -4128,7 +4256,7 @@ function renderSlip(){
   const isHoury=k=>/_leave$/.test(String(k))||HOURY_FIX.indexOf(k)>=0;
   // 數量的單位依項目而定：時數類→H、遲到→分鐘、餐費／年終→天，其餘不加單位。
   // ⚠ late_deduct 的 qty 是「分鐘」，不加單位會被誤讀成小時（Eason 2026-09-01 指出）。
-  const qtyUnit=k=>(k==='late_deduct'||k==='early_deduct')?' 分鐘':((k==='meal_sub'||k==='trip_meal'||k==='ot_rdo')?' 天':(isHoury(k)?'H':''));
+  const qtyUnit=k=>(k==='late_deduct'||k==='early_deduct')?' 分鐘':((k==='meal_sub'||k==='trip_meal'||k==='ot_rdo')?' 天':(k==='health_ins'?' 口':(isHoury(k)?'H':'')));   // 健保費口數（含本人，2026-12-07）
   const line=x=>`<tr><td>${esc(x.item_label)}${x.qty!=null?` <span style="color:#8a817a">${r2(x.qty)}${qtyUnit(x.item_key)}${x.rate?' × '+rf(x.rate):''}</span>`:''}</td><td>${nf(x.amount)}</td></tr>`;
   w.innerHTML=`<div class="slip">
     <h3>薪 資 明 細 表</h3>
@@ -4168,7 +4296,7 @@ function exportCSV(){
 const EXP_HOURY_FIX=['overtime','shortfall_hours','hourly_wage','cross_store','pt_attend_plus','pt_tenure_plus','comp_bank','comp_expire','ot_w43','ot_w53','ot_rest','ot_rdo_h','ot_hol','pt_annual'];
 const isExpHoury=k=>/_leave$/.test(String(k))||EXP_HOURY_FIX.indexOf(k)>=0;
 // 與上面的 qtyUnit 同一套規則（匯出／列印用）
-const expQtyUnit=k=>(k==='late_deduct'||k==='early_deduct')?' 分鐘':((k==='meal_sub'||k==='trip_meal'||k==='ot_rdo')?' 天':(isExpHoury(k)?'H':''));
+const expQtyUnit=k=>(k==='late_deduct'||k==='early_deduct')?' 分鐘':((k==='meal_sub'||k==='trip_meal'||k==='ot_rdo')?' 天':(k==='health_ins'?' 口':(isExpHoury(k)?'H':'')));
 function expSub(x){ return x.qty!=null ? `${r2(x.qty)}${expQtyUnit(x.item_key)}${x.rate?' × '+rf(x.rate):''}` : ''; }
 function renderExport(){
   if($('expYm')) $('expYm').textContent=ym();

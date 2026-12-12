@@ -87,6 +87,14 @@ def calc_one(m, inp, cfg):
     for key, label in (('labor_ins', '勞保費'), ('health_ins', '健保費'), ('dormitory', '宿舍費')):
         amt = _num(m.get(key))
         if amt:
+            # 健保眷屬人數（2026-12-07，同 Payroll.gs payHealthDed_；mock 不看薪資月）：本人金額取整 ×（1＋眷屬 0～3）
+            dep = str(m.get('health_dep') or '').strip() if key == 'health_ins' else ''
+            k = int(dep) if dep in ('1', '2', '3') else 0
+            if k and amt > 0:
+                one = round(amt)
+                ded.append({'item_key': key, 'item_label': label, 'qty': 1 + k,
+                            'rate': one, 'amount': one * (1 + k)})
+                continue
             ded.append({'item_key': key, 'item_label': label, 'qty': None,
                         'rate': None, 'amount': amt})
 

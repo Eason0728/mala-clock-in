@@ -98,8 +98,8 @@ const FT0 = { base: 30000, skill_allow: 2000, job_allow: 1000, night_allow: 0, m
   chk('主檔金額欄：職務加給看不懂整批不存', S.call('payMasterAmountBad_', [{ emp_id: 'E03', job_allow: '一千' }]), ['E03 職務加給']);
   chk('PAY_SHEETS.master：job_allow 在最後一欄，前面 27 欄跟基準同順序',
     (() => { const b = vm.runInContext('PAY_SHEETS.master', (() => { const s = {}; vm.createContext(s); vm.runInContext(baseGs.slice(0, baseGs.indexOf('const PAY_SHEETS')) + baseGs.slice(baseGs.indexOf('const PAY_SHEETS'), baseGs.indexOf('};', baseGs.indexOf('const PAY_SHEETS')) + 2).replace('const PAY_SHEETS', 'var PAY_SHEETS'), s); return s; })());
-      const n = vm.runInContext('PAY_SHEETS.master', S); return [JSON.stringify(n.slice(0, b.length)) === JSON.stringify(b), n.length - b.length, n[n.length - 1]]; })(),
-    [true, 1, 'job_allow']);
+      const n = vm.runInContext('PAY_SHEETS.master', S); return [JSON.stringify(n.slice(0, b.length)) === JSON.stringify(b), n[b.length]]; })(),   // 2026-12-07：之後再 append 健保眷屬人數 health_dep，job_allow 仍緊接在基準 27 欄後面
+    [true, 'job_allow']);
 }
 
 /* ═════ 2. 主檔讀寫往返（仿真試算表：格線 27 欄的舊分頁、表頭沒有 job_allow）═════ */
@@ -250,7 +250,7 @@ console.log('\n══ 2) 主檔讀寫往返 ══');
   const ss3 = createSpreadsheet({});
   const F3 = mk(NEW_GS, ss3);
   SET(F3, [{ emp_id: 'B01', name: '丙君', is_full_time: 'true', base: 30000, job_allow: 500, store: 'SSLGF' }]);
-  chk('新分頁（預設 26 欄）存主檔：加到 28 欄、讀回 500', [ss3.getSheetByName('payroll_master').getMaxColumns(), GET(F3).master[0].job_allow], [28, 500]);
+  chk('新分頁（預設 26 欄）存主檔：加到 29 欄（2026-12-07 起含健保眷屬人數）、讀回 500', [ss3.getSheetByName('payroll_master').getMaxColumns(), GET(F3).master[0].job_allow], [29, 500]);
 }
 
 /* ═════ 3. 既有回歸夾具：engine-diff（2160 組 × 新舊引擎逐項對拆，--strict）═════ */
@@ -530,7 +530,7 @@ console.log('\n══ 6) 鎖月過期判斷 ══');
 console.log('\n══ 7) 回傳主檔的路徑 ══');
 {
   // 原始碼掃描：每個「master:」屬性不是 payMasterOut_(…) 就要在下面這張內部用途清單裡（新增回傳主檔的路徑沒經過它＝紅）
-  const ALLOW = [/^\s*master:\s+\['emp_id','name'/, /^\s*master:'payroll_master'/, /PAY_RAW_UNLOCKED_WRITER_ = \{ holiday: 1, master: 1 \}/, /PAY_LATE_COLS_ = \{ master: \['job_allow'\] \}/,
+  const ALLOW = [/^\s*master:\s+\['emp_id','name'/, /^\s*master:'payroll_master'/, /PAY_RAW_UNLOCKED_WRITER_ = \{ holiday: 1, master: 1 \}/, /PAY_LATE_COLS_ = \{ master: \['job_allow', 'bank_json'(, 'health_dep')?\] \}/,
     /return \{ master: Object\.keys\(byId\)/, /loaded = \{ xmap: xmap, stores: stores, master: payRead\('master'\)/, /paySupportAutoCore_\(ym, H, \{ xmap: L\.xmap, stores: L\.stores, master: L\.master/,
     /xmap: xmap, stores: payRead\('store'\), master: payRead\('master'\),/, /return \{ ok: true, stores: \[\], master: \[\], config: \{\}, scope: \[\] \}/,
     /^\s*master: \['emp_id', 'is_full_time'/, /^\s*master: PAY_SHADOW_W1_\.master\.concat/, /^\s*master:\s+\{ month: false/, /^\s*master: \['emp_id'\], config:/,
