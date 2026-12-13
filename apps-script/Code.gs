@@ -2016,7 +2016,7 @@ function leaveTypeAllowedByPayroll(leaveType, mgrKey) {
   try {
     const resp = UrlFetchApp.fetch(CONFIG.PAYROLL_API, {
       method: 'post', contentType: 'text/plain', muteHttpExceptions: true,
-      payload: JSON.stringify({ action: 'payroll_leave_options', store: CONFIG.PAYROLL_STORE, mgr_key: mgrKey }),
+      payload: leaveAllowPayload_(mgrKey),
     });
     const data = JSON.parse(resp.getContentText());
     const allowed = !!(data && data.ok && (data.types || []).some(function (t) {
@@ -2030,16 +2030,23 @@ function leaveTypeAllowedByPayroll(leaveType, mgrKey) {
 /* ── 白名單外假別「可以用」的答案暫存（2026-12-13）──
    答案只看四個條件：薪酬後端網址、這家店（PAYROLL_STORE）、假別名稱、主管金鑰（薪酬端用它驗身分）；
    不含任何人的額度或請假紀錄（那些在薪酬端回的 quotas，這支只看 types 假別清單）。
-   快取鍵＝版本字首＋這四個條件合起來的 SHA-256（金鑰與網址都不明文進快取鍵）。
+   快取鍵＝版本字首＋(薪酬網址、實際送出的請求內容、假別名稱) 合起來的 SHA-256（金鑰與網址都不明文進快取鍵）。
+   「實際送出的請求內容」就是 leaveAllowPayload_ 的結果（店別與主管金鑰都在裡面），所以沒傳金鑰（欄位省略）與傳空字串
+   （mgr_key:""）是不同的鍵，與薪酬端看到的請求一一對應；送出與組鍵用同一支函式，不會各寫各的。
+   ⚠ 薪酬端驗主管金鑰（payroll_leave_options → payLeaveAuth_）只是「問得到假別清單」的條件，不是核定的授權關卡：
+   核定入口 handleMgrApprove 一開頭就用本店 managers 驗過金鑰才會走到這裡（見 docs/decisions/0005）。
    開關：指令碼屬性 LEAVE_ALLOW_CACHE，預設開；設成 off（不分大小寫）＝完全走舊路、每次直接問薪酬端。
    讀開關或快取任何一步丟例外＝當作沒有快取，走舊路，既不擋單也不放行。 */
 var LEAVE_ALLOW_CACHE_PROP_ = 'LEAVE_ALLOW_CACHE';
 var LEAVE_ALLOW_CACHE_PREFIX_ = 'lvok1:';   // 版本字首：改鍵的組法就換成 lvok2:，舊的自然過期
 var LEAVE_ALLOW_CACHE_TTL_S_ = 600;         // 10 分鐘
+function leaveAllowPayload_(mgrKey) {
+  return JSON.stringify({ action: 'payroll_leave_options', store: CONFIG.PAYROLL_STORE, mgr_key: mgrKey });
+}
 function leaveAllowCacheKey_(leaveType, mgrKey) {
   try {
     if (String(PropertiesService.getScriptProperties().getProperty(LEAVE_ALLOW_CACHE_PROP_) || '').trim().toLowerCase() === 'off') return null;
-    const cond = JSON.stringify([String(CONFIG.PAYROLL_API || ''), String(CONFIG.PAYROLL_STORE || ''), String(leaveType), String(mgrKey || '')]);
+    const cond = JSON.stringify([String(CONFIG.PAYROLL_API || ''), leaveAllowPayload_(mgrKey), String(leaveType)]);
     return LEAVE_ALLOW_CACHE_PREFIX_ + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, cond, Utilities.Charset.UTF_8));
   } catch (err) { return null; }
 }

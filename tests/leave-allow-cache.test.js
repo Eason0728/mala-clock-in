@@ -22,6 +22,7 @@ function env(o) {
     if (st.mode === 'throw') throw new Error('timeout');
     if (st.mode === 'badjson') return { getContentText: () => '<html>' };
     if (st.mode === 'notok') return { getContentText: () => JSON.stringify({ ok: false, error: 'unauthorized' }) };
+    if (st.mode === 'notok_types') return { getContentText: () => JSON.stringify({ ok: false, error: 'unauthorized', types: st.types.map((name) => ({ name })) }) };
     return { getContentText: () => JSON.stringify({ ok: true, types: st.types.map((name) => ({ name })) }) };
   } };
   if (!o.noCache) sb.CacheService = { getScriptCache: () => ({
@@ -152,6 +153,37 @@ ok('同專案有薪資模組（光復）：直接查函式，不碰快取與網�
   assert.strictEqual(sb.leaveTypeAllowedByPayroll('補休', 'MK'), true);
   assert.strictEqual(sb.leaveTypeAllowedByPayroll('天災假', 'MK'), false);
   assert.strictEqual(st.fetches.length, 0); assert.strictEqual(st.gets, 0); assert.strictEqual(st.puts.length, 0);
+});
+ok('沒傳主管金鑰（undefined）與傳空字串是不同的鍵：互相不命中，送出的請求內容與舊版相同', () => {
+  let sb = env(), st = sb.__st;
+  assert.strictEqual(sb.leaveTypeAllowedByPayroll('補休', undefined), true);   // undefined 暖快取
+  assert.strictEqual(sb.leaveTypeAllowedByPayroll('補休', ''), true);           // '' 不命中 → 再問
+  assert.strictEqual(st.fetches.length, 2);
+  assert.strictEqual('mgr_key' in st.fetches[0].body, false);                   // undefined：payload 省略 mgr_key
+  assert.strictEqual(st.fetches[1].body.mgr_key, '');                           // ''：送出空字串
+  assert.strictEqual(sb.leaveTypeAllowedByPayroll('補休', undefined), true);   // 各自命中自己的
+  assert.strictEqual(sb.leaveTypeAllowedByPayroll('補休', ''), true);
+  assert.strictEqual(st.fetches.length, 2);
+  sb = env(); st = sb.__st;                                                      // 反過來：先暖 ''
+  sb.leaveTypeAllowedByPayroll('補休', ''); sb.leaveTypeAllowedByPayroll('補休', undefined);
+  assert.strictEqual(st.fetches.length, 2);
+  assert.strictEqual(st.puts[0].k !== st.puts[1].k, true);
+});
+ok('薪酬端回 ok:false 但 types 含該假別：回 false、不暫存（與舊版相同）', () => {
+  const sb = env({ mode: 'notok_types' }), st = sb.__st;
+  assert.strictEqual(sb.leaveTypeAllowedByPayroll('補休', 'MK'), false); assert.strictEqual(st.puts.length, 0);
+  assert.strictEqual(sb.leaveTypeAllowedByPayroll('補休', 'MK'), false); assert.strictEqual(st.fetches.length, 2);
+});
+ok('命中只認值 \'1\'：快取裡是別的值（0、true、空字串、\'11\'）都不算命中，照問薪酬端', () => {
+  ['0', 'true', '', '11', ' 1'].forEach((v) => {
+    const sb = env(), st = sb.__st;
+    sb.leaveTypeAllowedByPayroll('補休', 'MK');
+    const k = st.puts[0].k;
+    st.store.set(k, { v, exp: Infinity });
+    st.types = ['特休'];   // 薪酬端現在說不可以
+    assert.strictEqual(sb.leaveTypeAllowedByPayroll('補休', 'MK'), false, JSON.stringify(v));
+    assert.strictEqual(st.fetches.length, 2, JSON.stringify(v));
+  });
 });
 // ⑨還原用的 helpers/strip-leave-allow-cache.js 必須是精確還原：還原後與改動前（2816206）的 Code.gs 逐位元組相同；
 //   Code.gs 在暫存那幾段以外被改到，這條與兩支守門測試（att-note-forget、payroll-shadow-export-w4）都會紅（要更新基準 commit）。
