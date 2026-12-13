@@ -153,4 +153,16 @@ ok('同專案有薪資模組（光復）：直接查函式，不碰快取與網�
   assert.strictEqual(sb.leaveTypeAllowedByPayroll('天災假', 'MK'), false);
   assert.strictEqual(st.fetches.length, 0); assert.strictEqual(st.gets, 0); assert.strictEqual(st.puts.length, 0);
 });
+// ⑨還原用的 helpers/strip-leave-allow-cache.js 必須是精確還原：還原後與改動前（2816206）的 Code.gs 逐位元組相同；
+//   Code.gs 在暫存那幾段以外被改到，這條與兩支守門測試（att-note-forget、payroll-shadow-export-w4）都會紅（要更新基準 commit）。
+{
+  const cp = require('child_process'), strip = require('./helpers/strip-leave-allow-cache');
+  let base = null;
+  try { base = cp.execFileSync('git', ['show', '2816206:apps-script/Code.gs'], { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); } catch (e) { console.log('（取不到基準 2816206 的歷史，跳過逐位元對拆）'); }
+  if (base !== null) ok('strip-leave-allow-cache 還原後與 2816206 的 Code.gs 逐位元組相同；已是舊寫法則原樣', () => {
+    assert.strictEqual(strip(code), base);
+    assert.strictEqual(strip(base), base);
+    assert(!/leaveAllowCache|LEAVE_ALLOW_CACHE/.test(strip(code)));
+  });
+}
 console.log('\n' + n + ' 項通過');
