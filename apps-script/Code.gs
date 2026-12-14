@@ -1999,7 +1999,7 @@ function leftCascadeRun_(res) {
  *  背景：LEAVE_TYPES 是寫死的送出白名單，但核定頁的下拉已改為資料驅動——只在表上加新假別、
  *  忘了同步三家店後端的白名單，主管選了就被擋成 bad_leave_type。改為白名單外自動查表放行。
  *  查不到／連不上＝照舊擋下（防呆不放水）；白名單內的常用假別完全不走這段，零額外延遲。 */
-function leaveTypeAllowedByPayroll(leaveType, mgrKey) {
+function leaveTypeAllowedByPayroll(leaveType, mgrKey, checkOnly) {
   // 曠職（2026-11-26）：開關開著時不當一般假別放行（一般核定、主管代開都選不到；只能由「認定曠職」那條路產生）。開關關＝照舊查表
   if (String(leaveType == null ? '' : leaveType).trim() === KZ_TYPE && kzFrom_()) return false;
   // 薪資模組掛在同一個專案（光復）→ 直接查函式，不用打網路
@@ -2012,10 +2012,11 @@ function leaveTypeAllowedByPayroll(leaveType, mgrKey) {
   } catch (err) { /* 掉到下面的跨後端路徑 */ }
   // 央廚／總部 → 打薪酬後端（帶主管金鑰，薪酬端會反查該店 managers 分頁驗身分）
   if (!CONFIG.PAYROLL_API) return false;
-  // 「允許」的答案暫存 10 分鐘（2026-12-13）：薪酬端這一問每次 12–18 秒，背景預檢每輪都問一次（補休等白名單外的假別）。
+  // 「允許」的答案暫存（2026-12-13 起 10 分鐘；2026-12-14 起「只檢查」可吃 40 分鐘）：薪酬端這一問每次 12–18 秒，背景預檢每輪都問一次（補休等白名單外的假別）。
   // 只暫存「允許」；不允許、錯誤、逾時都不暫存（下次照舊重問）。快取壞了或開關關掉＝ck 是 null，走下面原本的路。
+  // checkOnly（第三個參數，只有 handleMgrApprove 在 dry_run 時傳 true；沒傳、傳別的值＝真正送出）：只檢查認 40 分鐘內寫入的答案，真正送出只認 10 分鐘內的。
   const ck = leaveAllowCacheKey_(leaveType, mgrKey);
-  if (ck && leaveAllowCacheHit_(ck)) { if (typeof chkTE_ === 'function') chkTE_('leave_allow_hit', 1); return true; }
+  if (ck && leaveAllowCacheHit_(ck, checkOnly === true)) { if (typeof chkTE_ === 'function') chkTE_('leave_allow_hit', 1); return true; }
   var tLA = Date.now();   // 只檢查分段計時（2026-12-14）：問薪酬端每次 12–18 秒，量它佔了每人多少、問了幾次
   try {
     const resp = UrlFetchApp.fetch(CONFIG.PAYROLL_API, {
@@ -2027,7 +2028,7 @@ function leaveTypeAllowedByPayroll(leaveType, mgrKey) {
     const allowed = !!(data && data.ok && (data.types || []).some(function (t) {
       return String(t.name).trim() === leaveType;
     }));
-    if (allowed && ck) leaveAllowCachePut_(ck);
+    if (ck) { if (allowed) leaveAllowCachePut_(ck); else leaveAllowCacheDrop_(ck); }   // 薪酬端明確說不可以＝清掉舊的「允許」，只檢查也立刻跟上
     return allowed;
   } catch (err) { if (typeof chkTE_ === 'function') chkTE_('leave_allow_err', Date.now() - tLA); return false; }
 }
@@ -2041,10 +2042,15 @@ function leaveTypeAllowedByPayroll(leaveType, mgrKey) {
    ⚠ 薪酬端驗主管金鑰（payroll_leave_options → payLeaveAuth_）只是「問得到假別清單」的條件，不是核定的授權關卡：
    核定入口 handleMgrApprove 一開頭就用本店 managers 驗過金鑰才會走到這裡（見 docs/decisions/0005）。
    開關：指令碼屬性 LEAVE_ALLOW_CACHE，預設開；設成 off（不分大小寫）＝完全走舊路、每次直接問薪酬端。
-   讀開關或快取任何一步丟例外＝當作沒有快取，走舊路，既不擋單也不放行。 */
+   讀開關或快取任何一步丟例外＝當作沒有快取，走舊路，既不擋單也不放行。
+   兩種有效時間（2026-12-14，docs/decisions/0006）：快取值＝寫入當下的毫秒時間（只認純數字），讀的時候自己算「寫入多久了」：
+   只檢查（dry_run，核定前檢查）≤ 40 分鐘算命中；真正送出（核定送出、主管代開）≤ 10 分鐘算命中＝與 2026-12-13 上線版相同、不會比它寬。
+   寫入一律用 40 分鐘的存活時間（CacheService 單筆上限 6 小時），誰寫的都一樣；是否過期由讀的人依自己的上限判斷。
+   讀到不是純數字（含舊版寫的 '1'）、時間在未來、或太舊＝沒命中、照問薪酬端。 */
 var LEAVE_ALLOW_CACHE_PROP_ = 'LEAVE_ALLOW_CACHE';
-var LEAVE_ALLOW_CACHE_PREFIX_ = 'lvok1:';   // 版本字首：改鍵的組法就換成 lvok2:，舊的自然過期
-var LEAVE_ALLOW_CACHE_TTL_S_ = 600;         // 10 分鐘
+var LEAVE_ALLOW_CACHE_PREFIX_ = 'lvok2:';   // 版本字首：改鍵的組法或值的格式就換新的，舊的自然過期（lvok1 的值是 '1'；lvok2 的值是寫入時間）
+var LEAVE_ALLOW_CACHE_TTL_S_ = 600;         // 真正送出認多久：10 分鐘（與 2026-12-13 上線版相同，不可調大）
+var LEAVE_ALLOW_CACHE_CHECK_TTL_S_ = 2400;  // 只檢查（dry_run）認多久：40 分鐘（2026-12-14 主管「照推薦拉長」）；也是寫入快取時的存活時間
 function leaveAllowPayload_(mgrKey) {
   return JSON.stringify({ action: 'payroll_leave_options', store: CONFIG.PAYROLL_STORE, mgr_key: mgrKey });
 }
@@ -2055,11 +2061,19 @@ function leaveAllowCacheKey_(leaveType, mgrKey) {
     return LEAVE_ALLOW_CACHE_PREFIX_ + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, cond, Utilities.Charset.UTF_8));
   } catch (err) { return null; }
 }
-function leaveAllowCacheHit_(ck) {
-  try { return CacheService.getScriptCache().get(ck) === '1'; } catch (err) { return false; }
+function leaveAllowCacheHit_(ck, checkOnly) {
+  try {
+    const v = CacheService.getScriptCache().get(ck);
+    if (typeof v !== 'string' || !/^\d{10,}$/.test(v)) return false;
+    const ageMs = Date.now() - Number(v);
+    return ageMs >= 0 && ageMs <= (checkOnly === true ? LEAVE_ALLOW_CACHE_CHECK_TTL_S_ : LEAVE_ALLOW_CACHE_TTL_S_) * 1000;
+  } catch (err) { return false; }
 }
 function leaveAllowCachePut_(ck) {
-  try { CacheService.getScriptCache().put(ck, '1', LEAVE_ALLOW_CACHE_TTL_S_); } catch (err) { /* 暫存失敗＝下次再問，不影響這次答案 */ }
+  try { CacheService.getScriptCache().put(ck, String(Date.now()), LEAVE_ALLOW_CACHE_CHECK_TTL_S_); } catch (err) { /* 暫存失敗＝下次再問，不影響這次答案 */ }
+}
+function leaveAllowCacheDrop_(ck) {
+  try { CacheService.getScriptCache().remove(ck); } catch (err) { /* 清不掉＝照時效自然過期，不影響這次答案 */ }
 }
 
 /* ── 薪資鎖月後不可以再動（Eason 2026-11-15）──
@@ -2350,7 +2364,7 @@ function handleMgrApprove(body) {
     const x = rawLeaves[i] || {};
     const t = String(x.type || '').trim();
     if (!t) continue;
-    if (LEAVE_TYPES.indexOf(t) === -1 && !leaveTypeAllowedByPayroll(t, String(body.mgr_key || ''))) {
+    if (LEAVE_TYPES.indexOf(t) === -1 && !leaveTypeAllowedByPayroll(t, String(body.mgr_key || ''), body.dry_run === true)) {
       return { ok: false, error: 'bad_leave_type' };
     }
     if (leaves.some(function (y) { return y.type === t; })) return { ok: false, error: 'dup_leave_type', message: '同一個假別選了兩次：' + t };

@@ -8,7 +8,7 @@ const HUNKS = [
   ['function handleMgrApprove(body) {\n  var tHm = Date.now();   // 只檢查分段計時（2026-12-14）：進來到綁單檢查前花的時間（含已計時的讀表，離線扣掉）\n', 'function handleMgrApprove(body) {\n'],
   ["    var tBd = Date.now();   // 只檢查分段計時（2026-12-14）：綁單檢查（最多叫 3 次）整段\n    if (typeof chkTE_ === 'function') chkTE_('pre_bind', tBd - tHm);\n", ''],
   ["    if (typeof chkTE_ === 'function') chkTE_('bind_total', Date.now() - tBd);\n", ''],
-  ["  if (ck && leaveAllowCacheHit_(ck)) { if (typeof chkTE_ === 'function') chkTE_('leave_allow_hit', 1); return true; }\n  var tLA = Date.now();   // 只檢查分段計時（2026-12-14）：問薪酬端每次 12–18 秒，量它佔了每人多少、問了幾次\n", '  if (ck && leaveAllowCacheHit_(ck)) return true;\n'],
+  ["  if (ck && leaveAllowCacheHit_(ck, checkOnly === true)) { if (typeof chkTE_ === 'function') chkTE_('leave_allow_hit', 1); return true; }\n  var tLA = Date.now();   // 只檢查分段計時（2026-12-14）：問薪酬端每次 12–18 秒，量它佔了每人多少、問了幾次\n", '  if (ck && leaveAllowCacheHit_(ck, checkOnly === true)) return true;\n'],
   ["    if (typeof chkTE_ === 'function') { chkTE_('leave_allow', Date.now() - tLA); chkTE_('leave_allow_n', 1); }\n", ''],
   ["  } catch (err) { if (typeof chkTE_ === 'function') chkTE_('leave_allow_err', Date.now() - tLA); return false; }", '  } catch (err) { return false; }'],
 ];

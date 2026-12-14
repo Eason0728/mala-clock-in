@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """檢查九店 程式碼.js 裡「白名單外假別答案暫存」那段與 repo 的 apps-script/Code.gs 一模一樣（2026-12-13）。
 
-只比這段的 SHA-1：leaveTypeAllowedByPayroll／leaveAllowCacheKey_／leaveAllowCacheHit_／leaveAllowCachePut_
-四個函式＋三個常數（LEAVE_ALLOW_CACHE_PROP_／_PREFIX_／_TTL_S_）。輸出只有雜湊前 12 碼，不印任何內容。
+只比這段的 SHA-1：leaveTypeAllowedByPayroll／leaveAllowCacheKey_／leaveAllowCacheHit_／leaveAllowCachePut_／leaveAllowCacheDrop_
+五個函式＋四個常數（LEAVE_ALLOW_CACHE_PROP_／_PREFIX_／_TTL_S_／_CHECK_TTL_S_）。輸出只有雜湊前 12 碼，不印任何內容。
 另外印每店 `const CONFIG = {…};` 區塊的 SHA-1 前 12 碼（各店不同、不可被部署動到；用兩次——部署前後各跑一次，逐店相同才算沒動 CONFIG）。
 
 用法：
@@ -12,8 +12,8 @@
 import argparse, hashlib, os, pathlib, re, sys
 
 STORES = ['mala-clock-in', 'cf-clock-in', 'hq-clock-in', 'mztjs-clock-in', 'mztgf-clock-in', 'mztlzl-clock-in', 'mztmc-clock-in', 'mztrg-clock-in', 'mztwx-clock-in']
-FUNCS = ['leaveTypeAllowedByPayroll', 'leaveAllowCacheKey_', 'leaveAllowCacheHit_', 'leaveAllowCachePut_']
-CONSTS = ['LEAVE_ALLOW_CACHE_PROP_', 'LEAVE_ALLOW_CACHE_PREFIX_', 'LEAVE_ALLOW_CACHE_TTL_S_']
+FUNCS = ['leaveTypeAllowedByPayroll', 'leaveAllowCacheKey_', 'leaveAllowCacheHit_', 'leaveAllowCachePut_', 'leaveAllowCacheDrop_']
+CONSTS = ['LEAVE_ALLOW_CACHE_PROP_', 'LEAVE_ALLOW_CACHE_PREFIX_', 'LEAVE_ALLOW_CACHE_TTL_S_', 'LEAVE_ALLOW_CACHE_CHECK_TTL_S_']
 CONFIG_RE = re.compile(r'^const CONFIG = \{.*?^\};', re.S | re.M)
 
 
