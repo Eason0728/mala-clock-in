@@ -1040,7 +1040,10 @@ function capApproveCard_(ss, emp, date, name, rows, st0, fresh) {
   var day0 = capMs_(date + 'T00:00:00+08:00');
   if (isNaN(day0)) return null;
   var since = day0 - CAP_LOOKBACK_H * 3600000;
-  var own = readEventsSince(ss.getSheetByName('events'), since).rows
+  var tEv0 = Date.now();      // 只檢查分段計時（2026-12-14）：本店 events 從最底下往上讀（不走 READ_MEMO_，每人都重讀）
+  var evRows = readEventsSince(ss.getSheetByName('events'), since).rows;
+  if (typeof chkTE_ === 'function') chkTE_('cap8_ev', Date.now() - tEv0);
+  var own = evRows
     .filter(function (e) { return String(e.emp_id) === emp && !String(e.mirror_src || ''); })
     .map(function (e) { return { ts: normCellTs(e.ts), type: String(e.type), status: String(e.status), source: String(e.source || ''), store: '' }; });
   var counted = capCounted_(own), cards = counted.filter(function (e) { return e.source === CAP_SRC && e.type === 'out'; });   // 由早到晚
@@ -1081,6 +1084,10 @@ function capApproveCard_(ss, emp, date, name, rows, st0, fresh) {
  *      要算「穩定」得 updated_at＋20 分 ≤ refMs ≤ 現在 → 發布要早於現在−20 分，比快取讀的時間還早＝快取裡已經有它。所以 refMs 已過時，快取漏掉的發布一定還不穩定、重讀也是 10。
  *    refMs 還沒到（事先核定未來的日子，12/05 第 3 輪後擋項 3 的例子）而且是真的要寫入（fresh）→ 略過快取重讀班表判。dry_run 照快取。 */
 function capApproveRestDay_(emp, date, refMs, fresh) {
+  var t0 = Date.now();      // 只檢查分段計時（2026-12-14）：班表快取沒中時會去讀 sched_pub（光復試算表）
+  try { return capApproveRestDayRaw_(emp, date, refMs, fresh); } finally { if (typeof chkTE_ === 'function') chkTE_('cap8_sched', Date.now() - t0); }
+}
+function capApproveRestDayRaw_(emp, date, refMs, fresh) {
   try {
     if (!capOnV_(capPropRead_())) return false;
     if (capNeedH_(capMakeNeed_({ emp_id: emp }, '1'), date, refMs, '') !== CAP_REST_H && !(fresh && refMs > Date.now())) return false;
@@ -1102,6 +1109,10 @@ function capApproveCardH_(evs, S, date, brk, leaves) {
  *  任何一家讀不到回 false（拿不準）。有別家店卻沒有姓名也回 false。noEv：不讀別家的卡（乙只要核定時數與請假，ev 回 []）。
  *  work：每筆 approved_hours 先換成整數分鐘再加（見節首「合計」）。fresh：別家申請表略過快取直接讀（乙真的要寫入時，12/05 第 3 輪後擋項 4）。 */
 function capApprovePeers_(name, sinceMs, date, noEv, fresh) {
+  var t0 = Date.now();      // 只檢查分段計時（2026-12-14）：只量時間、不改任何結果
+  try { return capApprovePeersRaw_(name, sinceMs, date, noEv, fresh); } finally { if (typeof chkTE_ === 'function') { chkTE_('cap8_peers', Date.now() - t0); chkTE_('cap8_peers_n', 1); } }
+}
+function capApprovePeersRaw_(name, sinceMs, date, noEv, fresh) {
   var selfId = '', ev = [], lv = [], lvSum = [], work = 0, bad = false;
   try { selfId = getSS().getId(); } catch (e) { selfId = ''; }
   var others = REST_PEERS_.filter(function (p) { return p && p.ss && p.ss !== selfId; });

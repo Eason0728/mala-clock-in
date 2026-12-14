@@ -1610,8 +1610,8 @@ function reqMgrApproveCheck_(body) {
   REQ_PEER_GIVEN_ = reqPeerGivenParse_(body.peer_given, String(body.date || ''));   // Mac mini 帶來的別家店摘要（2026-11-15）；結束一定關掉
   if (typeof chkT_ === 'function') CHECK_T_ = {}; var tAll = Date.now(), perEmp = [], timing = null;      // 分段計時（2026-11-14）
   try {
-  var results = items.map(function (it) {
-    var tE = Date.now();
+  var results = items.map(function (it, ix) {
+    var tE = Date.now(); CHECK_EMP_ = ix;      // 第幾位（分段計時用，2026-12-14）
     try {
     if (!it || typeof it !== 'object') return { ok: false, error: 'bad_item' };
     var b = {};
@@ -1628,7 +1628,7 @@ function reqMgrApproveCheck_(body) {
     } finally { perEmp.push(Date.now() - tE); }
   });
   } finally {
-    READ_MEMO_ = null; REQ_PEER_GIVEN_ = null;
+    READ_MEMO_ = null; REQ_PEER_GIVEN_ = null; CHECK_EMP_ = null;
     var parts = {}; Object.keys((typeof CHECK_T_ !== 'undefined' && CHECK_T_) || {}).forEach(function (k) { parts[k] = CHECK_T_[k]; });
     timing = { total_ms: Date.now() - tAll, n: items.length, per_emp_ms: perEmp, parts: parts };
     if (typeof CHECK_T_ !== 'undefined') CHECK_T_ = null;
@@ -3401,7 +3401,7 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   // 開關 CAP8_REST_ON 不是 '1'＝只讀那個屬性、回 null、往下逐字照舊。只檢查不寫的試算（preview：bind_revoke、approve_strict_preview）不跑，回應形狀不變
   // 表單出差欄時數（opt.trip_hours）也算進合計、整天出差（沒有時段）也檢查（2026-12-05 外部審查第 2 輪擋項 1）
   // 合計的本次核定一項用要寫進去的 approvedHours（2026-12-05 第 3 輪後擋項 1）
-  if (!opt.preview && typeof capApproveCap8_ === 'function') { var cap8 = capApproveCap8_(ss, empId, date, periods, String(opt.name || ''), opt.rows, opt.trip_hours, approvedHours); if (cap8) return cap8; }
+  if (!opt.preview && typeof capApproveCap8_ === 'function') { var tC8 = Date.now(), cap8; try { cap8 = capApproveCap8_(ss, empId, date, periods, String(opt.name || ''), opt.rows, opt.trip_hours, approvedHours); } finally { if (typeof chkTE_ === 'function') chkTE_('cap8', Date.now() - tC8); } if (cap8) return cap8; }
   var from = reqBindFrom_(), strictFrom = reqStrictFrom_();
   var bindOn = !!(from && date >= from && periods.length);
   var strict = !!opt.force_strict || !!(from && strictFrom && date >= strictFrom);

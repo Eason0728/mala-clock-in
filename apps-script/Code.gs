@@ -380,6 +380,9 @@ var READ_MEMO_ = null;
 // 只檢查分段計時（2026-11-14 Eason：先量慢在哪）：reqMgrApproveCheck_ 期間打開，各段毫秒累加，回應帶 timing；其他時候是 null、不計
 var CHECK_T_ = null;
 function chkT_(k, ms) { var t = typeof CHECK_T_ !== 'undefined' ? CHECK_T_ : null; if (t) t[k] = (t[k] || 0) + ms; }
+// 只檢查分段計時：哪一位同仁（第幾位，從 0 數）正在跑。chkTE_ 同時記總和 k 與這位的 k@N（只給新增的計時段用，看出是誰慢）
+var CHECK_EMP_ = null;
+function chkTE_(k, ms) { chkT_(k, ms); var e = typeof CHECK_EMP_ !== 'undefined' ? CHECK_EMP_ : null; if (e !== null && typeof CHECK_T_ !== 'undefined' && CHECK_T_) chkT_(k + '@' + (e + 1), ms); }
 function chkOn_() { return typeof CHECK_T_ !== 'undefined' && !!CHECK_T_; }
 function readMemoBook_(sheet) {
   try { var p = typeof sheet.getParent === 'function' ? sheet.getParent() : null; return p && typeof p.getId === 'function' ? String(p.getId()) : '?'; } catch (e) { return '?'; }
@@ -2012,19 +2015,21 @@ function leaveTypeAllowedByPayroll(leaveType, mgrKey) {
   // 「允許」的答案暫存 10 分鐘（2026-12-13）：薪酬端這一問每次 12–18 秒，背景預檢每輪都問一次（補休等白名單外的假別）。
   // 只暫存「允許」；不允許、錯誤、逾時都不暫存（下次照舊重問）。快取壞了或開關關掉＝ck 是 null，走下面原本的路。
   const ck = leaveAllowCacheKey_(leaveType, mgrKey);
-  if (ck && leaveAllowCacheHit_(ck)) return true;
+  if (ck && leaveAllowCacheHit_(ck)) { if (typeof chkTE_ === 'function') chkTE_('leave_allow_hit', 1); return true; }
+  var tLA = Date.now();   // 只檢查分段計時（2026-12-14）：問薪酬端每次 12–18 秒，量它佔了每人多少、問了幾次
   try {
     const resp = UrlFetchApp.fetch(CONFIG.PAYROLL_API, {
       method: 'post', contentType: 'text/plain', muteHttpExceptions: true,
       payload: leaveAllowPayload_(mgrKey),
     });
+    if (typeof chkTE_ === 'function') { chkTE_('leave_allow', Date.now() - tLA); chkTE_('leave_allow_n', 1); }
     const data = JSON.parse(resp.getContentText());
     const allowed = !!(data && data.ok && (data.types || []).some(function (t) {
       return String(t.name).trim() === leaveType;
     }));
     if (allowed && ck) leaveAllowCachePut_(ck);
     return allowed;
-  } catch (err) { return false; }
+  } catch (err) { if (typeof chkTE_ === 'function') chkTE_('leave_allow_err', Date.now() - tLA); return false; }
 }
 
 /* ── 白名單外假別「可以用」的答案暫存（2026-12-13）──
@@ -2283,6 +2288,7 @@ function kzRevokePlan_(ss, date, empId, name, approvedMap, prevRec, mgr, body) {
 }
 
 function handleMgrApprove(body) {
+  var tHm = Date.now();   // 只檢查分段計時（2026-12-14）：進來到綁單檢查前花的時間（含已計時的讀表，離線扣掉）
   const ss = getSS();
   const mgrSheet = ss.getSheetByName('managers');
   if (!mgrSheet) return { ok: false, error: 'managers_sheet_missing' };
@@ -2522,6 +2528,8 @@ function handleMgrApprove(body) {
         kz: !!kzPlan,              // 認定曠職（2026-11-26）：通過 kzApprovePre_／Post_ 的曠職登記不要求假單（kzPlan 只在 0 個上班時段時成立，這時 lateLead 一定是 false）
         // 那天這位同仁「新手機待核准」的卡有幾張（2026-11-11 B35）：少卡被擋時訊息請主管先核准裝置
         pending_device: eventRows.filter(function (e) { return String(e.emp_id) === String(body.emp_id) && e.status === 'pending_device_approval' && tsDateStr(e.ts) === date; }).length };
+    var tBd = Date.now();   // 只檢查分段計時（2026-12-14）：綁單檢查（最多叫 3 次）整段
+    if (typeof chkTE_ === 'function') chkTE_('pre_bind', tBd - tHm);
     let bind = reqBindCheck_(ss, String(body.emp_id), date, approvedHours, periodsMs, lateLead && llSegsMs ? llSegsMs : punchMs, noPunchBreakWindow(date), bindOpt);
     // 第九輪／第十輪：照主線（還沒下班，或新規則那兩條判不過）、主線被擋時，訊息照新規則那份（例 12:47 到忘了下班卡：要 1 張下班忘打卡單，不是主線的 3 張；
     //   補了那張就視同已下班＝新規則，K3）；新規則這時判得過也不寫（照主線的送出一律不寫新規則）＝回主線的訊息
@@ -2539,6 +2547,7 @@ function handleMgrApprove(body) {
       const bind0 = reqBindCheck_(ss, String(body.emp_id), date, approvedHours, periodsMs, punchMs, noPunchBreakWindow(date), Object.assign({}, bindOpt, { late_lead: false, relaxed_out: rel0 }));
       if (!bind0) { lateLead = false; statusText = statusFor(false); bind = null; relUsed = rel0; }
     }
+    if (typeof chkTE_ === 'function') chkTE_('bind_total', Date.now() - tBd);
     if (bind) return bind;
     docRel = relUsed;
   }
