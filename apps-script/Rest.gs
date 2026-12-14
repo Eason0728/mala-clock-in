@@ -89,6 +89,10 @@ function restJudge_(segs, nowMs, day) {
 /** 別家店（RestConfig.gs 的 REST_PEERS_：[{code, ss}]，跳過自己）跟這個人同名的在職同仁，近 REST_LOOKBACK_H 小時的打卡。
  *  名冊快取 6 小時（多數人只在一家店，不必每次開別家的表）；哪家讀不到就跳過那家。 */
 function restPeerEvents_(name, sinceMs) {
+  var t0 = Date.now();      // 只檢查分段計時（2026-12-14）：沒有計時時 chkTE_ 不記；只量時間、不改任何結果
+  try { return restPeerEventsRaw_(name, sinceMs); } finally { if (typeof chkTE_ === 'function') { chkTE_('rest_peer', Date.now() - t0); chkTE_('rest_peer_n', 1); } }
+}
+function restPeerEventsRaw_(name, sinceMs) {
   var out = [], nm = restName_(name);
   if (!nm || typeof REST_PEERS_ === 'undefined' || !REST_PEERS_.length) return out;
   var selfId = '';

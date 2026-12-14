@@ -19,7 +19,9 @@ const ver = (emp, d) => (post({ action: 'mgr_day', mgr_key: 'AK', date: d || '20
 const APV = (x) => Object.assign({ action: 'mgr_approve', mgr_key: 'AK', acting_name: '店長甲（DZY001）', date: '2026-11-09', emp_id: 'E01', periods: [{ start: '09:00', end: '17:00' }] }, x || {});
 const WB = { wb_id: 'wb-corpus-0001', wb_ts: T('2026-11-10T10:00:00'), wb_sig: 'a'.repeat(64) };   // 沒設金鑰：新版當沒帶
 const out = [];
-const rec = (label, b) => { const n0 = propReads; out.push([label, post(b)]); return propReads - n0; };
+// 核定前檢查補計時（2026-12-14）：舊版 Requests.gs 沒有「第幾位」的記號，新增的每人計時段（key@N）只在新版出現；其他計時段兩邊相同，照比
+const noAt = (r) => { if (r && r.timing && r.timing.parts) Object.keys(r.timing.parts).forEach((k) => { if (k.indexOf('@') >= 0) delete r.timing.parts[k]; }); return r; };
+const rec = (label, b) => { const n0 = propReads; out.push([label, noAt(post(b))]); return propReads - n0; };
 const reads = {};
 const v1 = ver('E01');
 rec('approve_dry', APV({ dry_run: true }));
