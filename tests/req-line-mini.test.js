@@ -339,12 +339,12 @@ const ok = async (name, fn) => { await fn(); n++; console.log('✓ ' + name); };
 
   /* ───────── 2026-12-04 考勤正本搬 Mac mini（WP6）：逐店開關、瑞光文心 1/1 才開、補證明先送 mini ───────── */
   const TZ = (t) => Date.parse(t + '+08:00');   // 台北時間字串 → 毫秒
-  await ok('逐店開關（上線檔案）：SUBMIT_MINI_STORES 只有美村 mztmc、總開關關、瑞光 mztrg／文心 mztwx 1/1 前不開', () => {
-    assert(/\n  var SUBMIT_MINI_STORES = \['mztmc'\];/.test(src));
+  await ok('逐店開關（上線檔案）：SUBMIT_MINI_STORES 只有美村 mztmc、新竹光復 mztgf、總開關關、瑞光 mztrg／文心 mztwx 1/1 前不開', () => {
+    assert(/\n  var SUBMIT_MINI_STORES = \['mztmc', 'mztgf'\];/.test(src));
     assert(/\n  var SUBMIT_MINI = false;\n/.test(src));
     assert(/\n  var SUBMIT_MINI_NOT_BEFORE = \{ mztrg: '2027-01-01', mztwx: '2027-01-01' \};\n/.test(src));
-    for (const code of [null, '', 'cf', 'hq', 'mztjs', 'mztgf', 'mztlzl', 'mztrg', 'mztwx']) assert.strictEqual(load({ store: code, post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), false, String(code));
-    assert.strictEqual(load({ store: 'mztmc', post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), true, 'mztmc');
+    for (const code of [null, '', 'cf', 'hq', 'mztjs', 'mztlzl', 'mztrg', 'mztwx']) assert.strictEqual(load({ store: code, post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), false, String(code));
+    for (const code of ['mztmc', 'mztgf']) assert.strictEqual(load({ store: code, post: () => Promise.resolve(G_OK) }).T.submitMiniOn(), true, code);
   });
   await ok('逐店開關：只開 mztmc → 美村先送 mini、其他店（含還沒選店）照舊直接送 Google（一個 mini 請求都沒有）', async () => {
     for (const [code, want] of [['mztmc', true], ['mztgf', false], ['', false], ['cf', false], ['mztrg', false], [null, false]]) {
@@ -353,6 +353,14 @@ const ok = async (name, fn) => { await fn(); n++; console.log('✓ ' + name); };
       const body = mkBody(), r = await c.T.sendReq('submit', GURL, body);
       assert.strictEqual(miniCalls(c).length, want ? 1 : 0, String(code)); assert.strictEqual(gCalls(c).length, want ? 0 : 1, String(code));
       if (!want) { assert.strictEqual(c.calls[0].body, body, '同一個物件'); assert.strictEqual(c.calls[0].narg, 2); assert.strictEqual(r, G_OK); }
+    }
+  });
+  await ok('逐店開關：mztgf 在上線清單 → 先送 mini（一個 Google 請求都沒有）；mztmc 同樣；沒選店與別家照舊直送 Google', async () => {
+    for (const [code, want] of [['mztgf', true], ['mztmc', true], ['', false], ['cf', false], ['mztrg', false], [null, false]]) {
+      const c = load({ store: code, now: TZ('2026-12-20T10:00:00'), post: (url) => url === MINI ? Promise.resolve(M_TAKEN({ ok: true, summary: 'mini' })) : Promise.resolve(G_OK) });
+      assert.strictEqual(c.T.submitMiniOn(), want, String(code));
+      await c.T.sendReq('submit', GURL, mkBody());
+      assert.strictEqual(miniCalls(c).length, want ? 1 : 0, String(code)); assert.strictEqual(gCalls(c).length, want ? 0 : 1, String(code));
     }
   });
   await ok('逐店開關：小辛辣光復的店碼是空字串 \'\'，清單裡有 \'\' 才開，別家不受影響', () => {
