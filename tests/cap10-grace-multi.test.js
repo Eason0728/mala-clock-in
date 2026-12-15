@@ -254,9 +254,14 @@ const OLDPUB = '2026-11-28T02:00:00.000Z';   // 發布時間早就發布（8 小
   // M20 本店有排班、晚超過 30 分的多店者（設計文件第 1 節第 2 點：本店對到班就用本店；這類也給寬限）
   const ownLate = (o) => pub([['E01', W('A')]], [['A', '09:00', o || '18:00']]);
   check('M20a', '多店者、光復自己排 09:00–18:00（晚超過 30 分）、金山那天沒班（R）→ 用本店 → 給寬限', sweep(world(D2 + 'T01:45:00', { sched: { '': ownLate(), mztjs: pub([['J05', { t: 'R' }]], []) } })), GRACE);
-  check('M20b', '同上、金山沒有班表列 → 給寬限', sweep(world(D2 + 'T01:45:00', { sched: { '': ownLate() } })), GRACE);
+  check('M20b', '本店對到班且晚超過 30 分、金山當期未發布（sched_pub 沒有金山那一列）→ 給寬限（2026-12-15 定案：以本店為準，不查別店）', sweep(world(D2 + 'T01:45:00', { sched: { '': ownLate() } })), GRACE);
   check('M20c', '同上、常數 false → 照現狀收卡（11/23 排除跨店的人）', sweep(world(D2 + 'T01:45:00', { multi: null, sched: { '': ownLate(), mztjs: pub([['J05', { t: 'R' }]], []) } })), CARD);
   check('M20d', '本店 09:00–01:00 剛好晚 30 分（金山 11:30–20:30 晚 5 小時但不看）→ 照現狀收卡', sweep(world(D2 + 'T01:45:00', { sched: BOTH(ownLate('01:00')) })), CARD);
+  // 2026-12-15 主管定案對照（現行行為）：本店已對到班就以本店下班為準，不檢查別店班表是否發布或完整；M20a 已涵蓋「別店當天 R」、M20b 涵蓋「別店未發布」
+  check('M20f', '本店對到班且晚超過 30 分、金山已發布但沒有他的列 → 給寬限（以本店為準）', sweep(world(D2 + 'T01:45:00', { sched: { '': ownLate(), mztjs: pub([['J99', W('S')]], [['S', '11:30', '20:30']]) } })), GRACE);
+  check('M20g', '本店對到班且晚超過 30 分、金山他的列 cells 被截短 → 給寬限（依定案不查別店；對照 M25-g：本店確定沒排時別店截短才整個照舊）',
+    sweep(world(D2 + 'T01:45:00', { sched: { '': ownLate(), mztjs: JSON.stringify({ start: '2026-11-29', shifts: [{ id: 'S', name: 'S', start: '11:30', end: '20:30' }], rows: [{ emp_id: 'J05', name: '測試', cells: Array.from({ length: 15 }, (_, i) => (i === IDX ? { t: 'W', s: 'S' } : { t: '' })) }] }) } })), GRACE);
+  check('M20h', '對照：本店確定沒排（有發布、沒有他的列）、金山未發布 → 要借別店的班但別店判不了 → 照現狀收卡（同 M11c 的兩家店版）', sweep(world(D2 + 'T01:45:00', { sched: withOwn({}) })), CARD);
   check('M20e', '本店有班晚超過 30 分、但金山同名在職兩筆 → 名冊條件不成立 → 照現狀收卡', sweep(world(D2 + 'T01:45:00', { peers: { SS_B: { code: 'mztjs', roster: [peerRow('J05'), peerRow('J06')] } }, sched: { '': ownLate() } })), CARD);
 }
 {
@@ -481,7 +486,7 @@ console.log('\n════ 十一、同一次判斷本店班表先失敗後成�
   // a：寬限用的班表讀取（capGraceSched_，寬限命名空間）第一次丟錯、之後都成功 → 11/23 那條路 capSchedEnd_ 吞掉回 null；多店那條不可再讀一次就給寬限
   const once = (m) => { const o = m.sb.capGraceSched_; let n = 0; m.sb.capGraceSched_ = function (alias, p, ck) { if (!ck && n++ === 0) throw new Error('讀班表逾時（第一次）'); return o.apply(this, arguments); }; return () => n; };
   { const m = world(D2 + 'T01:45:00'); const n = once(m); const r = sweep(m);
-    check('M26-a', '本店班表第一次讀取丟錯、第二次以後成功（實例資料）→ 照舊寫 01:30 卡（掃描＋開頁兩次判斷都先失敗一次）', [r, n() >= 1], [CARD, true]); }
+    check('M26-a', '本店班表第一次讀取丟錯、第二次以後成功（實例資料）→ 照舊寫 01:30 卡（once() 整個沙盒只注入一次：掃描那次判斷裡本店第一次讀取丟錯、之後讀取成功，仍照舊；之後開頁沿用已寫的卡）', [r, n() >= 1], [CARD, true]); }
   { const m = world(D2 + 'T01:45:00'); const n = once(m); const c = status(m).cap || {};
     check('M26-a2', '同上、只開頁（單一入口）→ 鎖 01:30、寫卡', [c.locked ? 'LOCK' + c.sys_hm : c.grace_hm ? 'grace' + c.grace_hm : 'free', sysHm(m), n() >= 1], ['LOCK01:30', ['12-11 01:30'], true]); }
   // b：打不開光復試算表（capGraceLoad_ 把開表失敗轉成 null，不丟錯）第一次、之後正常 → 也算出過錯 → 照舊
