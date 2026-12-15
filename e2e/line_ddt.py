@@ -979,6 +979,8 @@ def phase_req(ctx, gen):
     ok('請假：同一天已有審核中的請假 → 擋（逐字）', err_box(page) == '這天已經有一筆審核中的請假申請，要改請先取消那一筆', err_box(page))
     # 只請一段：時數即時顯示；起訖一樣、超過 12 小時都擋
     d1 = (now_tz() + timedelta(days=RNG.randint(11, 20))).strftime('%Y-%m-%d')
+    if name == '生理假' and d1[:7] == d0[:7]:   # 生理假每月只能請一次（前端會停用送出鈕、顯示「⛔ 生理假每月一次…」）：第二張改到 d0 的下個月 1 號起（2026-12-15 補；以前同月撞到就紅）
+        d1 = (datetime.strptime(d0[:7] + '-01', '%Y-%m-%d') + timedelta(days=32)).strftime('%Y-%m-01')
     pick_date(page, d1)
     click(page, '#reqView .rq-chip:text-is("只請一段")', '只請一段')
     page.wait_for_selector('#reqView .rq-time', timeout=3000)
@@ -999,7 +1001,10 @@ def phase_req(ctx, gen):
     page.wait_for_selector('#reqView .rq-hours', timeout=3000)
     page.fill('#reqView .rq-hours', '0')
     click(page, f'#reqView .rq-chips >> nth=0 >> .rq-chip:text-is("{name}")', '假別')
-    pick_date(page, (now_tz() + timedelta(days=25)).strftime('%Y-%m-%d'))
+    d25 = (now_tz() + timedelta(days=25)).strftime('%Y-%m-%d')
+    if name == '生理假' and d25[:7] in (d0[:7], d1[:7]):   # 同上：生理假同月已有一張，只能用同一天（同一天不加次數）才不會被前端擋住送出鈕
+        d25 = d1
+    pick_date(page, d25)
     submit(page)
     ok('請假整天：0 小時 → 「請填請假時數（最少 0.25 小時）」', err_box(page) == '請填請假時數（最少 0.25 小時）', err_box(page))
     # 特殊假別（下拉）
@@ -1082,7 +1087,7 @@ def phase_req(ctx, gen):
     submit(page)
     ok('加班：超過 10 小時 → 擋（逐字；2026-11-18 N1 單張上限 12 → 10）', err_box(page) == '加班時段超過 10 小時，請確認時間', err_box(page))
     s = RNG.choice(['17:00', '18:15', '21:30']); e = D.min_hm(D.hm_min(s) + RNG.choice([90, 150, 240]))
-    d5 = (now_tz() - timedelta(days=RNG.randint(0, 6))).strftime('%Y-%m-%d')
+    d5 = (now_tz() - timedelta(days=RNG.randint(0, 4))).strftime('%Y-%m-%d')
     pick_date(page, d5); pick_time(page, 0, s); pick_time(page, 1, e)
     ok(f'加班：即時顯示共 {D.js_num(D.span_hours(s, e))} 小時', f'共 {D.js_num(D.span_hours(s, e))} 小時' in req_text(page))
     submit_ok(page, {'kind': 'ot', 'date': d5, 'start': s, 'end': e, 'hours': D.span_hours(s, e), 'reason': '月底盤點'}, '加班')
