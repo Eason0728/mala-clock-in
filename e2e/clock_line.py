@@ -379,6 +379,64 @@ def phase_trip_place(ctx):
     p.close()
 
 
+    # 9. 送出前的確認還沒回答，不可以先顯示「送出中…」（2026-12-15）：以前一按就寫「送出中…」，提醒框／confirm 還開著、同仁還沒決定，後面就已經是送出中
+    INSTR = """() => { window.__sl = []; window.__cf = []; window.__asks = 0;
+      const rec = () => { const m = document.getElementById('pgMask'); window.__sl.push({mask: !m.hidden, sending: document.getElementById('reqView').textContent.indexOf('送出中…') >= 0}); };
+      new MutationObserver(rec).observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden']});
+      const o = ClockLineEnv.pgAsk; ClockLineEnv.pgAsk = function (s) { window.__asks++; return o(s); }; }"""
+    CONF = """(ans) => { window.confirm = (m) => { window.__cf.push({m: m, sending: document.getElementById('reqView').textContent.indexOf('送出中…') >= 0,
+      btn: document.querySelector('#reqView button.primary').textContent}); return ans; }; }"""
+    sl = lambda pg: pg.evaluate('window.__sl')
+    btn_txt = lambda pg: pg.inner_text('#reqView button.primary')
+    # 9a. 提醒框（pgAsk）：框開著 → 狀態文字不是送出中、鍵上不寫送出中；框開著再按（含硬把鍵解開）不疊第二個框；取消 → 可再送、內容保留；再送選「照樣送」→ 之後才出現送出中、只送一次
+    p, dlg = start('U91', nm['mztjs'], '台中美村', 14)
+    p.evaluate(INSTR)
+    submit(p); p.wait_for_function("() => !document.getElementById('pgMask').hidden", timeout=5000)
+    p.wait_for_timeout(300)
+    ok('送出前確認：提醒框開著 → 畫面上沒有「送出中…」', '送出中' not in p.inner_text('#reqView'), p.inner_text('#reqView'))
+    ok('送出前確認：提醒框開著 → 送出鍵文字沒有變成送出中（只是鎖住）', '送出中' not in btn_txt(p) and p.is_disabled('#reqView button.primary'), [btn_txt(p), p.is_disabled('#reqView button.primary')])
+    os.makedirs(SHOTS, exist_ok=True)
+    p.screenshot(path=os.path.join(SHOTS, 'trip_dialog_no_sending.jpg'), type='jpeg', quality=80)
+    p.evaluate("() => { const b = document.querySelector('#reqView button.primary'); b.click(); b.click(); b.disabled = false; b.click(); }")   # 連按＋硬把鍵解開再按（只剩 busy 旗標擋）
+    p.wait_for_timeout(400)
+    ok('送出前確認：框還開著再按送出（連按、鍵被解開）→ 不疊第二個框（只問過一次）、沒有送出', p.evaluate('window.__asks') == 1 and mask_on(p) and not sub_urls(p), [p.evaluate('window.__asks'), mask_on(p), sub_urls(p)])
+    p.click('#pgCancel'); p.wait_for_selector('#reqView .rq-box.err', timeout=5000)
+    ok('送出前確認：取消 → 沒送出、寫「沒有送出」、沒有殘留送出中', not sub_urls(p) and '沒有送出' in p.inner_text('#reqView .rq-box.err') and '送出中' not in p.inner_text('#reqView'), [sub_urls(p), p.inner_text('#reqView')[-200:]])
+    ok('送出前確認：取消 → 送出鍵可以再按、文字還是「送出申請」、表單內容保留', not p.is_disabled('#reqView button.primary') and btn_txt(p) == '送出申請'
+       and p.input_value('#reqView .rq-why') == '支援盤點' and p.input_value('#reqView .rq-place-pick') == '台中美村', [btn_txt(p), p.is_disabled('#reqView button.primary')])
+    submit(p); p.wait_for_function("() => !document.getElementById('pgMask').hidden", timeout=5000)   # 取消後再送：同一套流程
+    ok('送出前確認：取消後再按送出 → 又跳一個框、還是沒有送出中', p.evaluate('window.__asks') == 2 and '送出中' not in p.inner_text('#reqView'), [p.evaluate('window.__asks'), p.inner_text('#reqView')[-120:]])
+    p.click('#pgSub'); p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+    log = sl(p)
+    ok('送出前確認：整段過程沒有任何一刻「框開著」同時畫面寫「送出中…」', not any(x['mask'] and x['sending'] for x in log), [x for x in log if x['mask'] and x['sending']])
+    first_send = next((i for i, x in enumerate(log) if x['sending']), None)
+    ok('送出前確認：確認「照樣送」之後才出現「送出中…」、之後框已關', first_send is not None and not log[first_send]['mask'], [first_send, log[first_send] if first_send is not None else None])
+    ok('送出前確認：整段只送出一次 req_submit（取消的那次沒送）', len(sub_urls(p)) == 1 and sub_urls(p)[0].endswith(api_of['mztjs']), sub_urls(p))
+    ok('送出前確認：提醒框路徑沒有 JS 錯誤', not p.errs, p.errs)
+    p.close()
+
+    # 9b. 瀏覽器 confirm（storeGuard「你是在美村打卡，確定要送到金山嗎」，地點選「其他」才會問）：confirm 被呼叫的那一刻畫面沒有送出中、鍵沒寫送出中
+    for label, ans in (('取消', False), ('確定', True)):
+        p, dlg = merged('其他', '台中央廚', -1)
+        p.evaluate(INSTR); p.evaluate(CONF, ans)
+        submit(p)
+        if ans:   # 同一天前面第 8 段已經送過一張金山出差單 → 這張會被後端以「已有審核中的出差申請」擋下；這裡只看送出前的順序，不看成不成功
+            p.wait_for_function("() => window.__calls.some((x) => x.action === 'req_submit')", timeout=10000); p.wait_for_selector('#reqView .rq-box', timeout=10000)
+        else:
+            p.wait_for_selector('#reqView .rq-box.err', timeout=5000)
+        cf = p.evaluate('window.__cf')
+        ok('送出前確認：storeGuard 的瀏覽器 confirm（%s）→ 問的那一刻只有一次、畫面沒有送出中、鍵寫「送出申請」' % label,
+           len(cf) == 1 and '你是在' + nm['mztmc'] + '打卡' in cf[0]['m'] and not cf[0]['sending'] and cf[0]['btn'] == '送出申請', cf)
+        if ans:
+            lg = sl(p)
+            ok('送出前確認：storeGuard confirm 按確定 → 之後才出現送出中、只送一次到金山', any(x['sending'] for x in lg) and len(sub_urls(p)) == 1 and sub_urls(p)[0].endswith(api_of['mztjs']), [sub_urls(p), lg])
+        else:
+            ok('送出前確認：storeGuard confirm 按取消 → 沒送出、沒有送出中、鍵可再按、內容保留', not sub_urls(p) and '沒有送出' in p.inner_text('#reqView .rq-box.err')
+               and '送出中' not in p.inner_text('#reqView') and not p.is_disabled('#reqView button.primary') and p.input_value('#reqView .rq-why') == '支援盤點', [sub_urls(p), p.inner_text('#reqView')[-160:]])
+        ok('送出前確認：storeGuard confirm（%s）沒有 JS 錯誤' % label, not p.errs, p.errs)
+        p.close()
+
+
 def phase_hqjoin(ctx):
     """總部同仁不到場選任何店（2026-12-12，apps-script/HqJoin.gs＋req-line.js「其他單位」）。
     總部同仁（U77，只綁總部原單位）→ 下拉多一組「其他單位」→ 選瑞光、確認 → 光復建支援帳號＋綁 LINE → 清單重讀、選到瑞光 →

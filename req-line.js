@@ -1131,7 +1131,8 @@
       if (lv.mode !== 'day' && !two && (!lv.start || !lv.end || lv.start === lv.end || lkH > 12)) lkH = 0;   // 時段本身不對：交給後端回原本的字句（起訖一樣、超過 12 小時），生理假 8 小時先不判
       var lock = capLocked(lv.type, lkH, lv.date);
       if (lock) return Promise.reject(new Error(lock));   // 不看餘額：可以先休後補；主檔還沒建的人照樣可以送
-      return withAttach(lv.file).then(function (aid) { if (aid) body.attach_id = aid; return body; });
+      if (lv.file) { out.innerHTML = ''; out.appendChild(h('div', { class: 'rq-muted', text: '上傳附件中…' })); }   // 送出中…要等確認之後才顯示；上傳可能要幾秒，先講這個
+      return withAttach(lv.file).then(function (aid) { if (lv.file) out.innerHTML = ''; if (aid) body.attach_id = aid; return body; });
     }, function () { lv = lvBlank(); });
     if (pre) { lvBtn.disabled = true; lvBtn._rqPreBlock = true; }
     p.appendChild(lvBtn);
@@ -1599,7 +1600,9 @@
       // 送出前確認（2026-11-18）：畫面上還有記住的資料 → 先等最新的，一樣才送
       if (!st.gateSkip && gateNeeded()) { gateThen(btn, out); return; }
       st.gateSkip = false; st.gateNote = null;
-      st.busy = true; btn.disabled = true; out.innerHTML = ''; out.appendChild(h('div', { class: 'rq-muted', text: '送出中…' }));
+      // 「送出中…」要等所有送出前的確認（出差地點提醒框、店別 confirm、附證明 confirm）同仁都答覆了才顯示（2026-12-15）：
+      // 以前一按就顯示，框還開著、同仁還沒決定，後面就已經寫「送出中…」。這裡只先鎖住（busy 旗標擋連按、按鍵停用），文字留到真的要送的時候。
+      st.busy = true; btn.disabled = true; out.innerHTML = '';
       var sentStore = st.store, sentCode = st.store ? st.store.code : null;   // 送出開始就鎖定目標店：含附件上傳、storeGuard、req_submit 全用這個，中途店別變了也不會送錯店（2026-12-12）
       st.lockedStore = sentStore; lockStoreSel(true);
       // 組資料那一步就算當場出錯（不是回被拒絕的 Promise），也要走到下面的錯誤處理、把忙碌旗標放掉（2026-11-11）；
@@ -1610,6 +1613,7 @@
         if (g.store !== sentStore) { sentStore = g.store; sentCode = sentStore ? sentStore.code : null; st.lockedStore = sentStore; }   // 出差提醒框選「改送到…」：之後送出、店別比對、刷新「我的申請」都用新的店（2026-12-15）
         return storeGuard(g.body, sentStore, g.merge);
       }).then(function (body) {
+        out.innerHTML = ''; out.appendChild(h('div', { class: 'rq-muted', text: '送出中…' }));   // 確認都過了、真的要送才顯示
         body.action = 'req_submit'; body.id_token = liff.getIDToken();
         return withStore(sentStore, function () {   // 明確用按下當下的店（sentStore），不靠全域 storeDef() 的預設值
           return sendReq('submit', E.storeApi(storeDef()), body);
