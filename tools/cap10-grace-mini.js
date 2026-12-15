@@ -187,7 +187,7 @@ const ok = (id, label, got, want) => { const pass = JSON.stringify(got) === JSON
   }
   // ⑨ mini 重啟與名冊副本（#232 驗收第 2 點）：多店者（光復＋金山都在職），08:55 在光復上班、光復班表 09–18，19:05 在光復（mini）開頁。
   //   M22：副本存在磁碟（gDbPath 是檔案，正式就是這樣）——拉過一次後重啟、還沒再拉，引擎從資料庫重建金山名冊 → 判多店 → 照 38d0340 鎖 19:00。
-  //   M23（已知殘餘，要改快速通道）：資料庫裡金山「從沒拉成功過」（新裝、新增店、資料庫被清）→ 引擎預建的空 roster 看起來＝沒人 → mini 判單店、給寬限。
+  //   M23（原本記為已知殘餘；relay 8592572〔2026-11-24〕已修）：資料庫裡金山「從沒拉成功過」（新裝、新增店、資料庫被清）→ 引擎不再預建空 roster、沒有 roster 分頁＝讀取失敗 → 照 38d0340 鎖。
   for (const [id, pullJsFirst] of [['M22', true], ['M23', false]]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cap10-grace-mini-r-'));
     const JS = { lat: 25.2, lng: 121.6 }, KEY_JS = 'j'.repeat(32);
@@ -215,8 +215,8 @@ const ok = (id, label, got, want) => { const pass = JSON.stringify(got) === JSON
     app = mk();   // 重啟：不再拉金山
     now = T('19:05:00'); g.setNow(now); await app.primary.pull('', { sheets: true });
     const s = await app.primary.handleStatus({ store: 'gf', id_token: 'TOK1' });
-    ok(id, pullJsFirst ? '重啟後還沒再拉：金山名冊從磁碟重建（不是空的）→ 多店者照 38d0340 鎖 19:00' : '【已知殘餘】金山名冊從沒拉成功過：mini 看到空名冊＝當成沒人 → 多店者被判單店、給寬限（要改快速通道才擋得住）',
-      [s.cap && s.cap.locked, s.cap && s.cap.grace_hm || null], pullJsFirst ? [true, null] : [false, '19:00']);
+    ok(id, pullJsFirst ? '重啟後還沒再拉：金山名冊從磁碟重建（不是空的）→ 多店者照 38d0340 鎖 19:00' : '金山名冊從沒拉成功過：mini 沒有金山 roster 分頁＝讀取失敗 → 多店者照 38d0340 鎖（relay 8592572 已修，原本的已知殘餘）',
+      [s.cap && s.cap.locked, s.cap && s.cap.grace_hm || null], pullJsFirst ? [true, null] : [true, null]);
     await app.stop(); await g.close(); fs.rmSync(dir, { recursive: true, force: true });
   }
   // ⑩ 跨店補時（2026-11-24）：金山（mztjs，B07）09:00 上班沒打下班、金山班表 09–18；17:30 到光復（E01）上班。光復由 mini 處理。
