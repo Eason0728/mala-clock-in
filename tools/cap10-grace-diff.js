@@ -6,7 +6,13 @@
  *   第二輪：舊 '1'、新 '2'（寬限開著）→ 第一個不一樣的那一步，必須是「有班表、滿 10 那一刻晚於班表下班超過 30 分、本店這段、
  *           而且那一步是開頁／掃描／按上班」（之後兩邊的表已經不同，不再比）；其他任何差異都算錯。
  *   第四輪（方案甲）：多店名冊者兩家店同步隨機＋名冊隨機讀取失敗，開關 '2' 每一步都要跟 38d0340 一樣。
- * 用法：node tools/cap10-grace-diff.js [--old <舊 Cap10.gs 路徑>] [--new <新 Cap10.gs 路徑>] [--n 400] [--long 1000] [--n4 600] [--seed 20261124]
+ *   （2026-12-15）前四輪的「新版」一律把程式常數 CAP_GRACE_MULTI_ON 明確換成 false 再載入：驗「關著＝跟 38d0340 逐位元組相同」，不靠出貨值。
+ *   第五輪（2026-12-15 多店寬限）：同一份新 Cap10.gs，常數 true（新）對 false（基準）；多店名冊者（兩～三家店）隨機：本店／別店班表（沒發布、沒這個人的列、空白格、例假、休息、請假、
+ *           W 班別找不到、W 對得到）、同名多筆（本店、別店、已離職）、名字前後空白與全形空白、REST_CAP_ON（'2' 為主、混 '1'／'3'／'4'）、名冊隨機讀取失敗
+ *           （capGraceRosterIds_ 逐次；capGraceRosterRead_ 整個情境都失敗）、那一段在本店或別店。
+ *           第一個不一樣的那一步，必須是「多店者、本店那一段、開頁／掃描／按上班、REST_CAP_ON＝'2'，而且（本店有班對得到、晚超過 30 分）或
+ *           （本店完全沒排、別店恰一家對到班、晚超過 30 分）」——這個判斷由情境模型自己算（不呼叫新版函式），預期有寬限卻沒差異也算錯；其他差異一律失敗。
+ * 用法：node tools/cap10-grace-diff.js [--old <舊 Cap10.gs 路徑>] [--new <新 Cap10.gs 路徑>] [--n 400] [--long 1000] [--n4 600] [--n5 3000] [--seed 20261124]
  *   沒給 --old 就用 git show 38d0340:apps-script/Cap10.gs。只用假資料（gs-sandbox），不連網路、不讀金鑰。 */
 'use strict';
 const path = require('path'), fs = require('fs'), { execFileSync } = require('child_process');
@@ -15,7 +21,14 @@ const { make, T, at, R } = require('../tests/helpers/gs-sandbox');
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const OLD = arg('--old') ? fs.readFileSync(arg('--old'), 'utf8')
   : execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', '38d0340:apps-script/Cap10.gs'], { encoding: 'utf8' });
-const NEW = arg('--new') ? fs.readFileSync(arg('--new'), 'utf8') : R('apps-script/Cap10.gs');
+const NEW_RAW = arg('--new') ? fs.readFileSync(arg('--new'), 'utf8') : R('apps-script/Cap10.gs');
+/** 把多店寬限總開關常數明確換成 on／off（新版沒有這個常數＝不動；有但找不到預期寫法就丟錯，不默默用出貨值） */
+const setMulti = (src, on) => {
+  if (!/var CAP_GRACE_MULTI_ON = (true|false);/.test(src)) return src;
+  return src.replace(/var CAP_GRACE_MULTI_ON = (true|false);/, 'var CAP_GRACE_MULTI_ON = ' + (on ? 'true' : 'false') + ';');
+};
+const HAS_MULTI = /var CAP_GRACE_MULTI_ON = (true|false);/.test(NEW_RAW);
+const NEW = setMulti(NEW_RAW, false);   // 前四輪：常數明確 false
 const NEW_1 = NEW.replace('var CAP_SINGLE_STORES = 9;', 'var CAP_SINGLE_STORES = 1;');   // 方案甲：沙盒只有一家店，「REST_PEERS_ 至少 9 家」門檻換成 1   // --new：反向對照用（故意改壞的版本要被抓到）
 const N = +arg('--n', 400), NL = +arg('--long', 1000);
 let seed = +arg('--seed', 20261124);
@@ -246,5 +259,182 @@ for (let k = 0; k < NR; k++) {
 }
 console.log('第四輪 多店名冊者兩店同步隨機（開關組合、名冊隨機讀取失敗 ' + failOps + ' 次）：' + n4 + ' 組，跟 38d0340 不同 ' + bad4.length);
 bad4.slice(0, 5).forEach((x) => console.log('  第四輪 #' + x[0] + ' ' + x[1] + ' ' + x[2] + ' → ' + x[3]));
-process.exit(off.diff.length || on.bad.length || other.diff.length || bad4.length ? 1 : 0);
 
+/* 第五輪（2026-12-15 多店寬限）：同一份新 Cap10.gs，常數 true（新）對 false（基準；第四輪已證明常數 false＝38d0340）。
+ * 情境模型自己知道「誰在哪家店、各店當天排了什麼」，用它獨立算「這一步該不該有寬限」（不呼叫新版的 capGrace* 函式；滿 10 那一刻取基準版 capJudge_）。
+ * 班表下班時間都對著「這一段滿 10 的時刻」附近挑（差 -2 小時到 +45 分，15 分一格，含剛好 30 分）；一部分情境是凌晨才上班、對到前一天跨午夜的夜班；
+ * 一部分情境開休息日 8 小時開關（CAP8_REST_ON）。 */
+const NR5 = +arg('--n5', 3000);
+const S5 = { A: { id: 'E01', alias: '' }, B: { id: 'B07', alias: 'mztjs' }, C: { id: 'C03', alias: 'mztgf' } };
+const NAMES5 = ['測試一', '測試 一', '測試　一', ' 測試一 ', '測試一　', '　測試 一'];   // 同一個人：去所有空白（含全形）後相同
+const OPS5 = ['status', 'sweep', 'punch_in', 'punch_out', 'lclock_in', 'lclock_out', 'old_in', 'old_out'];
+const GRACE_OPS5 = ['status', 'sweep', 'punch_in', 'lclock_in', 'old_in'];
+const OLDPUB5 = '2026-11-01T00:00:00.000Z';   // 班表發布時間：很早（8 小時日要求班表穩定）
+/** 一家店當天的格子 {k, ...} 與前一天的夜班 p（{end: 從 D 零點起算的下班分鐘（60–180）}）或 null（前一天休息）。dueMin＝這一段滿 10 的時刻（D 零點起算的分鐘） */
+function genCell5(dueMin, early, force) {
+  const p = (early ? rnd() < 0.75 : rnd() < 0.15) ? { end: ri(4, 12) * 15 } : null;   // 前一天 18:00 開始、D 當天 01:00–03:00 下班
+  const r = force === 'blank' ? rnd() * 0.24 : force === 'nonwork' ? 0.24 + rnd() * 0.23 : force === 'W' ? 0.47 + rnd() * 0.53 : force === 'rest' ? 0.24 + rnd() * 0.14 : rnd();   // force：偏重測的類別（blank 沒排、nonwork 有排對不到、W 有班、rest 休息日例假）
+  let d;
+  if (r < 0.06) d = { k: 'unpub' };
+  else if (r < 0.12) d = { k: 'norow' };
+  else if (r < 0.24) d = { k: 'blank' };
+  else if (r < 0.33) d = { k: 'R' };
+  else if (r < 0.38) d = { k: 'H' };
+  else if (r < 0.43) d = { k: 'L' };
+  else if (r < 0.47) d = { k: 'Wbad' };
+  else {
+    const endMin = dueMin + (rnd() < 0.2 ? -2 : ri(-8, 3)) * 15;   // 對著滿 10 的時刻挑：晚超過 30 分、比較晚都有；固定放一成多剛好 30 分（邊界）
+    if (endMin < 120) d = { k: 'blank' };
+    else if (rnd() < 0.3 && endMin >= 420) {                  // 兩段（總長 ≤ 7 小時：開始不會變負）
+      const a = ri(12, 16) * 15, g = ri(4, 16) * 15, b = ri(12, 16) * 15, st = endMin - a - g - b;
+      if (st >= 0) d = { k: 'W', end: endMin, shift: { id: 'S', name: '兩段', start: hm(st), end: hm(endMin), segs: [{ start: hm(st), end: hm(st + a) }, { start: hm(st + a + g), end: hm(endMin) }] } };
+      else d = { k: 'blank' };
+    } else {
+      const len = Math.min(ri(24, 44) * 15, endMin);
+      d = { k: 'W', end: endMin, shift: { id: 'S', name: '一段', start: hm(endMin - len), end: hm(endMin) } };
+    }
+  }
+  return { d, p };
+}
+function pubData5(who, c) {
+  if (c.d.k === 'unpub') return null;
+  const cells = (cd) => Array.from({ length: 28 }, (_, i) => (i === 19 ? cd : i === 18 && c.p ? { t: 'W', s: 'P' } : { t: 'R' }));
+  const base = { start: '2026-11-01', shifts: [{ id: 'X', name: '備', start: '09:00', end: '18:00' }] };
+  if (c.p) base.shifts.push({ id: 'P', name: '夜', start: '18:00', end: hm(c.p.end) });
+  if (c.d.k === 'norow') return Object.assign(base, { rows: [{ emp_id: 'ZZ99', name: '別人', cells: cells({ t: 'W', s: 'X' }) }] });
+  const k = c.d.k, cd = k === 'blank' ? { t: '' } : k === 'R' ? { t: 'R' } : k === 'H' ? { t: 'H', s: 'X' } : k === 'L' ? { t: 'L', l: '特' } : k === 'Wbad' ? { t: 'W', s: 'NOPE' } : { t: 'W', s: 'S' };
+  const out = Object.assign({}, base, { rows: [{ emp_id: who, name: '測試', cells: cells(cd) }, { emp_id: 'ZZ99', name: '別人', cells: cells({ t: 'W', s: 'X' }) }] });
+  if (k === 'W') out.shifts = out.shifts.concat([c.d.shift]);
+  return out;
+}
+/** 模型自己算：某店某人（上班卡 inMs）對到的班 → {end, blank}（同設計文件第 1 節第 2 點：前一天跨午夜且上班卡早於下班 → 用前一天那段；否則看當天） */
+function schedAt5(c, inMs) {
+  if (c.p && inMs < BASE + c.p.end * 60000) return { end: BASE + c.p.end * 60000, blank: false };
+  const d = c.d;
+  if (d.k === 'unpub' || d.k === 'norow' || d.k === 'blank') return { end: null, blank: true };
+  if (d.k === 'W') { const e = BASE + d.end * 60000; return inMs < e ? { end: e, blank: false } : { end: null, blank: false }; }
+  return { end: null, blank: false };   // R／H／L／W 班別找不到
+}
+function genScenario5() {
+  const nStores = pick([2, 3, 3]);
+  const kind = pick(['multi', 'multi', 'multi', 'multi', 'single', 'bInactive']);   // single＝別店那一筆是別人；bInactive＝別店那筆已離職（等於只在本店）
+  const early = rnd() < 0.2;                                                       // 凌晨才上班（對到前一天的夜班）
+  const s = { nStores, kind, early, cap: pick(['2', '2', '2', '2', '2', '2', '4', '1', '3']), cap8: rnd() < 0.35, failMode: pick([null, null, null, 'ids', 'read']),
+    names: { A: pick(NAMES5), B: pick(NAMES5), C: pick(NAMES5) },
+    twinA: rnd() < 0.06, twinB: kind === 'multi' ? pick([null, null, null, null, null, 'act', 'off']) : null,   // 別店同名第二筆：在職（擋）、已離職（不算）
+    cCovers: nStores === 3 && rnd() < 0.85,   // 第三家店名冊也有他
+    twinC: false, where: early ? pick(['A', 'A', 'A', 'B']) : pick(['A', 'A', 'A', 'A', 'A', 'B', 'both']) };
+  s.twinC = s.cCovers && rnd() < 0.1;
+  const longEv = (start) => {
+    const out = []; let t = BASE + start * 60000 + ri(0, 59) * 1000;
+    const segs = early ? 1 : ri(1, 2);
+    for (let i = 0; i < segs; i++) { out.push([iso(t), 'in']); if (i === segs - 1) break; t += ri(60, 240) * 60000; out.push([iso(t), 'out']); t += ri(15, 180) * 60000; }
+    return out;
+  };
+  const st = early ? ri(0, 7) * 15 + ri(0, 14) : ri(7 * 4, 11 * 4 + 2) * 15 + ri(0, 14);
+  s.aEv = s.where === 'B' ? [] : s.where === 'both' ? [[iso(BASE + (st - 120) * 60000), 'in'], [iso(BASE + (st - 60) * 60000), 'out']] : longEv(st);
+  s.bEv = s.where === 'A' ? [] : s.where === 'B' ? longEv(st) : [[iso(BASE + (st + ri(1, 3) * 60) * 60000), 'in']];
+  const lastIn = Math.max.apply(null, s.aEv.concat(s.bEv).filter((e) => e[1] === 'in').map((e) => Date.parse(e[0])));
+  s.ops = [[lastIn + 14 * 3600000, 'status', false]];
+  // 先用一個沒有班表的基準世界算出這一段「滿 10 的時刻」，班表下班再對著它挑
+  s.cell = { A: { d: { k: 'unpub' }, p: null }, B: { d: { k: 'unpub' }, p: null }, C: { d: { k: 'unpub' }, p: null } };
+  let dueMin = (lastIn - BASE) / 60000 + 600;   // 算不出來（那一段在別店、整段被別的規則吃掉）就用粗估
+  try {
+    const probe = world5(s, setMulti(NEW_RAW, false), false), ss = probe.sb.getSS(), nowP = s.ops[0][0];
+    const r = probe.sb.capJudge_(probe.sb.capEventsFor_(ss, ME, nowP, null), nowP, probe.sb.capMakeFill_('E01'), probe.sb.capBreak_(), probe.sb.capLeavesFor_(ss, ME, nowP));
+    if (r && r.due) dueMin = Math.round((r.due.at - BASE) / 60000);
+  } catch (e) { /* 粗估 */ }
+  // 偏重測的組合（各占一部分；其餘純隨機）：本店沒排別店有班、本店有排對不到別店有班、本店有班、凌晨上班＋8 小時日（本店休息日／例假）
+  const tpl = rnd(), fA = tpl < 0.35 ? null : tpl < 0.6 ? 'blank' : tpl < 0.75 ? 'nonwork' : tpl < 0.9 ? 'W' : (early && s.cap8 ? 'rest' : null), fO = tpl < 0.35 ? null : 'W';
+  s.cell = { A: genCell5(dueMin, early, fA), B: genCell5(dueMin, early, fO && rnd() < 0.75 ? fO : null), C: genCell5(dueMin, early, fO && rnd() < 0.75 ? fO : null) };
+  if (early && s.cap8 && rnd() < 0.5) s.cell.A = genCell5(dueMin, early, 'rest');
+  let now = lastIn + ri(8 * 60, 14 * 60) * 60000;   // 偏後段：多半已滿 10 小時，才有機會走到寬限判斷
+  s.ops = [];
+  for (let i = 0, k = ri(2, 6); i < k; i++) { s.ops.push([now, rnd() < 0.5 ? pick(['status', 'sweep']) : pick(OPS5), rnd() < 0.3]); now += ri(1, 150) * 60000 + ri(0, 59) * 1000; }   // [時間, 動作, 這一步名冊讀取是否失敗（只 failMode='ids' 用）]
+  return s;
+}
+function world5(s, src, inject) {
+  const aRoster = [Object.assign({}, ME, { name: s.names.A })].concat(s.twinA ? [{ emp_id: 'E02', name: '測試一', key: 'K2', device_id: 'D2', active: 'TRUE' }] : []);
+  const bHas = s.kind === 'multi' ? { emp_id: 'B07', name: s.names.B, key: 'KB', device_id: 'DB', active: 'TRUE' }
+    : s.kind === 'bInactive' ? { emp_id: 'B07', name: s.names.B, key: 'KB', device_id: 'DB', active: 'FALSE' } : { emp_id: 'B07', name: '測試丙', key: 'KB', device_id: 'DB', active: 'TRUE' };
+  const bRoster = [bHas].concat(s.twinB ? [{ emp_id: 'B08', name: '測試 一', key: 'KB8', device_id: 'DB8', active: s.twinB === 'act' ? 'TRUE' : 'FALSE' }] : []);
+  const cRoster = [s.cCovers ? { emp_id: 'C03', name: s.names.C, key: 'KC', device_id: 'DC', active: 'TRUE' } : { emp_id: 'C03', name: '測試丁', key: 'KC', device_id: 'DC', active: 'TRUE' }]
+    .concat(s.twinC ? [{ emp_id: 'C04', name: '測試一', key: 'KC4', device_id: 'DC4', active: 'TRUE' }] : []);
+  const peers = { SS_B: { roster: bRoster, events: s.bEv.map((e) => [e[0], 'B07', e[1]]) } };
+  if (s.nStores === 3) peers.SS_C = { roster: cRoster, events: [] };
+  const props = { REQ_BIND_FROM: 'off', REST_CAP_ON: s.cap };
+  if (s.cap8) props.CAP8_REST_ON = '1';
+  const m = make({ now: s.ops[0][0], props, self: { roster: aRoster, events: s.aEv.map((e) => [e[0], 'E01', e[1]]) }, peers });
+  m.run(src.replace('var CAP_SINGLE_STORES = 9;', 'var CAP_SINGLE_STORES = ' + s.nStores + ';'));
+  m.sb.REST_PEERS_ = [{ code: 'mztjs', ss: 'SS_B' }].concat(s.nStores === 3 ? [{ code: 'mztgf', ss: 'SS_C' }] : []).concat([{ code: 'gf', ss: 'SELF' }]);
+  const sh = m.self.insertSheet('sched_pub');
+  sh.appendRow(['store', 'period', 'seq', 'data', 'last_op', 'updated_at']);
+  ['A', 'B', 'C'].forEach((k) => {
+    if (k === 'C' && s.nStores !== 3) return;
+    const d = pubData5(S5[k].id, s.cell[k]);
+    if (d) sh.appendRow([S5[k].alias, 'T01', 1, JSON.stringify(d), 'op', OLDPUB5]);
+  });
+  m.__hits = 0;
+  if (inject && s.failMode === 'read') {   // 整個情境都失敗（快取不會讓它漏掉）：基準與新版都注入
+    const o = m.sb.capGraceRosterRead_;
+    m.sb.capGraceRosterRead_ = function (id) { if (id !== 'SELF') { m.__hits++; m.__hr = (m.__hr || 0) + 1; throw new Error('隨機讀取失敗(read)'); } return o.apply(this, arguments); };
+  }
+  if (inject && s.failMode === 'ids' && typeof m.sb.capGraceRosterIds_ === 'function') {   // 逐步失敗（基準版沒有這支＝不會被呼叫）
+    const o = m.sb.capGraceRosterIds_;
+    m.sb.capGraceRosterIds_ = function (id) { if (m.__fail && id !== 'SELF') { m.__hits++; m.__hi = (m.__hi || 0) + 1; throw new Error('隨機讀取失敗(ids)'); } return o.apply(this, arguments); };
+  }
+  return m;
+}
+/** 模型的預期：這一步（基準版世界 a 還沒鎖）該不該給寬限 → null／'own'（本店有班）／'other'（本店完全沒排、別店恰一家） */
+function expect5(s, a, now, failNow) {
+  // 名冊條件：本店只有他一筆；每一家別店至多一筆在職；至少一家別店有他（B：kind＝multi；C：cCovers）
+  const inB = s.kind === 'multi', inC = s.cCovers;
+  if (s.cap !== '2' || s.twinA || (inB && s.twinB === 'act') || (inC && s.twinC) || !(inB || inC)) return null;
+  if (s.failMode === 'read' || (s.failMode === 'ids' && failNow)) return null;
+  if (s.cap8 && (s.cell.A.d.k === 'H' || s.cell.A.d.k === 'R')) return null;   // 休息日、例假 8 小時門檻日：不給寬限（上班卡那天本店那一格是 H／R）
+  let r;
+  try { const ss = a.sb.getSS(); r = a.sb.capJudge_(a.sb.capEventsFor_(ss, ME, now, null), now, a.sb.capMakeFill_('E01'), a.sb.capBreak_(), a.sb.capLeavesFor_(ss, ME, now)); } catch (e) { return null; }
+  if (r.lock || !r.due || r.due.store) return null;
+  const late = (end) => end !== null && r.due.at - end > 30 * 60000;
+  const own = schedAt5(s.cell.A, r.due.in);
+  if (own.end !== null) return late(own.end) ? 'own' : null;
+  if (!own.blank) return null;
+  const others = (inB ? [schedAt5(s.cell.B, r.due.in)] : []).concat(inC ? [schedAt5(s.cell.C, r.due.in)] : []).filter((x) => x.end !== null);   // 名冊有他的別家店
+  return others.length === 1 && late(others[0].end) ? 'other' : null;
+}
+const stat5 = { n: 0, same: 0, own: 0, other: 0, ops: {}, bad: [], missed: [], failHits: 0, hitsRead: 0, hitsIds: 0, failScn: 0, byCap: {}, steps: 0 };
+if (!HAS_MULTI) console.log('第五輪略過：這份 Cap10.gs 沒有 CAP_GRACE_MULTI_ON');
+for (let k = 0; HAS_MULTI && k < NR5; k++) {
+  const s = genScenario5();
+  const on = world5(s, setMulti(NEW_RAW, true), true), off = world5(s, setMulti(NEW_RAW, false), true);
+  stat5.n++; stat5.byCap[s.cap] = (stat5.byCap[s.cap] || 0) + 1;
+  if (s.failMode) stat5.failScn++;
+  let verdict = 'same';
+  for (let i = 0; i < s.ops.length; i++) {
+    const [t, op, fail] = s.ops[i];
+    on.setNow(t); off.setNow(t); on.__fail = off.__fail = fail;
+    const want = expect5(s, off, t, fail);
+    let rn, ro;
+    try { rn = JSON.stringify(runOp(on, op)); } catch (e) { rn = 'THROW ' + e.message; }
+    try { ro = JSON.stringify(runOp(off, op)); } catch (e) { ro = 'THROW ' + e.message; }
+    stat5.steps++;
+    const same = rn === ro && snap(on) === snap(off);
+    const expected = want !== null && GRACE_OPS5.indexOf(op) >= 0;
+    if (same && expected) { verdict = 'missed'; stat5.missed.push([k, s, i, op, want]); break; }
+    if (!same) {
+      if (expected) { stat5[want]++; stat5.ops[op] = (stat5.ops[op] || 0) + 1; verdict = 'allowed'; }
+      else { verdict = 'bad'; stat5.bad.push([k, s, i, op, rn.slice(0, 200), ro.slice(0, 200)]); }
+      break;
+    }
+  }
+  if (verdict === 'same') stat5.same++;
+  stat5.failHits += on.__hits; stat5.hitsRead += on.__hr || 0; stat5.hitsIds += on.__hi || 0;
+}
+if (HAS_MULTI) {
+  console.log('第五輪 多店寬限（常數 true 對 false）：' + stat5.n + ' 組、' + stat5.steps + ' 步（REST_CAP_ON 分布 ' + JSON.stringify(stat5.byCap) + '），到結束完全相同 ' + stat5.same +
+    '，差異都在預期類別 ' + (stat5.own + stat5.other) + '（本店有班晚超過 30 分 ' + stat5.own + '、本店完全沒排＋別店恰一家晚超過 30 分 ' + stat5.other + '；動作 ' + JSON.stringify(stat5.ops) + '），' +
+    '不該有的差異 ' + stat5.bad.length + '，預期有寬限卻沒差異 ' + stat5.missed.length + '；名冊讀取失敗注入 ' + stat5.failScn + ' 組、實際丟錯 ' + stat5.failHits + ' 次（capGraceRosterRead_ ' + stat5.hitsRead + '、capGraceRosterIds_ ' + stat5.hitsIds + '）');
+  stat5.bad.slice(0, 4).forEach((x) => console.log('  第五輪不該有 #' + x[0] + ' 第 ' + x[2] + ' 步 ' + x[3] + ' ' + JSON.stringify(Object.assign({}, x[1], { aEv: undefined, bEv: undefined, ops: undefined })).slice(0, 500) + '\n    新=' + x[4] + '\n    舊=' + x[5]));
+  stat5.missed.slice(0, 4).forEach((x) => console.log('  第五輪該有寬限卻沒有 #' + x[0] + ' 第 ' + x[2] + ' 步 ' + x[3] + ' 預期=' + x[4] + ' ' + JSON.stringify(Object.assign({}, x[1], { aEv: undefined, bEv: undefined, ops: undefined })).slice(0, 500)));
+}
+process.exit(off.diff.length || on.bad.length || other.diff.length || bad4.length || stat5.bad.length || stat5.missed.length || (HAS_MULTI && (stat5.own + stat5.other) === 0) ? 1 : 0);
