@@ -54,15 +54,23 @@ const { check: check0, done } = require('./helpers/gs-sandbox');
 const check = (id, label, a, b) => { if (b === null) return; check0(id, label, a, b); };      // b 是 null＝基準取不到、略過
 const ROOT = path.join(__dirname, '..');
 const BASE = process.env.PRECHK_BASE || 'origin/main';
-const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prechk-base-'));
-let haveBase = true;      // CI 淺層複製拿不到基準 commit 時，略過「跟基準相同」的對照，其餘（計時有沒有記、記給誰）照跑
-try { execFileSync('sh', ['-c', 'set -e; git -C "$1" archive "$2" apps-script | tar -x -C "$3"', 'sh', ROOT, BASE, baseDir], { stdio: 'pipe' }); if (!fs.existsSync(path.join(baseDir, 'apps-script', 'Code.gs'))) throw new Error('no base'); } catch (e) { haveBase = false; console.log('（基準 ' + BASE + ' 取不到，略過跟基準逐位元組對照的項目）'); }
+// 2026-12-15：「基準沒有計時段」只有在計時還沒進主線的那個 commit 才成立。PR 343 把計時併進 origin/main 之後，預設基準（origin/main）本身就有計時，
+// P05／P07／P16 的「改之前沒有」會永遠不符。所以這三項改對固定的「計時之前」commit（PR 339 合併點），不跟著主線移動；
+// 其餘「結果跟基準相同」「不拖慢」仍對 BASE（預設 origin/main），繼續擋之後的判定被改掉。PRECHK_PRE 可指定別的「計時之前」commit。
+const PRE = process.env.PRECHK_PRE || '0b6a68e';
+const extract = (ref) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prechk-base-'));
+  try { execFileSync('sh', ['-c', 'set -e; git -C "$1" archive "$2" apps-script | tar -x -C "$3"', 'sh', ROOT, ref, dir], { stdio: 'pipe' }); if (!fs.existsSync(path.join(dir, 'apps-script', 'Code.gs'))) throw new Error('no base'); } catch (e) { console.log('（基準 ' + ref + ' 取不到，略過跟它對照的項目）'); return null; }
+  return dir;       // CI 淺層複製拿不到基準 commit 時回 null：略過「跟基準相同」的對照，其餘（計時有沒有記、記給誰）照跑
+};
+const baseDir = extract(BASE), preDir = extract(PRE);
+const haveBase = !!baseDir, havePre = !!preDir;
 const run = (root, env) => {
   const o = execFileSync('node', [__filename], { encoding: 'utf8', env: Object.assign({}, process.env, { PRECHK_SCEN: '1', GS_ROOT: root }, env || {}) });
   return JSON.parse(o.split('\n').filter((l) => l.startsWith('SCEN'))[0].slice(4));
 };
 const strip = (r) => JSON.stringify({ out: r.out, single: r.single });
-const nb = haveBase ? run(baseDir) : null, nn = run(ROOT);
+const nb = haveBase ? run(baseDir) : null, nn = run(ROOT), np = havePre ? run(preDir) : null;
 check('P01', '3 人：改之後每人結果跟基準逐位元組相同（含 probs、message）', strip(nn), nb && strip(nb));
 check('P02', '場景有效：每人都走到休假日 8 小時檢查且過（ok）', nn.out.results.map((x) => x.ok), [true, true, true]);
 const bad = { PRECHK_END: '18:30' };
@@ -70,9 +78,9 @@ const bb = haveBase ? run(baseDir, bad) : null, bn = run(ROOT, bad);
 check('P03', '核定超過系統卡（被擋）：每人被擋的結果跟基準相同', strip(bn), bb && strip(bb));
 check('P04', '被擋的場景有效：每人 cap8_over', bn.out.results.map((x) => x.error), ['cap8_over', 'cap8_over', 'cap8_over']);
 const P = nn.timing.parts;
-check('P05', '基準沒有新計時段；改之後有 cap8、cap8_ev、pre_bind、bind_total（cap8_sched 只在那天沒有系統卡時才有，這個場景不走）', [nb ? Object.keys(nb.timing.parts).some((k) => /^(cap8|pre_bind|bind_total|rest_peer)/.test(k)) : false, ['cap8', 'cap8_ev', 'pre_bind', 'bind_total'].every((k) => k in P)], [false, true]);
+check('P05', '計時之前（PRECHK_PRE）沒有新計時段；改之後有 cap8、cap8_ev、pre_bind、bind_total（cap8_sched 只在那天沒有系統卡時才有，這個場景不走）', [np ? Object.keys(np.timing.parts).some((k) => /^(cap8|pre_bind|bind_total|rest_peer)/.test(k)) : false, ['cap8', 'cap8_ev', 'pre_bind', 'bind_total'].every((k) => k in P)], [false, true]);
 check('P06', '每位同仁各有自己的 key@N（N＝第幾位，從 1 數）', [1, 2, 3].map((i) => ['cap8@' + i, 'bind_total@' + i].every((k) => k in P)), [true, true, true]);
-check('P07', '新計時段不重複算進舊的 key（舊 key 集合是新的子集、沒有被改名）', nb ? Object.keys(nb.timing.parts).filter((k) => !(k in P) && k !== 'peer_given') : [], []);
+check('P07', '新計時段不重複算進舊的 key（舊 key 集合是新的子集、沒有被改名）', np ? Object.keys(np.timing.parts).filter((k) => !(k in P) && k !== 'peer_given') : [], []);
 // 模擬開別家店很慢（每次 40 毫秒）：慢要記在 cap8_peers，而且是每位同仁各開一次（不共用）
 const slow = run(ROOT, { PRECHK_LAT: '40', PRECHK_N: '3' });
 const SP = slow.timing.parts;
@@ -82,11 +90,11 @@ check('P10', '計時總和不會超過每人實際花的時間（cap8 ≤ 每人
 check('P11', '單筆 dry_run（沒有在檢查）：不丟錯、不留計時狀態', [nn.single.ok, nn.after.CHECK_T_, nn.after.CHECK_EMP_], [true, null, null]);
 // 12/14 實測原因：白名單外假別（補休）每次問薪酬端 12–18 秒，沒計時。模擬每次 15 秒、關掉 10 分鐘暫存＝每人各問一次
 const lv0 = { PRECHK_LEAVE: '1', PRECHK_PAYLAT: '15000', PRECHK_NOCACHE: '1' };
-const lb = haveBase ? run(baseDir, lv0) : null, ln = run(ROOT, lv0);
+const lb = haveBase ? run(baseDir, lv0) : null, ln = run(ROOT, lv0), lp = havePre ? run(preDir, lv0) : null;
 check('P14', '帶補休、問薪酬端 15 秒：改之後每人結果跟基準相同', strip(ln), lb && strip(lb));
 const LP = ln.timing.parts;
 check('P15', '問薪酬端的時間有記：leave_allow＝3×15000、問了 3 次、每位同仁各 15000', [LP.leave_allow, LP.leave_allow_n, [1, 2, 3].map((i) => LP['leave_allow@' + i])], [45000, 3, [15000, 15000, 15000]]);
-check('P16', '基準看不出這段（沒有 leave_allow）、但每人毫秒確實各 ≥ 15 秒：證明改之前這段沒進計時', [lb ? Object.keys(lb.timing.parts).some((k) => /^leave_allow/.test(k)) : false, lb ? lb.timing.per_emp_ms.every((x) => x >= 15000) : true], [false, true]);
+check('P16', '計時之前（PRECHK_PRE）看不出這段（沒有 leave_allow）、但每人毫秒確實各 ≥ 15 秒：證明改之前這段沒進計時', [lp ? Object.keys(lp.timing.parts).some((k) => /^leave_allow/.test(k)) : false, lp ? lp.timing.per_emp_ms.every((x) => x >= 15000) : true], [false, true]);
 // 暫存開著（預設）：第 1 位問、第 2、3 位吃暫存
 const lc = run(ROOT, { PRECHK_LEAVE: '1', PRECHK_PAYLAT: '15000' });
 check('P17', '暫存開著：只問 1 次（15000），其餘 2 位算 leave_allow_hit', [lc.timing.parts.leave_allow, lc.timing.parts.leave_allow_n, lc.timing.parts.leave_allow_hit], [15000, 1, 2]);
@@ -95,5 +103,5 @@ check('P18', '暫存開著跟關掉結果相同（暫存不改判定）', strip(
 const b40 = haveBase ? run(baseDir, { PRECHK_N: '40' }) : null, n40 = run(ROOT, { PRECHK_N: '40' });
 check('P12', '40 人：結果相同', strip(n40), b40 && strip(b40));
 check('P13', '40 人：改之後花的時間不超過基準 2 倍加 300 毫秒（實測 基準 ' + (b40 && b40.wall) + ' 毫秒／改後 ' + n40.wall + ' 毫秒）', b40 ? n40.wall <= b40.wall * 2 + 300 : true, true);
-fs.rmSync(baseDir, { recursive: true, force: true });
+[baseDir, preDir].forEach((d) => { if (d) fs.rmSync(d, { recursive: true, force: true }); });
 done();
