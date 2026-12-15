@@ -307,13 +307,18 @@ function pubData5(who, c) {
   if (k === 'W') out.shifts = out.shifts.concat([c.d.shift]);
   return out;
 }
-/** 模型自己算：某店某人（上班卡 inMs）對到的班 → {end, blank}（同設計文件第 1 節第 2 點：前一天跨午夜且上班卡早於下班 → 用前一天那段；否則看當天） */
+/** 模型自己算：某店某人（上班卡 inMs）對到的班 → {k:'w', end}｜{k:'none'} 確定沒排｜{k:'other'} 有排對不到｜{k:'bad'} 判不了
+ *  （同設計文件第 1 節第 2 點：前一天跨午夜且上班卡早於下班 → 用前一天那段；否則看當天）。
+ *  2026-12-15 審查 RARE-1／疑問 3 定案：這期沒發布（分不出跟快取遺失）、W 班別找不到 ＝判不了（本店判不了不看別家；任何一家別店判不了整個照舊）。 */
 function schedAt5(c, inMs) {
-  if (c.p && inMs < BASE + c.p.end * 60000) return { end: BASE + c.p.end * 60000, blank: false };
   const d = c.d;
-  if (d.k === 'unpub' || d.k === 'norow' || d.k === 'blank') return { end: null, blank: true };
-  if (d.k === 'W') { const e = BASE + d.end * 60000; return inMs < e ? { end: e, blank: false } : { end: null, blank: false }; }
-  return { end: null, blank: false };   // R／H／L／W 班別找不到
+  if (d.k === 'unpub') return { k: 'bad' };                 // 整期沒發布（前一天、當天都沒有）
+  if (d.k === 'norow') return { k: 'none' };                // 這期有發布、沒有他的列（前一天那格也沒有）
+  if (c.p && inMs < BASE + c.p.end * 60000) return { k: 'w', end: BASE + c.p.end * 60000 };
+  if (d.k === 'blank') return { k: 'none' };
+  if (d.k === 'Wbad') return { k: 'bad' };
+  if (d.k === 'W') { const e = BASE + d.end * 60000; return inMs < e ? { k: 'w', end: e } : { k: 'other' }; }
+  return { k: 'other' };   // R／H／L
 }
 function genScenario5() {
   const nStores = pick([2, 3, 3]);
@@ -397,9 +402,11 @@ function expect5(s, a, now, failNow) {
   if (r.lock || !r.due || r.due.store) return null;
   const late = (end) => end !== null && r.due.at - end > 30 * 60000;
   const own = schedAt5(s.cell.A, r.due.in);
-  if (own.end !== null) return late(own.end) ? 'own' : null;
-  if (!own.blank) return null;
-  const others = (inB ? [schedAt5(s.cell.B, r.due.in)] : []).concat(inC ? [schedAt5(s.cell.C, r.due.in)] : []).filter((x) => x.end !== null);   // 名冊有他的別家店
+  if (own.k === 'w') return late(own.end) ? 'own' : null;
+  if (own.k !== 'none') return null;                         // 有排對不到、判不了 → 不看別家店
+  const xs = (inB ? [schedAt5(s.cell.B, r.due.in)] : []).concat(inC ? [schedAt5(s.cell.C, r.due.in)] : []);   // 名冊有他的別家店
+  if (xs.some((x) => x.k === 'bad')) return null;            // 任何一家別店判不了 → 整個照舊
+  const others = xs.filter((x) => x.k === 'w');
   return others.length === 1 && late(others[0].end) ? 'other' : null;
 }
 const stat5 = { n: 0, same: 0, own: 0, other: 0, ops: {}, bad: [], missed: [], failHits: 0, hitsRead: 0, hitsIds: 0, failScn: 0, byCap: {}, steps: 0 };

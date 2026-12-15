@@ -324,7 +324,9 @@ async function multiWorld(o) {
   const cells = (c) => Array.from({ length: 28 }, (_, i) => (i === 19 ? c : { t: 'R' }));
   const bSched = { start: '2026-11-01', shifts: [{ id: 'C', name: '晚', start: '11:30', end: '20:30' }], rows: [{ emp_id: 'B07', name: '測試', cells: cells({ t: 'W', s: 'C' }) }] };
   const aSched = { start: '2026-11-01', shifts: [{ id: 'A', name: '早', start: '09:00', end: '18:00' }], rows: [{ emp_id: 'E01', name: '測試', cells: cells({ t: 'W', s: 'A' }) }] };
-  const rows = o.noSched ? [SP_HEAD] : [SP_HEAD, ['mztjs', 'T01', 1, JSON.stringify(bSched), 'op', '']].concat(o.ownSched ? [['', 'T01', 1, JSON.stringify(aSched), 'op', '']] : []);
+  // 光復這期有發布、沒有他的列（實例）；2026-12-15 審查 RARE-1 起「光復這期沒發布」＝判不了（照舊），用 o.ownUnpub 測
+  const aOther = { start: '2026-11-01', shifts: [{ id: 'A', name: '早', start: '09:00', end: '18:00' }], rows: [{ emp_id: 'E77', name: '別人', cells: cells({ t: 'W', s: 'A' }) }] };
+  const rows = o.noSched ? [SP_HEAD] : [SP_HEAD, ['mztjs', 'T01', 1, JSON.stringify(bSched), 'op', '']].concat(o.ownSched ? [['', 'T01', 1, JSON.stringify(aSched), 'op', '']] : o.ownUnpub ? [] : [['', 'T01', 1, JSON.stringify(aOther), 'op', '']]);
   g.eng.sandbox('').SpreadsheetApp.openById('SS_GF').setSheet('sched_pub', rows);
   const app = createApp(cfg, { dbPath: ':memory:', gDbPath: ':memory:', gasRoot: dir, now: () => now, verifyUrl: base + '/line/verify', snapDir: path.join(dir, 'snap'),
     backupDir: path.join(dir, 'bak'), log: () => {}, remoteOpts: { tries: 1, timeoutMs: 5000, echoMs: 10, retryMs: 10 } });
@@ -348,6 +350,11 @@ async function multiScenarios() {
     ok('M26', '多店者（光復、金山名冊都在職）、光復沒排、金山身分排 11:30–20:30：mini 開頁、Google 光復掃描 → ' + (MULTI_ON ? '都不寫卡、grace_hm 01:30' : '照現狀都寫 01:30 卡、鎖'),
       [r.ok, r.s && r.s.cap && r.s.cap.locked, r.s && r.s.cap && (r.s.cap.grace_hm || r.s.cap.sys_hm) || null, w.mCaps(), w.gCaps()],
       MULTI_ON ? [true, false, '01:30', [], []] : [true, true, '01:30', ['01:30'], ['01:30']]);
+    await w.close(); }
+  // M26b 光復這期沒發布（sched_pub 只有金山那列）→ 分不出沒發布與快取遺失＝判不了 → 兩遍都照舊收卡（2026-12-15 審查 RARE-1）
+  { const w = await multiWorld({ ownUnpub: true }); const r = await w.status(); w.gSweep();
+    ok('M26b', '多店者、光復這期沒發布（只有金山身分有班）：判不了 → mini 開頁、Google 掃描都照舊寫 01:30（兩遍相同）',
+      [r.ok, r.s && r.s.cap && r.s.cap.locked, r.s && r.s.cap && r.s.cap.sys_hm || null, w.mCaps(), w.gCaps()], [true, true, '01:30', ['01:30'], ['01:30']]);
     await w.close(); }
   // M27 金山副本沒拉到（mini 引擎裡沒有金山的 roster 分頁）→ 讀取失敗 → 不丟例外、照舊收卡（Google 那邊有金山名冊，兩邊不一致的窗口＝既有，這裡只看 mini）
   { const w = await multiWorld({ pullJs: false }); const r = await w.status();

@@ -4,7 +4,7 @@
  * 規則白話版（開關：程式常數 CAP_GRACE_MULTI_ON 恰為 true＋那家店 REST_CAP_ON 恰為 '2'；任何一個不是 → 跟改版前一樣）：
  *   1. 只在 11/23 那條路（只在本店名冊在職、本店班表晚超過 30 分）不給的時候才看這條；兩家以上名冊在職的人也可以拿寬限。
  *   2. 名冊：九家（測試世界換成 2～3 家）都讀取成功、REST_PEERS_ 家數夠、這個姓名在每一家至多一筆在職、本店恰一筆是本人、至少一家別店也有。
- *   3. 班表：本店對到班就用本店；本店「完全沒排」（沒有這個人的列、空白格、沒發布）才看別家店身分的班，恰好一家對到才用。
+ *   3. 班表：本店對到班就用本店；本店「確定完全沒排」（這期有發布、沒有這個人的列或空白格）才看別家店身分的班，恰好一家對到才用；任何一家判不了（沒發布、格子壞）照舊。
  *      本店有排但對不到（例假、休息、上班卡比下班晚）、零家、兩家以上 → 照舊收卡。
  *   4. 滿 10 那一刻比用到的班表下班晚「超過」30 分才給（剛好 30 照舊）；10／8 小時門檻、取整、假單全部不動；只停系統主動代記（掃描、開頁、按上班）。
  *
@@ -27,10 +27,14 @@
  *   M14 常數 true／false 的屬性讀取順序完全相同（不多讀任何屬性）；常數 false 不寫 cgm: 快取鍵。
  * 2026-12-15 補測（第八節）：M0 出貨值 true；M18 休息日／例假 8 小時門檻日＋多店者維持排除（含對照組）；M19 別店跨日班（下班在隔日、凌晨上班對到前一天夜班、剛好 30 分）；
  *   M20 本店有班晚超過 30 分的多店者也給寬限；M21 REST_CAP_ON '1'／'3'／'4'；M22 姓名前後、中間、全形空白；M23 三家店其中一家同名多筆就整個照現狀。
+ * 2026-12-15 外部審查第 1 輪後補測：M24 單店同仁讀取等價（五情境 × 掃描／開頁／按上班 × 冷／熱快取，常數 true＝false＝主線 8949706，逐次比開表、分頁、快取鍵、屬性；
+ *   M24-m 多店者本店有班只晚 15 分也逐次相同；M24-ctl 拿掉門檻會被抓到）；M25 本店班表損壞／不確定（缺 cells、截短、null 格、t 不認得、同工號兩列、JSON 壞、rows 不是陣列、
+ *   沒發布、前一天那格壞、別店截短、快取索引遺失本期）→ 照舊，實例（有發布、沒他的列）仍給；M26 同一次判斷本店班表先失敗後成功 → 照舊；M11c–e 別店判不了／例假。
  *   名字一律假名（測試甲、測試乙…）。
  */
 'use strict';
 const { make, T, at, check, done, R } = require('./helpers/gs-sandbox');
+const { execFileSync } = require('child_process');
 const CAP_SRC_REAL = R('apps-script/Cap10.gs');
 // 測試世界只有 2～3 家店：「REST_PEERS_ 至少 9 家」換成 2（M5 用正式 9）。
 // 2026-12-15 常數出貨值改成 true（九店只換版一次）：「關著＝照現狀」的各案一律明確把常數換成 false 載入（CAP_OFF），新行為明確換成 true（CAP_SRC）——不靠出貨值，出貨值另用 M0 釘住。
@@ -53,6 +57,10 @@ const EV = [[D + 'T10:53:00', 'E01', 'in'], [D + 'T13:34:00', 'E01', 'out'], [D 
 const pub = (rows, shifts) => JSON.stringify({ start: '2026-11-29', shifts: (shifts || []).map(([id, s, e]) => ({ id, name: id, start: s, end: e })),
   rows: rows.map(([emp, cell]) => ({ emp_id: emp, name: '測試', cells: Array.from({ length: 28 }, (_, i) => (cell && cell.at ? (cell.at[i] || { t: '' }) : i === IDX ? cell : { t: '' })) })) });
 const AT = (at) => ({ at });   // pub 的格子寫法：多格 {格序: 格子}
+// 本店（光復）這期有發布、但沒有他的列（實例：他的班排在金山身分）。2026-12-15 審查 RARE-1 起「本店這期沒發布」＝判不了（照舊），
+// 所以「只想測別家店班表」的情境一律帶這一份，讓本店是「確定沒排」。
+const OWN0_ = () => pub([['E77', W('X')]], [['X', '09:00', '18:00']]);
+const withOwn = (o) => Object.assign({ '': OWN0_() }, o);
 const W = (s) => ({ t: 'W', s });
 
 /** opt：cap（REST_CAP_ON，預設 '2'）、multi（null＝常數明確換成 false；預設 true）、selfRoster、peers（{SS_B:{code, roster}}）、
@@ -65,7 +73,7 @@ function world(now, opt) {
   const pb = {};
   Object.keys(peers).forEach((id) => { pb[id] = { roster: peers[id].roster, events: peers[id].events || [] }; });
   const m = make({ now: T(now), props, self: { roster: opt.selfRoster || [ME], events: opt.events || EV }, peers: pb });
-  m.run(opt.real ? CAP_REAL_ON : opt.multi === null ? CAP_OFF : CAP_SRC);
+  m.run(opt.src || (opt.real ? CAP_REAL_ON : opt.multi === null ? CAP_OFF : CAP_SRC));   // src：指定整份 Cap10（第九節主線對照）
   m.sb.REST_PEERS_ = Object.keys(peers).map((id) => ({ code: peers[id].code, ss: id })).concat([{ code: 'gf', ss: 'SELF' }], opt.extraPeers || []);
   Object.keys(peers).forEach((id) => { if (peers[id].noRoster) delete m.peers[id].sh.roster; });
   const sh = m.self.insertSheet('sched_pub');
@@ -92,8 +100,8 @@ check('M1b', '同上、常數明確 false（換版前的行為）→ 照現狀 0
 check('M1b2', "同上、常數 false、有人設了屬性 CAP_GRACE_MULTI='1' → 照現狀（沒有屬性開關）", sweep(world(D2 + 'T01:45:00', { multi: null, prop: '1' })), CARD);
 check('M1c', "同上、REST_CAP_ON '4' → 照現狀（'4' 不走多店寬限）", sweep(world(D2 + 'T01:45:00', { cap: '4' })), CARD);
 check('M1d', "同上、REST_CAP_ON '1' → 照現狀", sweep(world(D2 + 'T01:45:00', { cap: '1' })), CARD);
-check('M1e', '光復這期沒發布（sched_pub 沒有光復那列）→ 也算「完全沒排」→ 看金山 → grace',
-  sweep(world(D2 + 'T01:45:00', { sched: { mztjs: pub([['J05', W('MDGF.S3')]], [['MDGF.S3', '11:30', '20:30']]) } })), GRACE);
+check('M1e', '光復這期沒發布（sched_pub 沒有光復那列）→ 2026-12-15 審查 RARE-1 起＝判不了（分不出沒發布與快取遺失），不看金山 → 照現狀收卡（原本預期 grace，改嚴）',
+  sweep(world(D2 + 'T01:45:00', { sched: { mztjs: pub([['J05', W('MDGF.S3')]], [['MDGF.S3', '11:30', '20:30']]) } })), CARD);
 
 console.log('\n════ 二、只在一家名冊的人：開關開、關逐案相同 ════');
 {
@@ -128,8 +136,8 @@ check('M4b', 'REST_PEERS_ 多列一家打不開的店（讀取失敗）→ 照�
 }
 check('M5', 'REST_PEERS_ 不足 9 家（正式門檻、世界只有 2 家）→ 照現狀', sweep(world(D2 + 'T01:45:00', { real: true })), CARD);
 check('M6a', '光復、金山都沒排 → 照現狀', sweep(world(D2 + 'T01:45:00', { sched: { '': pub([['E77', W('X')]], [['X', '09:00', '18:00']]), mztjs: pub([['J99', W('X')]], [['X', '09:00', '18:00']]) } })), CARD);
-check('M6b', '金山身分那天是例假 R → 照現狀', sweep(world(D2 + 'T01:45:00', { sched: { mztjs: pub([['J05', { t: 'R' }]], []) } })), CARD);
-check('M6c', '金山身分那格是 W 但班別找不到（格式怪）→ 照現狀', sweep(world(D2 + 'T01:45:00', { sched: { mztjs: pub([['J05', W('NOPE')]], [['X', '11:30', '20:30']]) } })), CARD);
+check('M6b', '金山身分那天是例假 R → 照現狀', sweep(world(D2 + 'T01:45:00', { sched: withOwn({ mztjs: pub([['J05', { t: 'R' }]], []) }) })), CARD);
+check('M6c', '金山身分那格是 W 但班別找不到（格式怪）→ 照現狀', sweep(world(D2 + 'T01:45:00', { sched: withOwn({ mztjs: pub([['J05', W('NOPE')]], [['X', '11:30', '20:30']]) }) })), CARD);
 
 console.log('\n════ 四、本店有排就用本店、不去看別家店 ════');
 const BOTH = (own) => ({ '': own, mztjs: pub([['J05', W('MDGF.S3')]], [['MDGF.S3', '11:30', '20:30']]) });
@@ -139,13 +147,18 @@ check('M8b', '同上、開關關 → 照現狀（11/23 排除跨店的人）', s
 check('M9', '光復自己排 16:00–01:15、01:30 只晚 15 分 → 照現狀（不因金山 20:30 改判）', sweep(world(D2 + 'T01:45:00', { sched: BOTH(pub([['E01', W('A')]], [['A', '16:00', '01:15']])) })), CARD);
 
 console.log('\n════ 五、30 分門檻、兩家別店都有班 ════');
-check('M10a', '金山 11:30–01:00（跨午夜）：01:30 剛好晚 30 → 照現狀', sweep(world(D2 + 'T01:45:00', { sched: { mztjs: pub([['J05', W('S')]], [['S', '11:30', '01:00']]) } })), CARD);
-check('M10b', '金山 11:30–00:45：晚 45 → grace', sweep(world(D2 + 'T01:45:00', { sched: { mztjs: pub([['J05', W('S')]], [['S', '11:30', '00:45']]) } })), GRACE);
+check('M10a', '金山 11:30–01:00（跨午夜）：01:30 剛好晚 30 → 照現狀', sweep(world(D2 + 'T01:45:00', { sched: withOwn({ mztjs: pub([['J05', W('S')]], [['S', '11:30', '01:00']]) }) })), CARD);
+check('M10b', '金山 11:30–00:45：晚 45 → grace', sweep(world(D2 + 'T01:45:00', { sched: withOwn({ mztjs: pub([['J05', W('S')]], [['S', '11:30', '00:45']]) }) })), GRACE);
 {
   const peers = { SS_B: { code: 'mztjs', roster: [peerRow('J05')] }, SS_C: { code: 'mztgf', roster: [peerRow('G03')] } };
   const s2 = { mztjs: pub([['J05', W('S')]], [['S', '11:30', '20:30']]), mztgf: pub([['G03', W('S')]], [['S', '12:00', '21:00']]) };
   check('M11a', '三家名冊、金山與竹北身分都排了當天的班 → 照現狀', sweep(world(D2 + 'T01:45:00', { peers, sched: s2 })), CARD);
-  check('M11b', '三家名冊、只有竹北身分有班 → grace', sweep(world(D2 + 'T01:45:00', { peers, sched: { mztgf: s2.mztgf } })), GRACE);
+  check('M11b', '三家名冊、只有竹北身分有班（金山這期有發布、沒有他的列）→ grace', sweep(world(D2 + 'T01:45:00', { peers, sched: withOwn({ mztjs: pub([['J99', W('S')]], [['S', '11:30', '20:30']]), mztgf: s2.mztgf }) })), GRACE);
+  check('M11c', '同上、但金山這期沒發布（分不出沒發布與快取遺失＝判不了；疑問 3 定案：任何一家別店判不了就整個照舊）→ 照現狀', sweep(world(D2 + 'T01:45:00', { peers, sched: withOwn({ mztgf: s2.mztgf }) })), CARD);
+  check('M11d', '同上、金山身分那格 W 班別找不到（疑問 3 定案：那家判不了 → 整個照舊，不只算竹北）→ 照現狀',
+    sweep(world(D2 + 'T01:45:00', { peers, sched: withOwn({ mztjs: pub([['J05', W('NOPE')]], [['S', '11:30', '20:30']]), mztgf: s2.mztgf }) })), CARD);
+  check('M11e', '同上、金山身分那天例假 R（確定有排、不是上班）→ 只算竹北 → grace（設計正本「恰好一家對到班」）',
+    sweep(world(D2 + 'T01:45:00', { peers, sched: withOwn({ mztjs: pub([['J05', { t: 'R' }]], []), mztgf: s2.mztgf }) })), GRACE);
 }
 
 console.log('\n════ 六、本人按下班、按上班 ════');
@@ -199,7 +212,7 @@ console.log('\n════ 七、屬性讀取、不碰的條件 ════');
     [JSON.stringify(on.keys) === JSON.stringify(off.keys), JSON.stringify(on1.keys) === JSON.stringify(off1.keys), off.cgm, on.cgm > 0], [true, true, 0, true]);
   const src = CAP_SRC_REAL.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   check('M15', '寬限條件仍先排除 8 小時日、別家店那段、mode 不是 auto／in，capGraceOk_ 排在最後',
-    /\(mode === 'auto' \|\| mode === 'in'\) && !r\.due\.store && r\.need !== CAP_REST_H && capGraceOn_\(\) && !\(fillOn && capPeerPunchToday_\(ev, now\)\) && capGraceOk_\(me, r\.due, cv\)\)/.test(src), true);
+    /\(mode === 'auto' \|\| mode === 'in'\) && !r\.due\.store && r\.need !== CAP_REST_H && capGraceOn_\(\) && !\(fillOn && capPeerPunchToday_\(ev, now\)\) && capGraceOk_\(me, r\.due, cv, peerHit\)\)/.test(src), true);
   check('M16', '30 分門檻、10 小時門檻沒動', [/var CAP_GRACE_MIN = 30;/.test(src), /var CAP_H = 10;/.test(src)], [true, true]);
 }
 
@@ -224,7 +237,7 @@ const OLDPUB = '2026-11-28T02:00:00.000Z';   // 發布時間早就發布（8 小
 }
 {
   // M19 別店班表跨日班（下班在隔日）：光復沒排；金山身分 12/10 排 18:00–02:00（下班 12/11 02:00）
-  const S = (st, en) => ({ mztjs: pub([['J05', W('S')]], [['S', st, en]]) });
+  const S = (st, en) => withOwn({ mztjs: pub([['J05', W('S')]], [['S', st, en]]) });
   const e1 = [[D + 'T17:30:00', 'E01', 'in']];   // 滿 10＝12/11 03:30
   check('M19a', '金山 18:00–02:00（下班在隔日）、滿 10＝03:30 晚 90 分 → 給寬限', sweep(world(D2 + 'T03:45:00', { events: e1, sched: S('18:00', '02:00') }), D2 + 'T03:45:00'), [[], 'grace03:30']);
   check('M19b', '金山 18:00–03:00、03:30 剛好晚 30 分 → 照現狀收卡', sweep(world(D2 + 'T03:45:00', { events: e1, sched: S('18:00', '03:00') }), D2 + 'T03:45:00'), [['12-11 03:30'], 'LOCK03:30']);
@@ -279,12 +292,172 @@ const OLDPUB = '2026-11-28T02:00:00.000Z';   // 發布時間早就發布（8 小
   const mk3 = (peers, sched) => sweep(world(D2 + 'T01:45:00', { peers, sched }));
   const pC = { SS_C: { code: 'mztgf', roster: [peerRow('G03')] } };
   const sOwn = { '': pub([['E01', W('A')]], [['A', '09:00', '18:00']]) };                           // 本店有班、晚超過 30 分
-  const sOther = { mztgf: pub([['G03', W('S')]], [['S', '12:00', '21:00']]) };                      // 本店沒排、只有竹北身分有班（晚超過 30 分）
+  const sOther = withOwn({ mztjs: pub([['J99', W('S')]], [['S', '09:00', '18:00']]), mztgf: pub([['G03', W('S')]], [['S', '12:00', '21:00']]) });   // 本店、金山確定沒排他、只有竹北身分有班（晚超過 30 分）
   const twinB = { SS_B: { code: 'mztjs', roster: [peerRow('J05'), peerRow('J06')] } }, oneB = { SS_B: { code: 'mztjs', roster: [peerRow('J05')] } };
   check('M23a', '三家店、金山同名兩筆在職、竹北一筆；本店沒排、竹北有班 → 照現狀收卡', mk3(Object.assign({}, twinB, pC), sOther), CARD);
   check('M23b', '同上、本店有班晚超過 30 分 → 也照現狀收卡（金山同名多筆就整個不給）', mk3(Object.assign({}, twinB, pC), sOwn), CARD);
   check('M23c', '三家店、竹北同名兩筆在職、金山一筆；本店有班晚超過 30 分 → 照現狀收卡', mk3(Object.assign({}, oneB, { SS_C: { code: 'mztgf', roster: [peerRow('G03'), peerRow('G04')] } }), sOwn), CARD);
   check('M23d', '對照：三家店、各家都只有一筆；本店沒排、竹北有班 → 給寬限', mk3(Object.assign({}, oneB, pC), sOther), GRACE);
+}
+
+console.log('\n════ 九、單店同仁讀取等價（2026-12-15 外部審查 B1）：常數 true＝常數 false＝主線 8949706，連開表、分頁、快取鍵、屬性都逐次相同 ════');
+// 主線＝這個分支開出來的 main（8949706）的 Cap10.gs；Rest.gs 等其他檔用工作副本（本分支沒改）。門檻 9 換成 2（測試世界兩家店）。
+const CAP_MAIN = execFileSync('git', ['-C', require('path').join(__dirname, '..'), 'show', '8949706:apps-script/Cap10.gs'], { encoding: 'utf8' }).replace('var CAP_SINGLE_STORES = 9;', 'var CAP_SINGLE_STORES = 2;');
+if (/CAP_GRACE_MULTI_ON/.test(CAP_MAIN) || CAP_MAIN.indexOf('var CAP_SINGLE_STORES = 2;') < 0) throw new Error('主線 Cap10.gs 不對');
+/** 把一個世界的外部讀寫全部記下來：開試算表（含 getSS）、取分頁（哪一家、哪一頁）、快取 get／getAll／put／putAll／remove（鍵名）、屬性讀取（鍵名）。 */
+function tracer(m) {
+  const log = [];
+  const sa = m.sb.SpreadsheetApp, oo = sa.openById;
+  m.sb.SpreadsheetApp = Object.assign({}, sa, { openById: (id) => { log.push('open:' + id); return oo(id); } });
+  [m.self].concat(Object.keys(m.peers).map((k) => m.peers[k])).forEach((bk) => {
+    const g = bk.getSheetByName;
+    bk.getSheetByName = (nm) => { log.push('sheet:' + bk.getId() + ':' + nm); return g(nm); };
+  });
+  const gc = m.sb.CacheService.getScriptCache;
+  m.sb.CacheService = { getScriptCache: () => {
+    const c = gc();
+    return { get: (k) => { log.push('c.get:' + k); return c.get(k); }, getAll: (ks) => { log.push('c.getAll:' + ks.join(',')); return c.getAll(ks); },
+      put: (k, v, t) => { log.push('c.put:' + k); return c.put(k, v, t); }, putAll: (o, t) => { log.push('c.putAll:' + Object.keys(o).sort().join(',')); return c.putAll(o, t); },
+      remove: (k) => { log.push('c.remove:' + k); return c.remove(k); }, removeAll: (ks) => { log.push('c.removeAll:' + ks.join(',')); return c.removeAll(ks); } };
+  } };
+  const gp = m.sb.PropertiesService.getScriptProperties;
+  m.sb.PropertiesService = { getScriptProperties: () => { const p = gp(); return Object.assign({}, p, { getProperty: (k) => { log.push('prop:' + k); return p.getProperty(k); } }); } };
+  return log;
+}
+const count = (log) => ({ open: log.filter((x) => /^open:/.test(x)).length, roster: log.filter((x) => /:roster$/.test(x) && /^sheet:/.test(x)).length,
+  sched_pub: log.filter((x) => /:sched_pub$/.test(x)).length, cacheGet: log.filter((x) => /^c\.get/.test(x)).length, cachePut: log.filter((x) => /^c\.put/.test(x)).length,
+  cgm: log.filter((x) => /cgm:/.test(x)).length, prop: log.filter((x) => /^prop:/.test(x)).length, n: log.length });
+{
+  const single = { SS_B: { code: 'mztjs', roster: [peerRow('J05', '測試丙')] } };   // 金山那一筆是別人＝單店同仁
+  const NG = [['NG', '18:00', '02:00']];
+  const SC = [
+    // [代號, 說明, 世界選項, 時間, 預期（掃描後系統卡）]
+    ['a', '本店當天完全沒排（光復有發布、沒有他的列）', { sched: { '': OWN0_(), mztjs: pub([['J99', W('X')]], [['X', '09:00', '18:00']]) } }, D2 + 'T01:45:00', ['12-11 01:30']],
+    ['b', '本店有班 16:00–01:15、只晚 15 分', { sched: { '': pub([['E01', W('A')]], [['A', '16:00', '01:15']]) } }, D2 + 'T01:45:00', ['12-11 01:30']],
+    ['c', '本店有班 09:00–18:00、晚超過 30 分（11/23 那條路給寬限）', { sched: { '': pub([['E01', W('A')]], [['A', '09:00', '18:00']]) } }, D2 + 'T01:45:00', []],
+    ['d', '休息日（H、8 小時門檻日；前一天夜班跨午夜）', { events: [[D + 'T00:10:00', 'E01', 'in']], props: { CAP8_REST_ON: '1' }, updated: OLDPUB,
+      sched: { '': pub([['E01', AT({ 10: { t: 'W', s: 'NG' }, 11: { t: 'H' } })]], NG) } }, D + 'T08:30:00', ['12-10 08:15']],
+    ['e', '完全沒有 sched_pub 資料', { sched: {} }, D2 + 'T01:45:00', ['12-11 01:30']],
+  ];
+  const ENTRY = {
+    sweep: (m) => { m.sb.capSweep(); return null; },
+    status: (m) => { const c = status(m).cap || {}; return c; },
+    punch_in: (m) => { const r = punch(m, 'in'); return { ok: r.ok, status: r.status }; },
+  };
+  const VER = { on: { multi: true }, off: { multi: null }, main: { src: CAP_MAIN } };
+  const table = [];
+  SC.forEach(([id, label, opt, t, wantSys]) => {
+    Object.keys(ENTRY).forEach((ent) => {
+      ['cold', 'warm'].forEach((temp) => {
+        const got = {};
+        Object.keys(VER).forEach((v) => {
+          const m = world(t, Object.assign({ peers: single }, opt, VER[v]));
+          if (temp === 'warm') {   // 先跑一次把快取弄熱（未記錄）、再拿掉那次寫的系統卡（不然第二次根本不判），然後記錄第二次
+            status(m); m.sb.capSweep();
+            const vals = m.self.sh.events.values;   // 原地刪（分頁物件閉包抓的是同一個陣列）
+            for (let i = vals.length - 1; i >= 1; i--) if (vals[i].indexOf('system_cap') >= 0) vals.splice(i, 1);
+          }
+          const log = tracer(m);
+          const ret = ENTRY[ent](m);
+          got[v] = { log, ret: JSON.stringify(ret), sys: sysHm(m) };
+        });
+        const same = JSON.stringify(got.on) === JSON.stringify(got.off) && JSON.stringify(got.off) === JSON.stringify(got.main);
+        const sysOk = JSON.stringify(got.on.sys) === JSON.stringify(wantSys);
+        if (temp === 'cold') table.push([id, ent, count(got.on.log), count(got.off.log), count(got.main.log)]);
+        check('M24-' + id + '-' + ent + '-' + temp, '單店、' + label + '、' + ent + '、' + (temp === 'cold' ? '冷快取' : '熱快取') + '：true＝false＝主線（開表 ' + count(got.on.log).open + ' 次、roster ' + count(got.on.log).roster +
+          '、sched_pub ' + count(got.on.log).sched_pub + '、快取讀 ' + count(got.on.log).cacheGet + '、寫 ' + count(got.on.log).cachePut + '、屬性 ' + count(got.on.log).prop + '；cgm: ' + count(got.on.log).cgm + '）',
+          [same, sysOk, count(got.on.log).cgm], [true, true, 0]);
+        if (!same) {
+          const a = got.on.log, b = got.main.log; let i = 0; while (i < a.length && a[i] === b[i]) i++;
+          console.log('    第一個不同：#' + i + ' true=' + a[i] + ' 主線=' + b[i] + '；回傳 true=' + got.on.ret + ' 主線=' + got.main.ret);
+        }
+      });
+    });
+  });
+  console.log('    冷快取計數（true｜false｜主線）：');
+  table.forEach(([id, ent, a, b, c]) => console.log('      ' + id + ' ' + ent + '：' + JSON.stringify(a) + ' ｜ ' + JSON.stringify(b) + ' ｜ ' + JSON.stringify(c)));
+  // 多店者、本店有班只晚 15 分（B1 後半）：多店那條沿用 11/23 那條路讀到的本店結果、直接停 → 讀取也跟主線逐次相同（不重讀本店、不讀名冊）
+  Object.keys(ENTRY).forEach((ent) => {
+    const got = {};
+    Object.keys(VER).forEach((v) => {
+      const m = world(D2 + 'T01:45:00', Object.assign({ sched: BOTH(pub([['E01', W('A')]], [['A', '16:00', '01:15']])) }, VER[v]));
+      const log = tracer(m); const ret = ENTRY[ent](m); got[v] = { log, ret: JSON.stringify(ret), sys: sysHm(m) };
+    });
+    check('M24-m-' + ent, '多店者、本店有班只晚 15 分、' + ent + '、冷快取：true＝false＝主線（沿用本店結果、不重讀、不讀 cgm:）；收卡 01:30',
+      [JSON.stringify(got.on) === JSON.stringify(got.off) && JSON.stringify(got.off) === JSON.stringify(got.main), got.on.sys, count(got.on.log).cgm], [true, ['12-11 01:30'], 0]);
+  });
+  // 反向對照：把門檻拿掉（等於審查時的 50f8fdb 寫法）→ 情境 a 冷快取一定要測到不同（證明這組測試抓得到 B1）
+  const NOGATE = CAP_SRC.replace("if (!mc && !(Array.isArray(peerHit) && peerHit.length)) return false;", '');
+  if (NOGATE === CAP_SRC) throw new Error('找不到 B1 門檻那一行');
+  const mk = (src) => { const m = world(D2 + 'T01:45:00', { peers: single, sched: SC[0][2].sched, src }); const log = tracer(m); m.sb.capSweep(); return log; };
+  const lg = mk(NOGATE), lm = mk(CAP_MAIN);
+  check('M24-ctl', '反向對照：拿掉門檻（＝審查的 50f8fdb 行為）→ 單店、本店沒排、冷快取會多讀名冊、多寫 cgm:（這組測試抓得到 B1）',
+    [JSON.stringify(lg) === JSON.stringify(lm), count(lg).cgm > 0, count(lg).roster > count(lm).roster], [false, true, true]);
+}
+
+console.log('\n════ 十、本店班表損壞／不確定 → 不借別家店的班（2026-12-15 外部審查 RARE-1）════');
+// 世界＝實例（測試甲：光復 E01、金山 J05 11:30–20:30；12/10 10:53／13:34／17:52 上；12/11 01:45 掃描＋開頁）；只換光復那一份發布資料
+{
+  const JS = pub([['J05', W('MDGF.S3')]], [['MDGF.S3', '11:30', '20:30']]);
+  const raw = (rows) => JSON.stringify({ start: '2026-11-29', shifts: [{ id: 'X', name: 'X', start: '09:00', end: '18:00' }], rows });
+  const cells28 = (over) => Array.from({ length: 28 }, (_, i) => (Object.prototype.hasOwnProperty.call(over || {}, i) ? over[i] : { t: '' }));
+  const R1 = [
+    ['ok', '光復有發布、資料完整、沒有他的列（實例）→ 確定沒排 → 看金山 → grace', raw([{ emp_id: 'E77', name: '別人', cells: cells28({ [IDX]: { t: 'W', s: 'X' } }) }]), GRACE],
+    ['ok2', '光復有發布、他的列完整、那一格空白 → 確定沒排 → grace', raw([{ emp_id: 'E01', name: '測試', cells: cells28() }]), GRACE],
+    ['a', '他的列缺 cells', raw([{ emp_id: 'E01', name: '測試' }]), CARD],
+    ['b', '他的列 cells 被截短到 5 格（那一格不在）', raw([{ emp_id: 'E01', name: '測試', cells: cells28().slice(0, 5) }]), CARD],
+    ['b2', '他的列 cells 被截短到 20 格（那一格還在、空白，但不是 28 格）', raw([{ emp_id: 'E01', name: '測試', cells: cells28().slice(0, 20) }]), CARD],
+    ['b3', '他的列那一格是 null（不是物件）', raw([{ emp_id: 'E01', name: '測試', cells: cells28({ [IDX]: null }) }]), CARD],
+    ['b4', '他的列那一格 t 不認得（X）', raw([{ emp_id: 'E01', name: '測試', cells: cells28({ [IDX]: { t: 'X' } }) }]), CARD],
+    ['b5', '同一個工號兩列', raw([{ emp_id: 'E01', name: '測試', cells: cells28() }, { emp_id: 'E01', name: '測試', cells: cells28() }]), CARD],
+    ['c', '光復那一期的發布資料 JSON 解析失敗', '{"start":"2026-11-29","rows":[', CARD],
+    ['d', '光復那一期 rows 不是陣列', JSON.stringify({ start: '2026-11-29', shifts: [], rows: { E77: 1 } }), CARD],
+    ['e', '光復這期沒發布（沒有那一列＝分不出沒發布與快取遺失）', null, CARD],
+  ];
+  R1.forEach(([id, label, data, want]) => {
+    const sched = data === null ? { mztjs: JS } : { '': data, mztjs: JS };
+    check('M25-' + id, label, sweep(world(D2 + 'T01:45:00', { sched })), want);
+  });
+  // 前一天（12/09）光復那一格損壞（W 班別找不到）：分不出這段是不是前一天夜班 → 判不了 → 照舊
+  check('M25-f', '光復前一天那一格 W 班別找不到（日期歸屬判不了）、當天沒他的列 → 照舊收卡',
+    sweep(world(D2 + 'T01:45:00', { sched: { '': raw([{ emp_id: 'E01', name: '測試', cells: cells28({ [IDX - 1]: { t: 'W', s: 'NOPE' } }) }]), mztjs: JS } })), CARD);
+  check('M25-g', '金山身分他的列 cells 被截短（別家店判不了）→ 整個照舊',
+    sweep(world(D2 + 'T01:45:00', { sched: withOwn({ mztjs: JSON.stringify({ start: '2026-11-29', shifts: [{ id: 'S', name: 'S', start: '11:30', end: '20:30' }], rows: [{ emp_id: 'J05', name: '測試', cells: cells28({ [IDX]: { t: 'W', s: 'S' } }).slice(0, 15) }] }) }) })), CARD);
+  // 快取索引格式合法、但遺失光復這一期：先掃一次（給寬限、快取變熱），再把索引裡光復那期拿掉 → 第二次判斷不可借金山的班
+  {
+    const m = world(D2 + 'T01:45:00');
+    const first = sweep(m);
+    const idx = JSON.parse(m.cache['capgr1:i'].v);
+    const had = Object.prototype.hasOwnProperty.call(idx.k, '|T02');
+    delete idx.k['|T02']; m.cache['capgr1:i'].v = JSON.stringify(idx);
+    const second = sweep(m, D2 + 'T01:47:00');   // 班表快取 5 分鐘內
+    check('M25-h', '快取索引合法但遺失光復這期（金山那期還在）：第一次 grace、拿掉索引後第二次照舊寫 01:30 卡',
+      [first, had, second], [GRACE, true, [['12-11 01:30'], 'LOCK01:30']]);
+  }
+}
+
+console.log('\n════ 十一、同一次判斷本店班表先失敗後成功 → 照舊（2026-12-15 外部審查 RARE-3）════');
+{
+  // a：寬限用的班表讀取（capGraceSched_，寬限命名空間）第一次丟錯、之後都成功 → 11/23 那條路 capSchedEnd_ 吞掉回 null；多店那條不可再讀一次就給寬限
+  const once = (m) => { const o = m.sb.capGraceSched_; let n = 0; m.sb.capGraceSched_ = function (alias, p, ck) { if (!ck && n++ === 0) throw new Error('讀班表逾時（第一次）'); return o.apply(this, arguments); }; return () => n; };
+  { const m = world(D2 + 'T01:45:00'); const n = once(m); const r = sweep(m);
+    check('M26-a', '本店班表第一次讀取丟錯、第二次以後成功（實例資料）→ 照舊寫 01:30 卡（掃描＋開頁兩次判斷都先失敗一次）', [r, n() >= 1], [CARD, true]); }
+  { const m = world(D2 + 'T01:45:00'); const n = once(m); const c = status(m).cap || {};
+    check('M26-a2', '同上、只開頁（單一入口）→ 鎖 01:30、寫卡', [c.locked ? 'LOCK' + c.sys_hm : c.grace_hm ? 'grace' + c.grace_hm : 'free', sysHm(m), n() >= 1], ['LOCK01:30', ['12-11 01:30'], true]); }
+  // b：打不開光復試算表（capGraceLoad_ 把開表失敗轉成 null，不丟錯）第一次、之後正常 → 也算出過錯 → 照舊
+  { const m = world(D2 + 'T01:45:00'); const ol = m.sb.capGraceLoad_; let armed = 0, hits = 0;
+    m.sb.capGraceLoad_ = function (ck) { if ((!ck || ck === 'capgr1:') && armed === 0) { armed = 1; const sa = m.sb.SpreadsheetApp; m.sb.SpreadsheetApp = Object.assign({}, sa, { openById: (id) => { if (id === 'SELF') { hits++; throw new Error('打不開（第一次）'); } return sa.openById(id); } });
+      try { return ol.apply(this, arguments); } finally { m.sb.SpreadsheetApp = sa; } } return ol.apply(this, arguments); };
+    const c = status(m).cap || {};
+    check('M26-b', '光復試算表第一次打不開（讀班表回 null、不丟錯）、之後正常 → 照舊鎖 01:30、寫卡', [c.locked ? 'LOCK' + c.sys_hm : c.grace_hm ? 'grace' + c.grace_hm : 'free', sysHm(m), hits >= 1], ['LOCK01:30', ['12-11 01:30'], true]); }
+  // 對照：不注入 → grace（證明上面是注入造成的）
+  { const m = world(D2 + 'T01:45:00'); const c = status(m).cap || {};
+    check('M26-ctl', '對照：同一組資料不注入 → 開頁 grace 01:30、沒有卡', [c.grace_hm || null, sysHm(m)], ['01:30', []]); }
+  // c：快取已認出多店（capGraceMultiCached_ 為真、11/23 那條路不讀班表）→ 多店那條自己第一次讀就丟錯 → 照舊
+  { const m = world(D2 + 'T01:45:00'); status(m);   // 第一次：寬限、cgs:／cgm: 變熱
+    m.setNow(D2 + 'T01:50:00'); for (const k of Object.keys(m.cache)) if (/^capgr1:/.test(k)) delete m.cache[k];
+    const mc = m.sb.capGraceMultiCached_({ emp_id: 'E01', name: '測試甲' }); const n = once(m); const c = status(m).cap || {};
+    check('M26-c', '快取已認出多店、多店那條第一次讀本店班表丟錯 → 照舊鎖 01:30', [mc, c.locked ? 'LOCK' + c.sys_hm : 'grace', n() >= 1], [true, 'LOCK01:30', true]); }
 }
 
 done();
