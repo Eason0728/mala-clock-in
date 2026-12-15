@@ -1769,17 +1769,28 @@ def phase_relogin(ctx, hq):
     p.wait_for_selector('#reqView .rq-dpick', timeout=10000)
     # 2026-11-14 三種都由 7 改 4 天前；11/28 以前 11 月的日子都選得到（同 req-line.js DATE_OPEN_*）
     earliest = min('2026-11-01', d(-4)) if d(0) <= '2026-11-28' else d(-4)
+    # 2026-12-15：請假、出差自己申請改「當月份都能補」→ 下限＝當月 1 日與 4 天前取較早者（同 Requests.gs reqSelfPastLimit_）；加班不變
+    earliest_self = min(earliest, d(0)[:8] + '01')
     for tab in ('leave', 'ot', 'trip'):
+        earliest_t = earliest if tab == 'ot' else earliest_self
         p.click('#reqView .rq-tabs button[data-tab=%s]' % tab)
         p.wait_for_selector('#reqView .rq-dpick', timeout=5000)
-        info = p.evaluate("""() => { const ms = [...document.querySelectorAll('#reqView .rq-dm option')].map(o => o.value);
+        info = p.evaluate("""() => { const ms = [...document.querySelectorAll('#reqView .rq-dpick .rq-dm option')].map(o => o.value);
             const dd = document.querySelector('#reqView .rq-dpick .rq-dd'); return { dateInputs: document.querySelectorAll('#reqView input[type=date]').length,
             months: ms, sel: dd.value, selText: dd.options[dd.selectedIndex].text }; }""")
         ok('日期欄（%s）：月日下拉、沒有日期轉盤、預設今天且標「今天」' % tab, info['dateInputs'] == 0 and info['sel'] == d(0)
-           and '今天' in info['selText'] and info['months'][0] == earliest[:7] and info['months'][-1] == d(90)[:7], info)
-    pick_date(p, earliest); first = p.evaluate("[...document.querySelectorAll('#reqView .rq-dpick .rq-dd option')].map(o => o.value)")
+           and '今天' in info['selText'] and info['months'][0] == earliest_t[:7] and info['months'][-1] == d(90)[:7], info)
+    pick_date(p, earliest_self); first = p.evaluate("[...document.querySelectorAll('#reqView .rq-dpick .rq-dd option')].map(o => o.value)")
     pick_date(p, d(90)); last = p.evaluate("[...document.querySelectorAll('#reqView .rq-dpick .rq-dd option')].map(o => o.value)")
-    ok('日期欄（出差）：最早只到 4 天前（11/28 以前到 11/1）、最晚只到 90 天後', first[0] == earliest and last[-1] == d(90), (first[:2], last[-2:]))
+    ok('日期欄（出差）：最早到當月 1 日（或 4 天前，取較早；11/28 以前到 11/1）、最晚只到 90 天後', first[0] == earliest_self and last[-1] == d(90), (first[:2], last[-2:]))
+    # 2026-12-15：切換單種時下拉跟著重算（加班只到 4 天前；請假、出差到當月 1 日）
+    for tab, want_first in (('ot', earliest), ('leave', earliest_self), ('trip', earliest_self)):
+        p.click('#reqView .rq-tabs button[data-tab=%s]' % tab)
+        p.wait_for_selector('#reqView .rq-dpick', timeout=5000)
+        pick_date(p, want_first)
+        fl = p.evaluate("[...document.querySelectorAll('#reqView .rq-dpick .rq-dd option')].map(o => o.value)")
+        ms = p.evaluate("[...document.querySelectorAll('#reqView .rq-dpick .rq-dm option')].map(o => o.value)")
+        ok('日期欄（%s）：切換單種後最早一天＝%s、月份下拉第一個＝%s' % (tab, want_first, want_first[:7]), fl[0] == want_first and ms[0] == want_first[:7], (fl[:2], ms))
     p.select_option('#reqView select.rq-dm', d(0)[:7])
     ok('日期欄：換回這個月 → 日留在同一號（有就留）', p.evaluate("document.querySelector('#reqView .rq-dpick .rq-dd').value")[8:] == d(90)[8:]
        or p.evaluate("document.querySelector('#reqView .rq-dpick .rq-dd').value")[:7] == d(0)[:7], p.evaluate("document.querySelector('#reqView .rq-dpick .rq-dd').value"))
