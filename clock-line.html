@@ -968,9 +968,11 @@
       document.getElementById('pgMsg').textContent = spec.msg;
       document.getElementById('pgMain').textContent = spec.main;
       document.getElementById('pgSub').textContent = spec.sub;
+      document.getElementById('pgCancel').textContent = spec.cancel || '先不打卡';   // 出差地點提醒（req-line.js）用「取消」；沒給＝打卡防呆原樣
+      document.getElementById('pgMain').style.display = spec.main ? '' : 'none';      // 沒有主按鈕（只剩「照樣送／取消」兩條路）就藏起來
       document.getElementById('pgMask').hidden = false;
       document.getElementById('pgMain').className = 'pg-main' + (spec.switchTo === 'out' ? ' out' : '');
-      document.getElementById('pgMain').focus();
+      if (spec.main) document.getElementById('pgMain').focus(); else document.getElementById('pgSub').focus();   // 沒有主按鈕（出差地點提醒只剩照樣送）就停在照樣送，不停在取消
     });
   }
   document.getElementById('pgMain').addEventListener('click', function () { pgClose('main'); });
@@ -979,7 +981,7 @@
   document.getElementById('pgMask').addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') { pgClose(null); return; }
     if (ev.key !== 'Tab') return;
-    var f = [document.getElementById('pgMain'), document.getElementById('pgSub'), document.getElementById('pgCancel')];
+    var f = [document.getElementById('pgMain'), document.getElementById('pgSub'), document.getElementById('pgCancel')].filter(function (x) { return x.style.display !== 'none'; });
     var i = f.indexOf(document.activeElement);
     ev.preventDefault();
     f[(i + (ev.shiftKey ? f.length - 1 : 1)) % f.length].focus();
@@ -1337,7 +1339,8 @@
     loadStatus();
   }
   window.ClockLineEnv = { post: post, readRetry: readRetry, storeApi: storeApi, STORES: STORES, HUB_API: HUB_API, MINI_REQ_API: MINI_REQ_API, REQ_MIRROR: REQ_MIRROR,
-                          relogin: relogin, RELOGIN_STUCK: RELOGIN_STUCK };
+                          relogin: relogin, RELOGIN_STUCK: RELOGIN_STUCK,
+                          pgAsk: pgAsk };   // 出差地點提醒框（req-line.js）用同一個頁面內提醒框（2026-12-15）
 
   tick(); setInterval(tick, 1000);
   // 定位提前（2026-11-17）：LINE 登入（中位 2 秒）跟抓位置同時進行，登入好了位置多半也有了。是誰在打卡仍然等 LINE 登入確認；

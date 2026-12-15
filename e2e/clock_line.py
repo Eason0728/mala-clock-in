@@ -156,6 +156,229 @@ def pick_time(p, nth, hm):
     box.locator('select.rq-mm').select_option(hm[3:])
 
 
+def phase_trip_place(ctx):
+    """出差地點跟單位不同時提醒（2026-12-15）：2026-12-12 一位總部同仁出差地點選台中美村、單位停在預設的金山，單子進了金山。
+    U91＝光復原單位＋金山／美村／墨竹亭光復三個支援帳號；U92＝光復原單位＋金山支援（沒綁美村）；U78＝只綁金山（phase_hqjoin 也用 U78，這裡重建同一列）。
+    ①單位≠地點：地點欄下一行黃字（單位或地點一改就重算、選「其他」消失）②單位是支援店 → 送出跳提醒框：改送／照樣送／取消三條路店別都正確
+    ③沒綁地點那家或兩家光復都綁 → 只有「照樣送／取消」④單位是原單位 → 只有黃字不跳框⑤相符、其他、只綁一家 → 畫面與送出跟以前一樣
+    ⑥同一件事（他那天是在地點那家打卡）storeGuard 不再問第二次。"""
+    from datetime import datetime, timedelta, timezone
+    tz = timezone(timedelta(hours=8))
+    day = lambda k: (datetime.now(tz) + timedelta(days=k)).strftime('%Y-%m-%d')
+    codes = ('', 'mztjs', 'mztmc', 'mztgf')
+    files = {c: os.path.join(ROOT, 'mock', 'mock_data%s.json' % ('_' + c if c else '')) for c in codes}
+    p = open_page(ctx, BASE + '/clock-line.html?mock_uid=U91&api=/api&view=sched')   # 只為了讓各家 mock 資料檔先建好
+    for api in ('/api', '/api/mztjs', '/api/mztmc', '/api/mztgf'):
+        p.evaluate("u => fetch(u, {method:'POST', body: JSON.stringify({action:'req_info', id_token:'MOCK_ID_TOKEN_U91'})})", api)
+    p.close()
+    def load_(c): return json.load(open(files[c], encoding='utf-8'))
+    def save_(c, d): json.dump(d, open(files[c], 'w', encoding='utf-8'), ensure_ascii=False)
+    def person(eid, name, uid, src):
+        return {'emp_id': eid, 'name': name, 'key': 'k' + eid, 'device_id': '', 'device_bound_at': '', 'active': True, 'line_user_id': uid, 'src_store': src}
+    me = {'': [person('E91', '測試九一', 'U91', ''), person('E92', '測試九二', 'U92', '')],
+          'mztjs': [person('E91', '測試九一', 'U91', '小辛辣光復'), person('E92', '測試九二', 'U92', '小辛辣光復'), person('E78', '測試八', 'U78', '')],
+          'mztmc': [person('E91', '測試九一', 'U91', '小辛辣光復')], 'mztgf': [person('E91', '測試九一', 'U91', '小辛辣光復')]}
+    for c in codes:
+        d = load_(c)
+        d['roster'] = [r for r in d['roster'] if r['emp_id'] not in ('E91', 'E92', 'E78')] + me[c]
+        d['requests'] = [r for r in d.get('requests', []) if r.get('emp_id') not in ('E91', 'E92')]
+        d['events'] = [e for e in d['events'] if e['emp_id'] not in ('E91', 'E92')]
+        if c == '': d['mock_hq_join'] = True   # 開頁資料帶 support（名冊 src_store 有值＝支援帳號）
+        save_(c, d)
+    nm = {c: ('小辛辣 新竹光復' if c == '' else STORES[c]['name']) for c in codes}
+    api_of = {c: '/api' + ('/' + c if c else '') for c in codes}
+    store_of = lambda pg: pg.evaluate("() => { const s = document.querySelector('#reqView select.rq-store'); return s.options[s.selectedIndex].text; }")
+    note = lambda pg: pg.locator('#reqView .rq-place-note').inner_text() if pg.locator('#reqView .rq-place-note').count() else ''
+    mask_on = lambda pg: pg.evaluate("() => !document.getElementById('pgMask').hidden")
+    sub_urls = lambda pg: [x['url'] for x in calls(pg) if x['action'] == 'req_submit']
+    def note_txt(place, unit): return '出差地點是「%s」，這張單會送到「%s」。要送到別家請改最上面的單位。' % (place, unit)
+    def start(uid, unit, place, k, why=True, other=None, pre=None):
+        """開出差頁 → 選單位 → 日期 → 地點 → 事由；回傳 (page, 原生對話框訊息清單)"""
+        pg = open_page(ctx, BASE + '/clock-line.html?mock_uid=%s&api=/api&in_client=1&retry_ms=100&view=req&tab=trip' % uid, pre)
+        pg.set_viewport_size({'width': 390, 'height': 844})
+        errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        dlg = []; pg.on('dialog', lambda d: (dlg.append(d.message), d.dismiss()))
+        pg.wait_for_selector('#reqView select.rq-place-pick', timeout=10000)
+        if unit is not None and pg.locator('#reqView select.rq-store').count():
+            pg.select_option('#reqView select.rq-store', label=unit)
+            pg.wait_for_function("u => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === u", arg=unit, timeout=5000)
+            pg.wait_for_timeout(700)   # 換店後重讀、重畫
+        if k is not None:
+            pick_date(pg, day(k)); pg.wait_for_timeout(500)
+        if place:
+            pg.select_option('#reqView .rq-place-pick', place)
+            if other: pg.fill('#reqView .rq-place', other)
+        if why: pg.fill('#reqView .rq-why', '支援盤點')
+        pg.errs = errs
+        return pg, dlg
+    def submit(pg):
+        pg.click('#reqView button.primary')
+    def dialog_texts(pg):
+        return pg.evaluate("() => ({ t: document.getElementById('pgTitle').textContent, m: document.getElementById('pgMsg').textContent, main: document.getElementById('pgMain').textContent,"
+                           " mainOn: getComputedStyle(document.getElementById('pgMain')).display !== 'none', sub: document.getElementById('pgSub').textContent, cancel: document.getElementById('pgCancel').textContent })")
+    def see(ids):
+        for k in ids: CM.seen.setdefault(k, '出差地點提醒框')
+
+    # 1. 單位金山（支援）＋地點美村：黃字；改單位／地點即時重算
+    p, dlg = start('U91', nm['mztjs'], '台中美村', 2, why=False)
+    ok('出差地點提醒：單位金山、地點美村 → 地點欄下面一行黃字（含兩家店名）', note(p) == note_txt('台中美村', nm['mztjs']), note(p))
+    ok('出差地點提醒：黃字是 .rq-auto-store.warn（沿用既有橘黃字樣式）', p.locator('#reqView .rq-place-note.rq-auto-store.warn').count() == 1)
+    p.screenshot(path=os.path.join(SHOTS, '出差地點提醒_黃字.jpg'), type='jpeg', quality=80)
+    p.select_option('#reqView select.rq-store', label=nm['mztmc'])   # 把單位改成美村 → 黃字馬上不見（不等重讀）
+    p.wait_for_function("() => !document.querySelector('#reqView .rq-place-note')", timeout=3000)
+    ok('出差地點提醒：單位改成美村 → 黃字消失', note(p) == '')
+    p.select_option('#reqView select.rq-store', label=nm['mztjs'])
+    p.wait_for_function("() => document.querySelector('#reqView .rq-place-note')", timeout=3000)
+    ok('出差地點提醒：單位改回金山 → 黃字又出現', note(p) == note_txt('台中美村', nm['mztjs']), note(p))
+    p.wait_for_timeout(700)
+    p.select_option('#reqView .rq-place-pick', '新竹金山')
+    ok('出差地點提醒：地點改成新竹金山（跟單位相符）→ 黃字消失', note(p) == '')
+    p.select_option('#reqView .rq-place-pick', '其他')
+    ok('出差地點提醒：地點選「其他」→ 沒有黃字', note(p) == '')
+    p.fill('#reqView .rq-place', '台中美村')
+    ok('出差地點提醒：選「其他」自己打「台中美村」也不對照、沒有黃字', note(p) == '')
+    p.select_option('#reqView .rq-place-pick', '台北瑞光')
+    ok('出差地點提醒：地點台北瑞光 → 黃字寫瑞光、送到金山', note(p) == note_txt('台北瑞光', nm['mztjs']), note(p))
+    no_undefined(p, '出差地點提醒')
+    ok('出差地點提醒：沒有 JS 錯誤', not p.errs, p.errs)
+    p.close()
+
+    # 2. 三條路徑（單位金山＋地點美村，綁了美村）
+    for path_name, btn in (('改送', '#pgMain'), ('照樣送', '#pgSub'), ('取消', '#pgCancel')):
+        k = {'改送': 3, '照樣送': 4, '取消': 5}[path_name]
+        p, dlg = start('U91', nm['mztjs'], '台中美村', k)
+        submit(p)
+        p.wait_for_function("() => !document.getElementById('pgMask').hidden", timeout=5000)
+        d = dialog_texts(p)
+        ok('出差地點提醒框（%s）：標題、說明、三個選項字句' % path_name, d['t'] == '出差地點和單位不一樣' and d['m'] == '出差地點是「台中美村」，但這張單會送到「%s」。' % nm['mztjs']
+           and d['main'] == '改送到「%s」' % nm['mztmc'] and d['mainOn'] and d['sub'] == '照樣送到「%s」' % nm['mztjs'] and d['cancel'] == '取消', d)
+        ok('出差地點提醒框（%s）：跳出時還沒送出、也沒用瀏覽器 confirm' % path_name, not sub_urls(p) and not dlg, [sub_urls(p), dlg])
+        if path_name == '改送':
+            p.screenshot(path=os.path.join(SHOTS, '出差地點提醒_確認框.jpg'), type='jpeg', quality=80)
+        see(['#pgMain', '#pgSub', '#pgCancel'])
+        p.click(btn)
+        if path_name == '取消':
+            p.wait_for_selector('#reqView .rq-box.err', timeout=5000)
+            ok('出差地點提醒框（取消）：沒送出、單位還是金山、寫「沒有送出」', not sub_urls(p) and store_of(p) == nm['mztjs'] and '沒有送出' in p.inner_text('#reqView .rq-box.err'), [sub_urls(p), store_of(p)])
+            ok('出差地點提醒框（取消）：提醒框關了、黃字還在、表單內容保留', not mask_on(p) and note(p) == note_txt('台中美村', nm['mztjs'])
+               and p.input_value('#reqView .rq-why') == '支援盤點', note(p))
+            CM.mark('#pgCancel', '出差地點提醒框：取消不送')
+        else:
+            p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+            want = nm['mztmc'] if path_name == '改送' else nm['mztjs']; wc = 'mztmc' if path_name == '改送' else 'mztjs'
+            u = sub_urls(p)
+            ok('出差地點提醒框（%s）：req_submit 打到 %s' % (path_name, wc), len(u) == 1 and u[0].endswith(api_of[wc]), u)
+            dj = load_(wc)
+            ok('出差地點提醒框（%s）：%s 的 requests 多一筆 E91 出差、其他店沒有' % (path_name, want), any(r['emp_id'] == 'E91' and r['date'] == day(k) for r in dj['requests'])
+               and not any(r.get('emp_id') == 'E91' and r.get('date') == day(k) for c in codes if c != wc for r in load_(c).get('requests', [])), [r for r in dj['requests'] if r['emp_id'] == 'E91'])
+            ok('出差地點提醒框（%s）：送完單位是 %s、跳到「我的申請」看得到這張出差單' % (path_name, want), store_of(p) == want and '出差' in p.inner_text('#reqView'), [store_of(p), p.inner_text('#reqView')[:200]])
+            if path_name == '改送':
+                p.wait_for_timeout(1500)
+                ok('出差地點提醒框（改送）：「我的申請」刷新後仍是這張單、單位沒被拉回金山', store_of(p) == nm['mztmc'] and '出差' in p.inner_text('#reqView'), [store_of(p), p.inner_text('#reqView')[:200]])
+                rq = [x for x in calls(p) if x['action'] == 'req_info' and x['url'].endswith(api_of['mztmc'])]
+                ok('出差地點提醒框（改送）：改送後有向美村重讀 req_info', len(rq) >= 1, [x['url'] for x in calls(p) if x['action'] == 'req_info'])
+            CM.mark(btn, '出差地點提醒框：%s' % path_name)
+        ok('出差地點提醒框（%s）：沒有 JS 錯誤' % path_name, not p.errs, p.errs)
+        p.close()
+
+    # 3. 地點新竹光復（兩家光復都綁）、單位金山 → 沒有「改送」捷徑
+    p, dlg = start('U91', nm['mztjs'], '新竹光復', 6)
+    ok('出差地點提醒：地點新竹光復、單位金山 → 黃字', note(p) == note_txt('新竹光復', nm['mztjs']), note(p))
+    submit(p)
+    p.wait_for_function("() => !document.getElementById('pgMask').hidden", timeout=5000)
+    d = dialog_texts(p)
+    ok('出差地點提醒框：兩家光復都綁 → 不給「改送」捷徑，只有照樣送／取消，請他自己改單位', not d['mainOn'] and d['sub'] == '照樣送到「%s」' % nm['mztjs'] and d['cancel'] == '取消'
+       and '請先取消，再改最上面的單位' in d['m'], d)
+    p.screenshot(path=os.path.join(SHOTS, '出差地點提醒_兩家光復.jpg'), type='jpeg', quality=80)
+    p.click('#pgCancel'); p.wait_for_selector('#reqView .rq-box.err', timeout=5000)
+    ok('出差地點提醒框（兩家光復）：取消不送', not sub_urls(p) and not mask_on(p), sub_urls(p))
+    submit(p); p.wait_for_function("() => !document.getElementById('pgMask').hidden", timeout=5000)
+    p.click('#pgSub'); p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+    ok('出差地點提醒框（兩家光復）：照樣送 → 送到金山', len(sub_urls(p)) == 1 and sub_urls(p)[0].endswith(api_of['mztjs']), sub_urls(p))
+    ok('出差地點提醒框（兩家光復）：沒有 JS 錯誤', not p.errs, p.errs)
+    p.close()
+
+    # 4. 沒綁地點那家（U92：光復原單位＋金山支援，沒綁美村）→ 只有照樣送／取消
+    p, dlg = start('U92', nm['mztjs'], '台中美村', 7)
+    submit(p); p.wait_for_function("() => !document.getElementById('pgMask').hidden", timeout=5000)
+    d = dialog_texts(p)
+    ok('出差地點提醒框：沒綁美村 → 只有「照樣送到金山／取消」', not d['mainOn'] and d['sub'] == '照樣送到「%s」' % nm['mztjs'] and d['cancel'] == '取消', d)
+    p.click('#pgSub'); p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+    ok('出差地點提醒框（沒綁美村）：照樣送 → 送到金山', len(sub_urls(p)) == 1 and sub_urls(p)[0].endswith(api_of['mztjs']), sub_urls(p))
+    p.close()
+
+    # 5. 單位＝原單位（光復，support:false）＋地點美村：只有黃字，不跳框
+    p, dlg = start('U91', nm[''], '台中美村', 8)
+    ok('出差地點提醒：單位是原單位（光復）、地點美村 → 有黃字', note(p) == note_txt('台中美村', nm['']), note(p))
+    submit(p); p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+    ok('出差地點提醒：原單位 → 不跳提醒框、直接送到光復', not mask_on(p) and not dlg and len(sub_urls(p)) == 1 and sub_urls(p)[0].endswith('/api'), [sub_urls(p), dlg])
+    p.close()
+
+    # 6. 相符／其他／只綁一家：沒有黃字、不跳框，送出跟以前一樣
+    for label, uid, unit, place, other, k, wc in (('單位光復＝地點新竹光復（空字串代碼）', 'U91', nm[''], '新竹光復', None, 9, ''),
+                                                  ('單位墨竹亭光復＝地點新竹光復', 'U91', nm['mztgf'], '新竹光復', None, 10, 'mztgf'),
+                                                  ('單位金山＝地點新竹金山', 'U91', nm['mztjs'], '新竹金山', None, 11, 'mztjs'),
+                                                  ('單位金山、地點其他（打台中美村）', 'U91', nm['mztjs'], '其他', '台中美村', 12, 'mztjs')):
+        p, dlg = start(uid, unit, place, k, other=other)
+        ok('出差地點提醒：%s → 沒有黃字' % label, note(p) == '' and p.locator('#reqView .rq-place-note').count() == 0, note(p))
+        submit(p); p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+        u = sub_urls(p)
+        ok('出差地點提醒：%s → 不跳提醒框、直接送到 %s' % (label, nm[wc]), not mask_on(p) and not dlg and len(u) == 1 and u[0].endswith(api_of[wc]), [u, dlg])
+        p.close()
+    p, dlg = start('U78', None, '台中美村', 13)   # 只綁金山：畫面上沒有單位下拉可以改，不顯示黃字
+    ok('出差地點提醒：只綁一家（沒有單位下拉）→ 沒有黃字、不跳框', p.locator('#reqView select.rq-store').count() == 0 and note(p) == '', note(p))
+    submit(p); p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+    ok('出差地點提醒：只綁一家 → 直接送到金山', not mask_on(p) and len(sub_urls(p)) == 1 and sub_urls(p)[0].endswith(api_of['mztjs']), sub_urls(p))
+    p.close()
+
+    # 7. 其他分頁沒有黃字（請假、加班、忘打卡）
+    for tab in ('leave', 'ot', 'miss'):
+        p = open_page(ctx, BASE + '/clock-line.html?mock_uid=U91&api=/api&in_client=1&retry_ms=100&view=req&tab=' + tab)
+        p.wait_for_selector('#reqView select.rq-store', timeout=10000)
+        ok('出差地點提醒：%s 分頁沒有黃字' % tab, p.locator('#reqView .rq-place-note').count() == 0)
+        p.close()
+
+    # 8. 他那天就是在地點那家（美村）打卡：storeGuard 的「你是在美村打卡，確定送到金山嗎」跟提醒框是同一件事 → 只問一次（提醒框）
+    D = day(-1)
+    ev = lambda t, ty: {'ts': D + 'T' + t + ':00+08:00', 'emp_id': 'E91', 'type': ty, 'status': 'ok', 'lat': 0, 'lng': 0, 'distance_m': 1, 'accuracy_m': 10,
+                        'device_id': 'line:U91', 'device_match': True, 'within_range': True}
+    d = load_('mztmc'); d['events'] += [ev('09:00', 'in'), ev('18:00', 'out')]; save_('mztmc', d)
+    u = BASE + '/clock-line.html?mock_uid=U91&api=/api&in_client=1&retry_ms=100&view=req&tab=trip'
+    def merged(place, other, k):
+        pg = open_page(ctx, u); pg.set_viewport_size({'width': 390, 'height': 844})
+        errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        dlg = []; pg.on('dialog', lambda x: (dlg.append(x.message), x.dismiss()))
+        pg.wait_for_selector('#reqView select.rq-place-pick', timeout=10000)
+        pick_date(pg, D)   # 那天只有美村有卡 → 自動換到美村
+        pg.wait_for_function("n => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === n", arg=nm['mztmc'], timeout=10000)
+        pg.wait_for_timeout(700)
+        pg.select_option('#reqView select.rq-store', label=nm['mztjs'])   # 手動改成金山
+        pg.wait_for_function("n => document.querySelector('#reqView select.rq-store').selectedOptions[0].textContent === n", arg=nm['mztjs'], timeout=5000)
+        pg.wait_for_selector('#reqView .rq-auto-store.warn', timeout=10000)
+        pg.select_option('#reqView .rq-place-pick', place)
+        if other: pg.fill('#reqView .rq-place', other)
+        pg.fill('#reqView .rq-why', '支援盤點')
+        pg.errs = errs
+        return pg, dlg
+    p, dlg = merged('台中美村', None, -1)
+    ok('出差地點提醒：他那天在美村打卡、單位改金山 → 申請頁原本的「你是在美村打卡…確定要送到金山嗎」提示照常', '你是在' + nm['mztmc'] in p.inner_text('#reqView .rq-auto-store.warn'), p.inner_text('#reqView .rq-auto-store.warn'))
+    submit(p); p.wait_for_function("() => !document.getElementById('pgMask').hidden", timeout=5000)
+    p.click('#pgSub')
+    p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+    ok('出差地點提醒：同一件事只問一次（提醒框選照樣送後，storeGuard 的瀏覽器 confirm 不再跳）、送到金山', not dlg and len(sub_urls(p)) == 1 and sub_urls(p)[0].endswith(api_of['mztjs']), [dlg, sub_urls(p)])
+    p.close()
+    p, dlg = merged('台中美村', None, -1)
+    submit(p); p.wait_for_function("() => !document.getElementById('pgMask').hidden", timeout=5000)
+    p.click('#pgMain')   # 改送到美村（他打卡的店）→ 兩邊都沒有要問的
+    p.wait_for_function('document.getElementById("reqView").textContent.indexOf("✓ 已送出") >= 0', timeout=10000)
+    ok('出差地點提醒：改送到打卡的那家 → 也沒有第二個確認、送到美村', not dlg and len(sub_urls(p)) == 1 and sub_urls(p)[0].endswith(api_of['mztmc']), [dlg, sub_urls(p)])
+    p.close()
+    p, dlg = merged('其他', '台中央廚', -1)   # 對照：地點「其他」→ 不跳提醒框，storeGuard 照舊用瀏覽器 confirm 問
+    submit(p); p.wait_for_function("() => window.__calls.length > 0", timeout=5000); p.wait_for_timeout(1500)
+    ok('出差地點提醒：對照——地點選「其他」時 storeGuard 照舊問（瀏覽器 confirm「你是在…打卡」）、提醒框不出現', not mask_on(p) and len(dlg) == 1 and '你是在' + nm['mztmc'] + '打卡' in dlg[0], [dlg, mask_on(p)])
+    p.close()
+
+
 def phase_hqjoin(ctx):
     """總部同仁不到場選任何店（2026-12-12，apps-script/HqJoin.gs＋req-line.js「其他單位」）。
     總部同仁（U77，只綁總部原單位）→ 下拉多一組「其他單位」→ 選瑞光、確認 → 光復建支援帳號＋綁 LINE → 清單重讀、選到瑞光 →
@@ -285,6 +508,11 @@ def main():
                 phase_hqjoin(ctx)
                 br.close()
                 print(f'\n✅ phase_hqjoin 通過 ({n}/{n})')
+                return
+            if os.environ.get('E2E_ONLY') == 'trip':   # 只跑「出差地點跟單位不同時提醒」（2026-12-15）；clickmap 稽核略過
+                phase_trip_place(ctx)
+                br.close()
+                print(f'\n✅ phase_trip_place 通過 ({n}/{n})')
                 return
 
             # 1. 第一次使用：總部回沒綁定 → 改問光復 → 顯示綁定框 → 輸入全名綁定 → 直接問總部變 ready
@@ -748,6 +976,7 @@ Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
             phase_miss_store(ctx)
             phase_miss_break(ctx)
             phase_hqjoin(ctx)
+            phase_trip_place(ctx)
             phase_relay(ctx, (HQ['lat'], HQ['lng']))
             phase_g(ctx, (HQ['lat'], HQ['lng']))
             phase_open(ctx, (HQ['lat'], HQ['lng']))
@@ -1486,16 +1715,16 @@ def phase_relogin(ctx, hq):
         p.click('#reqView .rq-tabs button[data-tab=%s]' % tab)
         p.wait_for_selector('#reqView .rq-dpick', timeout=5000)
         info = p.evaluate("""() => { const ms = [...document.querySelectorAll('#reqView .rq-dm option')].map(o => o.value);
-            const dd = document.querySelector('#reqView .rq-dd'); return { dateInputs: document.querySelectorAll('#reqView input[type=date]').length,
+            const dd = document.querySelector('#reqView .rq-dpick .rq-dd'); return { dateInputs: document.querySelectorAll('#reqView input[type=date]').length,
             months: ms, sel: dd.value, selText: dd.options[dd.selectedIndex].text }; }""")
         ok('日期欄（%s）：月日下拉、沒有日期轉盤、預設今天且標「今天」' % tab, info['dateInputs'] == 0 and info['sel'] == d(0)
            and '今天' in info['selText'] and info['months'][0] == earliest[:7] and info['months'][-1] == d(90)[:7], info)
-    pick_date(p, earliest); first = p.evaluate("[...document.querySelectorAll('#reqView .rq-dd option')].map(o => o.value)")
-    pick_date(p, d(90)); last = p.evaluate("[...document.querySelectorAll('#reqView .rq-dd option')].map(o => o.value)")
+    pick_date(p, earliest); first = p.evaluate("[...document.querySelectorAll('#reqView .rq-dpick .rq-dd option')].map(o => o.value)")
+    pick_date(p, d(90)); last = p.evaluate("[...document.querySelectorAll('#reqView .rq-dpick .rq-dd option')].map(o => o.value)")
     ok('日期欄（出差）：最早只到 4 天前（11/28 以前到 11/1）、最晚只到 90 天後', first[0] == earliest and last[-1] == d(90), (first[:2], last[-2:]))
     p.select_option('#reqView select.rq-dm', d(0)[:7])
-    ok('日期欄：換回這個月 → 日留在同一號（有就留）', p.evaluate("document.querySelector('#reqView .rq-dd').value")[8:] == d(90)[8:]
-       or p.evaluate("document.querySelector('#reqView .rq-dd').value")[:7] == d(0)[:7], p.evaluate("document.querySelector('#reqView .rq-dd').value"))
+    ok('日期欄：換回這個月 → 日留在同一號（有就留）', p.evaluate("document.querySelector('#reqView .rq-dpick .rq-dd').value")[8:] == d(90)[8:]
+       or p.evaluate("document.querySelector('#reqView .rq-dpick .rq-dd').value")[:7] == d(0)[:7], p.evaluate("document.querySelector('#reqView .rq-dpick .rq-dd').value"))
     p.close()
 
 
