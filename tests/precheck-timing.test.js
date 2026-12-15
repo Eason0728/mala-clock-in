@@ -70,7 +70,10 @@ const bb = haveBase ? run(baseDir, bad) : null, bn = run(ROOT, bad);
 check('P03', '核定超過系統卡（被擋）：每人被擋的結果跟基準相同', strip(bn), bb && strip(bb));
 check('P04', '被擋的場景有效：每人 cap8_over', bn.out.results.map((x) => x.error), ['cap8_over', 'cap8_over', 'cap8_over']);
 const P = nn.timing.parts;
-check('P05', '基準沒有新計時段；改之後有 cap8、cap8_ev、pre_bind、bind_total（cap8_sched 只在那天沒有系統卡時才有，這個場景不走）', [nb ? Object.keys(nb.timing.parts).some((k) => /^(cap8|pre_bind|bind_total|rest_peer)/.test(k)) : false, ['cap8', 'cap8_ev', 'pre_bind', 'bind_total'].every((k) => k in P)], [false, true]);
+// 基準（預設 origin/main）若已含這段計時＝功能已合併、在 main 上跑：「基準沒有」那半無從證明，只驗改之後有記
+const baseHasCap = !!(nb && Object.keys(nb.timing.parts).some((k) => /^(cap8|pre_bind|bind_total|rest_peer)/.test(k)));
+if (baseHasCap) console.log('（基準 ' + BASE + ' 已含 cap8 計時，P05 只驗改之後）');
+check('P05', '基準沒有新計時段；改之後有 cap8、cap8_ev、pre_bind、bind_total（cap8_sched 只在那天沒有系統卡時才有，這個場景不走）', [baseHasCap ? false : (nb ? Object.keys(nb.timing.parts).some((k) => /^(cap8|pre_bind|bind_total|rest_peer)/.test(k)) : false), ['cap8', 'cap8_ev', 'pre_bind', 'bind_total'].every((k) => k in P)], [false, true]);
 check('P06', '每位同仁各有自己的 key@N（N＝第幾位，從 1 數）', [1, 2, 3].map((i) => ['cap8@' + i, 'bind_total@' + i].every((k) => k in P)), [true, true, true]);
 check('P07', '新計時段不重複算進舊的 key（舊 key 集合是新的子集、沒有被改名）', nb ? Object.keys(nb.timing.parts).filter((k) => !(k in P) && k !== 'peer_given') : [], []);
 // 模擬開別家店很慢（每次 40 毫秒）：慢要記在 cap8_peers，而且是每位同仁各開一次（不共用）
@@ -86,7 +89,10 @@ const lb = haveBase ? run(baseDir, lv0) : null, ln = run(ROOT, lv0);
 check('P14', '帶補休、問薪酬端 15 秒：改之後每人結果跟基準相同', strip(ln), lb && strip(lb));
 const LP = ln.timing.parts;
 check('P15', '問薪酬端的時間有記：leave_allow＝3×15000、問了 3 次、每位同仁各 15000', [LP.leave_allow, LP.leave_allow_n, [1, 2, 3].map((i) => LP['leave_allow@' + i])], [45000, 3, [15000, 15000, 15000]]);
-check('P16', '基準看不出這段（沒有 leave_allow）、但每人毫秒確實各 ≥ 15 秒：證明改之前這段沒進計時', [lb ? Object.keys(lb.timing.parts).some((k) => /^leave_allow/.test(k)) : false, lb ? lb.timing.per_emp_ms.every((x) => x >= 15000) : true], [false, true]);
+// 同上：基準已含 leave_allow 計時＝功能已合併，「改之前沒進計時」無從證明，略過（P15 已驗改之後有記）
+const baseHasLeave = !!(lb && Object.keys(lb.timing.parts).some((k) => /^leave_allow/.test(k)));
+if (baseHasLeave) console.log('（基準 ' + BASE + ' 已含 leave_allow 計時，略過 P16）');
+else check('P16', '基準看不出這段（沒有 leave_allow）、但每人毫秒確實各 ≥ 15 秒：證明改之前這段沒進計時', [lb ? Object.keys(lb.timing.parts).some((k) => /^leave_allow/.test(k)) : false, lb ? lb.timing.per_emp_ms.every((x) => x >= 15000) : true], [false, true]);
 // 暫存開著（預設）：第 1 位問、第 2、3 位吃暫存
 const lc = run(ROOT, { PRECHK_LEAVE: '1', PRECHK_PAYLAT: '15000' });
 check('P17', '暫存開著：只問 1 次（15000），其餘 2 位算 leave_allow_hit', [lc.timing.parts.leave_allow, lc.timing.parts.leave_allow_n, lc.timing.parts.leave_allow_hit], [15000, 1, 2]);
