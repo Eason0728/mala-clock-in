@@ -640,7 +640,7 @@
   }
   /** 送出前核對（加班、請假、出差）：要自己選卻還沒選 → 擋；選的店那天（那段時間）沒打卡、別家有 → 確認。
    *  兩段（body.segments，2026-11-18）：兩段在不同家店打卡 → 擋，請分開送（兩張單會送到同一家店）；否則兩段合起來照同一套看。 */
-  function storeGuard(body, store) {
+  function storeGuard(body, store, placeCodes) {   // placeCodes：出差地點提醒框已經問過、同仁選了「照樣送」時的地點店代碼（2026-12-15）
     store = store || st.store;   // 送出時鎖定的那家店（不看當下的 st.store）
     if (!body || body.kind === 'miss' || st.init.stores.length < 2) return Promise.resolve(body);
     var two = body.segments && body.segments.length >= 2;
@@ -655,7 +655,7 @@
         dc.expect.forEach(function (c) { if (expect.indexOf(c) < 0) expect.push(c); });
       });
       if (must && !picked) throw new Error(shortMd(body.date) + ' 你在 ' + must.note.all.join('、') + ' 都有打卡，請先在上面選這張要送到哪一家');
-      if (expect.length && expect.indexOf(store.code) === -1) {
+      if (expect.length && expect.indexOf(store.code) === -1 && !tripPlaceSameAsPunch(placeCodes, expect)) {   // 同一件事（他是在地點那家打卡）已經問過就不再問
         var names = res.filter(function (x) { return expect.indexOf(x.code) !== -1; }).map(function (x) { return x.name; }).join('、');
         if (!window.confirm((ranges[0] ? '這段時間' : shortMd(body.date) + ' ') + '你是在' + names + '打卡，確定要送到「' + store.name + '」嗎？')) throw new Error('沒有送出：請在上面改成要送的店');
       }
@@ -926,6 +926,7 @@
         st.store = st.init.stores[+sel.value]; st.info = null; st.infoErr = false; st.infoReal = false; st.peekAt.info = 0; st.storeManual = true; cachePut();
         var dNow = ({ leave: lv.date, ot: ot.date, trip: tp.date })[st.tab]; if (dNow) { st.picked = st.picked || {}; st.picked[dNow] = st.store.code; }      // 這一天手動選過店：不再自動換（2026-11-15）
         if (st.tab === 'miss') render();   // 忘打卡：各店那天的卡已經一起查好了，先換畫面
+        if (tripNoteRefresh) tripNoteRefresh();   // 出差頁：單位一改黃字馬上重算（不等重讀資料）
         loadInfo().then(render, function () { alert('讀不到這家店的資料'); });
       } } }, st.init.stores.map(function (s, i) { return h('option', { value: i, text: s.name, selected: s === st.store }); }));
       if (moreOpts.length) sel.appendChild(h('optgroup', { label: '其他單位（第一次選會幫你加入）' }, moreOpts.map(function (m, i) { return h('option', { value: 'm' + i, text: m.name }); })));
@@ -1224,6 +1225,71 @@
   function tpBlank() { return { date: '', mode: 'day', hours: '8', start: '', end: '', pick: '', place: '', why: '', seg2: null, seg3: null, seg4: null }; }
   var tp = tpBlank();
   function tripPlace() { return tp.pick === TRIP_OTHER ? tp.place.trim() : tp.pick; }
+  /* 出差地點跟「單位」不同時提醒（2026-12-15 Eason）：2026-12-12 一位總部同仁出差地點選台中美村、單位停在預設的金山，單子進了金山。
+     只改前端：①地點欄下面一行黃字（不用點）②送出時，若目前單位是他的支援店（support 為真）→ 提醒框（改送／照樣送／取消）；原單位只有黃字。不擋送出。
+     店代碼照 tools/stores.json：小辛辣光復的代碼是空字串，所以比對一律 String() 相等，不用 truthy 判斷。 */
+  /** 出差地點 → 相符的店代碼清單；「其他」、沒選、不認得 → null（不對照、不提醒）。新竹光復有兩家（小辛辣光復＝空字串、墨竹亭光復 mztgf）都算相符。 */
+  function tripPlaceCodes(pick) {
+    var map = { '總部辦公室': ['hq'], '新竹光復': ['', 'mztgf'], '新竹金山': ['mztjs'], '台北六張犁': ['mztlzl'], '台北瑞光': ['mztrg'], '台中美村': ['mztmc'] };
+    return typeof pick === 'string' && Object.prototype.hasOwnProperty.call(map, pick) ? map[pick].slice() : null;
+  }
+  /** 地點跟目前單位對照：null＝不對照（其他、沒選、沒有單位）；否則 {mismatch, codes, bound, confirm, switchTo}。
+   *  bound＝同仁已綁定的店裡地點相符的；confirm＝要不要在送出時跳提醒框（只有目前單位是支援店 support===true）；
+   *  switchTo＝能一鍵改送的那家（已綁定又相符的剛好一家才有；兩家光復都綁就沒有）。 */
+  function tripPlaceCheck(pick, cur, stores) {
+    var codes = tripPlaceCodes(pick);
+    if (!codes || !cur) return null;
+    var hit = function (c) { return codes.some(function (x) { return String(x) === String(c); }); };
+    var bound = (stores || []).filter(function (s) { return hit(s.code); });
+    if (hit(cur.code)) return { mismatch: false, codes: codes, bound: bound, confirm: false, switchTo: null };
+    var sup = cur.support === true;
+    return { mismatch: true, codes: codes, bound: bound, confirm: sup, switchTo: bound.length === 1 ? bound[0] : null };
+  }
+  /** storeGuard 已經問過同一件事（地點相符的店＝他那天打卡的店）就不再問第二次；codes、expect 都是店代碼清單 */
+  function tripPlaceSameAsPunch(codes, expect) {
+    return !!codes && (expect || []).some(function (c) { return codes.some(function (m) { return String(m) === String(c); }); });
+  }
+  var tripNoteRefresh = null;   // 目前出差頁那行黃字的重算函式（單位下拉改了、切店時呼叫）
+  /** 地點欄下面那行黃字：地點有對照而且目前單位不在相符店內。只綁一家（畫面上沒有單位下拉可改）不顯示。textContent 塞字，不用 innerHTML。 */
+  function tripPlaceNote(box) {
+    box.textContent = ''; box.className = '';
+    if (!st.init || !st.store || (st.init.stores.length < 2 && !moreList().length)) return;
+    var ck = tripPlaceCheck(tp.pick, st.store, st.init.stores);
+    if (!ck || !ck.mismatch) return;
+    box.className = 'rq-auto-store warn rq-place-note';
+    box.textContent = '出差地點是「' + tp.pick + '」，這張單會送到「' + st.store.name + '」。要送到別家請改最上面的單位。';
+  }
+  /** 提醒框：clock-line.html 的 pgAsk（頁面內提醒框，回 'main'／'sub'／null，經 ClockLineEnv.pgAsk 給進來）；沒有那個函式（單獨載入 req-line.js）才退回瀏覽器 confirm。 */
+  function tripPlaceAsk(spec) {
+    if (E && typeof E.pgAsk === 'function') return E.pgAsk(spec);
+    if (spec.main && window.confirm(spec.msg + '\n\n按「確定」＝' + spec.main)) return Promise.resolve('main');
+    return Promise.resolve(window.confirm(spec.msg + '\n\n按「確定」＝' + spec.sub) ? 'sub' : null);
+  }
+  /** 送出前（只有出差）：地點跟目前單位不同、而且目前單位是他的支援店 → 問一次。回 {body, store, merge}：store＝最後要送的店（改送會換）、
+   *  merge＝選了「照樣送」時的地點店代碼，storeGuard 看到它跟「他那天打卡的店」是同一家就不再問第二次。 */
+  function tripPlaceGuard(body, store) {
+    var none = { body: body, store: store, merge: null };
+    if (!body || body.kind !== 'trip' || !st.init) return Promise.resolve(none);
+    var place = tp.pick, ck = tripPlaceCheck(place, store, st.init.stores);
+    if (!ck || !ck.mismatch || !ck.confirm) return Promise.resolve(none);
+    var sw = ck.switchTo;
+    return tripPlaceAsk({
+      title: '出差地點和單位不一樣',
+      msg: '出差地點是「' + place + '」，但這張單會送到「' + store.name + '」。' + (sw ? '' : '\n要送到別家，請先取消，再改最上面的單位。'),
+      main: sw ? '改送到「' + sw.name + '」' : '', sub: '照樣送到「' + store.name + '」', cancel: '取消'
+    }).then(function (a) {
+      if (a === 'main' && sw) {
+        st.picked = st.picked || {}; st.picked[body.date] = sw.code; st.storeManual = true;
+        switchStore(sw.code);   // st.store、st.info 換成新的店，背景重讀「我的申請」
+        var sel = $root && $root.querySelector && $root.querySelector('select.rq-store');
+        if (sel) sel.value = String(st.init.stores.indexOf(sw));
+        if (tripNoteRefresh) tripNoteRefresh();
+        return { body: body, store: sw, merge: null };
+      }
+      if (a === 'sub') return { body: body, store: store, merge: ck.codes };
+      throw new Error('沒有送出：出差地點和單位不一樣，請在上面改單位或地點');
+    });
+  }
   function renderTrip(p) {
     if (!tp.date) tp.date = taipeiToday(0);
     var tw = preWarns('trip', '', tp.date);
@@ -1247,12 +1313,15 @@
     var opt = function (v, t) { return h('option', { value: v, text: t, selected: v === tp.pick }); };
     var ps = h('select', { class: 'rq-place-pick', 'aria-label': '出差地點', on: { change: function () { tp.pick = ps.value; render(); } } },
       [opt('', '請選擇')].concat(TRIP_PLACES.map(function (v) { return opt(v, v); }), [opt(TRIP_OTHER, '其他（自己填）')]));
-    var plBox = h('div', {}, [ps]);
+    var plNote = h('div', {});   // 地點跟單位不同時的黃字（2026-12-15）
+    var plBox = h('div', {}, [ps, plNote]);
     if (tp.pick === TRIP_OTHER) {
       var pl = h('input', { type: 'text', maxlength: '40', value: tp.place, placeholder: '例如：廠商、銀行', class: 'rq-place', on: { input: function () { tp.place = pl.value; } } });
       plBox.appendChild(h('div', { class: 'rq-row' }, [pl]));
     }
     p.appendChild(field(tpSegs() ? '地點（必填，兩段相同）' : '地點（必填）', plBox));
+    tripNoteRefresh = function () { if (plNote.isConnected) tripPlaceNote(plNote); };
+    tripPlaceNote(plNote);
     var wy = h('input', { type: 'text', maxlength: '100', value: tp.why, placeholder: '例如：支援月初盤點', class: 'rq-why', on: { input: function () { tp.why = wy.value; } } });
     p.appendChild(field('事由（必填）', wy));
     var out = h('div', {});
@@ -1537,7 +1606,10 @@
       // 原本錯誤直接丟出去，畫面停在「送出中…」、按鈕一直是灰的。
       var built;
       try { built = build(); } catch (err) { built = Promise.reject(err); }
-      Promise.resolve(built).then(function (body) { return storeGuard(body, sentStore); }).then(function (body) {
+      Promise.resolve(built).then(function (body) { return tripPlaceGuard(body, sentStore); }).then(function (g) {
+        if (g.store !== sentStore) { sentStore = g.store; sentCode = sentStore ? sentStore.code : null; st.lockedStore = sentStore; }   // 出差提醒框選「改送到…」：之後送出、店別比對、刷新「我的申請」都用新的店（2026-12-15）
+        return storeGuard(g.body, sentStore, g.merge);
+      }).then(function (body) {
         body.action = 'req_submit'; body.id_token = liff.getIDToken();
         return withStore(sentStore, function () {   // 明確用按下當下的店（sentStore），不靠全域 storeDef() 的預設值
           return sendReq('submit', E.storeApi(storeDef()), body);
