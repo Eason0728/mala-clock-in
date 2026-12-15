@@ -12,7 +12,12 @@
  *           （capGraceRosterIds_ 逐次；capGraceRosterRead_ 整個情境都失敗）、那一段在本店或別店。
  *           第一個不一樣的那一步，必須是「多店者、本店那一段、開頁／掃描／按上班、REST_CAP_ON＝'2'，而且（本店有班對得到、晚超過 30 分）或
  *           （本店完全沒排、別店恰一家對到班、晚超過 30 分）」——這個判斷由情境模型自己算（不呼叫新版函式），預期有寬限卻沒差異也算錯；其他差異一律失敗。
- * 用法：node tools/cap10-grace-diff.js [--old <舊 Cap10.gs 路徑>] [--new <新 Cap10.gs 路徑>] [--n 400] [--long 1000] [--n4 600] [--n5 3000] [--seed 20261124]
+ *           （2026-12-15 補強）①先失敗後成功：某一步的判斷裡，本店班表第一次讀取丟例外（capGraceSched_）、或打不開光復試算表（capGraceLoad_）、或名冊第一次開表失敗（capGraceRosterRead_ 內部
+ *           openById 丟錯、失敗記進同次執行記憶，之後同一次執行再讀仍是失敗）——那一步一律必須「照舊收卡」＝跟常數 false 完全相同，不靠第二次讀取給寬限；
+ *           ②本店班表損壞型態隨機（他的列缺 cells、cells 截短到那一天格子不在、那一格是 null、t 不認得、JSON 壞、整期沒發布）＋別店確定有班：常數 true 不得出現任何差異（不得「常數給寬限」）。
+ *           加 --trunc-keep-cell 才多測兩種「資料壞但那一天的 W 格還讀得到」（cells 截短但那格還在、同工號兩列）：設計 2b 節寫判不了、核心現在沿用 11/23 讀到的班（B1），
+ *           預設關閉；開了會有差異＝已知的核心與設計文件落差（見回報），不是測試問題。
+ * 用法：node tools/cap10-grace-diff.js [--old <舊 Cap10.gs 路徑>] [--new <新 Cap10.gs 路徑>] [--n 400] [--long 1000] [--n4 600] [--n5 3000] [--seed 20261124] [--trunc-keep-cell]
  *   沒給 --old 就用 git show 38d0340:apps-script/Cap10.gs。只用假資料（gs-sandbox），不連網路、不讀金鑰。 */
 'use strict';
 const path = require('path'), fs = require('fs'), { execFileSync } = require('child_process');
@@ -30,6 +35,7 @@ const setMulti = (src, on) => {
 const HAS_MULTI = /var CAP_GRACE_MULTI_ON = (true|false);/.test(NEW_RAW);
 const NEW = setMulti(NEW_RAW, false);   // 前四輪：常數明確 false
 const NEW_1 = NEW.replace('var CAP_SINGLE_STORES = 9;', 'var CAP_SINGLE_STORES = 1;');   // 方案甲：沙盒只有一家店，「REST_PEERS_ 至少 9 家」門檻換成 1   // --new：反向對照用（故意改壞的版本要被抓到）
+const KEEP_CELL = process.argv.indexOf('--trunc-keep-cell') > 0;
 const N = +arg('--n', 400), NL = +arg('--long', 1000);
 let seed = +arg('--seed', 20261124);
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
@@ -298,6 +304,19 @@ function genCell5(dueMin, early, force) {
 }
 function pubData5(who, c) {
   if (c.d.k === 'unpub') return null;
+  if (c.d.k === 'corrupt') {   // 本店班表損壞（2026-12-15）：回物件或原始字串（JSON 壞）
+    const how = c.d.how, ok28 = Array.from({ length: 28 }, (_, i) => (i === 19 ? { t: '' } : { t: 'R' }));
+    const shifts = [{ id: 'X', name: '備', start: '09:00', end: '18:00' }, { id: 'S', name: '本店', start: hm(c.d.end - 480), end: hm(c.d.end) }];
+    const mk = (row) => ({ start: '2026-11-01', shifts, rows: [row, { emp_id: 'ZZ99', name: '別人', cells: ok28 }] });
+    if (how === 'jsonbad') return '{"start":"2026-11-01","rows":[{"emp_id":"' + who + '"';
+    if (how === 'nocells') return mk({ emp_id: who, name: '測試' });
+    if (how === 'short') return mk({ emp_id: who, name: '測試', cells: ok28.slice(0, c.d.len) });                       // 那一天（第 19 格）不在
+    if (how === 'nullcell') return mk({ emp_id: who, name: '測試', cells: ok28.map((x, i) => (i === 19 ? null : x)) });
+    if (how === 'badt') return mk({ emp_id: who, name: '測試', cells: ok28.map((x, i) => (i === 19 ? { t: 'X' } : x)) });
+    const wcell = ok28.map((x, i) => (i === 19 ? { t: 'W', s: 'S' } : x));
+    if (how === 'shortkeep') return mk({ emp_id: who, name: '測試', cells: wcell.slice(0, c.d.len) });                 // --trunc-keep-cell：截短但那一天的 W 還在
+    if (how === 'dupkeep') return { start: '2026-11-01', shifts, rows: [{ emp_id: who, name: '測試', cells: ok28 }, { emp_id: who, name: '測試', cells: wcell }] };   // --trunc-keep-cell：同工號兩列、後一列有 W
+  }
   const cells = (cd) => Array.from({ length: 28 }, (_, i) => (i === 19 ? cd : i === 18 && c.p ? { t: 'W', s: 'P' } : { t: 'R' }));
   const base = { start: '2026-11-01', shifts: [{ id: 'X', name: '備', start: '09:00', end: '18:00' }] };
   if (c.p) base.shifts.push({ id: 'P', name: '夜', start: '18:00', end: hm(c.p.end) });
@@ -310,9 +329,11 @@ function pubData5(who, c) {
 /** 模型自己算：某店某人（上班卡 inMs）對到的班 → {k:'w', end}｜{k:'none'} 確定沒排｜{k:'other'} 有排對不到｜{k:'bad'} 判不了
  *  （同設計文件第 1 節第 2 點：前一天跨午夜且上班卡早於下班 → 用前一天那段；否則看當天）。
  *  2026-12-15 審查 RARE-1／疑問 3 定案：這期沒發布（分不出跟快取遺失）、W 班別找不到 ＝判不了（本店判不了不看別家；任何一家別店判不了整個照舊）。 */
+let ASSUME_NONE5 = false;   // 只拿來量「這組損壞測試有多銳利」：假設損壞的本店班表被誤判成『確定沒排』時，這一步本來會不會給寬限（見 stat5.corruptSharp）
 function schedAt5(c, inMs) {
   const d = c.d;
   if (d.k === 'unpub') return { k: 'bad' };                 // 整期沒發布（前一天、當天都沒有）
+  if (d.k === 'corrupt') return ASSUME_NONE5 ? { k: 'none' } : { k: 'bad' };               // 本店班表損壞（設計 2b 節：缺 cells、截短、null 格、t 不認得、JSON 壞、同工號多列＝判不了）
   if (d.k === 'norow') return { k: 'none' };                // 這期有發布、沒有他的列（前一天那格也沒有）
   if (c.p && inMs < BASE + c.p.end * 60000) return { k: 'w', end: BASE + c.p.end * 60000 };
   if (d.k === 'blank') return { k: 'none' };
@@ -324,12 +345,15 @@ function genScenario5() {
   const nStores = pick([2, 3, 3]);
   const kind = pick(['multi', 'multi', 'multi', 'multi', 'single', 'bInactive']);   // single＝別店那一筆是別人；bInactive＝別店那筆已離職（等於只在本店）
   const early = rnd() < 0.2;                                                       // 凌晨才上班（對到前一天的夜班）
-  const s = { nStores, kind, early, cap: pick(['2', '2', '2', '2', '2', '2', '4', '1', '3']), cap8: rnd() < 0.35, failMode: pick([null, null, null, 'ids', 'read']),
+  const s = { nStores, kind, early, cap: pick(['2', '2', '2', '2', '2', '2', '4', '1', '3']), cap8: rnd() < 0.35, failMode: pick([null, null, null, 'ids', 'read', 'ropen1', 'sched1', 'load1']),   // ropen1／sched1／load1＝先失敗後成功（見檔頭）；
     names: { A: pick(NAMES5), B: pick(NAMES5), C: pick(NAMES5) },
     twinA: rnd() < 0.06, twinB: kind === 'multi' ? pick([null, null, null, null, null, 'act', 'off']) : null,   // 別店同名第二筆：在職（擋）、已離職（不算）
     cCovers: nStores === 3 && rnd() < 0.85,   // 第三家店名冊也有他
     twinC: false, where: early ? pick(['A', 'A', 'A', 'B']) : pick(['A', 'A', 'A', 'A', 'A', 'B', 'both']) };
   s.twinC = s.cCovers && rnd() < 0.1;
+  // 本店班表損壞的組（2026-12-15）：一律多店者、那一段在本店、只有金山（B）名冊有他（只有一家別店，免得「兩家都有班」自己就擋掉）、'2'、沒有其他干擾
+  const bad = rnd() < 0.25;
+  if (bad) { s.where = 'A'; s.kind = 'multi'; s.cCovers = false; s.twinA = false; s.twinB = null; s.twinC = false; s.cap = '2'; s.cap8 = false; s.failMode = null; }
   const longEv = (start) => {
     const out = []; let t = BASE + start * 60000 + ri(0, 59) * 1000;
     const segs = early ? 1 : ri(1, 2);
@@ -353,9 +377,19 @@ function genScenario5() {
   const tpl = rnd(), fA = tpl < 0.35 ? null : tpl < 0.6 ? 'blank' : tpl < 0.75 ? 'nonwork' : tpl < 0.9 ? 'W' : (early && s.cap8 ? 'rest' : null), fO = tpl < 0.35 ? null : 'W';
   s.cell = { A: genCell5(dueMin, early, fA), B: genCell5(dueMin, early, fO && rnd() < 0.75 ? fO : null), C: genCell5(dueMin, early, fO && rnd() < 0.75 ? fO : null) };
   if (early && s.cap8 && rnd() < 0.5) s.cell.A = genCell5(dueMin, early, 'rest');
-  let now = lastIn + ri(8 * 60, 14 * 60) * 60000;   // 偏後段：多半已滿 10 小時，才有機會走到寬限判斷
+  // 本店班表損壞（2026-12-15）：多店者（名冊兩家以上、REST_CAP_ON '2'、沒有同名多筆）、本店那一天的班表壞掉、別家店確定有班（晚超過 30 分）。
+  // 正確行為＝判不了＝照舊收卡（設計 2b 節）：常數 true 與 false 一步都不能不同。「本店 W 還讀得到的損壞」只在 --trunc-keep-cell 時才抽（見檔頭）。
+  s.ownBad = null;
+  if (bad) {
+    s.ownBad = pick(['nocells', 'short', 'nullcell', 'badt', 'jsonbad', 'unpub'].concat(KEEP_CELL ? ['shortkeep', 'dupkeep', 'shortkeep', 'dupkeep'] : []));
+    const bEnd = Math.max(480, dueMin - ri(3, 8) * 15), bLen = Math.min(ri(24, 44) * 15, bEnd);   // 金山那天有班、比滿 10 那一刻早收 45–120 分：本店若被誤判成「確定沒排」就會借這個班給寬限
+    s.cell.B = { d: { k: 'W', end: bEnd, shift: { id: 'S', name: '一段', start: hm(bEnd - bLen), end: hm(bEnd) } }, p: null };
+    s.cell.A = s.ownBad === 'unpub' ? { d: { k: 'unpub' }, p: null }
+      : { d: { k: 'corrupt', how: s.ownBad, len: s.ownBad === 'short' ? ri(0, 19) : ri(20, 27), end: Math.max(480, dueMin - ri(3, 8) * 15) }, p: null };
+  }
+  let now = lastIn + (bad ? ri(10 * 60 + 5, 14 * 60) : ri(8 * 60, 14 * 60)) * 60000;   // 偏後段：多半已滿 10 小時，才有機會走到寬限判斷
   s.ops = [];
-  for (let i = 0, k = ri(2, 6); i < k; i++) { s.ops.push([now, rnd() < 0.5 ? pick(['status', 'sweep']) : pick(OPS5), rnd() < 0.3]); now += ri(1, 150) * 60000 + ri(0, 59) * 1000; }   // [時間, 動作, 這一步名冊讀取是否失敗（只 failMode='ids' 用）]
+  for (let i = 0, k = ri(2, 6); i < k; i++) { s.ops.push([now, rnd() < 0.5 ? pick(['status', 'sweep']) : pick(OPS5), rnd() < (/1$/.test(s.failMode || '') ? 0.6 : 0.3)]); now += ri(1, 150) * 60000 + ri(0, 59) * 1000; }   // [時間, 動作, 這一步名冊讀取是否失敗（只 failMode='ids' 用）]
   return s;
 }
 function world5(s, src, inject) {
@@ -377,7 +411,7 @@ function world5(s, src, inject) {
   ['A', 'B', 'C'].forEach((k) => {
     if (k === 'C' && s.nStores !== 3) return;
     const d = pubData5(S5[k].id, s.cell[k]);
-    if (d) sh.appendRow([S5[k].alias, 'T01', 1, JSON.stringify(d), 'op', OLDPUB5]);
+    if (d) sh.appendRow([S5[k].alias, 'T01', 1, typeof d === 'string' ? d : JSON.stringify(d), 'op', OLDPUB5]);
   });
   m.__hits = 0;
   if (inject && s.failMode === 'read') {   // 整個情境都失敗（快取不會讓它漏掉）：基準與新版都注入
@@ -387,6 +421,26 @@ function world5(s, src, inject) {
   if (inject && s.failMode === 'ids' && typeof m.sb.capGraceRosterIds_ === 'function') {   // 逐步失敗（基準版沒有這支＝不會被呼叫）
     const o = m.sb.capGraceRosterIds_;
     m.sb.capGraceRosterIds_ = function (id) { if (m.__fail && id !== 'SELF') { m.__hits++; m.__hi = (m.__hi || 0) + 1; throw new Error('隨機讀取失敗(ids)'); } return o.apply(this, arguments); };
+  }
+  // 先失敗後成功（2026-12-15）：m.__armed 為 ropen1／sched1／load1 時，那一步的第一次對應讀取失敗，之後（同一步、之後的步驟）都正常；每次失敗 m.__fired++
+  if (inject && (s.failMode === 'ropen1' || s.failMode === 'sched1' || s.failMode === 'load1')) {
+    m.__fired = 0; m.__armed = null;
+    const fire = (mode) => { if (m.__armed === mode) { m.__armed = null; m.__fired++; return true; } return false; };
+    const withOpenFail = (pred, f, args, self) => { const sa = m.sb.SpreadsheetApp, oo = sa.openById;
+      m.sb.SpreadsheetApp = Object.assign({}, sa, { openById: (id) => { if (pred(id)) throw new Error('打不開（第一次）'); return oo.call(sa, id); } });
+      try { return f.apply(self, args); } finally { m.sb.SpreadsheetApp = sa; } };
+    if (s.failMode === 'ropen1') {   // 名冊第一次開表失敗（真的在 capGraceRosterRead_ 裡失敗：失敗會記進同次執行記憶，跟正式環境一樣）
+      const o = m.sb.capGraceRosterRead_;
+      m.sb.capGraceRosterRead_ = function (id) { return fire('ropen1') ? withOpenFail(() => true, o, arguments, this) : o.apply(this, arguments); };
+    }
+    if (s.failMode === 'sched1') {   // 本店班表第一次讀取丟例外（capSchedEnd_ 吞掉＋計一次讀取出錯）
+      const o = m.sb.capGraceSched_;
+      m.sb.capGraceSched_ = function (alias, p, ck) { if (!ck && fire('sched1')) throw new Error('讀班表逾時（第一次）'); return o.apply(this, arguments); };
+    }
+    if (s.failMode === 'load1') {   // 打不開光復試算表（capGraceLoad_ 轉成 null、不丟錯）
+      const o = m.sb.capGraceLoad_;
+      m.sb.capGraceLoad_ = function (ck) { return (!ck || ck === 'capgr1:') && fire('load1') ? withOpenFail((id) => id === 'SELF', o, arguments, this) : o.apply(this, arguments); };
+    }
   }
   return m;
 }
@@ -409,24 +463,32 @@ function expect5(s, a, now, failNow) {
   const others = xs.filter((x) => x.k === 'w');
   return others.length === 1 && late(others[0].end) ? 'other' : null;
 }
-const stat5 = { n: 0, same: 0, own: 0, other: 0, ops: {}, bad: [], missed: [], failHits: 0, hitsRead: 0, hitsIds: 0, failScn: 0, byCap: {}, steps: 0 };
+const stat5 = { onceFired: {}, onceFiredWant: 0, corrupt: {}, corruptSteps: 0, corruptSharp: 0, n: 0, same: 0, own: 0, other: 0, ops: {}, bad: [], missed: [], failHits: 0, hitsRead: 0, hitsIds: 0, failScn: 0, byCap: {}, steps: 0 };
 if (!HAS_MULTI) console.log('第五輪略過：這份 Cap10.gs 沒有 CAP_GRACE_MULTI_ON');
 for (let k = 0; HAS_MULTI && k < NR5; k++) {
   const s = genScenario5();
   const on = world5(s, setMulti(NEW_RAW, true), true), off = world5(s, setMulti(NEW_RAW, false), true);
   stat5.n++; stat5.byCap[s.cap] = (stat5.byCap[s.cap] || 0) + 1;
   if (s.failMode) stat5.failScn++;
+  if (s.ownBad) stat5.corrupt[s.ownBad] = (stat5.corrupt[s.ownBad] || 0) + 1;
   let verdict = 'same';
   for (let i = 0; i < s.ops.length; i++) {
     const [t, op, fail] = s.ops[i];
     on.setNow(t); off.setNow(t); on.__fail = off.__fail = fail;
     const want = expect5(s, off, t, fail);
+    if (s.ownBad && GRACE_OPS5.indexOf(op) >= 0) { ASSUME_NONE5 = true; const w2 = expect5(s, off, t, fail); ASSUME_NONE5 = false; if (w2 !== null) stat5.corruptSharp++; }
+    const isOnce = fail && (s.failMode === 'ropen1' || s.failMode === 'sched1' || s.failMode === 'load1');
+    if (isOnce) { on.__armed = off.__armed = s.failMode; }   // 在模型自己讀名冊之後才上膛（免得注入落在模型的讀取上）
+    const fired0 = on.__fired || 0;
     let rn, ro;
     try { rn = JSON.stringify(runOp(on, op)); } catch (e) { rn = 'THROW ' + e.message; }
     try { ro = JSON.stringify(runOp(off, op)); } catch (e) { ro = 'THROW ' + e.message; }
-    stat5.steps++;
+    stat5.steps++; if (s.ownBad) stat5.corruptSteps++;
     const same = rn === ro && snap(on) === snap(off);
-    const expected = want !== null && GRACE_OPS5.indexOf(op) >= 0;
+    on.__armed = off.__armed = null;
+    const firedNow = (on.__fired || 0) > fired0;   // 這一步的判斷裡讀取出過錯（先失敗後成功）→ 一律照舊：必須跟常數 false 完全相同
+    if (firedNow) { stat5.onceFired[s.failMode] = (stat5.onceFired[s.failMode] || 0) + 1; stat5.onceFiredWant += want !== null && GRACE_OPS5.indexOf(op) >= 0 ? 1 : 0; }
+    const expected = want !== null && GRACE_OPS5.indexOf(op) >= 0 && !firedNow;
     if (same && expected) { verdict = 'missed'; stat5.missed.push([k, s, i, op, want]); break; }
     if (!same) {
       if (expected) { stat5[want]++; stat5.ops[op] = (stat5.ops[op] || 0) + 1; verdict = 'allowed'; }
@@ -440,7 +502,9 @@ for (let k = 0; HAS_MULTI && k < NR5; k++) {
 if (HAS_MULTI) {
   console.log('第五輪 多店寬限（常數 true 對 false）：' + stat5.n + ' 組、' + stat5.steps + ' 步（REST_CAP_ON 分布 ' + JSON.stringify(stat5.byCap) + '），到結束完全相同 ' + stat5.same +
     '，差異都在預期類別 ' + (stat5.own + stat5.other) + '（本店有班晚超過 30 分 ' + stat5.own + '、本店完全沒排＋別店恰一家晚超過 30 分 ' + stat5.other + '；動作 ' + JSON.stringify(stat5.ops) + '），' +
-    '不該有的差異 ' + stat5.bad.length + '，預期有寬限卻沒差異 ' + stat5.missed.length + '；名冊讀取失敗注入 ' + stat5.failScn + ' 組、實際丟錯 ' + stat5.failHits + ' 次（capGraceRosterRead_ ' + stat5.hitsRead + '、capGraceRosterIds_ ' + stat5.hitsIds + '）');
+    '不該有的差異 ' + stat5.bad.length + '，預期有寬限卻沒差異 ' + stat5.missed.length + '；名冊讀取失敗注入 ' + stat5.failScn + ' 組、實際丟錯 ' + stat5.failHits + ' 次（capGraceRosterRead_ ' + stat5.hitsRead + '、capGraceRosterIds_ ' + stat5.hitsIds + '）\n' +
+    '  第五輪補強：先失敗後成功（本店班表、光復試算表、名冊第一次開表）實際失敗 ' + JSON.stringify(stat5.onceFired) + '（其中若不失敗本來預期有寬限的步驟 ' + stat5.onceFiredWant + ' 步，這些步驟一律要求跟常數 false 相同）；' +
+    '本店班表損壞 ' + Object.keys(stat5.corrupt).reduce((a, k) => a + stat5.corrupt[k], 0) + ' 組 ' + JSON.stringify(stat5.corrupt) + '、' + stat5.corruptSteps + ' 步（別家店確定有班、本店判不了：不得有任何差異；其中「若誤判成確定沒排本來會給寬限」的步驟 ' + stat5.corruptSharp + ' 步＝這組測試的銳利度）' + (KEEP_CELL ? '【含 --trunc-keep-cell】' : ''));
   stat5.bad.slice(0, 4).forEach((x) => console.log('  第五輪不該有 #' + x[0] + ' 第 ' + x[2] + ' 步 ' + x[3] + ' ' + JSON.stringify(Object.assign({}, x[1], { aEv: undefined, bEv: undefined, ops: undefined })).slice(0, 500) + '\n    新=' + x[4] + '\n    舊=' + x[5]));
   stat5.missed.slice(0, 4).forEach((x) => console.log('  第五輪該有寬限卻沒有 #' + x[0] + ' 第 ' + x[2] + ' 步 ' + x[3] + ' 預期=' + x[4] + ' ' + JSON.stringify(Object.assign({}, x[1], { aEv: undefined, bEv: undefined, ops: undefined })).slice(0, 500)));
 }

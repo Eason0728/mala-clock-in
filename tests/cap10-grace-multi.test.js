@@ -267,8 +267,8 @@ const OLDPUB = '2026-11-28T02:00:00.000Z';   // 發布時間早就發布（8 小
   check('M21-3', "REST_CAP_ON '3'（跨店補時、沒有寬限）：多店者 → 常數 true＝false、而且不是寬限", [JSON.stringify(r3) === JSON.stringify(r30), r3[1].indexOf('grace') === 0, r3[1].indexOf('LOCK') === 0], [true, false, true]);
   const peerToday = { peers: { SS_B: { code: 'mztjs', roster: [peerRow('J05')], events: [[D + 'T09:00:00', 'J05', 'in']] } } };
   const r4 = R('4', peerToday), r40 = R0('4', peerToday);
-  check('M21-4', "REST_CAP_ON '4'（寬限＋補時）：今天金山也有他的卡（多店閘）→ 常數 true＝false、不給寬限", [JSON.stringify(r4) === JSON.stringify(r40), r4[1].indexOf('grace') === 0], [true, false]);
-  check('M21-4b', "REST_CAP_ON '4'、金山今天沒卡：多店者 → 常數 true＝false、不給寬限（'4' 不走多店那條）", [JSON.stringify(R('4')) === JSON.stringify(R0('4')), R('4')[1].indexOf('grace') === 0], [true, false]);
+  check('M21-4', "REST_CAP_ON '4'（寬限＋補時）：今天金山也有他的卡（多店閘）→ 常數 true＝false、不給寬限；而且明確＝照現狀寫 12/11 01:30 的系統卡並鎖（不是兩版一起退化成 free 也算過）", [JSON.stringify(r4) === JSON.stringify(r40), r4[1].indexOf('grace') === 0, r4, r40], [true, false, CARD, CARD]);
+  check('M21-4b', "REST_CAP_ON '4'、金山今天沒卡：多店者 → 常數 true＝false、不給寬限（'4' 不走多店那條）；明確＝照現狀寫 12/11 01:30 的系統卡並鎖", [JSON.stringify(R('4')) === JSON.stringify(R0('4')), R('4')[1].indexOf('grace') === 0, R('4'), R0('4')], [true, false, CARD, CARD]);
   check('M21-2', "REST_CAP_ON '2'（對照）：同一組資料給寬限", R('2'), GRACE);
 }
 {
@@ -458,6 +458,57 @@ console.log('\n════ 十一、同一次判斷本店班表先失敗後成�
     m.setNow(D2 + 'T01:50:00'); for (const k of Object.keys(m.cache)) if (/^capgr1:/.test(k)) delete m.cache[k];
     const mc = m.sb.capGraceMultiCached_({ emp_id: 'E01', name: '測試甲' }); const n = once(m); const c = status(m).cap || {};
     check('M26-c', '快取已認出多店、多店那條第一次讀本店班表丟錯 → 照舊鎖 01:30', [mc, c.locked ? 'LOCK' + c.sys_hm : 'grace', n() >= 1], [true, 'LOCK01:30', true]); }
+}
+
+console.log('\n════ 十二、三個入口各自獨立（2026-12-15 外部審查 NOTE-5）：只掃描、只開頁、只按打卡，各一個全新沙盒 ════');
+// 原本的 sweep() 先掃描、再開頁、才讀系統卡：拿掉其中一個入口的寬限判斷，另一個入口會補寫卡，斷言照樣過。這一節每個入口各建一個沙盒，只跑那一個入口。
+// 預期（手算，同 M1／M12／M13）：實例滿 10＝12/11 01:30。寬限＝不寫卡；照現狀＝寫 12/11 01:30 的系統卡、鎖。
+// 按上班（in）：寬限＝放行（多一張上班卡、沒有系統卡）；照現狀＝擋（cap_locked）＋系統卡 01:30。
+// 按下班（out）：本人按下班一律照舊（M12，設計第 1 節第 4 點）：擋（cap_locked）＋寫滿額時間 01:30 的系統卡，不論有沒有寬限。
+const INS = (m) => m.self.sh.events.values.filter((x) => x[1] === 'E01' && x[2] === 'in').length;
+const NOCARD = ['12-11 01:30'];
+const E3 = {
+  scan: (m) => { m.setNow(D2 + 'T01:45:00'); m.sb.capSweep(); return { sys: sysHm(m) }; },
+  status: (m) => { m.setNow(D2 + 'T01:45:00'); const s = status(m), c = s.cap || {}; return { st: c.locked ? 'LOCK' + c.sys_hm : c.grace_hm ? 'grace' + c.grace_hm : 'free', sys: sysHm(m) }; },
+  in: (m) => { m.setNow(D2 + 'T01:45:00'); const r = punch(m, 'in'); return { ok: !!r.ok, status: r.ok ? 'ok' : r.status, sys: sysHm(m), ins: INS(m) }; },
+  out: (m) => { m.setNow(D2 + 'T01:50:00'); const r = punch(m, 'out'); return { ok: !!r.ok, status: r.ok ? 'ok' : r.status, sys: sysHm(m) }; },
+};
+const wantE3 = (grace) => ({
+  scan: { sys: grace ? [] : NOCARD },
+  status: { st: grace ? 'grace01:30' : 'LOCK01:30', sys: grace ? [] : NOCARD },
+  in: grace ? { ok: true, status: 'ok', sys: [], ins: 3 } : { ok: false, status: 'cap_locked', sys: NOCARD, ins: 2 },
+  out: { ok: false, status: 'cap_locked', sys: NOCARD },
+});
+{
+  const single = { SS_B: { code: 'mztjs', roster: [peerRow('J05', '測試丙')] } };   // 金山那一筆是別人＝單店同仁
+  const cases = [
+    ['E1', '實例（光復沒排他、金山身分排 11:30–20:30）→ 寬限', {}, true],
+    ['E2', '別店只晚 15 分（光復自己排 16:00–01:15、金山有班）→ 照舊收卡', { sched: BOTH(pub([['E01', W('A')]], [['A', '16:00', '01:15']])) }, false],
+    ['E3', '別店班表只晚 15 分（光復沒排他、金山排 11:30–01:15）→ 照舊收卡', { sched: withOwn({ mztjs: pub([['J05', W('S')]], [['S', '11:30', '01:15']]) }) }, false],
+    ['E4', '同名多筆（金山兩筆在職）→ 照舊收卡', { peers: { SS_B: { code: 'mztjs', roster: [peerRow('J05'), peerRow('J06')] } } }, false],
+    ['E5', '名冊讀取失敗（金山沒有 roster 分頁）→ 照舊收卡', { peers: { SS_B: { code: 'mztjs', roster: [peerRow('J05')], noRoster: true } } }, false],
+    ['E6', '單店同仁、光復自己排 09:00–18:00（11/23 那條路給寬限）→ 寬限', { peers: single, sched: { '': pub([['E01', W('A')]], [['A', '09:00', '18:00']]) } }, true],
+    ['E7', '單店同仁、光復沒排 → 照舊收卡', { peers: single }, false],
+    ['E8', '多店者、光復自己排 09:00–18:00（本店有班晚超過 30 分）→ 寬限', { sched: BOTH(pub([['E01', W('A')]], [['A', '09:00', '18:00']])) }, true],
+    ['E9', '多店者、光復那天排例假 R（有排對不到、不看金山）→ 照舊收卡', { sched: BOTH(pub([['E01', { t: 'R' }]], [])) }, false],
+    ['E10', '常數明確 false（換版前）、同實例 → 照舊收卡', { multi: null }, false],
+    ["E11", "REST_CAP_ON '4'、同實例 → 照舊收卡（'4' 不走多店）", { cap: '4' }, false],
+    ['E12', '光復班表損壞（他的列缺 cells）、同實例 → 照舊收卡（不借金山的班）',
+      { sched: { '': JSON.stringify({ start: '2026-11-29', shifts: [], rows: [{ emp_id: 'E01', name: '測試' }] }), mztjs: pub([['J05', W('MDGF.S3')]], [['MDGF.S3', '11:30', '20:30']]) } }, false],
+  ];
+  cases.forEach(([id, label, opt, grace]) => {
+    const want = wantE3(grace);
+    Object.keys(E3).forEach((ent) => {
+      const m = world(D2 + 'T01:45:00', opt);
+      check('M27-' + id + '-' + ent, '【只' + ({ scan: '掃描', status: '開頁', in: '按上班', out: '按下班' })[ent] + '】' + label, E3[ent](m), want[ent]);
+    });
+  });
+  // 本店班表讀取「先失敗後成功」也各入口單獨驗（M26-a2 已有只開頁；這裡補只掃描、只按上班）：第一次讀班表丟錯、之後成功 → 照舊收卡
+  const once = (m) => { const o = m.sb.capGraceSched_; let n = 0; m.sb.capGraceSched_ = function (alias, p, ck) { if (!ck && n++ === 0) throw new Error('讀班表逾時（第一次）'); return o.apply(this, arguments); }; return () => n; };
+  ['scan', 'in'].forEach((ent) => {
+    const m = world(D2 + 'T01:45:00'); const n = once(m);
+    check('M27-F-' + ent, '【只' + (ent === 'scan' ? '掃描' : '按上班') + '】本店班表第一次讀取丟錯、之後成功 → 照舊收卡（不靠第二次讀取給寬限）', [E3[ent](m), n() >= 1], [wantE3(false)[ent], true]);
+  });
 }
 
 done();

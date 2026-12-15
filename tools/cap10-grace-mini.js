@@ -7,6 +7,8 @@
  *   （2026-12-15 多店寬限）整份腳本跑兩遍：常數 CAP_GRACE_MULTI_ON 明確換成 false（照現狀）與 true（上線值）各一次；只有 M22 與 ⑪（M26–M31）兩遍的預期不同。
  *   ⑪ 多店情境：同仁在光復（開頁的店、mini 擋卡）與金山兩家名冊在職，光復班表沒有他、班排在金山身分 → 常數 true 不寫卡（開頁 grace、Google 掃描也不寫）、false 寫卡；
  *      金山副本沒拉到、名冊讀取失敗（capGraceRosterIds_／capGraceRosterRead_ 丟錯）、班表讀不到 → 不丟例外、照舊收卡。
+ *   ⑫（2026-12-15 補強）本店班表損壞（M32：光復那一列缺 cells、cells 截短到那天不在、那一格 null、t 不認得、JSON 壞）＋金山身分確定有班 → mini 開頁、Google 掃描兩遍都照舊寫 01:30、鎖；
+ *      先失敗後成功（M33：同一次判斷裡本店班表第一次讀取丟錯、打不開光復試算表、名冊第一次開表失敗，之後都正常）→ 照舊寫 01:30、鎖（不靠第二次讀取給寬限）。
  * 用法：RELAY_DIR=~/dev/mala-clock-relay/server node tools/cap10-grace-mini.js */
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
@@ -326,7 +328,7 @@ async function multiWorld(o) {
   const aSched = { start: '2026-11-01', shifts: [{ id: 'A', name: '早', start: '09:00', end: '18:00' }], rows: [{ emp_id: 'E01', name: '測試', cells: cells({ t: 'W', s: 'A' }) }] };
   // 光復這期有發布、沒有他的列（實例）；2026-12-15 審查 RARE-1 起「光復這期沒發布」＝判不了（照舊），用 o.ownUnpub 測
   const aOther = { start: '2026-11-01', shifts: [{ id: 'A', name: '早', start: '09:00', end: '18:00' }], rows: [{ emp_id: 'E77', name: '別人', cells: cells({ t: 'W', s: 'A' }) }] };
-  const rows = o.noSched ? [SP_HEAD] : [SP_HEAD, ['mztjs', 'T01', 1, JSON.stringify(bSched), 'op', '']].concat(o.ownSched ? [['', 'T01', 1, JSON.stringify(aSched), 'op', '']] : o.ownUnpub ? [] : [['', 'T01', 1, JSON.stringify(aOther), 'op', '']]);
+  const rows = o.noSched ? [SP_HEAD] : [SP_HEAD, ['mztjs', 'T01', 1, JSON.stringify(bSched), 'op', '']].concat(o.ownRaw !== undefined ? [['', 'T01', 1, o.ownRaw, 'op', '']] : o.ownSched ? [['', 'T01', 1, JSON.stringify(aSched), 'op', '']] : o.ownUnpub ? [] : [['', 'T01', 1, JSON.stringify(aOther), 'op', '']]);
   g.eng.sandbox('').SpreadsheetApp.openById('SS_GF').setSheet('sched_pub', rows);
   const app = createApp(cfg, { dbPath: ':memory:', gDbPath: ':memory:', gasRoot: dir, now: () => now, verifyUrl: base + '/line/verify', snapDir: path.join(dir, 'snap'),
     backupDir: path.join(dir, 'bak'), log: () => {}, remoteOpts: { tries: 1, timeoutMs: 5000, echoMs: 10, retryMs: 10 } });
@@ -356,6 +358,41 @@ async function multiScenarios() {
     ok('M26b', '多店者、光復這期沒發布（只有金山身分有班）：判不了 → mini 開頁、Google 掃描都照舊寫 01:30（兩遍相同）',
       [r.ok, r.s && r.s.cap && r.s.cap.locked, r.s && r.s.cap && r.s.cap.sys_hm || null, w.mCaps(), w.gCaps()], [true, true, '01:30', ['01:30'], ['01:30']]);
     await w.close(); }
+  // M32 本店（光復）班表損壞、金山身分確定有班（11:30–20:30）：判不了 → 不借金山的班 → 兩遍都照舊（2026-12-15 審查 RARE-1）
+  {
+    const cells28 = (over) => Array.from({ length: 28 }, (_, i) => (Object.prototype.hasOwnProperty.call(over || {}, i) ? over[i] : { t: 'R' }));
+    const raw = (row) => JSON.stringify({ start: '2026-11-01', shifts: [{ id: 'A', name: '早', start: '09:00', end: '18:00' }], rows: [row] });
+    const BAD = [
+      ['M32a', '光復那一列缺 cells', raw({ emp_id: 'E01', name: '測試' })],
+      ['M32b', '光復那一列 cells 截短到 5 格（11/20 那一天不在）', raw({ emp_id: 'E01', name: '測試', cells: cells28().slice(0, 5) })],
+      ['M32c', '光復那一天的格子是 null', raw({ emp_id: 'E01', name: '測試', cells: cells28({ 19: null }) })],
+      ['M32d', '光復那一天的格子 t 不認得', raw({ emp_id: 'E01', name: '測試', cells: cells28({ 19: { t: 'X' } }) })],
+      ['M32e', '光復那一期的發布資料 JSON 壞掉', '{"start":"2026-11-01","rows":[{"emp_id":"E01"'],
+    ];
+    for (const [id, label, ownRaw] of BAD) {
+      const w = await multiWorld({ ownRaw }); const r = await w.status(); w.gSweep();
+      ok(id, label + '、金山身分有班：判不了 → mini 開頁、Google 掃描都照舊寫 01:30、鎖（兩遍相同）',
+        [r.ok, r.s && r.s.cap && r.s.cap.locked, r.s && r.s.cap && r.s.cap.sys_hm || null, w.mCaps(), w.gCaps()], [true, true, '01:30', ['01:30'], ['01:30']]);
+      await w.close();
+    }
+  }
+  // M33 同一次判斷先失敗後成功 → 照舊（RARE-3）：注入只失敗第一次、之後都正常（對照＝M26：不注入就給寬限）
+  for (const [id, label, inject] of [
+    ['M33a', '本店班表第一次讀取（capGraceSched_）丟錯', (sb) => { const o = sb.capGraceSched_; let n = 0; sb.capGraceSched_ = function (alias, p, ck) { if (!ck && n++ === 0) throw new Error('讀班表逾時（第一次）'); return o.apply(this, arguments); }; return () => n; }],
+    ['M33b', '第一次打不開光復試算表（capGraceLoad_ 轉成 null）', (sb) => { const o = sb.capGraceLoad_; let n = 0; sb.capGraceLoad_ = function (ck) {
+      if ((!ck || ck === 'capgr1:') && n++ === 0) { const sa = sb.SpreadsheetApp; sb.SpreadsheetApp = Object.assign({}, sa, { openById: () => { throw new Error('打不開（第一次）'); } }); try { return o.apply(this, arguments); } finally { sb.SpreadsheetApp = sa; } }
+      return o.apply(this, arguments); }; return () => n; }],
+    ['M33c', '名冊第一次開表失敗（capGraceRosterRead_ 內部 openById 丟錯、失敗記進同次執行記憶）', (sb) => { const o = sb.capGraceRosterRead_; let n = 0; sb.capGraceRosterRead_ = function () {
+      if (n++ === 0) { const sa = sb.SpreadsheetApp; sb.SpreadsheetApp = Object.assign({}, sa, { openById: () => { throw new Error('打不開（第一次）'); } }); try { return o.apply(this, arguments); } finally { sb.SpreadsheetApp = sa; } }
+      return o.apply(this, arguments); }; return () => n; }],
+  ]) {
+    const w = await multiWorld({}); const sb = w.p.engine.sandbox('');
+    const hits = inject(sb);
+    const r = await w.status();
+    ok(id, label + '、之後都成功：mini 開頁不丟例外、照舊寫 01:30、鎖（兩遍相同；常數 true 時注入有被呼叫到）',
+      [r.ok, r.s && r.s.cap && r.s.cap.locked, r.s && r.s.cap && r.s.cap.sys_hm || null, w.mCaps(), MULTI_ON ? hits() > 0 : true], [true, true, '01:30', ['01:30'], true]);
+    await w.close();
+  }
   // M27 金山副本沒拉到（mini 引擎裡沒有金山的 roster 分頁）→ 讀取失敗 → 不丟例外、照舊收卡（Google 那邊有金山名冊，兩邊不一致的窗口＝既有，這裡只看 mini）
   { const w = await multiWorld({ pullJs: false }); const r = await w.status();
     ok('M27', '金山副本沒拉到（mini 沒有金山 roster）：mini 開頁不丟例外、照舊寫 01:30、鎖（兩遍相同）', [r.ok, r.s && r.s.cap && r.s.cap.locked, r.s && r.s.cap && r.s.cap.sys_hm || null, w.mCaps()], [true, true, '01:30', ['01:30']]);
