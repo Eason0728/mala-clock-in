@@ -16,7 +16,9 @@
  *   P7 '4'：多店者照補時（不給寬限）；單店者照 #232 寬限。 */
 'use strict';
 const { make, T, at, check, done, R } = require('./helpers/gs-sandbox');
-const CAP_SRC_REAL = R('apps-script/Cap10.gs');
+const { multiOff } = require('./helpers/cap-multi');
+// 2026-12-15：跟舊版逐步相同的各案＝多店寬限常數 CAP_GRACE_MULTI_ON 關著；出貨值已改 true，這裡明確以 false 載入（新行為見 cap10-grace-multi.test.js）
+const CAP_SRC_REAL = multiOff(R('apps-script/Cap10.gs'));
 const CAP_SRC = CAP_SRC_REAL.replace('var CAP_SINGLE_STORES = 9;', 'var CAP_SINGLE_STORES = 1;');   // 沙盒兩家店
 const git = (ref) => require('child_process').execFileSync('git', ['-C', require('path').join(__dirname, '..'), 'show', ref + ':apps-script/Cap10.gs'], { encoding: 'utf8' });
 const SRC_BASE = git('38d0340'), SRC_232 = git('ddd0cd0').replace('var CAP_SINGLE_STORES = 9;', 'var CAP_SINGLE_STORES = 1;');

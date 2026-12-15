@@ -10,11 +10,13 @@
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { make, T, at, check, done, R } = require('./helpers/gs-sandbox');
+const { multiOff } = require('./helpers/cap-multi');
 const BASE = process.env.CAP8_BASE || '79c1b0e';   // 2026-12-04 換到新主線（PR 294–299 合併後）
 const git = (f) => execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE + ':' + f], { encoding: 'utf8' });
 const OLD = { cap: git('apps-script/Cap10.gs'), relay: git('apps-script/RelayG.gs') };
 if (OLD.cap.indexOf('CAP8_REST_ON') >= 0) throw new Error('基準 ' + BASE + ' 已經有 8 小時日，CAP8_BASE 指錯');
-const NEW = { cap: R('apps-script/Cap10.gs'), relay: R('apps-script/RelayG.gs') };
+// 2026-12-15：「開關關＝主線逐位元組相同」＝多店寬限常數 CAP_GRACE_MULTI_ON 關著；出貨值已改 true，這裡明確以 false 載入（新行為見 cap10-grace-multi.test.js）
+const NEW = { cap: multiOff(R('apps-script/Cap10.gs')), relay: R('apps-script/RelayG.gs') };
 const OLD8 = OLD.cap.replace('var CAP_H = 10;', 'var CAP_H = 8;');
 if (OLD8 === OLD.cap) throw new Error('主線 Cap10.gs 找不到 var CAP_H = 10;');
 const N = Number(process.env.CAP8_EQ_N) || 400;

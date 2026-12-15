@@ -880,7 +880,7 @@ function capGraceSingle_(me) {
      本店「完全沒排」（這期沒發布、沒有這個工號的列、那一格空白）→ 改看名冊對到的每一家別店、用那家店的工號查（同一套日期歸屬），恰好一家對到班才用；零家、兩家以上 → 照舊。
    ③滿 10 那一刻比②的下班晚超過 CAP_GRACE_MIN 分鐘（同 11/23）。
    同一人認定＝restName_ 姓名去空白（同 restPeerEvents_）；兩個不同的人同名、各在一家店各一筆時分不出來，會拿到對方的班表判斷（主管 12/15 接受的殘餘風險）。 */
-var CAP_GRACE_MULTI_ON = false;   // 多店寬限總開關（預設關）；上線＝改成 true 重新部署九店 Cap10.js（＋mala-gas、重啟快速通道）；退回＝改回 false 或換回上一版
+var CAP_GRACE_MULTI_ON = true;   // 多店寬限總開關（2026-12-15 大腦決定：出貨 true、九店只換版一次；部署＝九店 Cap10.js＋mala-gas、重啟快速通道）；退回＝換回上一版 Cap10.js，或改成 false 再換版
 /** 某店（班表店別 alias）某工號某天「完全沒排」：那家店這期沒發布、沒有這個工號的列、或那一格空白（t 空）。有 W／R／H／L 任何一格＝有排（false）。讀表丟錯往外丟。 */
 function capGraceDayBlank_(alias, empId, d) {
   var pi = capSchedPeriod_(d);

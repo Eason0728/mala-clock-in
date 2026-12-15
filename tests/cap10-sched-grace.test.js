@@ -26,7 +26,9 @@
 'use strict';
 const { make, T, at, check, done, R } = require('./helpers/gs-sandbox');
 // 測試世界只有 1～3 家店：把「REST_PEERS_ 至少 9 家」的門檻換成 1（門檻本身的測試在十三、S10 用原值）
-const CAP_SRC_REAL = R('apps-script/Cap10.gs');
+const { multiOff } = require('./helpers/cap-multi');
+// 2026-12-15：這支驗的是 11/23 方案甲（排除跨店的人）＝多店寬限常數 CAP_GRACE_MULTI_ON 關著的行為；出貨值已改 true，這裡明確以 false 載入（新行為見 cap10-grace-multi.test.js）
+const CAP_SRC_REAL = multiOff(R('apps-script/Cap10.gs'));
 const CAP_SRC = CAP_SRC_REAL.replace('var CAP_SINGLE_STORES = 9;', 'var CAP_SINGLE_STORES = 1;');
 if (CAP_SRC === CAP_SRC_REAL) throw new Error('找不到 CAP_SINGLE_STORES');
 const ME = { emp_id: 'E01', name: '測試一', key: 'K1', device_id: 'D1', active: 'TRUE', line_user_id: 'U1' };
