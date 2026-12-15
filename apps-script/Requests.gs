@@ -29,10 +29,27 @@ function reqPastLimit_(date, today, base) {
   if (today <= REQ_PAST_OPEN_TO_ && date >= REQ_PAST_OPEN_FROM_) return Math.max(b, reqDayDiff_(today, REQ_PAST_OPEN_FROM_));
   return b;
 }
-/** 請假／加班／出差的日期超出範圍 → 錯誤物件；可以回 null。label：請假／加班／出差 */
-function reqPastCheck_(label, date, today, proxy) {
+/** 「自己申請」請假（含補休、特休）與出差，最多能補到幾天前（2026-12-15 Eason：當月份的日子都可以自己補開）。
+ *  type＝'leave'／'trip'：日期在今天所在月份（台北）的 1 日以後 → 回「今天到當月 1 日」的天數與 reqPastLimit_ 取大（兩者取寬）；
+ *  日期在當月 1 日以前 → 照 reqPastLimit_（4 天內；1/2 補 12/30 仍可）。其他單種（加班、忘打卡…）一律等於 reqPastLimit_。
+ *  ⚠ 只給「自己申請」的檢查用。主管代開門檻（reqProxy 的 not_old）、曠職自補期限 kzSelfUntil_（Code.gs）、營運系統 kuangzhi.js
+ *  都看 reqPastLimit_，這支不能被它們呼叫（會改變曠職判定＝影響薪資）。 */
+function reqSelfPastLimit_(type, date, today) {
+  var lim = reqPastLimit_(date, today);
+  if (type !== 'leave' && type !== 'trip') return lim;
+  var first = String(today).slice(0, 8) + '01';
+  if (date >= first) return Math.max(lim, reqDayDiff_(today, first));
+  return lim;
+}
+/** 請假／加班／出差的日期超出範圍 → 錯誤物件；可以回 null。label：請假／加班／出差；
+ *  type（選填）＝'leave'／'trip' 時改用 reqSelfPastLimit_（當月份都能自己補）；沒帶＝跟以前一樣（加班）。 */
+function reqPastCheck_(label, date, today, proxy, type) {
   var diff = reqDayDiff_(date, today);
   if (diff > REQ_FUTURE_DAYS) return { error: 'bad_date', message: label + '最遠只能申請到 ' + REQ_FUTURE_DAYS + ' 天後' };
+  if (type === 'leave' || type === 'trip') {
+    if (!proxy && diff < -reqSelfPastLimit_(type, date, today)) return { error: 'too_old', message: '只能自己補申請當月份（或 ' + REQ_LEAVE_PAST_DAYS + ' 天內）的' + label + '，更早的請店長代開' };
+    return null;
+  }
   if (!proxy && diff < -reqPastLimit_(date, today)) return { error: 'too_old', message: '超過 ' + REQ_LEAVE_PAST_DAYS + ' 天不能自己申請' + label + '，請店長代開' };
   return null;
 }
@@ -558,7 +575,7 @@ function reqValidate_(b, me, events, today, existing, proxy) {   // proxy：主�
   var row = { kind: kind, date: date, leave_type: '', start: '', end: '', hours: '', miss_type: '', reason: reason, comp: '' };
 
   if (kind === 'leave') {
-    var pastErr = reqPastCheck_('請假', date, today, proxy);
+    var pastErr = reqPastCheck_('請假', date, today, proxy, 'leave');
     if (pastErr) return pastErr;
     var lt = reqClean_(b.leave_type, 30);
     if (!lt || lt === '出差' || (LEAVE_TYPES.indexOf(lt) < 0 && lt !== REQ_COMP_LEAVE_ && !(proxy && typeof leaveTypeAllowedByPayroll === 'function' && leaveTypeAllowedByPayroll(lt, b.mgr_key)))) return { error: 'bad_leave_type', message: '請選假別' };
@@ -604,7 +621,7 @@ function reqValidate_(b, me, events, today, existing, proxy) {   // proxy：主�
     // 補休（2026-11-01 改每月加減結算）：加班不再分「加班費／換補休」，核准的加班都算進當月補休帳；comp 欄留空（舊列的值不再使用）
   } else if (kind === 'trip') {
     // 出差（2026-10-09）：存成 leave_type＝出差；核准後核定頁預填「出差」＋時數（出差時數與上班時段相加，整天出差可以沒有時段）
-    var pastErr = reqPastCheck_('出差', date, today, proxy);
+    var pastErr = reqPastCheck_('出差', date, today, proxy, 'trip');
     if (pastErr) return pastErr;
     row.leave_type = '出差';
     if (b.start || b.end) {
@@ -2287,7 +2304,7 @@ function handleMgrReqProxy_(body) {
      （營運系統 person.js dutyDirector＋duty.js rowGates dirHere）才會加；手機送來的在營運系統就被拿掉。只放行今天和以前的日子，
      90 天上限、鎖月、重複單照舊擋；代開的單照舊要由別的總監層級審（reqProxyBlock_ self_proxy）。 */
   var dirAnyDay = body.director_ok === true && diff <= 0;
-  if (!dirAnyDay && diff >= -limit && !(diff <= 0 && (reqNoLine_(me) || !reqTrue_(me.active)))) return { ok: false, error: 'not_old', message: limit > (kind === 'miss' ? REQ_MISS_DAYS : REQ_LEAVE_PAST_DAYS) ? '11/28 以前，11 月的請假、加班、出差、忘打卡請同仁自己在 LINE「加班請假」申請；同仁沒綁 LINE 才能由主管代開' : limit + ' 天內請同仁自己在 LINE「加班請假」申請；超過 ' + limit + ' 天或同仁沒綁 LINE 才能由主管代開' };
+  if (!dirAnyDay && diff >= -limit && !(diff <= 0 && (reqNoLine_(me) || !reqTrue_(me.active)))) return { ok: false, error: 'not_old', message: limit > (kind === 'miss' ? REQ_MISS_DAYS : REQ_LEAVE_PAST_DAYS) ? '11/28 以前，11 月的請假、加班、出差、忘打卡請同仁自己在 LINE「加班請假」申請；同仁沒綁 LINE 才能由主管代開' : (kind === 'leave' || kind === 'trip') ? '當月份（或 ' + limit + ' 天內）的' + (kind === 'leave' ? '請假' : '出差') + '請同仁自己在 LINE「加班請假」申請；超過 ' + limit + ' 天或同仁沒綁 LINE 才能由主管代開（加班、忘打卡是 ' + limit + ' 天內同仁自己申請）' : limit + ' 天內請同仁自己在 LINE「加班請假」申請；超過 ' + limit + ' 天或同仁沒綁 LINE 才能由主管代開' };
   // 代開兩段（2026-11-18）：只有加班（N3），上限單張與合計都是 REQ_OT_PROXY_MAX_H（N1 更正：10 小時）
   var segP = reqSegsOf_(body, true);
   if (segP && segP.error) return reqSegFail_(segP);

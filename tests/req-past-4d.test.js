@@ -1,4 +1,5 @@
 // 2026-11-14 Eason：請假（含補休）／加班／出差補申請期限 7 天 → 4 天，超過由店長代開；
+// 2026-12-15：請假、出差「自己申請」另放寬到當月份（reqSelfPastLimit_，測試在 req-self-month.test.js）；這支守的 reqPastLimit_ 不變（曠職期限、代開門檻都靠它）。
 // T01（11/1–11/28）先不限：今天在 11/28（含）以前，11/1 起的日子都能自己補；11/29 起一律 4 天（T01 的日子也一樣）。忘打卡維持 7 天。
 const assert = require('assert');
 const fs = require('fs');

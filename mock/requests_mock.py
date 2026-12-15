@@ -265,9 +265,14 @@ def register(ns):
             t0 = today_str()
             open_t01 = t0 <= "2026-11-28" and d >= "2026-11-01"
             lim = max(4, ddiff(t0, "2026-11-01")) if open_t01 else 4
+            self_month = kind in ("leave", "trip")   # 同 reqSelfPastLimit_（2026-12-15）：請假、出差當月份都能自己補
+            if self_month and d >= t0[:8] + "01":
+                lim = max(lim, ddiff(t0, t0[:8] + "01"))
             if diff > 90:
                 return None, ("bad_date", f"{KIND[kind]}最遠只能申請到 90 天後")
             if diff < -lim:
+                if self_month:
+                    return None, ("too_old", f"只能自己補申請當月份（或 4 天內）的{KIND[kind]}，更早的請店長代開")
                 return None, ("too_old", f"超過 4 天不能自己申請{KIND[kind]}，請店長代開")
         if kind == "leave":
             lt = str(b.get("leave_type") or "")

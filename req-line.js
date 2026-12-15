@@ -92,12 +92,15 @@
    *  範圍＝後端規則：4 天前到 90 天後（Requests.gs REQ_LEAVE_PAST_DAYS／reqPastLimit_／REQ_FUTURE_DAYS，請假／加班／出差都一樣；
    *  2026-11-05 由 31 天改 7 天，2026-11-14 改 4 天；11/28 以前 11 月的日子都選得到〔T01 不限〕），
    *  以前的轉盤選得到範圍外、送出才被擋，現在選不到。預填的日期在範圍外（不太會發生）照樣留著不偷改。
-   *  「日」附星期、今天標「今天」；換月時盡量留同一天，那個月沒有就取最近的一天。回傳 'YYYY-MM-DD'。 */
+   *  「日」附星期、今天標「今天」；換月時盡量留同一天，那個月沒有就取最近的一天。回傳 'YYYY-MM-DD'。
+   *  2026-12-15 Eason：請假（含補休、特休）與出差（kind＝'leave'／'trip'）自己申請改成「當月份的日子都能補」——下限＝當月 1 日與 4 天前取較早者
+   *  （同 Requests.gs reqSelfPastLimit_；1/2 仍選得到 12/29～）；加班、忘打卡（kind 不帶）不變，還是 4 天。 */
   var DATE_PAST = 4, DATE_FUT = 90, DATE_OPEN_FROM = '2026-11-01', DATE_OPEN_TO = '2026-11-28';   // 同 Requests.gs reqPastLimit_
-  function datePick(value, onChange) {
+  function datePick(value, onChange, kind) {
     var today = taipeiToday(0), days = [];
     var endMs = Date.parse(taipeiToday(DATE_FUT) + 'T00:00:00Z');
     var startMs = Date.parse(taipeiToday(-DATE_PAST) + 'T00:00:00Z');
+    if (kind === 'leave' || kind === 'trip') startMs = Math.min(startMs, Date.parse(today.slice(0, 8) + '01T00:00:00Z'));
     if (today <= DATE_OPEN_TO) startMs = Math.min(startMs, Date.parse(DATE_OPEN_FROM + 'T00:00:00Z'));
     for (var t = startMs; t <= endMs; t += 86400000) days.push(new Date(t).toISOString().slice(0, 10));
     if (/^\d{4}-\d{2}-\d{2}$/.test(value || '') && days.indexOf(value) < 0) { days.push(value); days.sort(); }
@@ -1064,7 +1067,7 @@
     var lt = st.init.leave_types || { common: [], special: [] };
     var lvHint = h('div', {});      // 依那天、那段時間在哪家打卡選店（2026-11-15）
     var lvRange = function () { return lv.mode !== 'day' && lv.start && lv.end ? [lv.start, lv.end] : null; };
-    p.appendChild(field('日期', datePick(lv.date, function (v) { lv.date = v; if (lv.type === '病假' || lv.type === '事假' || lv.type === '生理假') render(); else storeHint(lvHint, lv.date, lvRange()); }), [lvHint]));
+    p.appendChild(field('日期', datePick(lv.date, function (v) { lv.date = v; if (lv.type === '病假' || lv.type === '事假' || lv.type === '生理假') render(); else storeHint(lvHint, lv.date, lvRange()); }, 'leave'), [lvHint]));
     storeHint(lvHint, lv.date, lvRange());
     var typeBox = h('div', {});
     typeBox.appendChild(chips(lt.common, lv.type, function (v) { lv.type = v; render(); }));
@@ -1227,7 +1230,7 @@
     var tpHint = h('div', {});      // 依那天、那段時間在哪家打卡選店（2026-11-15）
     var tpRange = function () { return tp.mode !== 'day' && tp.start && tp.end ? [tp.start, tp.end] : null; };
     var tpSegs = function () { return tp.mode === 'day' ? null : segsOf(tp, 'trip', ''); };
-    p.appendChild(field('日期', datePick(tp.date, function (v) { tp.date = v; render(); }), (tw.length ? [warnBox(tw)] : []).concat([tpHint])));
+    p.appendChild(field('日期', datePick(tp.date, function (v) { tp.date = v; render(); }, 'trip'), (tw.length ? [warnBox(tw)] : []).concat([tpHint])));
     storeHint(tpHint, tp.date, tpRange());
     var modeBox = h('div', {}, [chips(['整天', '只一段'], tp.mode === 'day' ? '整天' : '只一段', function (v) { tp.mode = v === '整天' ? 'day' : 'span'; render(); })]);
     if (tp.mode === 'day') {
