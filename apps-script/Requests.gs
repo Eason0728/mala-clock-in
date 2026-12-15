@@ -53,6 +53,26 @@ function reqPastCheck_(label, date, today, proxy, type) {
   if (!proxy && diff < -reqPastLimit_(date, today)) return { error: 'too_old', message: '超過 ' + REQ_LEAVE_PAST_DAYS + ' 天不能自己申請' + label + '，請店長代開' };
   return null;
 }
+/** 同仁自己補請假、出差，日期落在「2026-12-15 新放行的範圍」（早於原本 4 天期限、放寬前會 too_old）而且那天已被認定曠職（Code.gs kzMarkedDay_）→ 擋下。
+ *  原因（主管 2026-12-15 選 B）：自己補的單只需部門主管核准，核定後曠職登記會被整天換掉（曠職扣款與當月績效獎金跟著消失）；
+ *  放寬前這段日期只能主管代開＝一律總監審，維持總監把關。
+ *  只有自己送出的請假／出差才檢查（呼叫端：handleReqSubmit_、reqSubmitSegs_；代開路徑不呼叫）；4 天內與其他單種不讀任何資料。
+ *  讀取失敗（核定表、請假登記、生效日讀不到或丟例外）→ 擋（fail closed），不因讀不到而放行。
+ *  回 null＝不擋；否則 { ok:false, error, message }。 */
+function reqKzOldBlock_(ss, me, kind, date, today) {
+  if (kind !== 'leave' && kind !== 'trip') return null;
+  if (!reqIsDate_(String(date || ''))) return null;
+  if (reqDayDiff_(date, today) >= -reqPastLimit_(date, today)) return null;   // 原本 4 天內（含今天、未來；T01 放寬期內）：跟以前一樣不加檢查
+  try {
+    if (typeof kzMarkedDay_ !== 'function') return null;                        // 沒載入曠職程式的環境＝沒有「已認定曠職」這件事
+    if (typeof kzOn_ === 'function' && !kzOn_(date)) return null;               // 開關關／日期在生效日前：不可能已認定，不多讀分頁
+    var nm = String((me && me.name) || '').trim();                              // 請假登記用名冊姓名寫（同 reqKzMissDay_）
+    if (kzMarkedDay_(ss, String(date), String(me.emp_id), nm, reqApprovedMap_(ss))) return { ok: false, error: 'kz_marked_old', message: '這天已被認定曠職，超過 ' + REQ_LEAVE_PAST_DAYS + ' 天不能自己補申請，請店長代開' };
+    return null;
+  } catch (e) {
+    return { ok: false, error: 'kz_check_failed', message: '暫時無法確認這天的出勤認定，請稍後再試，或請店長代開' };
+  }
+}
 var REQ_FUTURE_DAYS = 90;       // 請假／加班最遠申請到 90 天後
 var REQ_LIST_DAYS = 60;         // 「我的申請」看 60 天
 var REQ_REASON_MAX = 100;
@@ -833,6 +853,8 @@ function handleReqSubmit_(body, wbWho) {
     if (segP) return reqSubmitSegs_(body, segP, who, existing, reqId);
     var v = reqValidate_(body, who.me, liffEvents_(who.ss), todayTaipeiStr(), existing);
     if (v.error) return { ok: false, error: v.error, message: v.message };
+    var kzOld = reqKzOldBlock_(who.ss, who.me, v.row.kind, v.row.date, todayTaipeiStr());   // 2026-12-15：新放行範圍＋已認定曠職的日子維持總監把關
+    if (kzOld) return kzOld;
     var r = v.row;
     var needTok = reqNeedLineToken_(r, who);   // 簽名寫回、沒有 token：要本人額度表的假別不自動寫（2026-11-21 Eason 定案題 2）
     if (needTok) return needTok;
@@ -1013,6 +1035,8 @@ function reqSubmitSegs_(body, segP, who, existing, reqId) {
   var sv = reqSegsValidate_(body, segP, who.me, liffEvents_(who.ss), today, existing, false);
   if (sv.error) return reqSegFail_(sv);
   var r0 = sv.rows[0];
+  var kzOld = reqKzOldBlock_(who.ss, who.me, r0.kind, r0.date, today);   // 兩段同一天同一類：檢查一次＝整張擋
+  if (kzOld) return kzOld;
   var needTok = reqNeedLineToken_(r0, who);   // 簽名寫回、沒有 token：要本人額度表的假別不自動寫（2026-11-21 Eason 定案題 2）
   if (needTok) return needTok;
   if (r0.kind === 'leave' && r0.leave_type === REQ_COMP_LEAVE_ && reqCompAllowed_(who.me) === false) {

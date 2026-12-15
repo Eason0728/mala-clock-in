@@ -108,8 +108,8 @@ console.log('\n════ 補休、特休也是請假：同樣放寬 ═══
 {
   const run = (type, date) => { const m = world('2026-12-15T10:00:00'); return submit(m, L(date, { leave_type: type, hours: 4 })); };
   check('C-01', '補休：12/7 → 不是 too_old（可能被補休餘額擋，但不能是日期規則）', run('補休', '2026-12-07').error !== 'too_old', true);
-  check('C-02', '特休：12/7 → 不是 too_old', run('特休', '2026-12-07').error !== 'too_old', true);
-  check('C-03', '補休、特休：11/20 → too_old', [run('補休', '2026-11-20').error, run('特休', '2026-11-20').error], ['too_old', 'too_old']);
+  check('C-02', '特休假：12/7 → 不是 too_old、也不是 bad_leave_type（假別名稱要對）', [run('特休假', '2026-12-07').error !== 'too_old', run('特休假', '2026-12-07').error !== 'bad_leave_type'], [true, true]);
+  check('C-03', '補休、特休：11/20 → too_old', [run('補休', '2026-11-20').error, run('特休假', '2026-11-20').error], ['too_old', 'too_old']);
 }
 
 console.log('\n════ 加班、忘打卡不變 ════');
