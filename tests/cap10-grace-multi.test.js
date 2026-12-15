@@ -30,6 +30,7 @@
  * 2026-12-15 外部審查第 1 輪後補測：M24 單店同仁讀取等價（五情境 × 掃描／開頁／按上班 × 冷／熱快取，常數 true＝false＝主線 8949706，逐次比開表、分頁、快取鍵、屬性；
  *   M24-m 多店者本店有班只晚 15 分也逐次相同；M24-ctl 拿掉門檻會被抓到）；M25 本店班表損壞／不確定（缺 cells、截短、null 格、t 不認得、同工號兩列、JSON 壞、rows 不是陣列、
  *   沒發布、前一天那格壞、別店截短、快取索引遺失本期）→ 照舊，實例（有發布、沒他的列）仍給；M26 同一次判斷本店班表先失敗後成功 → 照舊；M11c–e 別店判不了／例假。
+ *   M28（2026-12-15 2b 缺口）：本店他的列 cells 截短但那格 W 還在、同工號兩列後一列 W → 多店者照舊收卡、單店者跟主線相同（讀取逐次相同）；M28-ctl 拿掉修正會被抓到。
  *   名字一律假名（測試甲、測試乙…）。
  */
 'use strict';
@@ -434,6 +435,45 @@ console.log('\n════ 十、本店班表損壞／不確定 → 不借別�
     check('M25-h', '快取索引合法但遺失光復這期（金山那期還在）：第一次 grace、拿掉索引後第二次照舊寫 01:30 卡',
       [first, had, second], [GRACE, true, [['12-11 01:30'], 'LOCK01:30']]);
   }
+}
+
+console.log('\n════ 十之二、本店那一格 W 寬鬆讀得到、嚴格判不了（截短但那格還在、同工號兩列）→ 多店者照舊、單店者跟主線相同（2026-12-15 2b 缺口）════');
+// 手算：光復班別 X 09:00–18:00；滿 10＝12/11 01:30，比 18:00 晚 7.5 小時。
+//   K1 多店者、他的列 cells 只有 20 格（第 11 格 W 還在）：11/23 寬鬆讀法讀到 18:00、但不是 28 格＝判不了 → 照舊 01:30 系統卡（修前會 grace）。
+//   K2 多店者、同工號兩列（前一列空白、後一列第 11 格 W）：寬鬆讀法取後一列 18:00、同工號多列＝判不了 → 照舊 01:30 系統卡（修前會 grace）。
+//   K3／K4 同樣資料、單店同仁：11/23 那條路寬鬆讀法照舊給寬限（主線行為）→ grace；常數 true＝false＝主線 8949706，讀取逐次相同。
+//   K5 多店者、他的列完整 28 格第 11 格 W（對照組）→ grace（嚴格也對到）。
+{
+  const raw = (rows) => JSON.stringify({ start: '2026-11-29', shifts: [{ id: 'X', name: 'X', start: '09:00', end: '18:00' }], rows });
+  const cells28 = (over) => Array.from({ length: 28 }, (_, i) => (Object.prototype.hasOwnProperty.call(over || {}, i) ? over[i] : { t: '' }));
+  const JS = pub([['J05', W('MDGF.S3')]], [['MDGF.S3', '11:30', '20:30']]);
+  const SHORTKEEP = raw([{ emp_id: 'E01', name: '測試', cells: cells28({ [IDX]: { t: 'W', s: 'X' } }).slice(0, 20) }]);
+  const DUPKEEP = raw([{ emp_id: 'E01', name: '測試', cells: cells28() }, { emp_id: 'E01', name: '測試', cells: cells28({ [IDX]: { t: 'W', s: 'X' } }) }]);
+  const FULL = raw([{ emp_id: 'E01', name: '測試', cells: cells28({ [IDX]: { t: 'W', s: 'X' } }) }]);
+  const single = { SS_B: { code: 'mztjs', roster: [peerRow('J05', '測試丙')] } };
+  const VER = { on: { multi: true }, off: { multi: null }, main: { src: CAP_MAIN } };
+  const run3 = (opt) => { const got = {}; Object.keys(VER).forEach((v) => { const m = world(D2 + 'T01:45:00', Object.assign({}, opt, VER[v])); const log = tracer(m); const r = sweep(m); got[v] = { log, r }; }); return got; };
+  const eq3 = (g) => JSON.stringify(g.on) === JSON.stringify(g.off) && JSON.stringify(g.off) === JSON.stringify(g.main);
+  [['K1', 'shortkeep', SHORTKEEP], ['K2', 'dupkeep', DUPKEEP]].forEach(([id, nm, data]) => {
+    const g = run3({ sched: { '': data, mztjs: JS } });
+    check('M28-' + id, '多店者、本店 ' + nm + '（寬鬆讀到 18:00、嚴格判不了）、金山 11:30–20:30 → 照舊 01:30 系統卡；true＝false＝主線、讀取逐次相同（沒有多讀任何東西）',
+      [g.on.r, eq3(g), count(g.on.log).cgm], [CARD, true, 0]);
+  });
+  [['K3', 'shortkeep', SHORTKEEP], ['K4', 'dupkeep', DUPKEEP]].forEach(([id, nm, data]) => {
+    const g = run3({ peers: single, sched: { '': data, mztjs: JS } });
+    check('M28-' + id, '單店同仁、本店 ' + nm + ' → 11/23 那條路照主線給寬限；true＝false＝主線、讀取逐次相同',
+      [g.on.r, eq3(g), count(g.on.log).cgm], [GRACE, true, 0]);
+  });
+  check('M28-K5', '對照組：多店者、本店他的列完整、那格 W 09:00–18:00 → grace（嚴格也對到）',
+    sweep(world(D2 + 'T01:45:00', { sched: { '': FULL, mztjs: JS } })), GRACE);
+  // 反向對照：拿掉這次補的那一行 → K1、K2 會變成 grace（證明這兩案抓得到缺口）
+  const LINE = "    if (end !== null && !(own.strict && own.strict.k === 'w' && own.strict.end === end)) return false;";
+  const NOFIX = CAP_SRC.replace(LINE, '');
+  if (NOFIX === CAP_SRC) throw new Error('找不到 2b 嚴格判定那一行');
+  // 只看第一次判斷（01:45 掃描）：修前那一次會 grace；之後開頁時名冊快取已熱（capGraceMultiCached_ 認出多店）、走嚴格版而收卡——修前同一人掃描與開頁結果不一致，就是這個缺口
+  const scanOnly = (src, data) => { const m = world(D2 + 'T01:45:00', { src, sched: { '': data, mztjs: JS } }); m.sb.capSweep(); return sysHm(m); };
+  check('M28-ctl', '反向對照：拿掉嚴格判定那一行 → 多店者 shortkeep、dupkeep 的 01:45 掃描都不寫卡（＝修前行為）；有那一行 → 都寫 01:30 卡',
+    [scanOnly(NOFIX, SHORTKEEP), scanOnly(NOFIX, DUPKEEP), scanOnly(CAP_SRC, SHORTKEEP), scanOnly(CAP_SRC, DUPKEEP)], [[], [], ['12-11 01:30'], ['12-11 01:30']]);
 }
 
 console.log('\n════ 十一、同一次判斷本店班表先失敗後成功 → 照舊（2026-12-15 外部審查 RARE-3）════');

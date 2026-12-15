@@ -15,9 +15,9 @@
  *           （2026-12-15 補強）①先失敗後成功：某一步的判斷裡，本店班表第一次讀取丟例外（capGraceSched_）、或打不開光復試算表（capGraceLoad_）、或名冊第一次開表失敗（capGraceRosterRead_ 內部
  *           openById 丟錯、失敗記進同次執行記憶，之後同一次執行再讀仍是失敗）——那一步一律必須「照舊收卡」＝跟常數 false 完全相同，不靠第二次讀取給寬限；
  *           ②本店班表損壞型態隨機（他的列缺 cells、cells 截短到那一天格子不在、那一格是 null、t 不認得、JSON 壞、整期沒發布）＋別店確定有班：常數 true 不得出現任何差異（不得「常數給寬限」）。
- *           加 --trunc-keep-cell 才多測兩種「資料壞但那一天的 W 格還讀得到」（cells 截短但那格還在、同工號兩列）：設計 2b 節寫判不了、核心現在沿用 11/23 讀到的班（B1），
- *           預設關閉；開了會有差異＝已知的核心與設計文件落差（見回報），不是測試問題。
- * 用法：node tools/cap10-grace-diff.js [--old <舊 Cap10.gs 路徑>] [--new <新 Cap10.gs 路徑>] [--n 400] [--long 1000] [--n4 600] [--n5 3000] [--seed 20261124] [--trunc-keep-cell]
+ *           另固定包含兩種「資料壞但那一天的 W 格還讀得到」（shortkeep：cells 截短但那格還在；dupkeep：同工號兩列、後一列有 W）：設計 2b 節＝判不了＝照舊，
+ *           核心用同一份已讀到的班表做嚴格判定（capSchedEndR_ 的 strict），一樣不得有任何差異（2026-12-15 修；原本要加 --trunc-keep-cell 才抽，現在預設就抽，舊旗標保留、不起作用）。
+ * 用法：node tools/cap10-grace-diff.js [--old <舊 Cap10.gs 路徑>] [--new <新 Cap10.gs 路徑>] [--n 400] [--long 1000] [--n4 600] [--n5 3000] [--seed 20261124]
  *   沒給 --old 就用 git show 38d0340:apps-script/Cap10.gs。只用假資料（gs-sandbox），不連網路、不讀金鑰。 */
 'use strict';
 const path = require('path'), fs = require('fs'), { execFileSync } = require('child_process');
@@ -35,7 +35,7 @@ const setMulti = (src, on) => {
 const HAS_MULTI = /var CAP_GRACE_MULTI_ON = (true|false);/.test(NEW_RAW);
 const NEW = setMulti(NEW_RAW, false);   // 前四輪：常數明確 false
 const NEW_1 = NEW.replace('var CAP_SINGLE_STORES = 9;', 'var CAP_SINGLE_STORES = 1;');   // 方案甲：沙盒只有一家店，「REST_PEERS_ 至少 9 家」門檻換成 1   // --new：反向對照用（故意改壞的版本要被抓到）
-const KEEP_CELL = process.argv.indexOf('--trunc-keep-cell') > 0;
+const KEEP_CELL = true;   // 第五輪固定包含 shortkeep／dupkeep（2026-12-15 起；--trunc-keep-cell 舊旗標不再需要）
 const N = +arg('--n', 400), NL = +arg('--long', 1000);
 let seed = +arg('--seed', 20261124);
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
@@ -378,7 +378,7 @@ function genScenario5() {
   s.cell = { A: genCell5(dueMin, early, fA), B: genCell5(dueMin, early, fO && rnd() < 0.75 ? fO : null), C: genCell5(dueMin, early, fO && rnd() < 0.75 ? fO : null) };
   if (early && s.cap8 && rnd() < 0.5) s.cell.A = genCell5(dueMin, early, 'rest');
   // 本店班表損壞（2026-12-15）：多店者（名冊兩家以上、REST_CAP_ON '2'、沒有同名多筆）、本店那一天的班表壞掉、別家店確定有班（晚超過 30 分）。
-  // 正確行為＝判不了＝照舊收卡（設計 2b 節）：常數 true 與 false 一步都不能不同。「本店 W 還讀得到的損壞」只在 --trunc-keep-cell 時才抽（見檔頭）。
+  // 正確行為＝判不了＝照舊收卡（設計 2b 節）：常數 true 與 false 一步都不能不同。「本店 W 還讀得到的損壞」（shortkeep／dupkeep）也固定抽（見檔頭）。
   s.ownBad = null;
   if (bad) {
     s.ownBad = pick(['nocells', 'short', 'nullcell', 'badt', 'jsonbad', 'unpub'].concat(KEEP_CELL ? ['shortkeep', 'dupkeep', 'shortkeep', 'dupkeep'] : []));
@@ -504,7 +504,7 @@ if (HAS_MULTI) {
     '，差異都在預期類別 ' + (stat5.own + stat5.other) + '（本店有班晚超過 30 分 ' + stat5.own + '、本店完全沒排＋別店恰一家晚超過 30 分 ' + stat5.other + '；動作 ' + JSON.stringify(stat5.ops) + '），' +
     '不該有的差異 ' + stat5.bad.length + '，預期有寬限卻沒差異 ' + stat5.missed.length + '；名冊讀取失敗注入 ' + stat5.failScn + ' 組、實際丟錯 ' + stat5.failHits + ' 次（capGraceRosterRead_ ' + stat5.hitsRead + '、capGraceRosterIds_ ' + stat5.hitsIds + '）\n' +
     '  第五輪補強：先失敗後成功（本店班表、光復試算表、名冊第一次開表）實際失敗 ' + JSON.stringify(stat5.onceFired) + '（其中若不失敗本來預期有寬限的步驟 ' + stat5.onceFiredWant + ' 步，這些步驟一律要求跟常數 false 相同）；' +
-    '本店班表損壞 ' + Object.keys(stat5.corrupt).reduce((a, k) => a + stat5.corrupt[k], 0) + ' 組 ' + JSON.stringify(stat5.corrupt) + '、' + stat5.corruptSteps + ' 步（別家店確定有班、本店判不了：不得有任何差異；其中「若誤判成確定沒排本來會給寬限」的步驟 ' + stat5.corruptSharp + ' 步＝這組測試的銳利度）' + (KEEP_CELL ? '【含 --trunc-keep-cell】' : ''));
+    '本店班表損壞 ' + Object.keys(stat5.corrupt).reduce((a, k) => a + stat5.corrupt[k], 0) + ' 組 ' + JSON.stringify(stat5.corrupt) + '、' + stat5.corruptSteps + ' 步（別家店確定有班、本店判不了：不得有任何差異；其中「若誤判成確定沒排本來會給寬限」的步驟 ' + stat5.corruptSharp + ' 步＝這組測試的銳利度）' + (KEEP_CELL ? '【含 shortkeep／dupkeep】' : ''));
   stat5.bad.slice(0, 4).forEach((x) => console.log('  第五輪不該有 #' + x[0] + ' 第 ' + x[2] + ' 步 ' + x[3] + ' ' + JSON.stringify(Object.assign({}, x[1], { aEv: undefined, bEv: undefined, ops: undefined })).slice(0, 500) + '\n    新=' + x[4] + '\n    舊=' + x[5]));
   stat5.missed.slice(0, 4).forEach((x) => console.log('  第五輪該有寬限卻沒有 #' + x[0] + ' 第 ' + x[2] + ' 步 ' + x[3] + ' 預期=' + x[4] + ' ' + JSON.stringify(Object.assign({}, x[1], { aEv: undefined, bEv: undefined, ops: undefined })).slice(0, 500)));
 }

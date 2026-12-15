@@ -37,7 +37,12 @@
 | W 但班別找不到／格式怪（`bad`） | 判不了（本店、別店都是；疑問 3 定案） |
 | 前一天那一格判不了（分不出這段是不是前一天的夜班） | 判不了 |
 同一次判斷（`capGraceOk_` 一次呼叫）裡，寬限班表讀取只要出過錯——`capSchedEnd_` 吞掉的例外、`capGraceLoad_` 打不開光復試算表轉成 null——就照現狀，
-不靠後面再讀一次成功給寬限（RARE-3）。做法：全域計數 `CAP_GRACE_RD_ERR_` 只增不減，`capGraceLate_` 的選填 `out` 帶出這次的 `{end, err}`、多店這條開始與結束各比一次。
+不靠後面再讀一次成功給寬限（RARE-3）。做法：全域計數 `CAP_GRACE_RD_ERR_` 只增不減，`capGraceLate_` 的選填 `out` 帶出這次的 `{end, err, strict}`、多店這條開始與結束各比一次。
+
+**11/23 寬鬆讀到、嚴格判不了（2026-12-15 修）**：本店那一列「cells 截短但那一天的 W 格還在」（shortkeep）或「同工號兩列、後一列有 W」（dupkeep）時，11/23 那條路的寬鬆讀法（`capGraceDayEnd_`）讀得到下班；
+多店這條不能直接沿用。做法（零額外讀取）：`capSchedEndR_`（`Cap10.gs:767`）執行 `capSchedEnd_` 期間，`capGraceDayEnd_` 把那次 `capGraceSched_` 回的班表參照記進 `CAP_GRACE_SEEN_`（`:716`、`:763`，只存參照、不改回傳），
+結束後用同一份資料跑嚴格判定（`capGraceDayInfoOf_` `:930`＝`capGraceDayInfo_` 的不讀表部分；`capGraceAtStrictBy_` `:953`＝`capGraceAtStrict_` 的日期歸屬部分；那天沒讀到＝判不了），經 `out.strict` 帶出（`:783`）。
+`capGraceMulti_` 在「`own.end` 有值、晚超過 30 分」時要求 `own.strict` 是 `w` 且下班時刻相同，否則照舊（`:1000`）。11/23 那條路不看 `strict`：單店者的行為、讀表次數、快取鍵不變（M24、M28-K3／K4 逐次比對主線）。
 
 ## 2. 判斷順序（`Cap10.gs`）
 `capCheck_` 寬限條件（只改最後一段）：`mode 是 auto／in` → `那段在本店` → `不是 8 小時日` → `寬限開（'2'／'4'）` → `'4' 今天有別家店的卡就不給` → **`capGraceOk_`**。
@@ -50,7 +55,7 @@
 
 `peerHit`＝`capCheck_` 本來就會呼叫的 `capLeavesFor_` 逐家讀 `rpr:` 名冊（6 小時快取，讀不到就開表——主線同樣會讀）時，順手記下「名冊有這個姓名」的別家店代碼（新加的選填參數 `hits`，不多讀任何東西）。
 
-`capGraceMulti_`（任何例外 → false）：`own.err` → 停（RARE-3）→ 本店：`own.end` 有值就沿用（沒晚 30 → 停，不重讀；B1）、沒值才用嚴格版 `capGraceAtStrict_` 重讀（有排對不到、判不了 → 停）
+`capGraceMulti_`（任何例外 → false）：`own.err` → 停（RARE-3）→ 本店：`own.end` 有值就沿用（沒晚 30 → 停，不重讀；B1；晚超過 30 還要 `own.strict` 對到同一個下班，否則停——第 2b 節末段）、沒值才用嚴格版 `capGraceAtStrict_` 重讀（有排對不到、判不了 → 停）
 → 名冊 `capGraceRosterMap_` →（本店確定沒排才）別家店嚴格版班表（任何一家判不了 → 停）→ 恰一家 → 這段期間讀取沒出錯 → 比 30 分。
 
 ## 3. 同一人認定與殘餘風險
@@ -164,8 +169,11 @@
     （缺 cells、截短到那天不在、null 格、t 不認得、JSON 壞、整期沒發布＋別店確定有班：常數 true 不得有任何差異）。
   - `tools/cap10-grace-mini.js` 新增 M32（本店班表損壞五種）、M33（先失敗後成功三種）。
   - 反向對照（改在暫存複本、不進 repo，以 `GS_ROOT` 指向複本跑 `cap10-grace-multi`）：掃描入口不呼叫寬限判斷 → M27-E1／E6／E8／F-scan 紅；開頁入口不呼叫 → M27-E1／E6／E8-status 紅；按上班入口不呼叫 → M27-E1／E6／E8／F-in 紅；`'4'` 也走多店 → M1c、M21-4、M21-4b、M27-E11-scan／status／in 紅。
-  - **已知核心與本文件第 2b 節的落差（測試以 `--trunc-keep-cell` 才會抽到、預設關；尚未修）**：本店那一列「cells 截短但那一天的 W 格還在」或「同工號兩列、後一列有 W」時，11/23 那條路用寬鬆讀法讀得到下班，
-    `capGraceMulti_` 沿用那個結果（B1 修法的 `own.end`），沒有再用嚴格版判，所以會給寬限；第 2b 節寫這兩種是判不了。發布端保證 28 格、一工號一列，只有資料被手改／損壞才會發生。
+  - **核心與本文件第 2b 節的落差（2026-12-15 已修）**：本店那一列「cells 截短但那一天的 W 格還在」（shortkeep）或「同工號兩列、後一列有 W」（dupkeep）時，原本 `capGraceMulti_` 沿用 11/23 寬鬆讀法的 `own.end` 給寬限
+    （對拆 `--trunc-keep-cell --n5 600` 54 步不該有的差異）。修法見第 2b 節末段（`Cap10.gs:716`、`:763`–`:783`、`:930`、`:953`、`:1000`），零額外讀取。
+    `tools/cap10-grace-diff.js` 第五輪改成**預設就抽** shortkeep／dupkeep（舊旗標保留、不起作用）：新版不該有的差異 0；拿 fcd197c 的 Cap10.gs 當 `--new` 跑 → 不該有的差異 269（抓得到）。
+    單元測試 `tests/cap10-grace-multi.test.js` M28：K1／K2 多店者 shortkeep／dupkeep → 照舊收卡且讀取與常數 false、主線逐次相同；K3／K4 單店者同樣資料 → 照主線給寬限、讀取逐次相同；
+    K5 完整列對照組 → 寬限；M28-ctl 拿掉 `:1000` 那一行 → K1／K2 的掃描不寫卡（抓得到）。
 - `tools/cap10-grace-diff.js`：前四輪的新版一律換成常數 `false` 再載入（仍要＝38d0340）；第五輪＝同一份新檔常數 `true` 對 `false`，多店者兩～三家店隨機（班表各種格子、同名多筆、名字空白、`REST_CAP_ON` 混合、休息日 8 小時、凌晨夜班、名冊讀取失敗注入 `capGraceRosterIds_`／`capGraceRosterRead_`），
   差異只准出現在「本店有班晚超過 30 分」「本店完全沒排＋別店恰一家晚超過 30 分」（模型自己算，不呼叫新版函式），預期有寬限卻沒差異也算錯。反向對照（故意改壞的 6 種檔案：本店有排也去看別店、兩家別店都用、同名多筆放行、剛好 30 分給、8 小時日不排除、`'4'` 也走）全部被抓到。
 - `tools/cap10-grace-mini.js`（`RELAY_DIR=<relay server 路徑>`）：整份跑兩遍（常數 `false`、`true`）；多店情境 M26–M31（開頁在光復、班排在金山身分；金山副本沒拉到、`capGraceRosterIds_`／`capGraceRosterRead_` 丟錯、沒有班表、本店有班、`'4'`／`'1'`）。
