@@ -14,11 +14,12 @@
 'use strict';
 const path = require('path'), { execFileSync } = require('child_process');
 const { make, T, at, check, show, done, R } = require('./helpers/gs-sandbox');
+const { multiOff } = require('./helpers/cap-multi');   // 2026-12-15：跟舊版逐位元組相同的各案＝多店寬限常數 CAP_GRACE_MULTI_ON 關著；出貨值已改 true，明確以 false 載入（git 舊版沒有這個常數就原樣）
 
 const BASE = process.env.CAP_FILL_BASE || '0bf30bd';
 const single = (s) => { const o = s.replace('var CAP_SINGLE_STORES = 9;', 'var CAP_SINGLE_STORES = 1;'); if (o === s) throw new Error('找不到 CAP_SINGLE_STORES'); return o; };   // 沙盒兩家店：'2' 寬限才會真的生效
 // CAP_FILL_NEW＝git 版本：拿那一版當「新版」跑（例 CAP_FILL_NEW=ad022fc 重現 #238 審查第 1 輪擋項，F6 要紅）
-const NEW = single(process.env.CAP_FILL_NEW ? execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', process.env.CAP_FILL_NEW + ':apps-script/Cap10.gs'], { encoding: 'utf8' }) : R('apps-script/Cap10.gs'));
+const NEW = single(multiOff(process.env.CAP_FILL_NEW ? execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', process.env.CAP_FILL_NEW + ':apps-script/Cap10.gs'], { encoding: 'utf8' }) : R('apps-script/Cap10.gs'), process.env.CAP_FILL_NEW ? false : undefined));
 const OLD = single(execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE + ':apps-script/Cap10.gs'], { encoding: 'utf8' }));
 if (NEW.indexOf('function capSchedPub_') >= 0) throw new Error('新版還有 capSchedPub_');
 if (OLD.indexOf('function capSchedPub_') < 0) throw new Error('舊版（' + BASE + '）沒有 capSchedPub_，CAP_FILL_BASE 指錯');

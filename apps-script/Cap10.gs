@@ -39,6 +39,8 @@
        只認上班格（t＝W）；讀不到、沒排、例假、休息日、請假、國定假日、格式怪、上班卡比那天班表下班還晚 → 一律照舊代記。
      ⑤只適用「姓名只在本店名冊在職」的同仁、而且正在上班那段在本店（2026-11-23 主管定案「排除跨店的人」，capGraceSingle_）：
        姓名在兩家以上門市名冊在職、別家店名冊讀不到或是空的、那段在別家店 → 整段照 38d0340（不論開關、不論哪個入口）。
+       2026-12-15 主管「照建議改」推翻這一條（多店寬限，程式常數 CAP_GRACE_MULTI_ON＝true、只在 '2'；常數 false＝上面照舊）：兩家以上名冊在職、每家至多一筆、
+       本店沒排就讀他在別家店身分的班——見下方「兩家以上名冊在職的人」一節與 docs/cap10-newdef/sched-grace-multi.md。
        取整、休息、假單全部不動。寬限用的班表另有「店＋期」快取（capGraceSched_，5 分鐘，內容壞一律重讀）；2026-11-25 起補缺卡也用這套、快取另開命名空間 capfl1:（整表快取 capSchedPub_ 拿掉）。
    - 2026-11-24 跨店補時（主管「現行版本就有的跨店時數漏算。繼續做」，設計 docs/cap10-newdef/peer-fill.md）：REST_CAP_ON '3'＝收卡＋跨店補時、'4'＝再加班表寬限；
      別家店那段缺卡也用那家店的班表補（capMakeFillAll_）；只在本店那段／沒在上班時用（capFillPick_），別家店那段照 38d0340。'1'／'2' 不變。
@@ -353,8 +355,10 @@ function capReqRows_(ss, days, fresh) {
   try { cache.put(ck, JSON.stringify(out), CAP_LEAVE_CACHE_S); } catch (e) {}
   return out;
 }
-/** 這個人昨天、今天已核准的請假與出差：本店（工號）＋別家店同名在職（同 restPeerEvents_ 的名冊快取）。出錯回 []（少算＝不誤收）。 */
-function capLeavesFor_(ss, me, nowMs) {
+/** 這個人昨天、今天已核准的請假與出差：本店（工號）＋別家店同名在職（同 restPeerEvents_ 的名冊快取）。出錯回 []（少算＝不誤收）。
+ *  hits（選填陣列，2026-12-15 多店寬限 B1）：順手記下「rpr: 名冊裡有這個姓名」的別家店代碼——這裡本來就逐家讀 rpr:，不多讀任何東西；
+ *  capCheck_ 拿來當多店寬限的門檻（沒有任何別家店有他＝不進多店那條，單店者讀取跟改版前逐次相同）。 */
+function capLeavesFor_(ss, me, nowMs, hits) {
   var days = [capDay_(nowMs - 86400000), capDay_(nowMs)], out = [];
   try { out = capLeaveItems_(capReqRows_(ss, days), [String(me.emp_id)], '', days, nowMs); } catch (e) { Logger.log('CAP 讀本店申請失敗（不算）：' + e); }
   var nm = (typeof restName_ === 'function') ? restName_(me.name) : '';
@@ -375,6 +379,7 @@ function capLeavesFor_(ss, me, nowMs) {
       }
       var ids = roster.filter(function (r) { return r[0] === nm; }).map(function (r) { return r[1]; });
       if (!ids.length) return;
+      if (hits) hits.push(String(p.code));
       pss = pss || SpreadsheetApp.openById(p.ss);
       out = out.concat(capLeaveItems_(capReqRows_(pss, days), ids, p.code, days, nowMs));
     } catch (e) { Logger.log('CAP 讀別家店 ' + p.code + ' 申請失敗（不算）：' + e); }
@@ -643,7 +648,7 @@ function capGraceLoad_(ck) {
   ck = ck || CAP_GRACE_CK;
   var me = capSelf_(), ss = null;
   try { ss = me.isGf ? getSS() : (me.gfSs ? SpreadsheetApp.openById(me.gfSs) : null); } catch (e) { ss = null; }
-  if (!ss) return null;
+  if (!ss) { CAP_GRACE_RD_ERR_++; return null; }   // 打不開＝讀取失敗（多店寬限 RARE-3：同一次判斷出過錯就照舊；只記次數、不改回傳）
   var sh = ss.getSheetByName('sched_pub'), idx = {}, objs = {};
   if (sh) {
     var vals = sh.getDataRange().getValues();
@@ -708,6 +713,7 @@ function capGraceDayEnd_(alias, empId, d) {
   var pi = capSchedPeriod_(d);
   if (!pi) return null;
   var data = capGraceSched_(alias, pi.p);
+  if (CAP_GRACE_SEEN_) CAP_GRACE_SEEN_[d] = data;   // 多店寬限：記下這次讀到的班表（只存參照，不多讀、不改回傳；只有 capSchedEndR_ 執行期間不是 null）
   if (!data || !data.rows) return null;
   var base = capMs_(d + 'T00:00:00+08:00');
   if (isNaN(base)) return null;
@@ -715,7 +721,11 @@ function capGraceDayEnd_(alias, empId, d) {
   data.rows.forEach(function (r) { if (String(r.emp_id) === String(empId)) row = r; });
   var cell = row && row.cells ? row.cells[pi.idx] : null;
   if (!cell || String(cell.t) !== 'W') return null;
-  var sh = capSchedShiftOf_(data, row, pi.idx);
+  return capGraceRowEnd_(data, row, pi.idx, base);
+}
+/** 一列（已確定那一格是 W）→ 那天最後一段下班時刻（毫秒）；班別找不到、格式怪 → null。capGraceDayEnd_ 與多店寬限的 capGraceDayInfo_ 共用（同一套算法）。 */
+function capGraceRowEnd_(data, row, idx, base) {
+  var sh = capSchedShiftOf_(data, row, idx);
   if (!sh) return null;
   var parts = sh.segs ? sh.segs.map(function (x) { return [x.start, x.end]; }) : [[sh.start, sh.end]];
   if (!parts.length) return null;
@@ -744,11 +754,33 @@ function capSchedEnd_(empId, inMs) {
     if (prev !== null && prev > base && inMs < prev) return prev;
     var end = capGraceDayEnd_(alias, empId, d);
     return end !== null && inMs < end ? end : null;
-  } catch (e) { return null; }
+  } catch (e) { CAP_GRACE_RD_ERR_++; return null; }
 }
-/** 滿 10 那一刻 atMs 比班表下班晚超過 CAP_GRACE_MIN 分鐘 → true（系統不主動代記）；讀不到班表＝false（照舊）。 */
-function capGraceLate_(empId, inMs, atMs) {
-  var end = capSchedEnd_(empId, inMs);
+/** 寬限班表讀取出錯的累計次數（只增不減；capSchedEnd_ 吞掉的例外、capGraceLoad_ 打不開光復試算表）。
+ *  只拿來比「同一次判斷前後有沒有變」（多店寬限 RARE-3：本店班表讀取只要出過錯，該次判斷就照舊收卡）；不影響任何既有回傳值。 */
+var CAP_GRACE_RD_ERR_ = 0;
+/** capSchedEndR_ 執行期間＝{日期: 那次 capGraceSched_ 回的班表}（capGraceDayEnd_ 記下）；其他時候 null。 */
+var CAP_GRACE_SEEN_ = null;
+/** capSchedEnd_＋這次讀取有沒有出過錯＋同一份班表的嚴格判定 → {end, err, strict}。讀取（開表、快取鍵、順序）跟 capSchedEnd_ 完全相同。
+ *  strict＝capGraceAtStrict_ 的結果，但只用這次 capSchedEnd_ 已讀到的班表算（不多讀任何東西；那天沒讀到＝bad）。
+ *  只有多店寬限（capGraceMulti_）看 strict：寬鬆讀法對到班、嚴格判不了（cells 截短但那格還在、同工號多列）→ 照舊（2b 節）。11/23 那條路不看。 */
+function capSchedEndR_(empId, inMs) {
+  var e0 = CAP_GRACE_RD_ERR_, seen = {}, end;
+  CAP_GRACE_SEEN_ = seen;
+  try { end = capSchedEnd_(empId, inMs); } finally { CAP_GRACE_SEEN_ = null; }
+  var strict;
+  try {
+    strict = capGraceAtStrictBy_(function (d) {
+      return Object.prototype.hasOwnProperty.call(seen, d) ? capGraceDayInfoOf_(seen[d], empId, d) : { k: 'bad' };
+    }, inMs);
+  } catch (e) { strict = { k: 'bad' }; }
+  return { end: end, err: CAP_GRACE_RD_ERR_ !== e0, strict: strict };
+}
+/** 滿 10 那一刻 atMs 比班表下班晚超過 CAP_GRACE_MIN 分鐘 → true（系統不主動代記）；讀不到班表＝false（照舊）。
+ *  out（選填物件，2026-12-15 多店寬限）：填入這次讀本店班表的 {end, err}（capSchedEndR_），多店那條沿用、不重讀（B1）、出過錯就不給（RARE-3）。讀取跟原本完全相同。 */
+function capGraceLate_(empId, inMs, atMs, out) {
+  var r = capSchedEndR_(empId, inMs), end = r.end;
+  if (out) { out.end = end; out.err = r.err; out.strict = r.strict; }
   return end !== null && atMs - end > CAP_GRACE_MIN * 60000;
 }
 
@@ -787,6 +819,13 @@ function capGraceRosterCached_(ssId) {
 function capGraceRosterNames_(ssId) {
   var hit = capGraceRosterCached_(ssId);
   if (hit) return hit;
+  return capGraceRosterRead_(ssId, false).names;
+}
+/** 開試算表讀一家店名冊 → {names, ids}（在職、姓名去空白、去掉空名字；ids＝同位置的工號字串）。讀取成功的條件同 capGraceRosterNames_；失敗丟例外。
+ *  原本的 cgs:（只有姓名）內容、鍵、時間一字不改；multi（多店寬限 capGraceRosterIds_ 叫的）才多寫一鍵 cgm:<完整試算表 ID>＝{v:1, store, n, names, ids}
+ *  ——11/23 那條路不多寫任何快取鍵（cap8-equiv E01：開關關時快取鍵要跟主線相同）。 */
+function capGraceRosterRead_(ssId, multi) {
+  if (!CAP_SINGLE_MEMO_ || !(CAP_SINGLE_MEMO_.exp > Date.now())) CAP_SINGLE_MEMO_ = { exp: Date.now() + CAP_SINGLE_MEMO_MS, m: {} };
   var mm = CAP_SINGLE_MEMO_.m;
   try {
     var sh = SpreadsheetApp.openById(ssId).getSheetByName('roster');
@@ -794,12 +833,37 @@ function capGraceRosterNames_(ssId) {
     var res = readSheetAsObjects(sh), heads = (res && res.headers) || [];
     if (heads.indexOf('name') < 0 || heads.indexOf('active') < 0) throw new Error('roster 表頭缺 name／active：' + String(ssId).slice(-6));
     if (!Array.isArray(res.rows)) throw new Error('roster 讀回來不是列：' + String(ssId).slice(-6));
-    var names = res.rows.filter(function (r) { return r && String(r.active).toLowerCase() === 'true'; })
-      .map(function (r) { return restName_(r.name); }).filter(function (x) { return x !== ''; });
-    mm[ssId] = { ok: names };
+    var pairs = res.rows.filter(function (r) { return r && String(r.active).toLowerCase() === 'true'; })
+      .map(function (r) { return [restName_(r.name), String(r.emp_id === undefined || r.emp_id === null ? '' : r.emp_id)]; })
+      .filter(function (x) { return x[0] !== ''; });
+    var names = pairs.map(function (x) { return x[0]; }), ids = pairs.map(function (x) { return x[1]; });
+    mm[ssId] = { ok: names, ids: ids };
     try { CacheService.getScriptCache().put('cgs:' + ssId, JSON.stringify({ v: 1, store: String(ssId), n: names.length, names: names }), CAP_SINGLE_CACHE_S); } catch (e) {}
-    return names;
+    if (multi) try { CacheService.getScriptCache().put(CAP_MULTI_CK + ssId, JSON.stringify({ v: 1, store: String(ssId), n: names.length, names: names, ids: ids }), CAP_SINGLE_CACHE_S); } catch (e) {}
+    return { names: names, ids: ids };
   } catch (e) { mm[ssId] = { err: String(e && e.message || e) }; throw e; }
+}
+var CAP_MULTI_CK = 'cgm:';
+/** 一家店在職 {names, ids}（多店寬限用）：同一次執行的記憶（失敗＝丟錯；成功而且有工號＝用）→ 跨執行快取 cgm:（內容要合格）→ 開試算表重讀。
+ *  合格＝{v:1, store:<完整 ID>, n, names:[非空字串], ids:[字串]}、兩個陣列長度都是 n；不合格一律重讀。 */
+function capGraceRosterIds_(ssId) {
+  var now = Date.now();
+  if (!CAP_SINGLE_MEMO_ || !(CAP_SINGLE_MEMO_.exp > now)) CAP_SINGLE_MEMO_ = { exp: now + CAP_SINGLE_MEMO_MS, m: {} };
+  var mm = CAP_SINGLE_MEMO_.m;
+  if (Object.prototype.hasOwnProperty.call(mm, ssId)) {
+    if (mm[ssId].err) throw new Error(mm[ssId].err);
+    if (Array.isArray(mm[ssId].ids)) return { names: mm[ssId].ok, ids: mm[ssId].ids };
+  }
+  try {
+    var hit = CacheService.getScriptCache().get(CAP_MULTI_CK + ssId), v = hit ? JSON.parse(hit) : null;
+    if (v && typeof v === 'object' && v.v === 1 && v.store === String(ssId) && Array.isArray(v.names) && Array.isArray(v.ids) &&
+        v.n === v.names.length && v.n === v.ids.length &&
+        v.names.every(function (x) { return typeof x === 'string' && x !== ''; }) && v.ids.every(function (x) { return typeof x === 'string'; })) {
+      mm[ssId] = { ok: v.names, ids: v.ids };
+      return { names: v.names, ids: v.ids };
+    }
+  } catch (e) {}
+  return capGraceRosterRead_(ssId, true);
 }
 /** 快取已經確定是多店（別家店的快取名冊裡有這個姓名）→ true；不開任何試算表，不確定就 false。
  *  capCheck_ 先問這個：多店者有快取時就不用讀班表（單店者多的只是幾次快取讀取）。 */
@@ -831,6 +895,141 @@ function capGraceSingle_(me) {
     if (n < CAP_SINGLE_STORES) { Logger.log('CAP 寬限：REST_PEERS_ 只有 ' + n + ' 家（少於 ' + CAP_SINGLE_STORES + '），照舊'); return false; }
     return selfIn;
   } catch (e) { Logger.log('CAP 寬限讀名冊失敗（照舊）：' + e); return false; }
+}
+
+/* ── 班表寬限：兩家以上名冊在職的人（2026-12-15 主管「照建議改」，推翻 11/23「排除跨店的人」；設計 docs/cap10-newdef/sched-grace-multi.md）──
+   起因：11/06 起跨店支援第一次打卡會自動在支援店名冊加一筆，約 17 人兩家名冊都在職；他們忘刷下班一律被寫系統卡，主管看不到忘刷。
+   開關：程式常數 CAP_GRACE_MULTI_ON 恰為 true（九店整檔共用、一起生效），而且那家店 REST_CAP_ON 恰為 '2'。
+   常數 false、REST_CAP_ON 是 '1'／'3'／'4' → 跟改版前逐位元組相同，連屬性讀取、讀表、快取鍵都相同（'4' 的「今天有別家店的卡就不給寬限」維持不變，主管 12/15 規格第 6 點）。
+   為什麼不用指令碼屬性：判斷「關著」本身就要多讀一次屬性，tests/cap8-equiv.test.js E01（開關關＝主線逐位元組、屬性只多讀 CAP8_REST_ON）會紅；
+   常數也讓九店與 mini（載入同一份 Cap10.js）不會一店開一店關（docs/cap10-newdef/sched-grace-multi.md 第 6、7 節）。
+   只在 11/23 那條路（capGraceSingle_）不給的時候才走到這裡；給寬限要全部成立，任何一條不成立、任何讀取出錯 → 照舊收卡：
+   ⓪門檻（2026-12-15 外部審查 B1：單店者的讀取要跟改版前逐次相同）：capCheck_ 本來就逐家讀 rpr: 名冊（capLeavesFor_），順手記下有這個姓名的別家店（peerHit）；
+     peerHit 空、而且 capGraceMultiCached_ 也沒認出是多店 → 不進多店這條（不多開任何試算表、不多讀任何快取鍵）。門檻只會讓人「不進來」＝照舊收卡，不會多給。
+   ①名冊（capGraceRosterMap_）：REST_PEERS_ 至少 CAP_SINGLE_STORES 家不同的試算表、每一家都有代碼、本店在裡面；九家名冊都讀取成功；
+     這個姓名在每一家店都「至多一筆在職」，本店恰一筆而且就是本人工號；至少一家別店也有（只在本店的人＝11/23 那條路，這裡一律不給，行為逐案不變）。
+   ②班表：先看本店、本人工號（同 capSchedEnd_ 的日期歸屬）。11/23 那條路已經讀過本店班表：讀取出過錯 → 照舊（RARE-3）；對到班 → 沿用、不重讀（B1），晚超過 30 分時還要同一份已讀到的班表嚴格判定也對到同一個下班（capSchedEndR_ 的 strict；截短但那格還在、同工號多列＝判不了＝照舊）。
+     本店對到班 → 用它；本店「有排」但對不到（例假、休息、請假、上班卡比下班晚）→ 照舊；
+     本店「確定完全沒排」（這期確定有發布、而且沒有這個工號的列，或那一格確定空白）→ 改看名冊對到的每一家別店、用那家店的工號查（同一套日期歸屬），恰好一家對到班才用；零家、兩家以上 → 照舊。
+     判不了（RARE-1，capGraceDayInfo_ 回 bad）＝照舊：這期沒發布或快取索引沒有這期、那列的格子不是 28 格、格子不是物件或 t 不認得、W 班別找不到或格式怪、同工號多列、讀表出錯；
+     本店、別家店都一樣（任何一家別店判不了＝整個照舊，2026-12-15 大腦定案審查疑問 3）。
+   ③滿 10 那一刻比②的下班晚超過 CAP_GRACE_MIN 分鐘（同 11/23）。
+   同一人認定＝restName_ 姓名去空白（同 restPeerEvents_）；兩個不同的人同名、各在一家店各一筆時分不出來，會拿到對方的班表判斷（主管 12/15 接受的殘餘風險）。 */
+var CAP_GRACE_MULTI_ON = true;   // 多店寬限總開關（2026-12-15 大腦決定：出貨 true、九店只換版一次；部署＝九店 Cap10.js＋mala-gas、重啟快速通道）；退回＝換回上一版 Cap10.js，或改成 false 再換版
+var CAP_SCHED_DAYS = 28;         // 一期幾格（SchedPub.gs 發布時擋 cells.length !== 28；capSchedPeriod_ 也是 28）
+var CAP_SCHED_T_ = { '': 1, R: 1, H: 1, W: 1, L: 1 };   // 發布資料認得的格子（SchedPub.gs schedPubClean_：不認得的清成 ''）
+/** 多店寬限用的嚴格版（RARE-1）：某店（班表店別 alias）某工號某天 →
+ *  {k:'w', end}＝W 對到班別、算得出下班；{k:'none'}＝確定沒排（這期有發布、沒有這個工號的列，或那一格 t 空）；{k:'other'}＝有排但不是上班（R／H／L）；
+ *  {k:'bad'}＝判不了（這期沒發布或快取沒有這期〔分不出來〕、列的格子不是 28 格〔缺、截短〕、格子不是物件、t 不認得、W 班別找不到／格式怪、同工號多列）。讀表丟錯往外丟。 */
+function capGraceDayInfo_(alias, empId, d) {
+  var pi = capSchedPeriod_(d);
+  if (!pi) return { k: 'bad' };
+  return capGraceDayInfoOf_(capGraceSched_(alias, pi.p), empId, d);
+}
+/** capGraceDayInfo_ 的判定部分（不讀表）：data＝那天那一期的班表（capGraceSched_ 回的）。capSchedEndR_ 用它對已讀到的班表做嚴格判定。 */
+function capGraceDayInfoOf_(data, empId, d) {
+  var pi = capSchedPeriod_(d);
+  if (!pi) return { k: 'bad' };
+  if (!data || !Array.isArray(data.rows)) return { k: 'bad' };
+  var base = capMs_(d + 'T00:00:00+08:00');
+  if (isNaN(base)) return { k: 'bad' };
+  var row = null, n = 0;
+  data.rows.forEach(function (r) { if (r && String(r.emp_id) === String(empId)) { row = r; n++; } });
+  if (!row) return { k: 'none' };
+  if (n > 1 || !Array.isArray(row.cells) || row.cells.length !== CAP_SCHED_DAYS) return { k: 'bad' };
+  var cell = row.cells[pi.idx];
+  if (!capGraceObj_(cell) || typeof cell.t !== 'string' || !Object.prototype.hasOwnProperty.call(CAP_SCHED_T_, cell.t)) return { k: 'bad' };
+  if (cell.t === '') return { k: 'none' };
+  if (cell.t !== 'W') return { k: 'other' };
+  var end = capGraceRowEnd_(data, row, pi.idx, base);
+  return end === null ? { k: 'bad' } : { k: 'w', end: end };
+}
+/** capSchedEnd_ 的「指定店、指定工號、嚴格」版（日期歸屬一字不差）：{k:'w', end}＝對到；{k:'none'}＝確定沒排（前一天、當天都確定）；
+ *  {k:'other'}＝有排但對不到（R／H／L、上班卡不早於下班）；{k:'bad'}＝前一天或當天判不了。讀表丟錯往外丟（呼叫端＝照舊）。 */
+function capGraceAtStrict_(alias, empId, inMs) {
+  return capGraceAtStrictBy_(function (d) { return capGraceDayInfo_(alias, empId, d); }, inMs);
+}
+/** capGraceAtStrict_ 的日期歸屬部分：info(日期)＝那天的 capGraceDayInfo_ 結果（讀表或用已讀到的班表）。 */
+function capGraceAtStrictBy_(info, inMs) {
+  var d = capDay_(inMs), base = capMs_(d + 'T00:00:00+08:00');
+  if (isNaN(base)) return { k: 'bad' };
+  var P = info(capDay_(base - 43200000));
+  if (P.k === 'bad') return P;
+  if (P.k === 'w' && P.end > base && inMs < P.end) return P;
+  var D = info(d);
+  if (D.k === 'w') return inMs < D.end ? D : { k: 'other' };
+  return D;
+}
+/** 九家名冊對這個姓名的判定 → {peers:[{code, id}]}（姓名在職的別家店、那家店唯一的工號）；判不了回 null（見上方①）。
+ *  跟 capGraceSingle_ 不同：不在第一家有同名的別店就停，九家一律讀完（任何一家讀取失敗、同名多筆都要看到）。 */
+function capGraceRosterMap_(me) {
+  try {
+    var nm = (typeof restName_ === 'function') ? restName_(me && me.name) : '';
+    if (!nm || typeof REST_PEERS_ === 'undefined' || !Array.isArray(REST_PEERS_)) return null;
+    var selfId = getSS().getId(), seen = {}, n = 0, selfOk = false, peers = [];
+    for (var i = 0; i < REST_PEERS_.length; i++) {
+      var p = REST_PEERS_[i];
+      if (!p || !p.ss || !p.code) return null;
+      if (seen[p.ss]) continue;
+      seen[p.ss] = true; n++;
+      var R = capGraceRosterIds_(p.ss), hit = [];
+      R.names.forEach(function (x, j) { if (x === nm) hit.push(j); });
+      if (hit.length > 1) { Logger.log('CAP 多店寬限：' + p.code + ' 同名在職 ' + hit.length + ' 筆，照舊'); return null; }
+      if (p.ss === selfId) {
+        if (hit.length !== 1 || R.ids[hit[0]] !== String(me.emp_id)) return null;
+        selfOk = true;
+      } else if (hit.length === 1) {
+        if (!R.ids[hit[0]]) return null;   // 名冊那一筆沒有工號：查不了班表
+        peers.push({ code: String(p.code), id: R.ids[hit[0]] });
+      }
+    }
+    if (n < CAP_SINGLE_STORES) { Logger.log('CAP 多店寬限：REST_PEERS_ 只有 ' + n + ' 家（少於 ' + CAP_SINGLE_STORES + '），照舊'); return null; }
+    return selfOk ? { peers: peers } : null;
+  } catch (e) { Logger.log('CAP 多店寬限讀名冊失敗（照舊）：' + e); return null; }
+}
+/** 多店寬限判斷（上方①②③）：給寬限回 true；其他一律 false（＝照舊收卡）。due＝capJudge_ 的 r.due（本店那一段：in 上班卡、at 滿 10 那一刻）。
+ *  own＝11/23 那條路讀本店班表的結果 {end, err}（capSchedEndR_）；那條路沒讀（capGraceMultiCached_ 已認出多店）＝null，這裡自己讀。
+ *  讀取順序（省讀取）：本店（沿用 own；沒對到才用嚴格版重讀）→ 本店有班沒晚 30、有排對不到、判不了就停 → 名冊（10 分鐘快取）→ 本店確定沒排才讀別家店班表。
+ *  這段期間寬限班表讀取只要出過錯（CAP_GRACE_RD_ERR_ 變了）＝照舊。 */
+function capGraceMulti_(me, due, own) {
+  var e0 = CAP_GRACE_RD_ERR_, lim = CAP_GRACE_MIN * 60000;
+  try {
+    if (own && own.err) return false;                                     // RARE-3：11/23 那條路讀本店班表出過錯 → 不靠第二次讀取給寬限
+    var end = own ? own.end : null;
+    if (end !== null && !(due.at - end > lim)) return false;              // B1：本店有班、沒晚超過 30 分 → 沿用那次結果，不重讀
+    if (end !== null && !(own.strict && own.strict.k === 'w' && own.strict.end === end)) return false;   // 2b：寬鬆讀到班、同一份班表嚴格判不了（截短但那格還在、同工號多列）→ 照舊
+    if (end === null) {
+      var self = capSelf_();
+      if (!self.code) return false;
+      var o = capGraceAtStrict_(self.code === 'gf' ? '' : self.code, me.emp_id, due.in);
+      if (o.k === 'w') { end = o.end; if (!(due.at - end > lim)) return false; }
+      else if (o.k !== 'none') return false;                              // 有排對不到、判不了（RARE-1）→ 照舊、不看別家店
+    }
+    var map = capGraceRosterMap_(me);
+    if (!map || !map.peers.length) return false;
+    if (end === null) {
+      var found = [];
+      for (var i = 0; i < map.peers.length; i++) {
+        var p = map.peers[i], x = capGraceAtStrict_(p.code === 'gf' ? '' : p.code, p.id, due.in);
+        if (x.k === 'bad') { Logger.log('CAP 多店寬限：' + p.code + ' 班表判不了，照舊'); return false; }
+        if (x.k === 'w') found.push(x.end);
+      }
+      if (found.length !== 1) { if (found.length > 1) Logger.log('CAP 多店寬限：' + found.length + ' 家別店都對到班，照舊'); return false; }
+      end = found[0];
+    }
+    if (CAP_GRACE_RD_ERR_ !== e0) return false;
+    return due.at - end > lim;
+  } catch (e) { Logger.log('CAP 多店寬限判斷失敗（照舊）：' + e); return false; }
+}
+/** capCheck_ 的寬限判斷：先走 11/23 那條路（順序、讀取一個字沒改：capGraceMultiCached_ → capSchedEnd_ → 比 30 分 → capGraceSingle_）；
+ *  不給時，CAP_GRACE_MULTI_ON 恰為 true、REST_CAP_ON 恰為 '2'、而且有機會是多店（peerHit 有別家店，或 capGraceMultiCached_ 已認出）才看多店。
+ *  peerHit＝capLeavesFor_ 順手記下的「rpr: 名冊有這個姓名的別家店代碼」（沒帶＝當成沒有＝不進多店）。 */
+function capGraceOk_(me, due, cv, peerHit) {
+  var own = {}, mc = capGraceMultiCached_(me);
+  if (!mc && capGraceLate_(me.emp_id, due.in, due.at, own) && capGraceSingle_(me)) return true;
+  if (CAP_GRACE_MULTI_ON !== true || cv !== CAP_GRACE_VAL) return false;
+  if (!mc && !(Array.isArray(peerHit) && peerHit.length)) return false;   // B1 門檻：單店者到這裡就停（不多讀）
+  return capGraceMulti_(me, due, Object.prototype.hasOwnProperty.call(own, 'end') ? own : null);   // 沒讀（mc）＝null：多店那條自己用嚴格版讀
 }
 
 /* ── 8 小時日：休息日、例假（2026-12-03）──
@@ -1241,7 +1440,8 @@ function capCheck_(ss, me, nowMs, ownRows, mode) {
   if (!capOnV_(cv)) return null;
   try {
     var now = nowMs || Date.now();
-    var ev = capEventsFor_(ss, me, now, ownRows), brk = capBreak_(), lv = capLeavesFor_(ss, me, now);
+    var peerHit = [];   // 2026-12-15 多店寬限門檻（capLeavesFor_ 順手記、不多讀）
+    var ev = capEventsFor_(ss, me, now, ownRows), brk = capBreak_(), lv = capLeavesFor_(ss, me, now, peerHit);
     var fillOn = capFillV_(cv);
     // 8 小時日（2026-12-03）：收卡開著才讀這個開關；不是 '1'＝needOf null＝門檻一律 10、不扣班別休息、不多讀任何表（跟改版前一樣）
     var v8 = null;
@@ -1266,7 +1466,8 @@ function capCheck_(ss, me, nowMs, ownRows, mode) {
       // 寬限關著時這行永遠不成立（capGraceOn_ 在前、只讀屬性）。其他情況（含跨店、多店名冊）下面整段跟 38d0340 一樣。
       // '4'（寬限＋補時）：有別家店的卡＝多店，不給寬限（兩份名冊快取版本不同時偏安全；#234 審查殘餘）
       // 8 小時日不給寬限（2026-12-03 外部審查殘餘：前一天跨夜上班格會讓休息日借到寬限）；r.need 只有開關開才有值，關著這個條件永遠成立
-      if ((mode === 'auto' || mode === 'in') && !r.due.store && r.need !== CAP_REST_H && capGraceOn_() && !(fillOn && capPeerPunchToday_(ev, now)) && !capGraceMultiCached_(me) && capGraceLate_(me.emp_id, r.due.in, r.due.at) && capGraceSingle_(me)) {
+      // 2026-12-15 多店寬限（CAP_GRACE_MULTI_ON，只在 '2'）：capGraceOk_ 先照 11/23 判，不給才看多店（capGraceMulti_）
+      if ((mode === 'auto' || mode === 'in') && !r.due.store && r.need !== CAP_REST_H && capGraceOn_() && !(fillOn && capPeerPunchToday_(ev, now)) && capGraceOk_(me, r.due, cv, peerHit)) {
         st.grace = r.due.at;
         return st;
       }
