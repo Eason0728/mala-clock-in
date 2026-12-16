@@ -130,6 +130,14 @@ console.log('\n══ (d) stepStates ══');
   { const a = st(Object.assign(base(), { fresh: false })); eq(a.map((x) => x.text), Array(8).fill('—'), 'fresh＝false（切店、換月、讀取中、讀取失敗）：八格全部「—」'); ok(a.every((x) => x.cls === 'na'), '而且都是灰色 na'); }
   { const a = st(); eq(a.map((x) => x.text), Array(8).fill('—'), '什麼都沒給：八格全部「—」、不丟例外'); }
   eq(st(base()).map((x) => x.id), ['emp', 'cfg', 'punch', 'att', 'bonus', 'run', 'slip', 'export'], '八格順序：emp、cfg、punch、att、bonus、run、slip、export');
+  // att：「N 人要補」同一人只算一次，認工號（外部審查小問題 6）
+  { const mA = [{ emp_id: 'T1', name: '同名', active: 'true' }, { emp_id: 'T2', name: '同名', active: 'true' }, { emp_id: 'T3', name: '獨一', active: 'true' }];
+    const n = (o) => by(st(Object.assign(base(), { master: mA }, o)), 'att').text;
+    eq(n({ leaveMm: [{ emp_id: 'T1', name: '同名' }, { emp_id: 'T2', name: '同名' }] }), '2 人要補', 'att：同名不同工號算 2 人（以前用姓名去重只算 1）');
+    eq(n({ leaveMm: [{ emp_id: 'T3', name: '獨一' }], supDiffs: [{ emp_id: 'T3' }] }), '1 人要補', 'att：同一人一邊有工號有姓名、一邊只有工號＝只算 1 人（以前算 2）');
+    eq(n({ leaveMm: [{ emp_id: 'T3', name: '獨一' }], supDiffs: [{ name: '獨一' }] }), '1 人要補', 'att：只有姓名的那邊用姓名對回工號（獨一→T3）＝同一人只算 1');
+    eq(n({ leaveMm: [{ emp_id: 'T1', name: '同名' }], supDiffs: [{ name: '同名' }] }), '2 人要補', 'att：只有姓名、姓名對得到兩個工號（對不回唯一工號）→ 用姓名另算（寧可多算一個提醒）');
+    eq(n({ leaveMm: [{ name: '查無此人' }, { name: '查無此人' }] }), '1 人要補', 'att：對不到工號才用姓名，同姓名只算 1'); }
   // emp
   { let a = by(st(base()), 'emp'); eq([a.text, a.cls], ['17 人', ''], 'emp：比對還沒回來只寫「17 人」');
     a = by(st(Object.assign(base(), { sync: { ready: true, check: 1 } })), 'emp'); eq([a.text, a.cls], ['17 人・1 人待確認', 'wn'], 'emp：比對回來、1 人待確認＝橘');
@@ -360,9 +368,23 @@ console.log('\n══ (h) 編輯欄穩定識別與 empCarry ══');
   { const old = [E('A01', '測試一')], w = mk(old); w.x.start(0);
     old[0].leave_date = '2026-12-03'; w.x.empSnapPatch(old[0], 'leave_date', '2026-12-03');
     eq(JSON.stringify(old[0]) === w.x.SNAP.json, true, 'empSnapPatch：同步改的格子不算使用者的修改'); }
+  // 來源門市不同不帶（外部審查擋項 2）
+  { const old = [E('A02', '甲二', { base: 30000 })], w = mk(old); w.x.start(0); w.x.SNAP.st = 'A'; old[0].base = 55555;
+    const nm = [E('B01', '乙一'), E('A02', '乙二', { base: 40000 })]; w.x.empCarry(nm, 'B'); w.sb.MASTER = nm;
+    eq([w.x.empOpenIdx(), nm[1].base, nm.length], [-1, 40000, 2], '來源門市 A、目標門市 B：不帶（乙店同編號的人沒被動、沒多列）、編輯欄關閉');
+    ok(w.toasts.length === 1, '有未存修改被丟下時有提示'); }
+  { const old = [E('A02', '甲二')], w = mk(old); w.x.start(0); w.x.SNAP.st = 'A';
+    const nm = [E('A02', '甲二', { base: 41000 })]; w.x.empCarry(nm, 'a'); w.sb.MASTER = nm;
+    eq([w.x.empOpenIdx(), w.x.SNAP.obj.base], [0, 41000], '來源與目標是同一家店（大小寫不同也算同一家）：照舊帶過去'); }
+  { const old = [E('A01', '甲一')], w = mk(old); w.x.start(0); w.x.SNAP.st = 'A'; old.push(Object.assign(E('A09', '新'), {})); w.x.start(1, true); w.x.SNAP.st = 'A';
+    const nm = [E('B01', '乙一')]; w.x.empCarry(nm, 'B');
+    eq([nm.length, w.x.empOpenIdx()], [1, -1], '新增還沒存的列：來源門市不同不放進新店主檔'); }
+  // 手機薪資列：total_hours 走 esc；舊殼不改選人（原始碼層面）
+  ok(/<small>\$\{r\.is_full_time\?'正職':'計時'\}・\$\{esc\(r\.total_hours\)\} 小時/.test(H), '手機薪資列：total_hours 走 esc');
+  ok(/function goSlip\(empId\)\{\s*if\(EMBED&&\(STEPS_CAN===null/.test(H) && /html\.embed:not\(\.steps-on\) \.mr\{pointer-events:none/.test(H), '舊殼：goSlip 不改選人、手機薪資列不可點');
   // 編輯欄輸入前核對識別、清單列帶 data-k（原始碼層面）
   ok(/data-k="\$\{rk\(e\)\}"/.test(H) && /ev\.stopImmediatePropagation\(\);\s*ev\.stopPropagation\(\);/.test(H), '清單列與編輯欄帶 data-k；輸入前核對識別、對不上就擋下');
-  ok(/const nm2=g2\.ok&&Array\.isArray\(g2\.master\)\?g2\.master:rows;\s*if\(typeof empCarry==='function'\) empCarry\(nm2\);/.test(H), '同仁名單寫入後重讀（帶入／停用）也走 empCarry');
+  ok(/const nm2=g2\.ok&&Array\.isArray\(g2\.master\)\?g2\.master:rows;\s*if\(typeof empCarry==='function'\) empCarry\(nm2,st\);/.test(H), '同仁名單寫入後重讀（帶入／停用）也走 empCarry（帶來源門市）');
 }
 
 console.log('\n' + (fail ? '❌ ' + fail + ' 項失敗，' : '✅ ') + pass + ' 項通過');

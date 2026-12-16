@@ -120,7 +120,7 @@ try:
             pg.evaluate("STORE='TESTB'; 0")
             held[0].fulfill(status=200, content_type='application/json', body=json.dumps(SYNC)); pg.wait_for_timeout(1000)
             ok(bname + ' E9 等待中切了門市：不送、按鈕還原、提示既有的「先不能儲存…請重新整理」字句',
-               len(saves()) == 0 and sbtn().inner_text() == '儲存' and not sbtn().is_disabled() and '先不能儲存' in pg.inner_text('#msg'), (len(saves()), sbtn().inner_text(), pg.inner_text('#msg')))
+               len(saves()) == 0 and (sbtn().count() == 0 or (sbtn().inner_text() == '儲存' and not sbtn().is_disabled())) and ('先不能儲存' in pg.inner_text('#msg') or '別家店' in pg.inner_text('#msg')), (len(saves()), sbtn().count(), pg.inner_text('#msg')))   # 後面那句是重讀時 empCarry 的提示（舊店編輯欄的修改沒帶過來）   # 2026-12-16：這裡直接改 STORE 假裝切店，之後的重讀是「別家店」→ 舊店的編輯欄依規則關掉（sbtn 不在了也算還原）
             # ── 3 沒有同步在跑：與以前一樣直接存 ──
             fresh(False); cfg['sync_resp'] = None
             pg.wait_for_timeout(500)

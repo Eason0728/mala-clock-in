@@ -331,6 +331,8 @@ html.embed.ui-new tr.emprow:hover td{background:#f7faff}
 .lnk-d:focus-visible,.mr:focus-visible,.mr-more:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 html.embed:not(.steps-on) .lnk-d{display:none}   /* 舊殼（沒回 dzy-payroll-steps）：本頁不自己切分頁，沒有「明細」連結 */
 .runmob{display:none}
+.mr-w{display:inline-block;margin-left:6px;padding:0 6px;border-radius:4px;background:#fdf1e0;color:#b4762a;font-weight:700;font-size:.92em;line-height:1.5;white-space:nowrap}   /* 手機薪資列的橘色短標（手動工時等） */
+html.embed:not(.steps-on) .mr{pointer-events:none;cursor:default}   /* 舊殼：本頁切不過去薪資單，不做成可點的樣子 */
 html.embed.ui-new .tag.ft{background:#eef3fb;color:#2f5f9e}
 html.embed.ui-new .tag.pt{background:#f0f0f3;color:#55555b}
 
@@ -1119,14 +1121,17 @@ async function post(action,body,opt){   // opt.quiet：被擋（scope_forbidden�
 
 async function bootstrapFromRoster(){
   if(loadingStop()) return;   // 規則一
-  if(typeof empLeaveOk==='function'&&!empLeaveOk('從打卡名冊建立')) return;
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 儲存中、或畫面上的主檔不是這家店的：不建立（外部審查擋項 1、2）
+  if(typeof empLeaveAsk==='function'&&!empLeaveAsk('從打卡名冊建立')) return;   // 先問員工修改、再問建立；兩個都同意才真的放棄員工修改（外部審查小問題 4）
   if(!confirm('從打卡名冊建立主檔？\n\n會把打卡系統名冊裡、還沒在主檔的同仁自動加進來（含正確員工編號），金額欄位先給空白／0。\n已存在的人不會被覆蓋。\n\n建立後請逐一填上金額，再按「儲存主檔」。')) return;
+  if(typeof empLeaveCommit==='function') empLeaveCommit(false);
   const r=await wpost('payroll_bootstrap',{});
   if(!r.ok){toast('建立失敗：'+(r.message||r.error||''),true);return}   // 同「儲存工時」：有後端說明（例：忙碌）就顯示說明，沒有才顯示代碼
   // 後端回 {added:<人數>, names:[姓名...]}（payroll-scope fix2-3 修正：以前當成陣列讀 r.added.length，永遠顯示「沒有新增」）
   const names=Array.isArray(r.names)?r.names:[], cnt=Number(r.added)||names.length;
   if(!cnt){toast('名冊裡的同仁都已在主檔，沒有新增。');await boot();return}
   MASTER_ST='';   // 規則三：後端剛新增了同仁；主檔重讀（boot）成功前，畫面上的主檔視同沒讀到（否則下一次存主檔會把新同仁刪掉）
+  if(typeof empGuardUi==='function') empGuardUi();   // 重讀成功前員工設定鎖住（不然這段空檔打的字會被當成這家店的、再被整店存回去）
   toast('已從打卡名冊新增 '+cnt+' 人'+(names.length?'：'+names.join('、'):'')+'。請填上金額後儲存。');
   await boot();
 }
@@ -1163,7 +1168,7 @@ async function bootRun(){
   if(STORE!==usedStore){   // 平行發出的 month 是用舊門市打的 → 改用選定的門市重載
     monP=post('payroll_month',{ym:ym(),inputs:{},att_fmt:2}); monSeq=++LOAD_SEQ; monGen=RES_GEN[STORE+'|'+ym()]||0;
   }
-  if(typeof empCarry==='function') empCarry(m.master);   // 開頁重讀（例如從打卡名冊建立後）：編輯欄裡沒存的修改帶到新的那一列
+  if(typeof empCarry==='function') empCarry(m.master,mStore);   // 開頁重讀（例如從打卡名冊建立後）：編輯欄裡沒存的修改帶到新的那一列
   MASTER=m.master; CFG=m.config; CFG_DIRTY={}; MASTER_ST=CFG_ST=mStore;
   if(monSeq===LOAD_SEQ){ HOLEMP=[]; ELEC_DAYS=null; ELEC_KEY=''; }   // 名單跟著 payroll_month 讀（loadMonth）；預抓發出後使用者已切過店月＝那次載入已經設好，不清掉
   // ⚠ 門市下拉一定要在這裡先建好：若等到 loadMonth，該門市讀取失敗就會提早 return，
@@ -1288,6 +1293,7 @@ function guardPanel(id,noteId,f,msg){
 function attGuardUi(){
   guardPanel('p-att','attForeign',attForeign(),ATT_FOREIGN_MSG);
   guardPanel('p-bonus','bonusForeign',bonusForeign(),SAVE_UNSURE_MSG);
+  if(typeof empGuardUi==='function') empGuardUi();   // 員工設定同理：主檔不是這家店的就鎖住、收起來
   if(typeof topUiSoon==='function') topUiSoon();   // 讀取失敗／結束：進度條狀態字跟著換
 }
 function clearAttDirty(){
@@ -1627,7 +1633,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
      結束時只有清掉 LOAD_INFLIGHT 的那支（＝最新那支）才放開。以前每支各加一格，被取代的舊讀取卡在 Google 117 秒，整頁就灰 117 秒。 */
   const busyTaken=!!LOAD_INFLIGHT;
   const t0=(LOAD_INFLIGHT&&LOAD_INFLIGHT.key===reqKey&&LOAD_INFLIGHT.t0)||Date.now();   // 讀取過久提示從哪時開始算（同一個店月接手＝沿用；重試會自己歸零）
-  const inf={seq,key:reqKey,t0,waitW:false,expOk:!!(opts&&opts.expOk)}; LOAD_INFLIGHT=inf;   // expOk＝這次重讀期間可以照畫面匯出／列印（只有背景對照同步、紅字同步的重讀會帶，見 readExportStop）   // waitW＝正在排隊等寫入（名單同步、存檔）結束：這時按重試也一樣要等，提示列改說在等什麼、不給重試（第 2 輪）
+  const inf={seq,key:reqKey,t0,waitW:false,expOk:!!(opts&&opts.expOk)}; LOAD_INFLIGHT=inf; if(typeof empGuardUi==='function') empGuardUi();   // expOk＝這次重讀期間可以照畫面匯出／列印（只有背景對照同步、紅字同步的重讀會帶，見 readExportStop）   // waitW＝正在排隊等寫入（名單同步、存檔）結束：這時按重試也一樣要等，提示列改說在等什麼、不給重試（第 2 輪）
   const stale=()=>seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey;   // 被新的切換／重讀取代
   try{
     if(!busyTaken) setBusy(true);   // 放在 try 裡：它丟例外時 finally 也會清旗標、喚醒排隊的重算
@@ -1685,7 +1691,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     QUOTA=null; QUOTA_KEY=''; closeQuota();   // 假別額度同理：換店換年度都要重抓（快取 key 是 店|年）
     if(r.stores&&r.stores.length){STORE_LIST=r.stores;STORES_OK=true;renderStoreSel()}
     // 主檔與參數都會隨門市不同 → 切換門市時一併更新（否則會看到別店的員工）
-    if(r.master){ if(typeof empCarry==='function') empCarry(r.master); MASTER=r.master;MASTER_ST=STORE;renderEmp() }   // empCarry：編輯欄裡沒存的修改帶到新的那一列，不無聲消失（2026-12-16）
+    if(r.master){ if(typeof empCarry==='function') empCarry(r.master,STORE); MASTER=r.master;MASTER_ST=STORE;renderEmp() }   // empCarry：編輯欄裡沒存的修改帶到新的那一列，不無聲消失（2026-12-16）
     loadStaffSync();   // 背景跑，不擋畫面
     // 紅字天數也隨門市不同（本店專屬／集團共用），而且「來源」決定存到哪一層 → 切門市一定要重載
     if(r.holidays) applyHol(r.holidays);
@@ -2319,12 +2325,13 @@ function renderRun(){
     sh+=Number(r.total_hours)||0; sup+=Number(r.support_hours)||0; otp+=Number(r.ot_paid_hours)||0;
     h+=`<tr><td class="l rn"><b${isMan?' class="bad"':''}>${esc(r.name)}</b><span class="tag ${r.is_full_time?'ft':'pt'}">${r.is_full_time?'正職':'計時'}</span>${(r.is_full_time&&r.ratio<1)?`<span class="tag draft">折算${Math.round(r.ratio*100)}%</span>`:''}
       <small class="rsub">${esc(r.emp_id)}・${roleCell}${isMan?'<span class="bad">・手動工時・沒跟考勤連動</span>':''}</small></td>
-      <td>${isMan?`<span class="bad">${r.total_hours}</span>`:r.total_hours}</td><td>${r.support_hours?r2(r.support_hours)+' H':'—'}</td>
+      <td>${isMan?`<span class="bad">${esc(r.total_hours)}</span>`:esc(r.total_hours)}</td><td>${r.support_hours?r2(r.support_hours)+' H':'—'}</td>
       <td>${(r.ot_info&&r.ot_info.dir_exempt)?'<span style="color:var(--muted)" title="總監以上不打卡（管理系統總監名單）；只是顯示，金額不變">免打卡</span>':shortCell(r)}</td>
       <td>${r.ot_paid_hours==null?'—':(r.ot_info&&r.ot_info.over_cap?`<span class="bad" title="本月加班超過 ${OT_MONTH_CAP} 小時上限">${r2(r.ot_paid_hours)} H ⚠</span>`:r2(r.ot_paid_hours)+' H')}</td>
       <td${r.gross<0?' class="neg"':''}>${nf(r.gross)}</td><td${r.deduction<0?' class="neg"':''}>${nf(r.deduction)}</td><td class="pay${r.net<0?' neg':''}">${nf(r.net)}</td>
       <td class="dt"><button type="button" class="lnk-d" onclick="goSlip(${jsa(r.emp_id)})" aria-label="看 ${esc(r.name)} 的薪資單明細">明細 ›</button></td></tr>`;
-    mobN++; mob+=`<button type="button" class="mr${mobN>6?' mr-x':''}" onclick="goSlip(${jsa(r.emp_id)})"><span class="mr-l"><b>${esc(r.name)}</b><small>${r.is_full_time?'正職':'計時'}・${r.total_hours} 小時${(r.is_full_time&&r.ratio<1)?'・折算'+Math.round(r.ratio*100)+'%':''}</small></span><span class="mr-r"><b${r.net<0?' class="neg"':''}>${nf(r.net)}</b><small>應付 ${nf(r.gross)}</small></span></button>`;
+    const mwt=[]; if(isMan) mwt.push(['手動工時','手動工時・沒跟考勤連動']); if(r.ot_info&&r.ot_info.over_cap) mwt.push(['加班超上限','本月加班超過 '+OT_MONTH_CAP+' 小時上限']); if(attNote) mwt.push(['全勤未達標','全勤津貼未達標']);   // 電腦版這一列有警告，手機同一列小字補一個橘色短標（外部審查小問題 8）
+    mobN++; mob+=`<button type="button" class="mr${mobN>6?' mr-x':''}" onclick="goSlip(${jsa(r.emp_id)})"><span class="mr-l"><b>${esc(r.name)}</b><small>${r.is_full_time?'正職':'計時'}・${esc(r.total_hours)} 小時${(r.is_full_time&&r.ratio<1)?'・折算'+Math.round(r.ratio*100)+'%':''}${mwt.map(x=>`<span class="mr-w" title="${esc(x[1])}">${esc(x[0])}</span>`).join('')}</small></span><span class="mr-r"><b${r.net<0?' class="neg"':''}>${nf(r.net)}</b><small>應付 ${nf(r.gross)}</small></span></button>`;
   });
   t.innerHTML=h+`</tbody><tfoot><tr class="tot">
     <td class="l">合計 ${RESULTS.length} 人</td><td>${r2(sh)}</td><td>${sup?r2(sup)+' H':'—'}</td><td></td><td>${otp?r2(otp)+' H':'—'}</td><td>${nf(g)}</td><td>${nf(d)}</td><td>${nf(net)}</td><td></td></tr></tfoot>`;
@@ -3210,8 +3217,10 @@ function renderStoreSel(){
 async function switchStore(code){
   // 切門市和切月份一樣會把 ATT 整份換掉，未存的變更救不回來——先問一次（2026-09-03 補；
   // 原本只有切月份會問，切門市是靜默丟掉）
-  if(typeof empLeaveOk==='function'&&!empLeaveOk('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }   // 員工設定編輯欄有沒存的修改：先問（2026-12-16）
-  if(!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
+  /* 員工設定編輯欄有沒存的修改（2026-12-16）＋出勤有沒存的變更：兩個確認都通過才真的放棄員工修改（先同意員工、再取消出勤＝員工修改要留著，外部審查小問題 4）；
+     儲存中不能切。放棄後編輯欄也關掉：舊店的編輯欄、未存狀態不帶到新店（外部審查擋項 2）。 */
+  if((typeof empLeaveAsk==='function'&&!empLeaveAsk('切換門市'))||!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
+  if(typeof empLeaveCommit==='function') empLeaveCommit(true);
   STORE=String(code); localStorage.setItem('pay_store',STORE); vClear();
   if(typeof topUiNow==='function') topUiNow();   // 切店：進度條狀態字「同一個動作裡」就換成「—」（不等下一輪計時器；2026-12-16 第二輪實測：計時器那 0～60ms 內還看得到上一家店的字），不留上一家店的
   if(typeof applyBrand==='function') applyBrand();   // 左上品牌名／標誌切換當下就換成新店（只換畫面，第 2 輪）；以前要等月資料回來，覆蓋層期間還寫著上一家店
@@ -3220,6 +3229,7 @@ async function switchStore(code){
   /* 月資料先發、目前開著的分頁同時讀（切換順暢包 C）：以前等月資料回來（約 12 秒）才發打卡紀錄／儀表板／集團總覽。
      三者都只顯示、不存回；儀表板與總覽若月資料這次自動重算過，loadMonth 會丟掉重抓（vDrop）。 */
   const lm=loadMonth();
+  if(typeof empGuardUi==='function') empGuardUi();   // 新店的主檔還沒讀到（MASTER_ST 還是舊店）：員工設定先鎖住，讀好才放開
   if(typeof tabLoadsNow==='function') tabLoadsNow();
   await lm;
   toast('已切換到 '+((STORE_LIST.find(s=>String(s.code)===STORE)||{}).name||STORE));
@@ -3653,6 +3663,7 @@ const EF=[['name','姓名','text'],['wage','時薪'],['base','底薪'],['ot_rate
 /** 手動新增一位同仁（未連打卡的門市必用；有打卡的門市也可以補新人）。
  *  員工編號自動產生＝門市前綴＋流水號，可自行改；改號前提是還沒有該員工的月結資料。 */
 function addEmpRow(){
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 儲存中、或畫面上的主檔不是這家店的：不新增（外部審查擋項 1、2）
   if(typeof empLeaveOk==='function'&&!empLeaveOk('新增同仁')) return;   // 編輯欄正開著、有沒存的修改：先問
   const st=STORE_LIST.find(x=>String(x.code)===String(STORE))||{};
   const prefix=String(st.emp_prefix||'');
@@ -3678,7 +3689,27 @@ function addEmpRow(){
    有沒存的修改時，換人、關閉、新增同仁、切門市／月份都先問一次，選繼續＝還原成原本的值（不會無聲留在 MASTER 裡之後被一起存出去，也不會無聲消失）。
    「儲存」＝原本「儲存主檔」整條流程（saveMaster：等同步、鎖住、hdep 防舊分頁、確認框都不變）。
    新增同仁按下去就開編輯欄；沒存就離開（取消、關閉、換人）＝這一列整個拿掉，不會留一列空白被存出去。 */
-let EMP_OPEN=-1, EMP_SNAP=null, EMP_SAVED=0, EMP_NOTE=null;   // EMP_SNAP＝{obj:MASTER 裡那列（物件本身）, json:打開時的值, isNew:新增還沒存}；EMP_NOTE＝編輯欄上方的一行說明 {k:列識別, t:字}
+let EMP_OPEN=-1, EMP_SNAP=null, EMP_SAVED=0, EMP_NOTE=null;   // EMP_SNAP＝{obj:MASTER 裡那列（物件本身）, json:打開時的值, isNew:新增還沒存, st:這一列屬於哪家店（MASTER_ST）}；EMP_NOTE＝編輯欄上方的一行說明 {k:列識別, t:字}
+/* 儲存進行中（2026-12-16 第三輪，外部審查擋項 1）：按下「儲存」那刻到回應處理完，整個員工設定區塊（欄位、清單、＋新增同仁、從名冊建立、同仁名單帶入／停用）鎖住；
+   EMP_SAVING＝{st,m0,obj0}（按下時的店、主檔陣列、開著的那一列）。送出的是「送出當下深拷貝」的那一份，成功後只把那一份記成已存。 */
+let EMP_SAVING=null, EMP_FOREIGN=false, LK_N=0;
+/* 畫面上的主檔不是目前這家店的（切店讀取失敗、讀取中、剛被作廢）：不准編輯、新增、儲存、從名冊建立、帶入（外部審查擋項 2）；跟 saveMaster 的 dataStop(MASTER_ST!==STORE) 同一個判斷 */
+function empForeign(){ return MASTER_ST!==STORE; }
+const EMP_FOREIGN_MSG='這家店的員工資料沒有讀取成功，畫面上的不是這家店的最新資料，為了避免存錯，先不能修改、新增、儲存或帶入。請按上方「重試」，或重新整理頁面。';
+const EMP_LOADING_MSG='正在讀取這家店的資料，讀好之前先不能修改員工設定。';
+function empEditStop(){ if(EMP_SAVING){ toast('正在儲存員工設定，請等儲存完成再操作。',true); return true; } if(empForeign()){ toast(LOAD_INFLIGHT?EMP_LOADING_MSG:EMP_FOREIGN_MSG,true); return true; } return false; }
+function empGuardUi(){   // 依 MASTER_ST／STORE 重算：鎖（inert）與提示字；讀取中只鎖＋寫一行「讀取中」，讀取失敗才把清單收起來（同出勤表單的 attForeign）
+  if(typeof document==='undefined') return;
+  const f=empForeign(), loading=!!(LOAD_INFLIGHT||BOOT_BUSY);
+  EMP_FOREIGN=f;
+  const p=$('p-emp'); if(p){
+    p.classList.toggle('pay-foreign',f&&!loading);
+    let el=$('empForeign');
+    if(f&&!el){ el=document.createElement('div'); el.id='empForeign'; el.className='note warn'; el.setAttribute('role','status'); p.insertBefore(el,p.firstChild); }
+    if(el){ if(f) el.textContent=loading?EMP_LOADING_MSG:EMP_FOREIGN_MSG; el.style.display=f?'':'none'; }
+  }
+  masterEditLock();   // 不帶參數＝只依目前狀態重算 inert（不動儲存中的計數）
+}
 /* 編輯欄對應的人用「列物件本身」認（EMP_SNAP.obj），不靠列索引：背景同步在前面插入、重讀、刪除列之後，索引會變，物件不會。
    每一列物件配一個穩定識別 rowKey（WeakMap，不進 MASTER 的欄位、不會被送出去）；清單列、編輯欄都帶 data-k，點選、輸入前都用它核對。 */
 const RKEY=new WeakMap(); let RKEY_N=0;
@@ -3696,7 +3727,7 @@ function empNextId(list){   // 跟「＋ 新增同仁」同一個編號算法（
   return (prefix||'E')+String(maxN+1).padStart(2,'0');
 }
 function empDirty(){ const i=empOpenIdx(); return i>=0&&JSON.stringify(MASTER[i])!==EMP_SNAP.json; }
-function empStartEdit(i,isNew){ EMP_NOTE=null; EMP_OPEN=i; EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:!!isNew}; }
+function empStartEdit(i,isNew){ EMP_NOTE=null; EMP_OPEN=i; EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:!!isNew,st:(typeof MASTER_ST!=='undefined'?MASTER_ST:undefined)}; }
 function empRestore(){   // 還原成打開時的值（原物件就地改，健保兩欄的「讀出時的值」記錄不受影響）；新增還沒存的列＝整列拿掉
   if(!EMP_SNAP) return;
   const e=EMP_SNAP.obj;
@@ -3705,13 +3736,24 @@ function empRestore(){   // 還原成打開時的值（原物件就地改，健�
   Object.keys(e).forEach(k=>{ if(!(k in old)) delete e[k]; });
   Object.assign(e,old);
 }
-/** 要離開目前這位（換人／關閉／新增／切店切月）：沒有未存的修改就放行；有就問，選繼續＝還原。回 true＝可以繼續。 */
-function empLeaveOk(what){
+/** 要離開目前這位（換人／關閉／新增／切店切月）：沒有未存的修改就放行；有就問，選繼續＝還原。回 true＝可以繼續。
+ *  拆成「問」與「放棄」兩步（外部審查小問題 4）：切店、換月還有出勤的確認框要問，兩個都同意才真的放棄員工修改；
+ *  先同意員工、再取消出勤，員工修改要留著。 */
+function empLeaveAsk(what){   // 只問、不改任何東西
+  if(EMP_SAVING){ toast('正在儲存員工設定，請等儲存完成再操作。',true); return false; }
   try{ const ae=document.activeElement; if(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&ae.closest&&ae.closest('#empList')) ae.blur(); }catch(e){}   // 還在打的字先提交（blur 會同步觸發 change）
-  if(!empDirty()){ if(EMP_SNAP&&EMP_SNAP.isNew){ empRestore(); renderEmp(); } return true; }
+  if(!empDirty()) return true;
   const nm=String((MASTER[EMP_OPEN]||{}).name||'').trim()||'（未命名）';
-  if(!confirm('「'+nm+'」的編輯欄有尚未儲存的修改。\n\n'+(what||'離開')+'會放棄這些修改（還原成打開時的值）。確定要繼續嗎？\n\n取消 → 回去按「儲存」')) return false;
-  empRestore(); renderEmp(); return true;
+  return !!confirm('「'+nm+'」的編輯欄有尚未儲存的修改。\n\n'+(what||'離開')+'會放棄這些修改（還原成打開時的值）。確定要繼續嗎？\n\n取消 → 回去按「儲存」');
+}
+function empRedraw(){ renderEmp(); if(typeof renderAtt==='function') renderAtt(); }   // 員工設定與出勤表一起重畫（出勤表的人員名單、正職／計時欄位都跟主檔；ATT 未存的格子在 ATT 變數裡，重畫不會掉）
+function empLeaveCommit(close){   // 全部確認都通過後才放棄：還原、重畫員工設定＋出勤；close＝連編輯欄也關掉（切店）
+  if(EMP_SNAP&&(EMP_SNAP.isNew||empDirty())) { empRestore(); empRedraw(); }
+  if(close){ EMP_OPEN=-1; EMP_SNAP=null; EMP_NOTE=null; if(typeof empSync==='function') empSync(); }
+}
+function empLeaveOk(what){
+  if(!empLeaveAsk(what)) return false;
+  empLeaveCommit(false); return true;
 }
 function empSync(){   // 只換開關（不整個重畫，不洗掉正在打的字）
   const el=$('empList'); if(!el) return;
@@ -3745,7 +3787,7 @@ function empModalSync(){
     Array.prototype.forEach.call(n.parentElement.children,sib=>{
       if(sib===n||/^(SCRIPT|STYLE|LINK|TEMPLATE)$/.test(sib.tagName)||sib.id==='msg'||sib.classList.contains('emp-back')||sib.classList.contains('qz-mask')||sib.getAttribute('role')==='dialog') return;   // 提示條、點外面關閉的遮罩、別的對話框（匯款帳戶）不鎖
       want.add(sib); }); } }
-  Array.from(DRAWER_INERT).forEach(el=>{ if(want.has(el)) return; DRAWER_INERT.delete(el); if(!(MASTER_LK&&(el.id==='p-emp'||el.id==='staffSync'))) el.removeAttribute('inert'); });
+  Array.from(DRAWER_INERT).forEach(el=>{ if(want.has(el)) return; DRAWER_INERT.delete(el); if(!((MASTER_LK||EMP_FOREIGN)&&(el.id==='p-emp'||el.id==='staffSync'))) el.removeAttribute('inert'); });
   want.forEach(el=>{ if(!DRAWER_INERT.has(el)){ DRAWER_INERT.add(el); el.setAttribute('inert',''); } });
   const ae=document.activeElement;   // 抽屜開著、整張編輯欄被重畫掉（背景重讀、取消）：游標不能掉到頁面最上面（Esc 也才收得到），回到編輯欄第一格
   if(card&&(!ae||ae===document.body||ae===document.documentElement)){ const f=card.querySelector('input,button'); if(f) try{ f.focus(); }catch(e){} }
@@ -3763,39 +3805,61 @@ function empFocusBack(k){
 }
 function empOpen(i){
   if(!(i>=0&&i<MASTER.length)||empOpenIdx()===i) return;
+  const k=rowKey(MASTER[i]);
   if(!empLeaveOk('換到別的同仁')) return;
-  if(!(i>=0&&i<MASTER.length)) return;   // 剛才拿掉了新增還沒存的那一列
+  i=empIdxByKey(k);   // 問的時候（或放棄新增還沒存的那一列之後）索引可能變了：用穩定識別找回要開的人
+  if(!(i>=0&&i<MASTER.length)) return;
   empStartEdit(i,false); empSync();   // 每一位的編輯欄本來就畫好了，只換開關（游標、捲動位置都不動）
   const c=document.querySelector('#empList .emp-card:not([hidden])');
   if(c&&empDrawerMode()){ const f=c.querySelector('input'); if(f) f.focus(); }   // 抽屜模式：游標進編輯欄
 }
 function empClose(){ const k0=EMP_SNAP?rowKey(EMP_SNAP.obj):''; if(!empLeaveOk('關閉編輯欄')) return; EMP_OPEN=-1; EMP_SNAP=null; EMP_NOTE=null; empSync(); empFocusBack(k0); }
-function empCancel(){ if(empOpenIdx()<0) return; const nw=EMP_SNAP.isNew, k0=rowKey(EMP_SNAP.obj); empRestore(); renderEmp(); empSync(); toast(nw?'已取消新增':'已還原成打開時的值'); empFocusAfter(k0,'cancel'); }
+function empCancel(){ if(EMP_SAVING||empOpenIdx()<0) return; const nw=EMP_SNAP.isNew, k0=rowKey(EMP_SNAP.obj); empRestore(); empRedraw(); empSync(); toast(nw?'已取消新增':'已還原成打開時的值'); empFocusAfter(k0,'cancel'); }
 /* 取消／儲存之後：按鈕所在的編輯欄整張被重畫，游標會掉到頁面最上面。編輯欄關了或並排顯示 → 回清單那一列（列不在回「＋ 新增同仁」）；手機抽屜還開著（整頁是 inert）→ 留在抽屜裡同一顆按鈕 */
 function empFocusAfter(k,act){
   if(empModalCard()){ const b=document.querySelector('#empList .emp-card:not([hidden]) [data-act="'+act+'"]'); if(b){ b.focus(); return; } }
   empFocusBack(k);
 }
 async function empSave(btn){
-  try{ const ae=document.activeElement; if(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&ae.closest&&ae.closest('#empList')) ae.blur(); }catch(e){}
+  if(EMP_SAVING) return false;   // 已經在存了：連按不送第二次
+  if(empForeign()){ toast(LOAD_INFLIGHT?EMP_LOADING_MSG:EMP_FOREIGN_MSG,true); return false; }
+  try{ const ae=document.activeElement; if(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&ae.closest&&ae.closest('#empList')) ae.blur(); }catch(e){}   // 最後打的字先提交，再鎖
+  /* 從按下那刻（含健保確認框、等同步、代轉排隊與忙碌重試）到回應處理完，整個員工設定區塊鎖住；任何離開路徑（成功、失敗、逾時、結果不明、丟例外）都在 finally 解鎖。
+     送出的是 saveMaster 在送出當下深拷貝的那一份（out.sent），成功後只把那一份記成「已存」——存的期間就算有東西動了 MASTER，也不會被當成已存。 */
+  const sv={st:STORE,m0:MASTER,obj0:EMP_SNAP&&EMP_SNAP.obj}, out={};
+  EMP_SAVING=sv; masterEditLock(true);
   if(btn){ btn.disabled=true; btn.textContent='存取中…'; }
   let r=false;
-  try{ r=await saveMaster(null); } finally{ if(btn&&btn.isConnected){ btn.disabled=false; btn.textContent='儲存'; } }
-  if(r===true){ const i=empOpenIdx(); if(i>=0){ EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:false}; empSync(); }
+  try{ r=await saveMaster(null,out); }
+  catch(e){ r=false; toast('儲存失敗：'+String(e&&e.message||e),true); }
+  finally{ EMP_SAVING=null; masterEditLock(false); if(btn&&btn.isConnected){ btn.disabled=false; btn.textContent='儲存'; } }
+  if(r===true){
+    // 只有「還是同一家店、同一份主檔、同一個人」才換基準；基準＝送出去的那一份該列（含存好後後端回的健保 hdep_v），不是回應當下的畫面
+    if(STORE===sv.st&&MASTER===sv.m0&&EMP_SNAP&&EMP_SNAP.obj===sv.obj0&&out.rows&&out.sent){
+      const k=out.rows.indexOf(sv.obj0);
+      if(k>=0&&out.sent[k]){ EMP_SNAP.json=JSON.stringify(out.sent[k]); EMP_SNAP.isNew=false; }
+    }
+    if(typeof empSync==='function') empSync();
     // 同其他儲存鈕：「✓ 存檔完成」1.8 秒。saveMaster 存完、背景重讀都會重畫編輯欄，所以記下時間讓重畫時也帶著（EMP_SAVED），到時間再把現在畫面上那顆換回「儲存」
-    EMP_SAVED=Date.now()+1800; const k0=EMP_SNAP?rowKey(EMP_SNAP.obj):''; renderEmp(); empFocusAfter(k0,'save');
+    EMP_SAVED=Date.now()+1800; const k0=EMP_SNAP?rowKey(EMP_SNAP.obj):''; empRedraw(); empFocusAfter(k0,'save');   // 出勤表也重畫：名字、在職、正職／計時都跟剛存好的主檔一致
     setTimeout(()=>{ document.querySelectorAll('#empList [data-act="save"]').forEach(b=>{ b.classList.remove('done'); b.textContent='儲存'; }); },1800); }
+  else if(sv.obj0&&EMP_SNAP&&EMP_SNAP.obj===sv.obj0){ const k0=rowKey(sv.obj0); empFocusAfter(k0,'save'); }   // 失敗／取消：解鎖後游標回儲存鈕（鎖住時游標被收走），修改還在、仍標「有未儲存的修改」
   return r;
 }
 /** 主檔要被整份換成新讀來的那一份之前（loadMonth、開頁重讀、同仁名單寫入後重讀）：編輯欄裡的人帶到新的那一列，不讓編輯欄或未存的修改無聲消失。
  *  ‧ 新增還沒存的列（按了「＋ 新增同仁」）：不論有沒有打字都帶過去；編號跟新讀來的人撞了就改成下一個空號，並在編輯欄上方寫一行說明
  *  ‧ 沒有未存的修改：換成新讀來的同一個人（認編號），編輯欄維持開著
  *  ‧ 有未存的修改：只把「使用者改過的格子」帶過去（後端剛填的離職日、停用等其他格子照新的，不被舊值蓋回去）；對不到人就提示 */
-function empCarry(nm){
+function empSameSt(a,b){ return String(a==null?'':a).toUpperCase()===String(b==null?'':b).toUpperCase(); }
+function empCarry(nm,target){   // target＝新讀來的這份主檔是哪家店的；編輯欄這一列的來源門市（EMP_SNAP.st）跟它不同＝不帶、編輯欄關掉（外部審查擋項 2）
   if(!Array.isArray(nm)) return;
   empCommitFocus();   // 還在打的字先提交到現在這份主檔（換掉之前）
   if(empOpenIdx()<0) return;
   const snap=EMP_SNAP, cur=snap.obj, was=JSON.parse(snap.json), dirty=JSON.stringify(cur)!==snap.json;
+  if(target!==undefined&&snap.st!==undefined&&!empSameSt(snap.st,target)){
+    if(dirty||snap.isNew) toast('已換到別家店，上一家店編輯欄裡沒存的修改沒有帶過來',true);
+    EMP_OPEN=-1; EMP_SNAP=null; EMP_NOTE=null; return;
+  }
   if(snap.isNew){
     const id=String(cur.emp_id==null?'':cur.emp_id).trim();
     if(id&&nm.some(x=>String(x&&x.emp_id==null?'':x.emp_id).trim()===id)){
@@ -3806,11 +3870,11 @@ function empCarry(nm){
   }
   const row=nm.find(x=>String(x&&x.emp_id)===String(was.emp_id));
   if(!row){ if(dirty) toast('重新讀取後找不到「'+String(was.name||'')+'」，編輯欄的修改沒有帶過來',true); EMP_OPEN=-1; EMP_SNAP=null; return; }
-  if(!dirty){ EMP_SNAP={obj:row,json:JSON.stringify(row),isNew:false}; EMP_OPEN=nm.indexOf(row); return; }
+  if(!dirty){ EMP_SNAP={obj:row,json:JSON.stringify(row),isNew:false,st:snap.st}; EMP_OPEN=nm.indexOf(row); return; }
   if(typeof hSnap==='function') hSnap(row);   // 健保兩欄「讀出時的值」要先記下新讀來的，再套使用者改的（存檔前確認框才看得出有改）
   const pristine=JSON.stringify(row), sv=v=>JSON.stringify(v===undefined?null:v);
   Object.keys(cur).forEach(k=>{ if(sv(cur[k])!==sv(was[k])) row[k]=cur[k]; });
-  EMP_SNAP={obj:row,json:pristine,isNew:false}; EMP_OPEN=nm.indexOf(row);
+  EMP_SNAP={obj:row,json:pristine,isNew:false,st:snap.st}; EMP_OPEN=nm.indexOf(row);
 }
 /** 背景同步直接改了某一列的某一格（離職日、停用）：那一列正開在編輯欄時，把「打開時的值」也一起換成新的，不然會被當成使用者改的、按「取消」還會把同步結果改回去 */
 function empSnapPatch(row,k,v){
@@ -3854,6 +3918,7 @@ function empWarnMark(){   // 同仁名單比對有新結果：清單裡的「待
      對不上就擋下來（不寫、不寫到別人身上）、重畫、提示——不會無聲寫錯，也不會無聲吃掉（有提示）。 */
   el.addEventListener('change',ev=>{
     const t=ev.target, card=t&&t.closest&&t.closest('.emp-card'); if(!card) return;
+    if(EMP_SAVING||empForeign()){ ev.stopImmediatePropagation(); ev.stopPropagation(); empEditStop(); renderEmp(); empSync(); return; }   // 儲存中、或畫面上的主檔不是這家店的：這一格不寫（外部審查擋項 1、2）
     if(rowKey(MASTER[Number(card.dataset.i)])===card.dataset.k) return;
     ev.stopImmediatePropagation(); ev.stopPropagation();
     toast('同仁名單剛更新，這一格的修改沒有套用，請重新輸入一次',true); renderEmp(); empSync();
@@ -3892,6 +3957,7 @@ function hSnap(e){ if(e&&typeof e==='object'&&!HORIG.has(e)) HORIG.set(e,{ins:e.
 function renderEmp(){
   // 在職但底薪、時薪都空白（差異清單「帶入」的新人就是這樣）：結算會是 0 元，標紅提醒（2026-10-29；放在函式裡，output-escaping 測試會單獨抽 renderEmp 跑）
   function empPayBlank(e){ return (String(e.active)==='true'||e.active===true)&&!n(e.base)&&!n(e.wage); }
+  if(typeof empGuardUi==='function') empGuardUi();   // 主檔是不是這家店的：鎖與提示跟著（切店讀取失敗、讀取中、被作廢）
   // 未連打卡的門市：從名冊建立按不了，明講原因
   const bb=$('bootstrapBtn');
   if(bb){ bb.disabled=!HAS_CLOCK; bb.title=HAS_CLOCK?'':'此門市尚未連結打卡系統，請用「＋ 新增同仁」手動建立'; }
@@ -4059,11 +4125,14 @@ let MSYNC_RUN=null, MASTER_WAIT=false;
    用容器的 inert 屬性（renderEmp 重建裡面的內容後仍有效），不逐欄 disabled；opacity 沿用停用的灰階樣式（同 .btn:disabled）。解鎖一定在 finally。 */
 function masterEditLock(on){
   if(typeof document==='undefined') return;
-  if(typeof MASTER_LK!=='undefined') MASTER_LK=!!on;   // 手機編輯欄抽屜（empModalSync）也用 inert；兩邊各記各的，任何一邊放開都不會把另一邊還在鎖的解掉
+  if(on!=null&&typeof MASTER_LK!=='undefined'){ LK_N=Math.max(0,LK_N+(on?1:-1)); MASTER_LK=LK_N>0; }   // 計數：「按下儲存」與「等同步」可以疊著鎖，內層放開不會把外層還在鎖的解掉；不帶參數＝只依目前狀態重算
+  /* 手機編輯欄抽屜（empModalSync）也用 inert，主檔不是這家店的（EMP_FOREIGN）也鎖：三邊各記各的，任何一邊放開都不會把另一邊還在鎖的解掉 */
+  const lk=(typeof MASTER_LK!=='undefined')?MASTER_LK:!!on, hold=!!(lk||(typeof EMP_FOREIGN!=='undefined'&&EMP_FOREIGN));
   ['p-emp','staffSync'].forEach(id=>{ const el=document.getElementById(id); if(!el) return;
-    if(on){ el.setAttribute('inert',''); el.style.opacity='.6'; } else { if(!(typeof DRAWER_INERT!=='undefined'&&DRAWER_INERT.has(el))) el.removeAttribute('inert'); el.style.opacity=''; } });
+    if(hold){ el.setAttribute('inert',''); el.style.opacity='.6'; } else { if(!(typeof DRAWER_INERT!=='undefined'&&DRAWER_INERT.has(el))) el.removeAttribute('inert'); el.style.opacity=''; } });
 }
 async function saveMasterAfterSync(btn){
+  const sink=arguments[1];   // 選用，見 saveMaster 的 out（這裡 out 是同步結果，不能同名）
   const run=MSYNC_RUN, st=STORE, m0=MASTER, label='儲存主檔';
   MASTER_WAIT=true;
   if(btn){btn.disabled=true;btn.classList.remove('done');btn.textContent='存取中…';}
@@ -4074,16 +4143,17 @@ async function saveMasterAfterSync(btn){
     const back=()=>{ if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} };
     let out;
     try{ out=await run.p; } finally{ MASTER_WAIT=false; }
-    if(out!=='ok'){ if(MASTER===m0&&STORE===st) MASTER_ST=''; toast(SAVE_UNSURE_MSG,true); back(); return false; }
+    if(out!=='ok'){ if(MASTER===m0&&STORE===st){ MASTER_ST=''; if(typeof empGuardUi==='function') empGuardUi(); } toast(SAVE_UNSURE_MSG,true); back(); return false; }
     if(STORE!==st||MASTER!==m0||MASTER_ST!==st){ toast(SAVE_UNSURE_MSG,true); back(); return false; }
-    const r=await saveMaster(btn);   // 同步已結束：照一般路徑再檢查一次（讀取在途、別的寫入）
+    const r=await saveMaster(btn,sink);   // 同步已結束：照一般路徑再檢查一次（讀取在途、別的寫入）
     if(r===false) back();
     return r;
   } finally{ masterEditLock(false); }
 }
 async function saveMaster(btn){
+  const out=arguments[1];   // out（選用）：empSave 傳進來，拿回「實際送出的那一份」{sent:深拷貝, rows:送出當下的列物件, src:送出當下的主檔陣列}
   if(MASTER_WAIT){ toast('存取中…',true); return false; }   // 已經在等同步了：連按不送第二次
-  if(MSYNC_RUN&&MSYNC_RUN.st===syncCurStore()&&WRITING===1&&!readBusy()) return saveMasterAfterSync(btn);
+  if(MSYNC_RUN&&MSYNC_RUN.st===syncCurStore()&&WRITING===1&&!readBusy()) return saveMasterAfterSync(btn,out);
   if(loadingStop()) return false;   // 規則一
   if(dataStop(MASTER_ST!==STORE,SAVE_UNSURE_MSG)) return false;   // 主檔是別店的或沒讀到：不送（後端整店取代，2026-11-23）
   // 健保眷屬人數（2026-12-07）：只收空白或 0～3 的整數，不合就不送（後端 payMasterDepBad_ 是最後防線）。寫在這裡面：有測試只抽 saveMaster 出來跑
@@ -4106,9 +4176,13 @@ async function saveMaster(btn){
   return saveFX(btn,'儲存主檔',async()=>{
     writeFence();   // 寫入柵欄（送出時，2026-11-23）
     const sentM=MASTER;
-    const r=await wpost('payroll_master_set',{master:MASTER});
-    // 健保兩欄存好後的值（後端 payHdepTokMap_，Codex 2026-12-11 擋項②）：換上，同一頁再存才不會被當成舊分頁；回應沒帶＝沒人填眷屬（或舊後端）→ 拿掉
-    if(r.ok) sentM.forEach(e=>{ if(!e) return; const t=r.hdep_v&&r.hdep_v[String(e.emp_id==null?'':e.emp_id).trim()]; if(t) e.hdep_v=t; else delete e.hdep_v; if(typeof HORIG!=='undefined') HORIG.delete(e); });   // 存好＝新的「讀出時的值」，下面 renderEmp 重記
+    /* 送出當下深拷貝（外部審查擋項 1）：送出去的就是這份拷貝。嵌入模式代轉排隊、忙碌重試會隔一陣子才真的送（甚至重送），以前送的是會被改動的 MASTER 參照，後面的修改可能一起被送出。
+       內容與以前逐字相同（JSON 序列化結果一樣）；成功後要記成「已存」的也是這一份，不是回應當下的畫面。 */
+    const sent=JSON.parse(JSON.stringify(sentM));
+    if(out){ out.sent=sent; out.rows=sentM.slice(); out.src=sentM; }
+    const r=await wpost('payroll_master_set',{master:sent});
+    // 健保兩欄存好後的值（後端 payHdepTokMap_，Codex 2026-12-11 擋項②）：換上，同一頁再存才不會被當成舊分頁；回應沒帶＝沒人填眷屬（或舊後端）→ 拿掉（送出的拷貝同步換，之後拿它當「已存」的基準）
+    if(r.ok) sentM.forEach((e,i)=>{ if(!e) return; const t=r.hdep_v&&r.hdep_v[String(e.emp_id==null?'':e.emp_id).trim()], c=sent[i]; if(t) e.hdep_v=t; else delete e.hdep_v; if(c&&typeof c==='object'){ if(t) c.hdep_v=t; else delete c.hdep_v; } if(typeof HORIG!=='undefined') HORIG.delete(e); });   // 存好＝新的「讀出時的值」，下面 renderEmp 重記
     if(!r.ok){toast('儲存失敗：'+(r.message||r.error||''),true);return false}
     writeFence();   // 寫入柵欄（成功時）
     renderEmp();toast('主檔已儲存');return true;
@@ -4307,6 +4381,7 @@ function syncStoreGuard(st){
 }
 async function syncWrite(btn,label,st,mutate){
   if(loadingStop()) return;   // 規則一
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 同 syncAdd（確認框開著時狀態變了也擋）
   if(SYNC_BUSY) return; SYNC_BUSY=true;
   WRITING++;   // 名冊同步「先讀主檔→寫回→再讀」整段都算寫入在途：中間不可以有別的使用者寫入插進來（2026-11-23）
   if(btn){btn.disabled=true;btn.textContent='處理中…';}
@@ -4325,12 +4400,13 @@ async function syncWrite(btn,label,st,mutate){
     const g2=await post('payroll_master_get',{store:st});
     if(st!==syncCurStore()){ toast(msg+'（已寫入 '+st+'；目前畫面是別家店）'); return; }   // 等重讀時切了店：不把這家店的主檔換進現在這家店的畫面（MASTER_ST 會誤放行，2026-11-23）
     const nm2=g2.ok&&Array.isArray(g2.master)?g2.master:rows;
-    if(typeof empCarry==='function') empCarry(nm2);   // 編輯欄裡沒存的修改／新增還沒存的列帶到新讀來的主檔，不無聲消失（也不會被一起存出去：這裡存的是後端讀回來的那份）
+    if(typeof empCarry==='function') empCarry(nm2,st);   // 編輯欄裡沒存的修改／新增還沒存的列帶到新讀來的主檔，不無聲消失（也不會被一起存出去：這裡存的是後端讀回來的那份）
     MASTER=nm2;
     renderEmp(); renderAtt(); vClear(); renderStaffSync(); toast(msg);
   } finally { WRITING--; if(WRITE_WAITERS.length) setTimeout(wakeWriteWaiters,0); SYNC_BUSY=false; if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} }   // 每次結束都喚醒（別家店的自動同步還在途時，排隊的月資料讀取也要能重新判斷，2026-12-07）
 }
 function syncAdd(i,btn){
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 儲存中、或畫面上的主檔不是這家店的：不帶入（外部審查擋項 1、2）
   const it=SYNC_ITEMS[i]; if(!it||it.block) return;
   const st=it.store;   // 按下當下記住：這筆是哪一家店的差異
   if(!syncStoreGuard(st)) return;
@@ -4369,6 +4445,7 @@ function syncAskDay(q,def){
   return t;
 }
 function syncStop(i,btn){
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 同 syncAdd
   const it=SYNC_ITEMS[i]; if(!it||it.kind!=='stop') return;
   const st=it.store;
   if(!syncStoreGuard(st)) return;
@@ -5238,6 +5315,7 @@ function topUiNow(){ if(TOPUI_T){ clearTimeout(TOPUI_T); TOPUI_T=0; } try{ topUi
 function topUiSoon(){ if(TOPUI_T) return; TOPUI_T=setTimeout(()=>{ TOPUI_T=0; try{ topUiRender(); }catch(e){} },0); }   // 同一輪的多次通知合成一次重畫
 /** 薪資總覽「明細 ›」：打開那位同仁的薪資單（7 薪資單分頁）。嵌入時請管理系統切（網址跟著變），獨立網址直接切 */
 function goSlip(empId){
+  if(EMBED&&(STEPS_CAN===null||STEPS_CAN.indexOf('slip')<0)) return;   // 舊管理系統殼（沒回 dzy-payroll-steps）或沒有薪資單權限：本頁切不過去，連薪資單的選人也不改（外部審查小問題 5）
   const sel=$('slipSel'); if(sel&&RESULTS.some(r=>String(r.emp_id)===String(empId))){ sel.value=String(empId); renderSlip(); }
   if(EMBED){ topUiGo('slip'); return; }
   const b=document.querySelector('#nav button[data-p="slip"]'); if(b) b.click();
@@ -5302,11 +5380,17 @@ function stepStates(S){
   // ④ 出勤資料：N 人要補＝有人頭的「要處理」提醒（有打卡沒核定、請假單對不上、跨店手填跟打卡不同、班表查不到、補休抵不掉、缺加班單），同一人只算一次；沒有提醒不寫綠勾（只有已鎖定才寫已核定）
   { let t='',c='',tip='';
     if(fresh){
-      const who={};
-      const add=(id,nm)=>{ const k=String(nm||id||'').trim(); if(k) who[k]=1; };
+      /* 同一人只算一次，認「工號」：有工號用工號；只有姓名的，用主檔／本月結果的「姓名→工號」對回工號（姓名剛好只對到一個工號才對）；對不到才用姓名。
+         不再單用姓名去重（同名不同工號會少算、同一人有的來源只有工號會重複算；外部審查小問題 6）。 */
+      const who={}, byName={};
+      const feed=(id,nm)=>{ const i=String(id==null?'':id).trim(), t=String(nm==null?'':nm).trim(); if(i&&t){ (byName[t]=byName[t]||{})[i]=1; } };
+      A(S.master).forEach(e=>e&&feed(e.emp_id,e.name)); res.forEach(r=>r&&feed(r.emp_id,r.name));
+      const add=(id,nm)=>{ const i=String(id==null?'':id).trim(), t=String(nm==null?'':nm).trim(); let k='';
+        if(i) k='id:'+i; else if(t){ const c=Object.keys(byName[t]||{}); k=c.length===1?'id:'+c[0]:'n:'+t; }
+        if(k) who[k]=1; };
       A(asof&&asof.unapproved).forEach(x=>add(x&&x.emp_id,x&&x.name));
       A(S.leaveMm).forEach(x=>add(x&&x.emp_id,x&&x.name));
-      A(S.supDiffs).forEach(x=>add(x&&x.emp_id,x&&(x.name||x.emp_id)));
+      A(S.supDiffs).forEach(x=>add(x&&x.emp_id,x&&x.name));
       res.forEach(r=>{ const o=r&&r.ot_info; if(!o) return;
         if((o.missing&&o.missing.length&&o.sched_free!==true)||o.comp_over_h>0||(o.ot_form_missing&&o.ot_form_missing.length)) add(r.emp_id,r.name); });
       const k=Object.keys(who).length;
@@ -5444,8 +5528,8 @@ $('nav').addEventListener('click',ev=>{
 })();
 $('ym').addEventListener('change',function(){
   // 切月份會重載 ATT，未存的東西就沒了——先問。使用者取消就把月份選回去。
-  if(typeof empLeaveOk==='function'&&!empLeaveOk('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }   // 員工設定編輯欄有沒存的修改：先問（2026-12-16）
-  if(!confirmLeaveAtt('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }
+  if((typeof empLeaveAsk==='function'&&!empLeaveAsk('切換月份'))||!confirmLeaveAtt('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }   // 員工設定編輯欄有沒存的修改（2026-12-16）＋出勤：兩個確認都通過才放棄員工修改；儲存中不能換月
+  if(typeof empLeaveCommit==='function') empLeaveCommit(false);
   YM_LAST=$('ym').value;
   if(typeof topUiNow==='function') topUiNow();   // 換月：進度條狀態字「同一個動作裡」就換成「—」（同切店）
   if(typeof ovSwitch==='function') ovSwitch();   // 先顯示這個月上次看過的結果（唯讀覆蓋層，切換順暢包 E）
