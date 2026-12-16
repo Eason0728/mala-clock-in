@@ -265,5 +265,81 @@ console.log('\n══ (f) 其他 ══');
   ok(/aria-current="step"/.test(H), '進度條目前那格 aria-current="step"');
 }
 
+/* ══ (g) 摘要列「上月」：只有同店上個月的實付總額真的已在記憶體才顯示 ══ */
+console.log('\n══ (g) 上月小字 ══');
+{
+  const seg = H.slice(H.indexOf('const NET_MEM=new Map();'), H.indexOf('\n  const cell=(cls,lb,v,u,sub)=>')) + "\n  w.innerHTML=prev;\n}";
+  function mk() {
+    const el = { innerHTML: '' }; let curYm = '2026-12'; const sb = { RESULTS: [], STORE: 'CF', ym: () => curYm, ATT_KEY: '', STATUS: 'draft', ASOF: null, $: () => el, nf: (v) => String(v), r2: (v) => String(v), Math, Number, String, isFinite, Map };
+    vm.createContext(sb); vm.runInContext(seg.replace('function renderStats(){', 'function renderStats(){') + '\n;this.__r=renderStats;', sb);
+    const view = (store, ymv, results, extra) => { sb.STORE = store; curYm = ymv; sb.RESULTS = results; sb.ATT_KEY = store + '|' + ymv; sb.STATUS = 'draft'; sb.ASOF = null; Object.assign(sb, extra || {}); sb.__r(); return el.innerHTML; };
+    return { view };
+  }
+  const R = (a) => a.map((n, i) => ({ emp_id: 'T' + i, gross: n, deduction: 0, net: n, total_hours: 1 }));
+  { const w = mk();
+    eq(w.view('CF', '2026-12', R([100])), '', '沒有看過上個月：整行不顯示（不猜、不推算）');
+    w.view('CF', '2026-11', R([100, 50, 81400]));
+    eq(w.view('CF', '2026-12', R([100])), '上月 81550', '看過同店上個月：顯示上月實付總額（全部同仁 net 加總，不是人均）');
+    eq(w.view('SS', '2026-12', R([100])), '', '別家店的上月不能拿來用');
+    // 月中試算（算到一半）的數字不記
+    const w2 = mk(); w2.view('CF', '2026-11', R([777]), { ASOF: { as_of: '2026-11-15' } });
+    eq(w2.view('CF', '2026-12', R([1])), '', '上個月是月中試算（算到一半）的數字：不拿來當上月');
+    // 畫面上的資料不是這個店月（切換中）：不記
+    const w3 = mk(); w3.view('CF', '2026-11', R([777]), { ATT_KEY: 'CF|2026-10' });
+    eq(w3.view('CF', '2026-12', R([1])), '', '畫面資料還不是這個店月（ATT_KEY 對不上）：不記');
+    // 1 月的上月是前一年 12 月
+    const w4 = mk(); w4.view('CF', '2026-12', R([555])); eq(w4.view('CF', '2027-01', R([1])), '上月 555', '1 月的上月＝前一年 12 月'); }
+  ok(!/人均/.test(slice(H, 'function renderStats(){', '\n}')), '摘要列不再有「人均」寫法');
+  ok(!/post\(|bridgeCall|fetch\(/.test(slice(H, 'function renderStats(){', '\n}')), 'renderStats 沒有任何請求');
+}
+
+/* ══ (h) 編輯欄對應的人（穩定識別）、背景重讀時未存修改的帶法 ══ */
+console.log('\n══ (h) 編輯欄穩定識別與 empCarry ══');
+{
+  const seg = H.slice(H.indexOf('const RKEY=new WeakMap();'), H.indexOf('\nfunction empBankCell(e){'));
+  function mk(master) {
+    const toasts = [];
+    const sb = { MASTER: master, STORE: 'A', STORE_LIST: [{ code: 'A', emp_prefix: 'A' }], toast: (m, b) => toasts.push(m), hSnap() {}, document: { activeElement: null }, JSON, Object, Array, Number, String, WeakMap, Math, parseInt };
+    vm.createContext(sb); vm.runInContext('let EMP_OPEN=-1, EMP_SNAP=null, EMP_NOTE=null;\n' + seg + '\n;this.__x={rowKey,empIdxByKey,empOpenIdx,empCarry,empNextId,empSnapPatch,start(i,isNew){EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:!!isNew};EMP_OPEN=i;},get SNAP(){return EMP_SNAP},get OPEN(){return EMP_OPEN},get NOTE(){return EMP_NOTE}};', sb);
+    return { sb, toasts, x: sb.__x };
+  }
+  const E = (id, nm, extra) => Object.assign({ emp_id: id, name: nm, base: 30000, leave_date: '', active: 'true' }, extra || {});
+  // 開著的人用物件認：前面插一列、索引全位移，編輯欄跟著人走
+  { const m = [E('A01', '測試一'), E('A02', '測試二')], w = mk(m); w.x.start(1);
+    m.unshift(E('A00', '測試零')); eq(w.x.empOpenIdx(), 2, '主檔前面插一列：編輯欄對應的索引跟著人走（1 → 2），不是留在索引 1');
+    m.length = 0; eq(w.x.empOpenIdx(), -1, '那個人不在了：編輯欄關閉（不指到別人）'); }
+  // rowKey：同一物件同一識別、不同物件不同識別、不是物件回空字串
+  { const w = mk([]), a = {}, b = {}; ok(w.x.rowKey(a) === w.x.rowKey(a) && w.x.rowKey(a) !== w.x.rowKey(b) && w.x.rowKey(null) === '', 'rowKey：同一列同一識別、不同列不同識別'); }
+  // 有未存的修改：只帶「使用者改過的格子」，後端剛填的離職日不被舊值蓋回去
+  { const old = [E('A01', '測試一'), E('A02', '測試二')], w = mk(old); w.x.start(1);
+    old[1].base = 55555;   // 使用者在編輯欄改了底薪
+    const nm = [E('A00', '測試零'), E('A01', '測試一'), E('A02', '測試二', { leave_date: '2026-12-03' })];
+    w.x.empCarry(nm); w.sb.MASTER = nm; const row = nm[2];
+    ok(row.base === 55555 && row.leave_date === '2026-12-03', '重讀：使用者改的底薪帶過去、後端新填的離職日照新的（不被舊值蓋回）', row);
+    ok(nm[0].base === 30000 && nm[1].base === 30000, '沒有寫到別人身上');
+    ok(w.x.SNAP.obj === row && JSON.parse(w.x.SNAP.json).base === 30000, '帶過去後「打開時的值」是新讀來的那份（取消會還原成它，仍標示有未存修改）');
+    eq(w.toasts, [], '帶得過去就不吵'); }
+  // 新增還沒存的列：沒打字也帶過去；編號撞了改下一個空號並留說明
+  { const old = [E('A01', '測試一')], w = mk(old); old.push(E('A02', '')); w.x.start(1, true);
+    const nm = [E('A01', '測試一'), E('A02', '同步新人')]; w.x.empCarry(nm); w.sb.MASTER = nm;
+    eq(nm.length, 3, '新增未存的列：重讀後帶到新主檔最後面（沒有無聲消失）'); eq(nm[2].emp_id, 'A03', '編號撞上同步新人：改成下一個空號');
+    ok(w.x.NOTE && w.x.NOTE.t.indexOf('A02') >= 0 && w.x.NOTE.t.indexOf('A03') >= 0, '編輯欄上方有一行說明（原編號、新編號）');
+    eq(w.x.empOpenIdx(), 2, '編輯欄仍開在那一列'); eq(new Set(nm.map((e) => e.emp_id)).size, 3, '沒有兩列同編號'); }
+  // 沒有未存修改：換成同一個人、維持開著；人不見了：關閉，沒有修改就不吵
+  { const old = [E('A01', '測試一'), E('A02', '測試二')], w = mk(old); w.x.start(1);
+    const nm = [E('A02', '測試二', { base: 40000 }), E('A01', '測試一')]; w.x.empCarry(nm); w.sb.MASTER = nm;
+    eq([w.x.empOpenIdx(), w.x.SNAP.obj.base], [0, 40000], '沒有未存修改：編輯欄換成新讀來的同一個人（認編號）、值是新的');
+    const w2 = mk([E('A01', '測試一')]); w2.x.start(0); const nm9 = [E('A09', '別人')]; w2.x.empCarry(nm9); w2.sb.MASTER = nm9; eq([w2.x.empOpenIdx(), w2.toasts.length], [-1, 0], '沒有未存修改、人不見了：關閉、不吵'); }
+  { const old = [E('A01', '測試一')], w = mk(old); w.x.start(0); old[0].base = 1;
+    const nm8 = [E('A09', '別人')]; w.x.empCarry(nm8); w.sb.MASTER = nm8; eq([w.x.empOpenIdx(), w.toasts.length], [-1, 1], '有未存修改但人不見了：關閉並提示「沒有帶過來」（不無聲）'); }
+  // 背景同步改了開著那列的離職日：「打開時的值」跟著換，才不會被當成使用者改的、取消也不會改回去
+  { const old = [E('A01', '測試一')], w = mk(old); w.x.start(0);
+    old[0].leave_date = '2026-12-03'; w.x.empSnapPatch(old[0], 'leave_date', '2026-12-03');
+    eq(JSON.stringify(old[0]) === w.x.SNAP.json, true, 'empSnapPatch：同步改的格子不算使用者的修改'); }
+  // 編輯欄輸入前核對識別、清單列帶 data-k（原始碼層面）
+  ok(/data-k="\$\{rk\(e\)\}"/.test(H) && /ev\.stopImmediatePropagation\(\);\s*ev\.stopPropagation\(\);/.test(H), '清單列與編輯欄帶 data-k；輸入前核對識別、對不上就擋下');
+  ok(/const nm2=g2\.ok&&Array\.isArray\(g2\.master\)\?g2\.master:rows;\s*if\(typeof empCarry==='function'\) empCarry\(nm2\);/.test(H), '同仁名單寫入後重讀（帶入／停用）也走 empCarry');
+}
+
 console.log('\n' + (fail ? '❌ ' + fail + ' 項失敗，' : '✅ ') + pass + ' 項通過');
 process.exitCode = fail ? 1 : 0;
