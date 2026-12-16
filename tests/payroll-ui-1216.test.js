@@ -89,7 +89,7 @@ const M = [
 const newHtml = renderEmpHtml(H, JSON.parse(JSON.stringify(M)));
 {
   const EFKEYS = [...slice(H, 'const EF=[', '];').matchAll(/\['([a-z_]+)'/g)].map((m) => m[1]);
-  const keysOf = (html, i) => [...new Set([...html.matchAll(new RegExp("MASTER\\[" + i + "\\]\\['([a-z_]+)'\\]", 'g')).map((m) => m[1])])].sort();
+  const keysOf = (html, i) => [...new Set([...html.matchAll(new RegExp("MASTER\\[" + i + "\\]\\['([a-z_]+)'\\]", 'g'))].map((m) => m[1]))].sort();
   ok(EFKEYS.length >= 22, '欄位表 EF 有 ' + EFKEYS.length + ' 個鍵');
   if (OLD) {
     const oldHtml = renderEmpHtml(OLD, JSON.parse(JSON.stringify(M)));
