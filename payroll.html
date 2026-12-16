@@ -495,6 +495,8 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
 /* 新外觀的按鈕：滑過去（或手機點完留著的 :hover）不再變成舊外觀的橘紅 #c92f0a，改深一階的藍；灰框、完成（綠）、深色鈕照原樣 */
 @media(hover:hover){html.embed.ui-new .btn:not(.ghost):not(.done):not(.dark):not([aria-disabled="true"]):hover{background:#0058b0}}
 @media(hover:none){html.embed.ui-new .btn:not(.ghost):not(.done):not(.dark):hover{background:var(--red)}}
+/* 列印：上面 steps-on 的 6px 內距優先度比列印規則高，要在這裡歸零，薪資單印出來才跟改版前一樣寬 */
+@media print{html.steps-on main{padding:0}}
 </style>
 </head>
 <body>
