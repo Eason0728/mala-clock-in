@@ -57,10 +57,13 @@ Object.keys(NEW_KEYS).forEach((k, i) => {
   check(id + 'b', k + '：沒設（其他新鍵都有設）→ 不帶這個鍵', Object.prototype.hasOwnProperty.call(pull(Object.assign({}, NEW_KEYS, { [k]: undefined })), k), false);
 });
 check('G4', 'REQ_SEG2_KINDS 設成空字串 → 照原樣帶空字串（有設才帶；mini 讀空字串＝全關，跟 Google 一樣）', pull({ REQ_SEG2_KINDS: '' }), { REQ_SEG2_KINDS: '' });
-check('G7', '白名單＝原有四個＋新加十八個，共 22，沒多沒少', (() => {
+// 補單打回 v2（2026-12-16）：白名單再加 REQ_REOPEN_ON（有設才帶、原值）
+check('R1a', 'REQ_REOPEN_ON：有設 → 原值帶出去', pull({ REQ_REOPEN_ON: '1' }), { REQ_REOPEN_ON: '1' });
+check('R1b', 'REQ_REOPEN_ON：沒設（其他新鍵都有設）→ 不帶這個鍵', Object.prototype.hasOwnProperty.call(pull(NEW_KEYS), 'REQ_REOPEN_ON'), false);
+check('G7', '白名單＝原有四個＋新加十八個＋REQ_REOPEN_ON，共 23，沒多沒少', (() => {
   const m = make({ now: NOW, props: { RELAY_KEY: KEY }, self: { roster: [ME], events: [] } }); m.run(R('apps-script/RelayG.gs'));
   return m.sb.RELAYG_PROPS_.slice().sort();
-})(), Object.keys(OLD_KEYS).concat(Object.keys(NEW_KEYS)).sort());
+})(), Object.keys(OLD_KEYS).concat(Object.keys(NEW_KEYS), ['REQ_REOPEN_ON']).sort());
 
 // ② 沒設任何新鍵的店：回應跟修改前逐字相同（原有四個鍵、特例鍵、白名單外的鍵都設著也一樣）
 {
