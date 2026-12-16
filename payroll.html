@@ -3843,8 +3843,8 @@ function empWarnMark(){   // 同仁名單比對有新結果：清單裡的「待
     if(ev.key==='Escape'&&empOpenIdx()>=0){ ev.stopPropagation(); empClose(); return; }
     if(ev.key==='Tab'){ const card=empModalCard();   // 抽屜開著：游標只在編輯欄裡繞（最後一個再按 Tab 回第一個，Shift+Tab 反過來）
       if(card&&card.contains(ev.target)){ const fs=Array.prototype.filter.call(card.querySelectorAll('input,select,textarea,button,[tabindex]:not([tabindex="-1"])'),x=>!x.disabled&&x.offsetParent!==null);
-        if(fs.length){ const a=document.activeElement, f=fs[0], l=fs[fs.length-1];
-          if(ev.shiftKey&&a===f){ ev.preventDefault(); l.focus(); } else if(!ev.shiftKey&&a===l){ ev.preventDefault(); f.focus(); } } } return; }
+        if(fs.length){ const i=fs.indexOf(document.activeElement), n=fs.length;   // 自己算下一個（Safari 預設 Tab 不會停在按鈕上，靠瀏覽器原本的順序鎖不住）
+          ev.preventDefault(); fs[i<0?(ev.shiftKey?n-1:0):(i+(ev.shiftKey?n-1:1))%n].focus(); } } return; }
     if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches&&ev.target.matches('tr.emprow')){ ev.preventDefault(); const i=ev.target.dataset.k?empIdxByKey(ev.target.dataset.k):Number(ev.target.dataset.i); if(i<0){ renderEmp(); return; } empOpen(i); }
   });
   el.addEventListener('change',empDirtyUi);
