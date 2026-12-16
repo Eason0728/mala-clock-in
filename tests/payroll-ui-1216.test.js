@@ -1,0 +1,269 @@
+/* 薪酬頁改版（2026-12-16，只改畫面）的守門測試。不開瀏覽器，抓 payroll.html 的原始碼與純函式出來跑。
+ *  (a) 改版前主線（134ce99）所有 p.hint 說明原文、note warn 操作警告，改版後一個字都還在
+ *  (b) 改版前所有 onclick／onchange 用到的函式名，改版後函式都還在、而且還有人叫得到（入口）
+ *  (c) 改版前員工設定每個欄位（EF 的每個鍵、編號、正職、在職），改版後的編輯欄都還有；而且每個人的欄位集合跟改版前一模一樣
+ *  (d) stepStates：每一格的狀態字（算不出來＝「—」）
+ *  (e) 握手：舊殼（沒回 steps）不畫進度條；新殼回 steps 才畫；獨立網址不畫；來源、origin 不對的訊息不理；點進度條只送 dzy-payroll-go
+ *  (f) 不更動送出內容：renderEmp 的輸出沒有 onclick（事件走委派）、欄位 onchange 與改版前逐字相同
+ * 全部虛構資料（測試一…）。 */
+'use strict';
+const fs = require('fs'), path = require('path'), vm = require('vm'), cp = require('child_process');
+const H = fs.readFileSync(path.join(__dirname, '..', 'payroll.html'), 'utf8');
+const FIX = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'payroll-hints-134ce99.json'), 'utf8'));
+let pass = 0, fail = 0;
+const ok = (c, n, extra) => { c ? pass++ : fail++; console.log((c ? '✓ ' : '✗ ') + n + (c || extra === undefined ? '' : '  ' + JSON.stringify(extra).slice(0, 400))); };
+const eq = (g, w, n) => ok(JSON.stringify(g) === JSON.stringify(w), n, { got: g, want: w });
+
+/* 改版前的主線檔：優先用 git（釘死 134ce99），拿不到（淺層複製）就只用 fixtures 裡抄下來的原文 */
+let OLD = null;
+try { OLD = cp.execFileSync('git', ['show', '134ce99:payroll.html'], { cwd: path.join(__dirname, '..'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }); } catch (e) { OLD = null; }
+console.log(OLD ? '（用 git 取得 134ce99 的 payroll.html）' : '（git 裡沒有 134ce99，改用 tests/fixtures/payroll-hints-134ce99.json；(b)(c) 的對照用不了、跳過）');
+
+const slice = (src, a, b) => { const i = src.indexOf(a); if (i < 0) throw new Error('找不到 ' + a); const j = src.indexOf(b, i); if (j < 0) throw new Error('找不到結尾 ' + b); return src.slice(i, j + b.length); };
+const decode = (s) => s;
+
+/* ══ (a) 說明原文 ══ */
+console.log('\n══ (a) 說明原文一個字都沒少 ══');
+{
+  const newHints = [...H.matchAll(/<p class="hint"[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1]);
+  const newNotes = [...H.matchAll(/<div class="note warn"[^>]*>([\s\S]*?)<\/div>/g)].map((m) => m[1]);
+  const lostH = FIX.hints.filter((h) => newHints.indexOf(h) < 0);
+  ok(FIX.hints.length >= 24, '抄下來的原文有 ' + FIX.hints.length + ' 段 p.hint');
+  eq(lostH.map((h) => h.slice(0, 30)), [], '改版前每一段 p.hint 原文（含 <b> 標記）在改版後都還在');
+  const lostN = FIX.notes_warn.filter((h) => newNotes.indexOf(h) < 0);
+  eq(lostN.map((h) => h.slice(0, 30)), [], '操作警告（note warn）原文都還在原位');
+  if (OLD) {
+    const oldH = [...OLD.matchAll(/<p class="hint"[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1]);
+    eq(oldH, FIX.hints, 'fixtures 抄的原文跟 git 134ce99 一致');
+  }
+  // 有收起來的說明：短提示要有，原文在 .hint-full 裡（程式搬元素，不改字）
+  ok(/function hintCollapse\(\)/.test(H) && /hint-full/.test(H) && /怎麼算的 ›/.test(H), '有「怎麼算的 ›」收合程式');
+  ok((H.match(/data-short="/g) || []).length >= 15, '長說明都有一行短提示（data-short）');
+  // 月中試算黃框：原文收進展開，字沒改
+  ok(H.includes('正職本薪與津貼照已過天數折算，加班、扣款、計時時數只算主管已核定的。整個月過完後自動改成整月數字，才能鎖定。'), '月中試算原文收在展開裡');
+  ok(/asof-line/.test(H) && /asofToggle\(this\)/.test(H), '月中試算改成一行＋怎麼算的');
+}
+
+/* ══ (b) 函式入口 ══ */
+console.log('\n══ (b) 改版前 onclick／onchange 用到的函式，改版後都還在 ══');
+if (OLD) {
+  const names = (src) => {
+    const out = new Set();
+    for (const m of src.matchAll(/\bon(?:click|change|input)\s*=\s*"((?:[^"\\]|\\.)*)"/g)) {
+      const body = m[1].replace(/\$\{[^}]*\}/g, '0');
+      for (const f of body.matchAll(/(^|[^.\w$])([A-Za-z_$][\w$]*)\s*\(/g)) out.add(f[2]);
+    }
+    return out;
+  };
+  const SKIP = new Set(['if', 'function', 'confirm', 'alert', 'prompt', 'Number', 'String', 'parseFloat', 'parseInt', 'Event', 'event', 'n', 'this', 'setTimeout', 'JSON', 'Math']);
+  const oldN = [...names(OLD)].filter((x) => !SKIP.has(x));
+  const defined = (x) => new RegExp('(?:async\\s+)?function\\s+' + x.replace('$', '\\$') + '\\s*\\(|(?:const|let|var)\\s+' + x.replace('$', '\\$') + '\\s*=').test(H);
+  const callCount = (x) => (H.match(new RegExp('(?<![\\w$.])' + x.replace('$', '\\$') + '\\s*\\(', 'g')) || []).length;
+  const miss = oldN.filter((x) => !defined(x));
+  eq(miss, [], '改版前 handler 叫到的函式（共 ' + oldN.length + ' 個）改版後都還有定義');
+  // 入口＝除了函式自己的定義，還有地方叫它（onclick 或別的程式）
+  const orphan = oldN.filter((x) => callCount(x) < 2);
+  eq(orphan, [], '每個函式除了定義，還有地方叫得到（沒有變成孤兒）');
+  ok(oldN.indexOf('saveMaster') >= 0 && callCount('saveMaster') >= 2, 'saveMaster（原「儲存主檔」鈕）仍被「儲存」叫到');
+} else ok(true, '（沒有 git 134ce99，跳過）');
+
+/* ══ (c) 員工設定欄位 ══ */
+console.log('\n══ (c) 員工設定：每個欄位編輯欄都還有 ══');
+function renderEmpHtml(src, master, extra) {
+  let cap = '';
+  const sb = Object.assign({
+    String, Object, Array, Number, Math, JSON, RegExp, MASTER: master, ATT: {}, CFG: {}, HAS_CLOCK: true,
+    isFT: (e) => String(e.is_full_time) === 'true', n: (v) => { const x = parseFloat(v); return isNaN(x) ? 0 : x; },
+    $: (id) => id === 'empList' ? { set innerHTML(v) { cap = v; }, get innerHTML() { return cap; } } : { disabled: false, title: '', set textContent(v) {} },
+  }, extra || {});
+  vm.createContext(sb);
+  vm.runInContext([slice(src, 'const esc=s=>String', ".replace(/'/g,'&#39;');"), slice(src, 'const EF=[', '];'), slice(src, 'function renderEmp(){', "\n  }).join('');\n}")].join('\n'), sb);
+  vm.runInContext('renderEmp()', sb);
+  return cap;
+}
+const M = [
+  { emp_id: 'T01', name: '測試一', is_full_time: 'true', base: 30000, wage: 0, active: 'true', health_ins: 500, health_dep: 1, hire_date: '2024-01-15', job_allow: 1000, labor_ins: 800 },
+  { emp_id: 'T02', name: '測試二', is_full_time: 'false', base: 0, wage: 200, active: 'true', health_ins: 300, hire_date: '2024-02-15' },
+  { emp_id: 'T03', name: '測試三', is_full_time: 'false', wage: 190, active: 'false' },
+];
+const newHtml = renderEmpHtml(H, JSON.parse(JSON.stringify(M)));
+{
+  const EFKEYS = [...slice(H, 'const EF=[', '];').matchAll(/\['([a-z_]+)'/g)].map((m) => m[1]);
+  const keysOf = (html, i) => [...new Set([...html.matchAll(new RegExp("MASTER\\[" + i + "\\]\\['([a-z_]+)'\\]", 'g')).map((m) => m[1])])].sort();
+  ok(EFKEYS.length >= 22, '欄位表 EF 有 ' + EFKEYS.length + ' 個鍵');
+  if (OLD) {
+    const oldHtml = renderEmpHtml(OLD, JSON.parse(JSON.stringify(M)));
+    const OEF = [...slice(OLD, 'const EF=[', '];').matchAll(/\['([a-z_]+)'/g)].map((m) => m[1]);
+    eq(EFKEYS, OEF, '欄位表 EF 跟改版前相同（一個不多一個不少）');
+    for (let i = 0; i < 3; i++) eq(keysOf(newHtml, i), keysOf(oldHtml, i), '第 ' + (i + 1) + ' 位：編輯欄的欄位集合跟改版前逐項相同');
+    for (const k of ['emp_id', 'is_full_time', 'active']) ok(newHtml.includes('MASTER[0].' + k + '=') && oldHtml.includes('MASTER[0].' + k + '='), '編號／正職／在職控制項還在：' + k);
+    // 每個欄位的 onchange 與改版前逐字相同
+    const oc = (html) => [...html.matchAll(/onchange="(MASTER\[\d+\][^"]*)"/g)].map((m) => m[1]).sort();
+    eq(oc(newHtml), oc(oldHtml), '所有 onchange 寫入 MASTER 的內容跟改版前逐字相同（送出的內容沒變）');
+  }
+  const ftKeys = keysOf(newHtml, 0), ptKeys = keysOf(newHtml, 1);
+  ok(EFKEYS.every((k) => ftKeys.indexOf(k) >= 0 || ptKeys.indexOf(k) >= 0), 'EF 每個鍵，正職或計時的編輯欄至少一邊有');
+  for (const t of ['薪資', '扣項', '公司負擔', '日期與帳戶']) ok(newHtml.includes('<h3 class="ec-h">' + t + '</h3>'), '編輯欄有「' + t + '」一段');
+  ok(newHtml.includes('data-act="save"') && newHtml.includes('data-act="cancel"') && newHtml.includes('>儲存<') && newHtml.includes('>取消<'), '編輯欄底部有「儲存」「取消」');
+  ok(!/\sonclick\s*=/.test(newHtml.replace(/&lt;[\s\S]*?&gt;/g, '')), 'renderEmp 輸出沒有 onclick（開關走事件委派，轉義測試不受影響）');
+  // 清單：一人一行，欄位依序 同仁、底薪、時薪、職務加給、勞保、健保、匯款帳戶
+  ok(/<th class="l">同仁<\/th><th>底薪<\/th><th>時薪<\/th><th>職務加給<\/th><th>勞保<\/th><th>健保<\/th><th class="l">匯款帳戶<\/th>/.test(newHtml), '清單欄位：同仁、底薪、時薪、職務加給、勞保、健保、匯款帳戶');
+  eq((newHtml.match(/<tr class="emprow/g) || []).length, 3, '三位同仁各一行');
+  ok(/<td>500<\/td>|<td>1,000<\/td>/.test(newHtml) && newHtml.includes('<td>1,000</td>'), '健保欄＝每月扣款：500 × 2 口＝1,000（沒有 ym／hdepVal 的沙盒照 2026-12 起算）');
+  ok(newHtml.includes('停用'), '停用的同仁在清單上有「停用」標籤');
+  // 轉義：姓名放惡意字串仍被轉義
+  const bad = renderEmpHtml(H, [{ emp_id: 'T09', name: '<img src=x onerror="__F=1">', is_full_time: 'true', base: 1, active: 'true' }]);
+  ok(!bad.includes('<img src=x') && bad.includes('&lt;img src=x onerror=&quot;__F=1&quot;&gt;'), '姓名酬載整串轉義（清單、編輯欄標題、欄位都是）');
+}
+
+/* ══ (d) stepStates ══ */
+console.log('\n══ (d) stepStates ══');
+{
+  const sb = { Object, Array, Number, String, Math, JSON };
+  vm.createContext(sb);
+  vm.runInContext(slice(H, 'function stepStates(S){', "\n  return on;\n}"), sb);
+  const st = (S) => JSON.parse(JSON.stringify(vm.runInContext('stepStates', sb)(S)));
+  const by = (a, id) => a.find((x) => x.id === id);
+  const act = (n) => Array.from({ length: n }, (_, i) => ({ emp_id: 'T' + i, name: '測試' + i, active: 'true' }));
+  const base = () => ({ fresh: true, ym: '2026-12', nowYm: '2026-12', status: 'draft', asof: null, hasClock: true, master: act(17), results: [], bonus: [], leaveMm: [], supDiffs: [], sync: null, redDays: 8, cfgBad: [] });
+  // 全部算不出來（讀取中／換店／讀取失敗＝fresh false）
+  { const a = st(Object.assign(base(), { fresh: false })); eq(a.map((x) => x.text), Array(8).fill('—'), 'fresh＝false（切店、換月、讀取中、讀取失敗）：八格全部「—」'); ok(a.every((x) => x.cls === 'na'), '而且都是灰色 na'); }
+  { const a = st(); eq(a.map((x) => x.text), Array(8).fill('—'), '什麼都沒給：八格全部「—」、不丟例外'); }
+  eq(st(base()).map((x) => x.id), ['emp', 'cfg', 'punch', 'att', 'bonus', 'run', 'slip', 'export'], '八格順序：emp、cfg、punch、att、bonus、run、slip、export');
+  // emp
+  { let a = by(st(base()), 'emp'); eq([a.text, a.cls], ['17 人', ''], 'emp：比對還沒回來只寫「17 人」');
+    a = by(st(Object.assign(base(), { sync: { ready: true, check: 1 } })), 'emp'); eq([a.text, a.cls], ['17 人・1 人待確認', 'wn'], 'emp：比對回來、1 人待確認＝橘');
+    a = by(st(Object.assign(base(), { sync: { ready: true, check: 0 } })), 'emp'); eq([a.text, a.cls], ['17 人', 'ok'], 'emp：比對沒有待確認＝綠勾');
+    a = by(st(Object.assign(base(), { master: [] })), 'emp'); eq([a.text, a.cls], ['還沒有人', 'wn'], 'emp：沒有在職的人＝橘');
+    a = by(st(Object.assign(base(), { master: [{ active: 'false' }, { active: 'true' }] })), 'emp'); eq(a.text, '1 人', 'emp：停用的不算'); }
+  // cfg
+  { let a = by(st(base()), 'cfg'); eq([a.text, a.cls], ['已設定', 'ok'], 'cfg：紅字天數有＝已設定綠勾');
+    a = by(st(Object.assign(base(), { redDays: null })), 'cfg'); eq([a.text, a.cls], ['缺紅字天數', 'wn'], 'cfg：紅字天數空白＝橘、寫缺什麼');
+    a = by(st(Object.assign(base(), { redDays: undefined })), 'cfg'); eq(a.text, '缺紅字天數', 'cfg：這個月沒有紅字天數那一列＝缺');
+    a = by(st(Object.assign(base(), { redDays: 0 })), 'cfg'); eq([a.text, a.cls], ['已設定', 'ok'], 'cfg：紅字 0 天是合法值');
+    a = by(st(Object.assign(base(), { redDays: 'abc' })), 'cfg'); eq(a.text, '缺紅字天數', 'cfg：紅字天數不是數字＝缺');
+    a = by(st(Object.assign(base(), { cfgBad: ['每日基本工時'] })), 'cfg'); eq(a.text, '缺每日基本工時', 'cfg：必要參數不是正數也寫出來');
+    a = by(st(Object.assign(base(), { redDays: null, cfgBad: ['每日基本工時'] })), 'cfg'); eq(a.text, '缺紅字天數、每日基本工時', 'cfg：缺兩樣都寫'); }
+  // punch
+  { const asof = { as_of: '2026-12-15', days_elapsed: 15, days_in_month: 31, unapproved: [] };
+    let a = by(st(Object.assign(base(), { asof, results: [{ emp_id: 'T0' }] })), 'punch'); eq([a.text, a.cls], ['已帶入 12/15', 'ok'], 'punch：月中＝已帶入 12/15（讀 ASOF.as_of）');
+    a = by(st(Object.assign(base(), { ym: '2026-11', asof: null, results: [{ emp_id: 'T0' }] })), 'punch'); eq([a.text, a.cls], ['整月已帶入', 'ok'], 'punch：過去月份有算過＝整月已帶入');
+    a = by(st(Object.assign(base(), { ym: '2026-11', asof: null, results: [] })), 'punch'); eq(a.text, '—', 'punch：過去月份但沒算過＝「—」（不猜）');
+    a = by(st(Object.assign(base(), { ym: '2027-01', asof: null, results: [{ emp_id: 'T0' }] })), 'punch'); eq(a.text, '—', 'punch：未來的月份＝「—」');
+    a = by(st(Object.assign(base(), { hasClock: false })), 'punch'); eq(a.text, '手動輸入', 'punch：沒連打卡系統的門市＝手動輸入');
+    a = by(st(Object.assign(base(), { asof: { day1: true } })), 'punch'); eq(a.text, '—', 'punch：1 號還沒有昨天＝「—」'); }
+  // att
+  { const asof = { as_of: '2026-12-15', unapproved: [{ emp_id: 'T1', name: '測試一', date: '2026-12-10' }, { emp_id: 'T1', name: '測試一', date: '2026-12-11' }, { emp_id: 'T2', name: '測試二', date: '2026-12-12' }] };
+    let a = by(st(Object.assign(base(), { asof })), 'att'); eq([a.text, a.cls], ['2 人要補', 'wn'], 'att：有打卡沒核定，同一人多天只算 1 人');
+    a = by(st(Object.assign(base(), { leaveMm: [{ emp_id: 'T3', name: '測試三' }], supDiffs: [{ emp_id: 'T4' }], results: [{ emp_id: 'T5', name: '測試五', ot_info: { missing: ['2026-12-01'] } }, { emp_id: 'T6', name: '測試六', ot_info: { missing: ['2026-12-01'], sched_free: true } }, { emp_id: 'T7', name: '測試七', ot_info: { comp_over_h: 2 } }, { emp_id: 'T8', name: '測試八', ot_info: { ot_form_missing: [{ date: '2026-12-02' }] } }] })), 'att');
+    eq(a.text, '5 人要補', 'att：請假單對不上、跨店手填差異、班表查不到（沒出勤資料的不算）、補休抵不掉、缺加班單，各自算人');
+    a = by(st(base()), 'att'); eq([a.text, a.cls], ['—', 'na'], 'att：沒有任何提醒＝「—」，不亂打綠勾');
+    a = by(st(Object.assign(base(), { status: 'final', results: [{ emp_id: 'T0' }] })), 'att'); eq([a.text, a.cls], ['已核定', 'ok'], 'att：已鎖定月份＝已核定綠勾（鎖定時這些檢查都過了）'); }
+  // bonus
+  { let a = by(st(base()), 'bonus'); eq([a.text, a.cls], ['還沒填', ''], 'bonus：沒登記＝還沒填（灰）');
+    a = by(st(Object.assign(base(), { bonus: [{ emp_id: 'T1' }, { emp_id: 'T1' }, { emp_id: 'T2' }] })), 'bonus'); eq([a.text, a.cls], ['已登記 2 人', 'ok'], 'bonus：有登記＝已登記 N 人（同一人多筆算 1 人）'); }
+  // run
+  { const r1 = [{ emp_id: 'T0' }];
+    let a = by(st(base()), 'run'); eq(a.text, '還沒算', 'run：還沒有結果＝還沒算');
+    a = by(st(Object.assign(base(), { results: r1 })), 'run'); eq(a.text, '草稿', 'run：整月草稿');
+    a = by(st(Object.assign(base(), { results: r1, asof: { as_of: '2026-12-15' } })), 'run'); eq(a.text, '月中試算', 'run：月中試算');
+    a = by(st(Object.assign(base(), { results: r1, status: 'final' })), 'run'); eq([a.text, a.cls], ['已鎖定', 'ok'], 'run：已鎖定＝綠勾'); }
+  // slip／export
+  { const a = st(Object.assign(base(), { results: [{ emp_id: 'T0' }], status: 'final' })); eq([by(a, 'slip').text, by(a, 'export').text], ['—', '—'], 'slip、export：沒有可靠資料＝「—」'); }
+  // 純函式：不改傳進來的東西
+  { const S = base(); S.master = act(2); const before = JSON.stringify(S); st(S); eq(JSON.stringify(S), before, '純函式：不改傳進來的資料'); }
+  ok(!/post\(|bridgeCall|fetch\(/.test(slice(H, 'function stepStates(S){', "\n  return on;\n}")), 'stepStates 裡沒有任何請求');
+  ok(!/post\(|bridgeCall|fetch\(/.test(slice(H, 'function stepsInput(){', '\n}')), 'stepsInput 只讀記憶體、沒有請求');
+}
+
+/* ══ (e) 握手 ══ */
+console.log('\n══ (e) 握手：舊殼、新殼、獨立網址 ══');
+{
+  const ORIGIN = 'https://dzy.mozhuting.com';
+  function world(embed) {
+    const sent = [], listeners = [];
+    const mkEl = () => ({ hidden: true, innerHTML: '', _l: {}, addEventListener(t, f) { this._l[t] = f; }, querySelector() { return null; }, scrollWidth: 0, clientWidth: 0 });
+    const els = { stepBar: mkEl(), hdLinks: mkEl(), hdLinks2: mkEl(), permPop: mkEl() };
+    const parent = { postMessage: (m, o) => sent.push({ m, o }) };
+    const win = { addEventListener: (t, f) => { if (t === 'message') listeners.push(f); }, parent: embed ? parent : null };
+    if (!embed) win.parent = win;
+    const sb = {
+      String, Object, Array, Number, Math, JSON, RegExp, Date, Intl, setTimeout: (f) => { f(); return 1; }, clearTimeout() {},
+      window: win, document: { documentElement: { classList: { add() {} } }, querySelector: () => ({ dataset: { p: 'run' } }) },
+      $: (id) => els[id] || null, EMBED: embed, DZY_ORIGIN: ORIGIN, scopeLimited: () => false,
+      esc: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+      STORE: 'CF', ym: () => '2026-12', HOL: { '2026-12': 8 }, CFG: {}, CFG_POS: {}, ATT_KEY: '', MASTER_ST: '', LOAD_INFLIGHT: null, monUnsure: () => false, STATUS: 'draft', ASOF: null, HAS_CLOCK: true,
+      MASTER: [], RESULTS: [], BONUS: [], LEAVE_MM: [], SUPA: null, SYNC_ROSTER: null, SYNC_KEY: '', SYNC_CNT: null, syncCurStore: () => 'CF',
+    };
+    vm.createContext(sb);
+    vm.runInContext(slice(H, 'let TOPUI_T=0;', "  ['stepBar','hdLinks','hdLinks2'].forEach(id=>{ const el=$(id); if(el) el.addEventListener('click',h); });\n})();") + '\n;this.__x={get CAN(){return STEPS_CAN}, topUiRender, topUiGo};', sb);
+    return { sb, sent, listeners, els, parent };
+  }
+  const fire = (w, e) => w.listeners.forEach((f) => f(e));
+  const can = ['emp', 'cfg', 'punch', 'att', 'bonus', 'run', 'slip', 'export', 'dash', 'attexp', 'oplog', 'guide'];
+  // 1) 新頁面＋舊殼：沒收到 steps → 不畫（選單仍由殼畫）
+  { const w = world(true); w.sb.__x.topUiRender();
+    ok(w.els.stepBar.hidden && w.els.hdLinks.hidden && w.els.hdLinks2.hidden, '舊殼（沒回 steps）：進度條、小連結都不畫');
+    fire(w, { source: w.parent, origin: ORIGIN, data: { type: 'dzy-payroll-nav', v: 1, p: 'run' } });
+    ok(w.els.stepBar.hidden, '收到 dzy-payroll-nav 不會讓進度條出現（只有 steps 才會）'); }
+  // 2) 新頁面＋新殼：收到 steps 才畫；只畫 can 裡的分頁
+  { const w = world(true);
+    fire(w, { source: w.parent, origin: ORIGIN, data: { type: 'dzy-payroll-steps', v: 1, can } });
+    ok(!w.els.stepBar.hidden && !w.els.hdLinks.hidden, '新殼：收到 steps 後畫進度條與小連結');
+    const ids = [...w.els.stepBar.innerHTML.matchAll(/data-go="([a-z]+)"/g)].map((m) => m[1]);
+    eq(ids, ['emp', 'cfg', 'punch', 'att', 'bonus', 'run', 'slip', 'export'], '進度條八格依序');
+    ok(/class="stp[^"]*on"[^>]*data-go="run"[^>]*aria-current="step"/.test(w.els.stepBar.innerHTML), '目前這格（run）有 aria-current="step"、藍底 on');
+    const links = [...w.els.hdLinks.innerHTML.matchAll(/data-go="([a-z]+)"/g)].map((m) => m[1]);
+    eq(links, ['dash', 'attexp', 'oplog', 'guide'], 'can 沒有 group → 集團總覽不畫；其他小連結照順序');
+    ok(w.els.hdLinks.innerHTML.includes('薪資資料只有被開通「薪酬計算」權限的人看得到；所有修改都會記錄是誰做的。'), '手冊旁邊的提示含原句');
+    // 點進度條只送 go，不自己切
+    w.sb.__x.topUiGo('slip');
+    const go = w.sent.filter((x) => x.m.type === 'dzy-payroll-go');
+    eq(go.map((x) => [x.m, x.o]), [[{ type: 'dzy-payroll-go', v: 1, p: 'slip' }, ORIGIN]], '點進度條：送 dzy-payroll-go（v:1、p、targetOrigin 寫死）');
+    w.sb.__x.topUiGo('hack'); w.sb.__x.topUiGo('group');
+    eq(w.sent.filter((x) => x.m.type === 'dzy-payroll-go').length, 1, 'can 沒有的分頁（hack、group）不送'); }
+  // 3) 可看的分頁少：只畫能看的
+  { const w = world(true);
+    fire(w, { source: w.parent, origin: ORIGIN, data: { type: 'dzy-payroll-steps', v: 1, can: ['emp', 'run', 'group', 'nope', 5] } });
+    const ids = [...w.els.stepBar.innerHTML.matchAll(/data-go="([a-z]+)"/g)].map((m) => m[1]);
+    eq(ids, ['emp', 'run'], 'can 只有 emp、run → 只畫這兩格（不認得的 id、非字串丟掉）');
+    eq([...w.els.hdLinks.innerHTML.matchAll(/data-go="([a-z]+)"/g)].map((m) => m[1]), ['group'], 'can 有 group → 集團總覽才畫'); }
+  // 4) 來源不對的訊息不理
+  { const w = world(true);
+    fire(w, { source: w.parent, origin: 'https://evil.example', data: { type: 'dzy-payroll-steps', v: 1, can } });
+    fire(w, { source: {}, origin: ORIGIN, data: { type: 'dzy-payroll-steps', v: 1, can } });
+    fire(w, { source: w.parent, origin: ORIGIN, data: { type: 'dzy-payroll-steps', v: 2, can } });
+    fire(w, { source: w.parent, origin: ORIGIN, data: { type: 'dzy-payroll-steps', v: 1, can: 'run' } });
+    ok(w.els.stepBar.hidden, 'origin 不對、不是父頁、v 不對、can 不是陣列的 steps 訊息全部不理'); }
+  // 5) 獨立網址（?k=）：不是嵌入，不畫、不送任何訊息
+  { const w = world(false);
+    fire(w, { source: w.sb.window, origin: ORIGIN, data: { type: 'dzy-payroll-steps', v: 1, can } });
+    w.sb.__x.topUiRender(); w.sb.__x.topUiGo('run');
+    ok(w.els.stepBar.hidden && w.sent.length === 0, '獨立網址：不畫進度條與小連結、不送訊息（側欄照舊）'); }
+  // ready 訊息（既有 dzy-embed 測試的切法）：多了 steps:1
+  { const a = H.indexOf('const LOCAL_HOST='), b = H.indexOf("if(EMBED) window.parent.postMessage({type:'dzy-payroll-ready'");
+    const seg = H.slice(a, H.indexOf('\n', b) + 1);
+    const run = (framed, search) => { const sent = []; const parent = { postMessage: (m, o) => sent.push({ m, o }) }; const win = { addEventListener() {} }; win.parent = framed ? parent : win;
+      const ctx = { location: { hostname: 'eason0728.github.io', search }, document: { referrer: '' }, URL, URLSearchParams, setTimeout, clearTimeout, Date, window: win, ADMIN_KEY: new URLSearchParams(search).get('k') || '' };
+      vm.createContext(ctx); vm.runInContext(seg, ctx); return sent; };
+    eq(run(true, '?embed=dzy').map((x) => [x.m, x.o]), [[{ type: 'dzy-payroll-ready', v: 1, steps: 1 }, ORIGIN]], '嵌入：ready 訊息＝{type,v:1,steps:1}、targetOrigin 寫死');
+    eq(run(true, '?embed=dzy&k=abc').length, 0, '有 ?k= 的獨立網址：不送 ready'); }
+}
+
+/* ══ (f) 其他守住的東西 ══ */
+console.log('\n══ (f) 其他 ══');
+{
+  ok(/function masterEditLock\(on\)/.test(H) && /setAttribute\('inert',''\)/.test(H), 'masterEditLock（inert）還在');
+  ok(/#empList/.test(slice(H, 'function masterEditLock(on){', '\n}')) || /p-emp/.test(slice(H, 'function masterEditLock(on){', '\n}')), 'masterEditLock 鎖的還是整個員工設定分頁（#p-emp）');
+  ok(/html\.embed\[data-fz="3"\]\{--fz:1\.3/.test(H), 'html.embed 的 --fz 放大還在');
+  ok(/html\.embed\.ui-new\{--bg:#f5f5f7/.test(H), 'html.embed.ui-new 配色還在');
+  ok(/@media print\{[^}]*\.sidebar,\.topbar,\.noprint\{display:none!important\}/.test(H), '列印規則還在（頁頂、側欄不印）');
+  ok(/onclick="toggleLock\(\)"/.test(H) && /onclick="doCalc\(\)"/.test(H), '重新計算、鎖定本月仍直接叫 doCalc／toggleLock');
+  ok(/aria-disabled/.test(H) && !/lb\.disabled=true.*aria-disabled/.test(H), '月中鎖不了＝aria-disabled（看起來灰，點了仍走 toggleLock 的擋法）');
+  ok(/id="storeSel" onchange="switchStore\(this\.value\)"/.test(H) && /id="ym"/.test(H) && /id="lock"/.test(H), '#storeSel、#ym、#lock 與 onchange 保留');
+  ok(/class="mspin"/.test(H) && /class="mload-txt"/.test(H), '讀取中轉圈與文字保留');
+  ok(/aria-current="step"/.test(H), '進度條目前那格 aria-current="step"');
+}
+
+console.log('\n' + (fail ? '❌ ' + fail + ' 項失敗，' : '✅ ') + pass + ' 項通過');
+process.exitCode = fail ? 1 : 0;

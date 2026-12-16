@@ -157,7 +157,7 @@ console.log('\n══ 6) 重算時送出的工時來源（前端）══');
       /ATT=r\.inputs\|\|\{\}[\s\S]{0,400}?clearAttDirty\(\);/.test(HTML), true);
   chk('  loadAtt 也有清（既有）', /ATT=r\.ok\?\(r\.inputs\|\|\{\}\):\{\};\s*\n\s*clearAttDirty\(\);/.test(HTML), true);
   chk('  切門市會問未存變更（原本只有切月份會問）',
-      /async function switchStore[\s\S]{0,200}?confirmLeaveAtt\('切換門市'\)/.test(HTML), true);
+      /async function switchStore[\s\S]{0,420}?confirmLeaveAtt\('切換門市'\)/.test(HTML), true);
   chk('  沒有未存變更 → 送 {}（以試算表為準）', sentWith(false), {});
   chk('  有未存變更 → 照送影本（行為不變）', sentWith(true), SUP);
   chk('  表單是上個月讀來的（這個月讀取失敗）、又有未存變更 → 也送 {}（不可以拿上個月的表單算這個月，2026-11-23）', sentWith(true, 'SSLGF|2026-07'), {});

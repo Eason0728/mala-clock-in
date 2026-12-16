@@ -295,25 +295,25 @@ html.embed.ui-new{--acc:#0071e3;--acc-soft:#f2f7fe;--lk:#0066cc}
 .asof-line .asof-row b{white-space:nowrap}
 .asof-line .asof-full{padding:0 14px 12px;border-top:1px solid rgba(107,78,0,.15);padding-top:10px}
 .asof-full[hidden]{display:none}
-#runCard{padding:0;overflow:hidden}
+.run-card{padding:0;overflow:hidden}
 .rc-head{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:calc(14px * var(--fz)) calc(20px * var(--fz)) 4px}
 .rc-head h2{font-size:calc(16px * var(--fz));font-weight:900;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .rc-act{display:flex;gap:8px;flex-wrap:wrap}
 .rc-act .btn{padding:calc(8px * var(--fz)) calc(16px * var(--fz));border-radius:10px;white-space:nowrap}
 .btn[aria-disabled="true"]{opacity:.45;cursor:default}
 .btn[aria-disabled="true"]:hover{background:var(--red)}
-#runCard>.hintbox{margin:0 calc(20px * var(--fz)) 10px}
-#runCard .rc-tbl{border-radius:0}
-#runTbl th{padding:8px 12px;white-space:nowrap}
-#runTbl td{padding:calc(9px * var(--fz)) 12px}
-#runTbl td.rn{white-space:normal;min-width:calc(150px * var(--fz))}
-#runTbl td.rn b{font-size:calc(14px * var(--fz))}
-#runTbl td.rn .tag{margin-left:6px;vertical-align:1px}
-#runTbl .rsub{display:block;font-weight:400;color:var(--muted);font-size:calc(12px * var(--fz));line-height:1.45}
-#runTbl .rsub b{font-weight:700;color:var(--ink);font-size:inherit}
-#runTbl td.pay{font-weight:900;font-size:calc(15px * var(--fz))}
-#runTbl td.dt{padding-left:4px}
-#runTbl tr.tot td{font-weight:800;background:#faf7f3;border-top:1.5px solid var(--line)}
+.run-card>.hintbox{margin:0 calc(20px * var(--fz)) 10px}
+.run-card .rc-tbl{border-radius:0}
+.run-tbl th{padding:8px 12px;white-space:nowrap}
+.run-tbl td{padding:calc(9px * var(--fz)) 12px}
+.run-tbl td.rn{white-space:normal;min-width:calc(150px * var(--fz))}
+.run-tbl td.rn b{font-size:calc(14px * var(--fz))}
+.run-tbl td.rn .tag{margin-left:6px;vertical-align:1px}
+.run-tbl .rsub{display:block;font-weight:400;color:var(--muted);font-size:calc(12px * var(--fz));line-height:1.45}
+.run-tbl .rsub b{font-weight:700;color:var(--ink);font-size:inherit}
+.run-tbl td.pay{font-weight:900;font-size:calc(15px * var(--fz))}
+.run-tbl td.dt{padding-left:4px}
+.run-tbl tr.tot td{font-weight:800;background:#faf7f3;border-top:1.5px solid var(--line)}
 .neg{color:var(--bad)}
 .lnk-d{font:inherit;font-size:calc(13px * var(--fz));font-weight:600;color:var(--lk);background:none;border:0;cursor:pointer;padding:4px 2px;white-space:nowrap;border-radius:6px}
 .lnk-d:hover{text-decoration:underline}
@@ -356,13 +356,14 @@ html.embed.ui-new .tag.pt{background:#f0f0f3;color:#55555b}
  .rs-c.rs-x{display:none}
  .rs-v{font-size:calc(19px * var(--fz))}
  .rs-s{display:none}
- #runCard{display:flex;flex-direction:column;padding:0 0 12px}
+ .asof-line .asof-s{order:3;flex:1 1 100%}
+ .run-card{display:flex;flex-direction:column;padding:0 0 12px}
  .rc-head{display:contents}
  .rc-head h2{order:0;padding:12px 14px 4px;width:100%}
  .hd-sp{display:none}
- #runCard>.hintbox{order:1;margin:0 14px 8px}
- #runCard .rc-tbl{order:2;overflow:visible}
- #runCard .rc-tbl>table{display:none}
+ .run-card>.hintbox{order:1;margin:0 14px 8px}
+ .run-card .rc-tbl{order:2;overflow:visible}
+ .run-card .rc-tbl>table{display:none}
  .runmob{order:3;display:block;padding:0 6px}
  .rc-act{order:4;display:flex;gap:8px;padding:10px 12px 0}
  .rc-act .btn{flex:1;height:44px;padding:0}
@@ -379,13 +380,13 @@ html.embed.ui-new .tag.pt{background:#f0f0f3;color:#55555b}
 }
 
 /* ── 1 員工設定（2026-12-16 改版）：藍底比對提示、一人一行清單、右邊編輯欄（寬度不夠時從右滑出）── */
-#staffSync{background:#f2f7fe;border:1px solid #cfe0f7;box-shadow:none;border-radius:12px;padding:calc(9px * var(--fz)) calc(14px * var(--fz));margin-bottom:12px}
+.sync-card{background:#f2f7fe;border:1px solid #cfe0f7;box-shadow:none;border-radius:12px;padding:calc(9px * var(--fz)) calc(14px * var(--fz));margin-bottom:12px}
 .syncline{display:flex;align-items:center;gap:4px calc(14px * var(--fz));flex-wrap:wrap;font-size:calc(13.5px * var(--fz))}
 .syncline .sl-t{font-size:calc(14px * var(--fz))}
 .syncline .hint-btn{font-size:calc(13.5px * var(--fz))}
-.emp-wrap{display:grid;grid-template-columns:minmax(0,1fr);gap:0 14px;align-items:start}
-.emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr) calc(344px * var(--fz))}
-#empList{display:contents}
+.emp-wrap{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;gap:0 14px;align-items:start}   /* 右邊編輯欄比清單高時，多出來的高度給第二列（清單那列），標題列不被撐開 */
+.emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr) calc(336px * var(--fz))}
+.emp-list{display:contents}
 .emp-top{grid-column:1;grid-row:1;margin-bottom:0;border-radius:16px 16px 0 0;border-bottom:0;box-shadow:none;padding:calc(14px * var(--fz)) calc(20px * var(--fz)) 2px}
 .emp-top .ch{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
 .emp-top .ch h2{font-size:calc(16px * var(--fz));font-weight:900;display:flex;align-items:center;gap:8px}
@@ -394,11 +395,13 @@ html.embed.ui-new .tag.pt{background:#f0f0f3;color:#55555b}
 .emp-top>.hintbox{margin:6px 0 4px}
 .emp-listcard{grid-column:1;grid-row:2;padding:0;margin-bottom:18px;border-radius:0 0 16px 16px;border-top:1px solid var(--line);overflow:hidden}
 .emp-listcard .scroll{border-radius:0}
-.emp-tbl th,.emp-tbl td{padding:calc(9px * var(--fz)) 12px}
-.emp-tbl td.rn{white-space:normal;min-width:calc(140px * var(--fz))}
+.emp-tbl th,.emp-tbl td{padding:calc(9px * var(--fz)) 8px}
+.emp-tbl th:first-child,.emp-tbl td:first-child{padding-left:14px}
+.emp-tbl th:last-child,.emp-tbl td:last-child{padding-right:14px}
+.emp-tbl td.rn{white-space:normal;min-width:calc(120px * var(--fz))}
 .emp-tbl td.rn b{font-size:calc(14px * var(--fz))}
 .emp-tbl td.rn .tag{margin-left:6px;vertical-align:1px}
-.emp-tbl .rsub{display:block;font-weight:400;color:var(--muted);font-size:calc(12px * var(--fz));line-height:1.45;white-space:nowrap}
+.emp-tbl .rsub{display:block;font-weight:400;color:var(--muted);font-size:calc(12px * var(--fz));line-height:1.45}
 .emp-tbl td.bk{white-space:nowrap}
 tr.emprow{cursor:pointer}
 tr.emprow:hover td{background:#f7faff}
@@ -439,6 +442,9 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 @media(max-width:860px){
  .emp-card{width:100%;border-radius:0}
  .emp-top{padding:12px 14px 2px}
+ .emp-top .ch h2{width:100%}
+ .emp-top .ch .hd-sp{display:none}
+ .emp-top .ch .btn{flex:1;min-height:44px;padding:0 10px}
  .emp-tbl th:nth-child(n+4),.emp-tbl td:nth-child(n+4){display:none}
 }
 </style>
@@ -566,7 +572,7 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 <section class="panel" id="p-run">
   <div class="runsum" id="runStats"></div>
   <div id="asofBox"></div>
-  <div class="card" id="runCard">
+  <div class="card run-card" id="runCard">
     <div class="rc-head">
       <h2>當月薪資總覽 <span id="baseHint" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
       <span class="hd-sp"></span>
@@ -576,7 +582,7 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
       </div>
     </div>
     <p class="hint" data-short="工時從打卡系統的核定紀錄歸集，金額四捨五入到元；本月數字每天早上更新、只算到昨天。">工時直接從打卡系統的核定紀錄歸集，不需人工搬。金額四捨五入到元。本月的數字每天早上自動更新、只算到昨天；整個月過完才是整月數字。</p>
-    <div class="scroll rc-tbl"><table id="runTbl"></table></div>
+    <div class="scroll rc-tbl"><table id="runTbl" class="run-tbl"></table></div>
     <div class="runmob" id="runMob"></div>
   </div>
   <div class="card" id="costCard" style="display:none">
@@ -672,7 +678,7 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
        顯示與否只交給分頁切換（.panel.on），這個框自己的 style.display 仍只管載入中／失敗／沒資料，兩邊互不蓋掉；
        載入與自動同步照舊在開頁、換門市／月份時背景跑（loadStaffSync），不看現在停在哪一頁。
        noprint：列印時不印這個框（2026-11-01 e2e 抓到會多印一頁） -->
-  <div class="card noprint" id="staffSync" style="display:none"></div>
+  <div class="card noprint sync-card" id="staffSync" style="display:none"></div>
   <!-- 員工設定（2026-12-16 改版）：左邊一人一行清單，點一行開右邊編輯欄（頁面寬不夠時改成從右滑出的抽屜）。#empList 由 renderEmp 畫（清單＋每人一張編輯欄，同時間只開一張） -->
   <div class="emp-wrap">
     <div class="card emp-top">
@@ -685,7 +691,7 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
     <p class="hint" data-short="填一次就固定，之後只有調薪或新人才要動；正職用底薪＋加班費率，計時用時薪。">員工的基本固定資料（底薪／時薪／加班費率／各津貼／勞健保／宿舍／到職日）填一次就固定在這裡，之後只有調薪或新人才要動。正職用「底薪＋加班費率」，計時用「時薪」。填了到職／離職日才會做月中折算。</p>
     <p class="hint">第一次或有新人時按「<b>從打卡名冊建立</b>」——會用打卡系統的名冊自動帶出同仁（含正確員工編號，對得上工時），欄位先給空白／0，你再逐一填上金額後按「儲存主檔」。已存在的人不會被覆蓋。</p>
     </div>
-    <div id="empList"></div>
+    <div id="empList" class="emp-list"></div>
   </div>
 </section>
 
@@ -3630,7 +3636,7 @@ function empRestore(){   // 還原成打開時的值（原物件就地改，健�
 }
 /** 要離開目前這位（換人／關閉／新增／切店切月）：沒有未存的修改就放行；有就問，選繼續＝還原。回 true＝可以繼續。 */
 function empLeaveOk(what){
-  try{ const ae=document.activeElement; if(ae&&ae.closest&&ae.closest('#empList')&&ae.blur) ae.blur(); }catch(e){}   // 還在打的字先提交（blur 會同步觸發 change）
+  try{ const ae=document.activeElement; if(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&ae.closest&&ae.closest('#empList')) ae.blur(); }catch(e){}   // 還在打的字先提交（blur 會同步觸發 change）
   if(!empDirty()){ if(EMP_SNAP&&EMP_SNAP.isNew){ empRestore(); renderEmp(); } return true; }
   const nm=String((MASTER[EMP_OPEN]||{}).name||'').trim()||'（未命名）';
   if(!confirm('「'+nm+'」的編輯欄有尚未儲存的修改。\n\n'+(what||'離開')+'會放棄這些修改（還原成打開時的值）。確定要繼續嗎？\n\n取消 → 回去按「儲存」')) return false;
@@ -3648,14 +3654,14 @@ function empOpen(i){
   if(!(i>=0&&i<MASTER.length)||empOpenIdx()===i) return;
   if(!empLeaveOk('換到別的同仁')) return;
   if(!(i>=0&&i<MASTER.length)) return;   // 剛才拿掉了新增還沒存的那一列
-  empStartEdit(i,false); renderEmp();
+  empStartEdit(i,false); empSync();   // 每一位的編輯欄本來就畫好了，只換開關（游標、捲動位置都不動）
   const c=document.querySelector('#empList .emp-card:not([hidden])');
   if(c&&window.matchMedia&&window.matchMedia('(max-width:1100px)').matches){ const f=c.querySelector('input'); if(f) f.focus(); }   // 抽屜模式：游標進編輯欄
 }
 function empClose(){ if(!empLeaveOk('關閉編輯欄')) return; EMP_OPEN=-1; EMP_SNAP=null; empSync(); }
 function empCancel(){ if(empOpenIdx()<0) return; const nw=EMP_SNAP.isNew; empRestore(); renderEmp(); empSync(); toast(nw?'已取消新增':'已還原成打開時的值'); }
 async function empSave(btn){
-  try{ const ae=document.activeElement; if(ae&&ae.closest&&ae.closest('#empList')&&ae.blur) ae.blur(); }catch(e){}
+  try{ const ae=document.activeElement; if(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&ae.closest&&ae.closest('#empList')) ae.blur(); }catch(e){}
   if(btn){ btn.disabled=true; btn.textContent='存取中…'; }
   let r=false;
   try{ r=await saveMaster(null); } finally{ if(btn&&btn.isConnected){ btn.disabled=false; btn.textContent='儲存'; } }
