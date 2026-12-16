@@ -98,7 +98,7 @@ MEAS = """()=>{
 try:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
-        b = pw.chromium.launch()
+        b = getattr(pw, os.environ.get('E2E_BROWSER', 'chromium')).launch()   # E2E_BROWSER=webkit 也可跑
         def open_page(w, p='run', fz='1', h=1400):
             ctx = b.new_context(viewport={'width': w, 'height': h}, locale='zh-TW'); pg = ctx.new_page()
             pg.on('dialog', lambda d: d.accept())   # 儲存主檔的確認框一律按確定

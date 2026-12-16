@@ -96,7 +96,7 @@ TABS = ['dash', 'group', 'emp', 'cfg', 'punch', 'att', 'bonus', 'run', 'slip', '
 try:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
-        b = pw.chromium.launch()
+        b = getattr(pw, os.environ.get('E2E_BROWSER', 'chromium')).launch()   # E2E_BROWSER=webkit 也可跑
         pg = b.new_page(viewport={'width': 1360, 'height': 900})
         errs, dialogs = [], []
         pg.on('pageerror', lambda e: errs.append(str(e)))
