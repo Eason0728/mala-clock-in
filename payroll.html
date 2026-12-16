@@ -13,6 +13,7 @@
    只有嵌在管理系統裡（html.embed）且收到 fz 才放大；獨立網址（?k=）永遠標準。畫面字級寫成 calc(原本px * var(--fz))，標準段 --fz:1 算出來跟改之前一樣。
    列印固定標準（下面 @media print 把兩個都壓回 1）；列印專用的 px（body.att-printing …）本來就不乘。 */
 html{--fz:1;--fz-tbl:1}
+:root{--acc:var(--red);--acc-soft:var(--gold-soft);--lk:var(--red)}   /* 新頁頂的重點色：舊外觀＝品牌紅／淡金；ui-new 換成藍（下面 html.embed.ui-new） */
 html.embed[data-fz="2"]{--fz:1.15;--fz-tbl:1.15}
 html.embed[data-fz="3"]{--fz:1.3;--fz-tbl:1.15}
 @media print{html,html.embed[data-fz]{--fz:1!important;--fz-tbl:1!important}}
@@ -46,18 +47,47 @@ body{font-family:"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);co
 .tbrow{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap}
 .topbar h1{font-size:calc(23px * var(--fz));font-weight:900;letter-spacing:-.01em}
 .topbar .sub{color:var(--muted);font-size:calc(13px * var(--fz));margin-top:3px}
-/* 薪資月份：顯眼大橫條，置中、含上/下月 */
-.monthbar{display:flex;align-items:center;justify-content:center;gap:14px;background:var(--card);
- border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:14px;
- padding:14px 18px;margin-top:14px;box-shadow:var(--shadow);flex-wrap:wrap}
-.monthbar .mcur{display:flex;align-items:center;gap:12px}
-.monthbar .ml{font-size:calc(13px * var(--fz));color:var(--muted);font-weight:800;white-space:nowrap}
-.monthbar input[type=month]{font:inherit;font-size:calc(24px * var(--fz));font-weight:900;border:0;background:none;color:var(--ink);
- width:auto;min-width:172px;text-align:center;padding:0}
-.monthbar input[type=month]:focus{outline:0}
+/* ── 頁頂（2026-12-16 改版）：第一行＝門市｜‹ 月份 ›｜狀態｜右邊小連結；第二行＝8 步進度條。字級一律 calc(px * var(--fz)) ── */
+.hdr1{display:flex;align-items:center;gap:10px calc(10px * var(--fz));margin-top:12px;flex-wrap:wrap}
+.hd-store{display:flex;align-items:center;gap:8px;min-width:0}
+.hd-store .ml{font-size:calc(13px * var(--fz));color:var(--muted);font-weight:800;white-space:nowrap}
+.hd-store select{width:auto;min-width:calc(120px * var(--fz));max-width:100%;font-size:calc(15px * var(--fz));font-weight:700;padding:calc(8px * var(--fz)) calc(12px * var(--fz));border-radius:10px;text-align:left}
+.hd-month{display:flex;align-items:center;gap:calc(8px * var(--fz));min-width:0}
+.hd-month .mcur{display:flex;align-items:center;gap:4px;min-width:0}
+.hd-month input[type=month]{font:inherit;font-size:calc(20px * var(--fz));font-weight:700;border:0;background:none;color:var(--ink);width:auto;min-width:0;text-align:center;padding:0 2px;cursor:pointer}
+.hd-month input[type=month]:focus-visible{outline:2px solid var(--gold);outline-offset:2px;border-radius:6px}
 .mstep{font:inherit;font-weight:800;font-size:calc(14px * var(--fz));border:1px solid var(--line);background:#fff;color:var(--ink);
  padding:10px 16px;border-radius:11px;cursor:pointer;white-space:nowrap}
 .mstep:hover{background:var(--gold-soft);border-color:var(--gold)}
+.mstep.ar{width:calc(38px * var(--fz));height:calc(38px * var(--fz));padding:0;font-size:calc(18px * var(--fz));line-height:1;border-radius:10px;display:inline-flex;align-items:center;justify-content:center}
+.hd-lock:empty{display:none}
+.hd-lock .tag{font-size:calc(13px * var(--fz));padding:3px 10px;border-radius:7px;white-space:nowrap}
+.hd-lock .tag.draft{background:#fff1dc;color:#8a4f00}
+.hd-sp{flex:1}
+.hd-links{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:2px calc(14px * var(--fz));position:relative}
+.hd-links[hidden],.hdr2[hidden]{display:none!important}
+.hlk{font:inherit;font-size:calc(14px * var(--fz));font-weight:600;border:0;background:none;color:var(--lk);cursor:pointer;padding:6px 2px;white-space:nowrap;border-radius:6px}
+.hlk:hover{text-decoration:underline}
+.hlk.on{color:var(--ink);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}
+.hlk:focus-visible,.stp:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.hlk-i{color:var(--muted);font-size:calc(16px * var(--fz))}
+.hlk-pop{position:absolute;right:0;top:100%;z-index:30;width:min(calc(320px * var(--fz)),100vw / 1.25 - 24px);background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:10px 12px;font-size:calc(12.5px * var(--fz));line-height:1.6;color:var(--ink);text-align:left}
+.hlk-pop[hidden]{display:none}
+.hd-links2{display:none}
+.hdr2{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(calc(104px * var(--fz)),1fr);margin:calc(12px * var(--fz)) 0 4px;background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+.stp{position:relative;font:inherit;color:inherit;text-align:left;border:0;border-left:1px solid #eeeef1;background:none;cursor:pointer;padding:calc(10px * var(--fz)) calc(12px * var(--fz)) calc(9px * var(--fz));min-width:0}
+.stp:first-child{border-left:0}
+.stp:hover{background:#faf8f5}
+.stp b{display:flex;align-items:center;gap:calc(7px * var(--fz));font-size:calc(14px * var(--fz));font-weight:700;white-space:nowrap}
+.stp i{width:calc(22px * var(--fz));height:calc(22px * var(--fz));border-radius:50%;font:normal 700 calc(12px * var(--fz))/calc(22px * var(--fz)) sans-serif;text-align:center;flex:none;background:#e8e8ed;color:#55555b}
+.stp small{display:block;color:var(--muted);font-size:calc(12px * var(--fz));line-height:1.35;margin:2px 0 0 calc(29px * var(--fz));overflow-wrap:anywhere}
+.stp .nm-s{display:none}
+.stp.ok i{background:#e6f4ea;color:var(--ok)}
+.stp.wn i{background:#fff1dc;color:#8a4f00}
+.stp.wn small{color:#8a4f00}
+.stp.on{background:var(--acc-soft)}
+.stp.on:after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--acc)}
+.stp.on i{background:var(--acc);color:#fff}
 /* 切換月份／計算時的讀取回饋（純視覺，不影響計算）*/
 .mspin{display:none;width:18px;height:18px;border:3px solid var(--gold-soft);border-top-color:var(--red);
  border-radius:50%;animation:mspin .7s linear infinite;flex:none;margin-left:4px}
@@ -222,8 +252,6 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px;borde
  #snapOv{padding:12px 16px 60px}#loadBar{margin:0 16px 12px}
  .slipcols{grid-template-columns:1fr}
  /* 手機版面（2026-10-26 巡檢）：body 有 zoom:1.25（字體放大，保留），窄螢幕要讓寬元素自己收縮，不可撐破整頁 */
- .monthbar .mcur{flex-wrap:wrap;justify-content:center;min-width:0;max-width:100%}
- .monthbar input[type=month]{font-size:calc(19px * var(--fz));min-width:0;max-width:100%}
  .grid2{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
  #exportDetail{overflow-x:auto;max-width:100%} #exportDetail table{min-width:100%}
  .qz-bd{min-height:0}
@@ -237,9 +265,20 @@ html.embed .topbar h1{display:none}   /* 管理系統頁頂已有「薪酬計算
 html.embed.ui-new{--bg:#f5f5f7;--ink:#1d1d1f;--black:#1d1d1f;--line:#e5e5ea;--muted:#6e6e73;--bad:#d70015;--shadow:0 1px 2px rgba(0,0,0,.04)}
 html.embed.ui-new body{-webkit-font-smoothing:antialiased}
 html.embed.ui-new .btn{--red:#0066cc;border-radius:10px}
-html.embed.ui-new .monthbar{border-left-color:#0066cc}
+html.embed.ui-new{--acc:#0071e3;--acc-soft:#f2f7fe;--lk:#0066cc}
 .asof-b{background:#fbf1d2;color:#6b4e00;border-radius:8px;padding:10px 12px;font-size:calc(13.5px * var(--fz));line-height:1.6;margin:0 0 10px}
 .asof-w{background:#fbe5e2;color:#8f2a21;border-radius:8px;padding:10px 12px;font-size:calc(13.5px * var(--fz));line-height:1.6;margin:0 0 10px}
+
+/* ── 分頁開頭的說明：一行短提示＋「怎麼算的 ›」 ── */
+.hintbox{margin:5px 0 12px}
+.hint-row{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap;color:var(--muted);font-size:calc(12.5px * var(--fz))}
+.hint-btn{font:inherit;font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--lk);background:none;border:0;cursor:pointer;padding:2px 0;white-space:nowrap;border-radius:5px}
+.hint-btn:hover{text-decoration:underline}
+.hint-btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.hint-full{margin-top:8px;padding:10px 12px;background:#faf8f5;border-radius:10px}
+.hint-full[hidden]{display:none}
+.hint-full p.hint{color:var(--muted);font-size:calc(12.5px * var(--fz));margin:0 0 8px}
+.hint-full p.hint:last-child{margin-bottom:0}
 </style>
 </head>
 <body>
@@ -274,24 +313,28 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
     </div>
   </aside>
   <div class="main-wrap">
-    <div class="topbar">
+    <div class="topbar" id="topbar">
       <div class="tbrow">
         <div>
           <h1>薪酬計算</h1>
           <div class="sub" id="topSub">選擇月份，計算與匯出同仁薪資</div>
         </div>
-        <span id="lock" style="margin-left:auto"></span>
       </div>
-      <div class="monthbar">
-        <div class="mcur" style="margin-right:auto">
-          <span class="ml">門市</span>
-          <select id="storeSel" onchange="switchStore(this.value)"
-            style="min-width:190px;font-size:calc(17px * var(--fz));font-weight:800;padding:8px 10px"></select>
+      <!-- 頁頂第一行（2026-12-16 改版）：門市｜‹ 月份 ›｜狀態標籤｜右邊小連結（嵌入且管理系統回了 dzy-payroll-steps 才畫）。#storeSel、#ym、#lock 與原本同 id、同 onchange -->
+      <div class="hdr1" id="hdr1">
+        <div class="hd-store"><span class="ml">門市</span><select id="storeSel" onchange="switchStore(this.value)" aria-label="門市"></select></div>
+        <div class="hd-month">
+          <button class="mstep ar" type="button" onclick="stepMonth(-1)" aria-label="上個月">‹</button>
+          <div class="mcur"><input type="month" id="ym" value="2026-06" aria-label="薪資月份"><span class="mspin" aria-hidden="true"></span><span class="mload-txt">讀取中…</span></div>
+          <button class="mstep ar" type="button" onclick="stepMonth(1)" aria-label="下個月">›</button>
         </div>
-        <button class="mstep" onclick="stepMonth(-1)">‹ 上個月</button>
-        <div class="mcur"><span class="ml">薪資月份</span><input type="month" id="ym" value="2026-06"><span class="mspin" aria-hidden="true"></span><span class="mload-txt">讀取中…</span></div>
-        <button class="mstep" onclick="stepMonth(1)">下個月 ›</button>
+        <span id="lock" class="hd-lock"></span>
+        <span class="hd-sp"></span>
+        <nav class="hd-links" id="hdLinks" aria-label="其他功能" hidden></nav>
       </div>
+      <!-- 頁頂第二行：8 步進度條（只有嵌入且收到 dzy-payroll-steps 才畫；舊殼沒有這則訊息＝仍由殼的分頁列當選單） -->
+      <div class="hdr2" id="stepBar" hidden></div>
+      <nav class="hd-links hd-links2" id="hdLinks2" aria-label="其他功能" hidden></nav>
     </div>
 
 <main>
@@ -305,7 +348,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>加班費占比</h2>
-    <p class="hint">加班費 ÷ 薪資費用小計。比例持續攀升代表人力吃緊。<b>支援時數會把正職的超時墊高</b>，可切換是否扣除。</p>
+    <p class="hint" data-short="加班費占薪資費用的比例；持續升高代表人力吃緊，可切換是否扣除支援時數。">加班費 ÷ 薪資費用小計。比例持續攀升代表人力吃緊。<b>支援時數會把正職的超時墊高</b>，可切換是否扣除。</p>
     <div class="mode" style="margin-bottom:12px">
       <button id="otModeAll" class="on" onclick="setOtMode(0)">含支援</button>
       <button id="otModeLocal" onclick="setOtMode(1)">扣除支援</button>
@@ -322,7 +365,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-group">
   <div class="card">
     <h2>集團總覽 <span id="groupYm" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">各門市當月人事成本並列與合計。口徑與人事成本分類一致：薪資費用＝應收−(請假扣款＋不足倒扣)，加上公司負擔＝人事總成本。</p>
+    <p class="hint" data-short="各門市當月人事成本並列與合計。">各門市當月人事成本並列與合計。口徑與人事成本分類一致：薪資費用＝應收−(請假扣款＋不足倒扣)，加上公司負擔＝人事總成本。</p>
     <div id="groupBody"></div>
   </div>
 </section>
@@ -362,7 +405,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   <div class="stats" id="runStats"></div>
   <div class="card">
     <h2>當月薪資總覽 <span id="baseHint" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">工時直接從打卡系統的核定紀錄歸集，不需人工搬。金額四捨五入到元。本月的數字每天早上自動更新、只算到昨天；整個月過完才是整月數字。</p>
+    <p class="hint" data-short="工時從打卡系統的核定紀錄歸集，金額四捨五入到元；本月數字每天早上更新、只算到昨天。">工時直接從打卡系統的核定紀錄歸集，不需人工搬。金額四捨五入到元。本月的數字每天早上自動更新、只算到昨天；整個月過完才是整月數字。</p>
     <div id="asofBox"></div>
     <div class="row" style="margin-bottom:14px">
       <button class="btn" id="calcBtn" onclick="doCalc()">重新計算</button>
@@ -372,7 +415,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card" id="costCard" style="display:none">
     <h2>人事成本分類（對應損益表）</h2>
-    <p class="hint">依損益表科目彙總本月人事成本，每一列都是可直接認列的實際金額。<b>薪資費用／正職</b>＝底薪 −（請假扣款＋不足倒扣）；正職的勞健保自付與宿舍代扣<b>另列為小計前的兩列減項</b>。<b>薪資費用／PT</b>＝計時同仁領到的全部（時薪＋跨店支援＋津貼），且已扣掉計時的請假／不足、勞健保自付與宿舍。<b>各列相加＝薪資費用小計＝全體實付總額</b>（對不上就是漏算或重複算）。勞健保自付額計入下方<b>保險成本</b>（公司代扣後要繳出去），宿舍代扣列為<b>租金收入</b>。正職才依項目分科目。獎金三類不分正職計時，一律獨立科目。公司負擔（勞健保、負責人、團險）另計於下方，兩者相加＝人事總成本。<br><b>跨店支援請款</b>是另一件事：向支援門市收款＝支援時數×每小時費率（2026-11 起看同仁原單位：總部 300、其他 250，不分加班；之前月份＝支援門市費率），<b>不影響</b>上方薪資費用。</p>
+    <p class="hint" data-short="依損益表科目彙總本月人事成本；各列相加＝全體實付總額。">依損益表科目彙總本月人事成本，每一列都是可直接認列的實際金額。<b>薪資費用／正職</b>＝底薪 −（請假扣款＋不足倒扣）；正職的勞健保自付與宿舍代扣<b>另列為小計前的兩列減項</b>。<b>薪資費用／PT</b>＝計時同仁領到的全部（時薪＋跨店支援＋津貼），且已扣掉計時的請假／不足、勞健保自付與宿舍。<b>各列相加＝薪資費用小計＝全體實付總額</b>（對不上就是漏算或重複算）。勞健保自付額計入下方<b>保險成本</b>（公司代扣後要繳出去），宿舍代扣列為<b>租金收入</b>。正職才依項目分科目。獎金三類不分正職計時，一律獨立科目。公司負擔（勞健保、負責人、團險）另計於下方，兩者相加＝人事總成本。<br><b>跨店支援請款</b>是另一件事：向支援門市收款＝支援時數×每小時費率（2026-11 起看同仁原單位：總部 300、其他 250，不分加班；之前月份＝支援門市費率），<b>不影響</b>上方薪資費用。</p>
     <div class="scroll"><table id="costTbl"></table></div>
     <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <button class="btn ghost" onclick="costAudit()">🧮 對帳檢查</button>
@@ -399,7 +442,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-attexp">
   <div class="card noprint">
     <h2>出勤紀錄匯出</h2>
-    <p class="hint">正式出勤紀錄（勞基法施行細則第 21 條：逐日記載至分鐘），供勞檢、稽核、同仁索取。資料來自打卡系統，唯讀；門市與月份跟著頁面最上方，再選一位同仁或「全部」。每人每月一張表，整月每天都列，Excel 一人一個工作表，PDF 一人一頁（A4，底部留員工／主管簽名）。</p>
+    <p class="hint" data-short="正式出勤紀錄，逐日記載至分鐘，供勞檢、稽核與同仁索取（唯讀）。">正式出勤紀錄（勞基法施行細則第 21 條：逐日記載至分鐘），供勞檢、稽核、同仁索取。資料來自打卡系統，唯讀；門市與月份跟著頁面最上方，再選一位同仁或「全部」。每人每月一張表，整月每天都列，Excel 一人一個工作表，PDF 一人一頁（A4，底部留員工／主管簽名）。</p>
     <div class="row" style="margin-bottom:12px;align-items:flex-end">
       <div class="fld"><label for="axWho">同仁</label><select id="axWho" onchange="renderAttExp()" style="min-width:calc(160px * var(--fz))"><option value="">全部</option></select></div>
       <button class="btn ghost" onclick="loadAttExp(true)">重新載入</button>
@@ -414,7 +457,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-oplog">
   <div class="card noprint">
     <h2>操作紀錄</h2>
-    <p class="hint">薪資定案、解鎖（含原因）、假別設定、假日同步等操作的紀錄，新到舊，最多 1000 筆（唯讀）。從管理系統操作的，操作人是「姓名（帳號）（管理系統）」；系統自動執行的標 auto。</p>
+    <p class="hint" data-short="定案、解鎖、假別設定等操作的紀錄，新到舊，最多 1000 筆（唯讀）。">薪資定案、解鎖（含原因）、假別設定、假日同步等操作的紀錄，新到舊，最多 1000 筆（唯讀）。從管理系統操作的，操作人是「姓名（帳號）（管理系統）」；系統自動執行的標 auto。</p>
     <div class="row" style="margin-bottom:12px;align-items:flex-end">
       <div class="fld"><label for="olYm">月份</label><input type="month" id="olYm" onchange="loadOplog(true)" style="min-width:calc(150px * var(--fz))"></div>
       <div class="fld"><label for="olStore">門市</label><select id="olStore" onchange="renderOplog()" style="min-width:calc(150px * var(--fz))"><option value="">全部門市</option></select></div>
@@ -432,7 +475,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   <div id="supWarn"></div>
   <div class="card">
     <h2>工時（從打卡系統歸集）</h2>
-    <p class="hint">
+    <p class="hint" data-short="數字預設跟著打卡系統自動更新；改過的格子變成手填（黃底）。">
       這些數字預設跟著打卡系統（主管核定、請假）自動更新。<br>
       直接改某一格再按「<b>儲存工時</b>」，只有改過的那一格變成<b>手填</b>（黃底，下面寫打卡現在是多少），之後不再跟打卡更新；沒改的格子照樣跟打卡走。
       填自訂加薪、扣款、時薪、宿舍費或勾選，不會讓時數變成手填。<br>
@@ -447,7 +490,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>跨店支援明細</h2>
-    <p class="hint">
+    <p class="hint" data-short="到別家門市上的班填在這裡；支援時數不計入本店工時。">
       到別家門市上的班填在這裡。<b>支援時數不計入本店工時</b>，所以不會影響基本工時與加班的判斷。<br>
       支援薪資留空＝自動用「支援時數 × 支援費率」；有特殊協議就直接填金額覆蓋（2026-11 起這欄鎖住、不能填）。<br>
       <b>2026-11 起</b>：同組門市（小辛辣↔小辛辣、墨竹亭↔墨竹亭；央廚、總部跟誰都同組）主管核定過的時數會<b>自動帶入</b>，標「打卡帶入」、不能改，點「逐日」看每天明細；
@@ -466,7 +509,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   <div class="card noprint" id="staffSync" style="display:none;padding:14px 18px"></div>
   <div class="card">
     <h2>員工薪資主檔</h2>
-    <p class="hint">員工的基本固定資料（底薪／時薪／加班費率／各津貼／勞健保／宿舍／到職日）填一次就固定在這裡，之後只有調薪或新人才要動。正職用「底薪＋加班費率」，計時用「時薪」。填了到職／離職日才會做月中折算。</p>
+    <p class="hint" data-short="填一次就固定，之後只有調薪或新人才要動；正職用底薪＋加班費率，計時用時薪。">員工的基本固定資料（底薪／時薪／加班費率／各津貼／勞健保／宿舍／到職日）填一次就固定在這裡，之後只有調薪或新人才要動。正職用「底薪＋加班費率」，計時用「時薪」。填了到職／離職日才會做月中折算。</p>
     <p class="hint">第一次或有新人時按「<b>從打卡名冊建立</b>」——會用打卡系統的名冊自動帶出同仁（含正確員工編號，對得上工時），欄位先給空白／0，你再逐一填上金額後按「儲存主檔」。已存在的人不會被覆蓋。</p>
     <div class="row" style="margin-bottom:14px">
       <button class="btn" style="font-size:calc(16px * var(--fz));padding:10px 22px" onclick="addEmpRow()">＋ 新增同仁</button>
@@ -480,7 +523,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-cfg">
   <div class="card" id="storeCard">
     <h2>門市設定</h2>
-    <p class="hint">一套系統管多家門市。<b>打卡試算表 ID</b> 是薪酬去該店抓工時的來源（留空＝用本系統所在的試算表）；<b>編號前綴</b>會加在該店新建員工的編號前面（如 <code>CF-</code>）。</p>
+    <p class="hint" data-short="打卡試算表 ID 是抓工時的來源；編號前綴會加在新建員工的編號前面。">一套系統管多家門市。<b>打卡試算表 ID</b> 是薪酬去該店抓工時的來源（留空＝用本系統所在的試算表）；<b>編號前綴</b>會加在該店新建員工的編號前面（如 <code>CF-</code>）。</p>
     <div class="scroll"><table id="storeTbl"></table></div>
     <div class="row" style="margin-top:12px">
       <button class="btn ghost" onclick="addStoreRow()">＋ 新增門市</button>
@@ -500,7 +543,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>績效獎金參數（原全勤） <span id="attScope" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint"><b>績效獎金（2026-11 起由「全勤獎金」改名，規則不變）兩段式</b>：先算<b>遞減</b>（全勤上限 − 缺勤天數 × 每日倒扣；「每日倒扣算哪些日子」選<b>只算請假日</b>時，忘刷／遲到那天不倒扣），再看<b>門檻</b>——
+    <p class="hint" data-short="先遞減（全勤上限 − 缺勤天數 × 每日倒扣），再看三個門檻；門檻填 0 ＝不啟用。"><b>績效獎金（2026-11 起由「全勤獎金」改名，規則不變）兩段式</b>：先算<b>遞減</b>（全勤上限 − 缺勤天數 × 每日倒扣；「每日倒扣算哪些日子」選<b>只算請假日</b>時，忘刷／遲到那天不倒扣），再看<b>門檻</b>——
       忘刷次數／遲到累計分鐘／早退累計分鐘任一達標，該月全勤獎金就<b>整筆歸零</b>，薪資單上會標明原因。
       三個門檻<b>填 0 就是不啟用</b>（＝純遞減，光復現行做法）。<br>
       「有某種假就沒全勤」不在這裡設，去下面<b>假別設定</b>把該假的「對全勤」改成<b>歸零</b>。
@@ -515,7 +558,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>計時加給 <span id="ptScope" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">只影響<b>計時同仁</b>。有效時薪 ＝ 基本時薪 ＋ <b>全勤津貼</b>（在「出勤資料」勾了<b>才有資格</b>，
+    <p class="hint" data-short="只影響計時同仁：有效時薪 ＝ 基本時薪 ＋ 全勤津貼 ＋ 年資加給；填 0 ＝不給。">只影響<b>計時同仁</b>。有效時薪 ＝ 基本時薪 ＋ <b>全勤津貼</b>（在「出勤資料」勾了<b>才有資格</b>，
       實際給不給由系統自動偵測：時數達門檻且缺勤 0，與餐費補助同一套做法）
       ＋ <b>年資加給</b>（到職滿門檻月數<b>之後的次月</b>起），兩者可<b>疊加</b>。<br>
       <b>填 0 ＝該門市不給這項加給</b>。各店規則不同時記得勾「只套用到目前門市」。<br>
@@ -531,7 +574,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>公司負擔（非逐人費用） <span id="coScope" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint"><b>勞保／健保／退休金</b>已改到<b>員工設定</b>逐人填，系統自動加總（人員增減自動反映；月中到離職按在職比例折算），這裡不再重複輸入。<br>
+    <p class="hint" data-short="勞保／健保／退休金已改到員工設定逐人填；這裡只留負責人勞健保與團險。"><b>勞保／健保／退休金</b>已改到<b>員工設定</b>逐人填，系統自動加總（人員增減自動反映；月中到離職按在職比例折算），這裡不再重複輸入。<br>
       下面兩項不是逐人費用，維持手動填：<br>
       <b>負責人勞健保</b>＝全公司一份，各門市<b>平均分攤</b>（填分攤後的金額，三家店會一樣）。<br>
       <b>團險</b>＝<b>每店自己投保、金額不同</b> → 改這項一定要勾「只套用到目前門市」，否則會蓋掉別店。</p>
@@ -545,7 +588,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>紅字天數（行政院行事曆）</h2>
-    <p class="hint" id="holHint">基本工時 ＝ (當月天數 − 紅字天數) × 每日工時。<br>
+    <p class="hint" data-short="基本工時 ＝ (當月天數 − 紅字天數) × 每日工時；紅字天數與國定假日自動帶入。" id="holHint">基本工時 ＝ (當月天數 − 紅字天數) × 每日工時。<br>
       紅字天數與國定假日<b>全部自動帶入</b>：每次打開薪資頁都會對照人事行政總處的「政府行政機關辦公日曆表」，
       今年整年自動填好，不必手動輸入。已經過去的月份不會被改動。<br>
       國定假日碰到週末、有補假的，<b>正職雙薪算在補假那天</b>（例：國慶 10/10 週六 → 10/9 週五雙薪）；<b>計時認節日當天</b>，節日當天上班才雙倍、補假那天上班不加倍（2026-12 月份薪資起）。<br>計時把國定假日假排到同一期（28 天）別天的，原國定假日當天上班不加倍（同正職，2026-12 月份薪資起）。</p>
@@ -554,7 +597,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card" id="elecCard">
     <h2>選舉假名單 <span id="elecYm" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">勾選的同仁，選舉日<b>班表是上班日</b>又有出勤，那天比照國定假日加發（正職：8 小時內的出勤時數 × 月工資÷240；計時：當天時數再給一倍），
+    <p class="hint" data-short="勾選的同仁，選舉日班表是上班日又有出勤，比照國定假日加發。">勾選的同仁，選舉日<b>班表是上班日</b>又有出勤，那天比照國定假日加發（正職：8 小時內的出勤時數 × 月工資÷240；計時：當天時數再給一倍），
       薪資單項目是「選舉日出勤」。<br>
       <b>不套用</b>：班表是休息日、例假、請假，或查不到班表（照原本算法）；那天已經是國定假日（以國定假日為準）；沒出勤的計時同仁不給。<br>
       一次選舉一份，存的是上面選的月份。存好後請到「6 薪資計算」重新計算。</p>
@@ -571,7 +614,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>假別設定 <span id="ltScope" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">一列一種假。<b>值班核定的下拉、薪資扣款、額度上限全部讀這張表</b>——在這裡加一列就多一種假，不用改程式。<br>
+    <p class="hint" data-short="一列一種假；值班核定、薪資扣款、額度上限都讀這張表。">一列一種假。<b>值班核定的下拉、薪資扣款、額度上限全部讀這張表</b>——在這裡加一列就多一種假，不用改程式。<br>
       <b>給薪</b>：100%＝不扣款、50%＝扣一半、0%＝全額扣。
       <b>扣全勤</b>：這種假算不算缺勤天數（公司自訂規則，不是法規）。
       <b>抵不足</b>：請假時數可否抵掉「不足時數倒扣」（那天沒上班就不該再倒扣，通常都要勾）。<br>
@@ -594,7 +637,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>假別事件日</h2>
-    <p class="hint">有<b>期限規定</b>的假別（婚假、陪產檢及陪產假）要先登記「事件那天」，系統才算得出可請期間。<br>
+    <p class="hint" data-short="有期限規定的假別要先登記事件日，系統才算得出可請期間。">有<b>期限規定</b>的假別（婚假、陪產檢及陪產假）要先登記「事件那天」，系統才算得出可請期間。<br>
       婚假填<b>結婚登記日</b>、陪產假填<b>配偶分娩日</b>。沒登記不會擋人，只是值班核定時不做期限檢查。<br>
       同一人同一種假只留最新一筆；同仁請完假之後這筆可以刪掉。</p>
     <div class="scroll"><table id="levTbl"></table></div>
@@ -625,7 +668,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-export">
   <div class="card noprint">
     <h2>匯出當月薪資明細</h2>
-    <p class="hint">匯出所選月份（<b id="expYm"></b>）全體同仁的完整薪資明細，含每人加項／扣項逐筆。Excel 供存檔與分析，PDF 供列印與存證。未鎖定的月份匯出的是草稿。</p>
+    <p class="hint" data-short="匯出所選月份全體同仁的完整薪資明細；未鎖定的月份匯出的是草稿。">匯出所選月份（<b id="expYm"></b>）全體同仁的完整薪資明細，含每人加項／扣項逐筆。Excel 供存檔與分析，PDF 供列印與存證。未鎖定的月份匯出的是草稿。</p>
     <div class="row">
       <button class="btn" onclick="exportExcel()">匯出 Excel</button>
       <button class="btn ghost" onclick="exportPDF()">匯出 PDF</button>
@@ -720,7 +763,7 @@ async function bridgeCallQueued(action,body,stale){
     await new Promise(r=>setTimeout(r,BR_BUSY_WAIT_MS));
   }
 }
-if(EMBED) window.parent.postMessage({type:'dzy-payroll-ready',v:1},DZY_ORIGIN);
+if(EMBED) window.parent.postMessage({type:'dzy-payroll-ready',v:1,steps:1},DZY_ORIGIN);   // steps:1＝本頁會畫自己的進度條與右邊小連結；殼收到後回 dzy-payroll-steps（2026-12-16 改版），舊殼不認得＝照舊由殼畫分頁列
 
 let MASTER=[], CFG={}, HOL={}, HOLD={}, HOLSRC={}, HOLN={}, ATT={}, RESULTS=[], STATUS='draft', ANNUAL={}, BONUS=[], STORE_LIST=[], CFGSRC={};
 let HOLEMP=[], HOLEMP_OTHER=[], ELEC_DAYS=null, ELEC_KEY='', ELEC_STALE=false, ELEC_PEND={}, ELEC_PSEQ=0, LOCK_BUSY=false;   // ELEC_PEND＝{'店|月': 序號}：名單存檔中＋存完的重算還沒確認（Codex 第五次：各店月各自記，別的店月的請求解不掉）   // ELEC_STALE＝草稿不是用現在的名單算的（存名單後重算沒成功；後端 payroll_month 的 elec_stale）：重算成功前不顯示舊數字、不能匯出   // 選舉假名單（本店本月；後端 payroll_month 的 hol_emp，沒有＝空）；ELEC_KEY＝讀到的是哪家店哪個月（讀失敗＝空，卡片停用）
@@ -1017,6 +1060,7 @@ function guardPanel(id,noteId,f,msg){
 function attGuardUi(){
   guardPanel('p-att','attForeign',attForeign(),ATT_FOREIGN_MSG);
   guardPanel('p-bonus','bonusForeign',bonusForeign(),SAVE_UNSURE_MSG);
+  if(typeof topUiSoon==='function') topUiSoon();   // 讀取失敗／結束：進度條狀態字跟著換
 }
 function clearAttDirty(){
   ATT_DIRTY = false;
@@ -1310,7 +1354,7 @@ async function loadRun(){
 }
 /* 切月份一次到位：一個請求回工時＋月結（必要時後端自動算），比原本三次往返快很多 */
 let BUSY_N=0;   // 載入中計數（Codex 第六次 13a）：loadMonth 與 doCalc 可能同時在跑，先結束的那支不可以把還在讀的畫面提早放開
-function setBusy(on){ BUSY_N=Math.max(0,BUSY_N+(on?1:-1)); document.body.classList.toggle('loading', BUSY_N>0); }
+function setBusy(on){ BUSY_N=Math.max(0,BUSY_N+(on?1:-1)); document.body.classList.toggle('loading', BUSY_N>0); if(typeof topUiSoon==='function') topUiSoon(); }   // 讀取中／讀完：進度條狀態字跟著換
 /* 載入失敗時在畫面上方顯示原因；不處理的話畫面會全空、看起來像資料不見 */
 function showLoadError(msg){
   let el=$('loadErr');
@@ -1961,6 +2005,7 @@ function ptTenurePlus(m){
   return (new Date(ym()+'-01T00:00:00') > due) ? plus : 0;
 }
 function renderRun(){
+  if(typeof topUiSoon==='function') topUiSoon();   // 進度條「薪資計算」「出勤資料」等狀態字
   renderStats();
   renderCost();
   renderExport();
@@ -2923,6 +2968,7 @@ async function switchStore(code){
   // 原本只有切月份會問，切門市是靜默丟掉）
   if(!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
   STORE=String(code); localStorage.setItem('pay_store',STORE); vClear();
+  if(typeof topUiSoon==='function') topUiSoon();   // 切店：進度條狀態字先換成「—」，不留上一家店的
   if(typeof applyBrand==='function') applyBrand();   // 左上品牌名／標誌切換當下就換成新店（只換畫面，第 2 輪）；以前要等月資料回來，覆蓋層期間還寫著上一家店
   attFollowTop();   // 出勤紀錄表跟著最上方的門市：舊表立刻清掉（不等 loadMonth），在出勤分頁就同時載新的（代轉自己排隊，同時最多 3 件）
   if(typeof ovSwitch==='function') ovSwitch();   // 先顯示這家店上次看過的結果（唯讀覆蓋層，切換順暢包 E）
@@ -2990,6 +3036,7 @@ function addBonus(){
   renderBonus();toast('已加入，記得按「儲存獎金」');
 }
 function renderBonus(){
+  if(typeof topUiSoon==='function') topUiSoon();   // 進度條「獎金計算」那格
   const box=$('bonusList'); if(!box) return;
   bonusWhoOptions();
   const nameOf=id=>(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id;
@@ -3717,6 +3764,7 @@ function renderStaffSync(){
   SYNC_ITEMS=d.items;
   const cnt={new:0,stop:0,check:0,nm:0}; d.items.forEach(it=>{cnt[it.kind==="reactivate"?"new":(it.kind==="name"?"nm":it.kind)]++});
   box.style.display='';
+  SYNC_CNT={key:SYNC_KEY,check:cnt.check,nw:cnt.new,stop:cnt.stop,nm:cnt.nm}; if(typeof topUiSoon==='function') topUiSoon();   // 進度條「員工設定」那格要用的比對數字
   const head=`<div class="row" style="gap:14px;align-items:center;flex-wrap:wrap">
     <b style="font-size:calc(15px * var(--fz))">同仁名單 ${d.n} 人／薪資主檔 ${d.m} 人</b>
     ${d.items.length?`<span style="font-size:calc(13px * var(--fz))">新人 <b>${cnt.new}</b>・該停用 <b>${cnt.stop}</b>・待確認 <b>${cnt.check}</b>・姓名不一致 <b>${cnt.nm}</b></span>
@@ -3973,6 +4021,7 @@ function applyHol(list,resp){   // resp＝整包回應（payroll_master_get／pa
   if(Array.isArray(list)) list.forEach(h=>{ if(h&&h.ym!=null) add(String(h.ym),h); });
   else if(list) Object.keys(list).forEach(k=>add(k,{red_days:list[k]}));   // 相容舊物件格式 {ym:red_days}
   if(resp&&resp.hol_source==='mini') holMiniUi(resp);
+  if(typeof topUiSoon==='function') topUiSoon();   // 紅字天數變了：進度條「參數設定」那格
 }
 /* 節日表改由營運系統發布（後端 PAY_HOL_SOURCE=mini 才會回 hol_source:'mini'，2026-11-24）：
    說明段落換成新說法、紅字天數表上方顯示版本行；共用登入（有門市範圍、不呼叫 syncHol）也從 payroll_master_get 拿到同一份。開關預設時這裡不會被呼叫。 */
@@ -4688,6 +4737,168 @@ async function exportOplogExcel(){
   toast('已匯出 Excel（'+list.length+' 筆）');
 }
 
+let TOPUI_T=0;
+function topUiSoon(){ if(TOPUI_T) return; TOPUI_T=setTimeout(()=>{ TOPUI_T=0; try{ topUiRender(); }catch(e){} },0); }   // 同一輪的多次通知合成一次重畫
+/* ═════ 頁頂：8 步進度條＋右邊小連結（2026-12-16 薪酬計算改版；只改畫面，不碰任何計算、不發任何請求）═════
+   握手（與管理系統 modules/payroll 的約定）：
+   ①本頁載好送 {type:'dzy-payroll-ready',v:1,steps:1}；②殼回 {type:'dzy-payroll-steps',v:1,can:[可看的分頁 id…]}（同時藏掉殼自己的分頁列）；
+   ③本頁「收到 steps 之後」才畫進度條與小連結（舊殼不回＝不畫，選單仍由殼畫，所以任一邊先上線都不會沒有選單、也不會兩排）；
+   ④點進度條／小連結：送 {type:'dzy-payroll-go',v:1,p:'<id>'} 給殼，殼驗過後改網址、再用 dzy-payroll-nav 叫本頁切換——本頁自己不先切，避免網址與畫面不一致。
+   獨立網址（?k=）側欄維持原樣，只畫第一行（門市、月份、狀態），沒有進度條與小連結。 */
+const STEP_DEF=[['emp','員工設定','員工'],['cfg','參數設定','參數'],['punch','打卡紀錄','打卡'],['att','出勤資料','出勤'],['bonus','獎金計算','獎金'],['run','薪資計算','薪資'],['slip','薪資單','薪資單'],['export','匯出','匯出']];
+const LINK_DEF=[['dash','儀表板'],['group','集團總覽'],['attexp','出勤紀錄表'],['oplog','操作紀錄'],['guide','手冊']];
+const STEP_PERM_HINT='薪資資料只有被開通「薪酬計算」權限的人看得到；所有修改都會記錄是誰做的。';
+let STEPS_CAN=null;   // null＝沒收到 dzy-payroll-steps（舊殼或獨立網址）；陣列＝殼回的「可看的分頁 id」
+let SYNC_CNT=null;    // renderStaffSync 算好的比對數字 {key,check,nw,stop,nm}（員工設定那一格用，不重算）
+window.addEventListener('message',e=>{
+  if(!EMBED||e.source!==window.parent||e.origin!==DZY_ORIGIN) return;
+  const d=e.data; if(!d||d.type!=='dzy-payroll-steps'||d.v!==1||!Array.isArray(d.can)) return;
+  const known=STEP_DEF.map(x=>x[0]).concat(LINK_DEF.map(x=>x[0]));
+  STEPS_CAN=d.can.filter(x=>typeof x==='string'&&known.indexOf(x)>=0);
+  if(document.documentElement) document.documentElement.classList.add('steps-on');
+  topUiRender();
+});
+/* 每一格的狀態字（純函式，tests/payroll-ui-1216.test.js 直接抽出來跑）：只讀 S（呼叫端從記憶體裡已有的資料整理好，見 stepsInput），不發請求、不碰畫面。
+   算不出來＝「—」（cls:'na'），寧可「—」也不猜。cls：ok＝做完（綠勾）、wn＝要處理（橘）、''＝一般。規則白話版見 step-rules.md。 */
+function stepStates(S){
+  S=S||{};
+  const NA='—', A=a=>Array.isArray(a)?a:[];
+  const md=d=>{ const m=/^\d{4}-(\d{2})-(\d{2})/.exec(String(d||'')); return m?(+m[1])+'/'+(+m[2]):''; };
+  const mk=(id,text,cls,tip)=>({id,text:text||NA,cls:text?(cls||''):'na',tip:tip||''});
+  const fresh=!!S.fresh, final=S.status==='final', asof=S.asof||null;
+  const res=A(S.results);
+  const on=[];
+  // ① 員工設定：N 人（在職）・M 人待確認（M＝同仁名單比對 renderStaffSync 已算好的「待確認」）；比對還沒回來只寫「N 人」
+  { let t='',c='',tip='';
+    if(fresh){
+      const N=A(S.master).filter(e=>e&&(e.active===true||String(e.active)==='true')).length;
+      if(!N){ t='還沒有人'; c='wn'; tip='薪資主檔沒有在職的人'; }
+      else if(S.sync&&S.sync.ready){ const M=Number(S.sync.check)||0; t=N+' 人'+(M?'・'+M+' 人待確認':''); c=M?'wn':'ok'; tip=M?'同仁名單比對有 '+M+' 人待確認':'同仁名單比對沒有待確認'; }
+      else { t=N+' 人'; tip='同仁名單比對還沒讀到'; }
+    }
+    on.push(mk('emp',t,c,tip)); }
+  // ② 參數設定：這個月的紅字天數（空白時計算會被擋）＋六個要大於 0 的參數；缺哪個寫哪個
+  { let t='',c='',tip='';
+    if(fresh){
+      const miss=[];
+      if(S.redDays==null||S.redDays===''||(typeof S.redDays!=='number'&&!isFinite(Number(String(S.redDays).trim())))) miss.push('紅字天數');
+      A(S.cfgBad).forEach(x=>miss.push(String(x)));
+      if(miss.length){ t='缺'+miss.join('、'); c='wn'; tip='這個月還缺：'+miss.join('、'); } else { t='已設定'; c='ok'; tip='這個月的紅字天數與必要參數都有'; }
+    }
+    on.push(mk('cfg',t,c,tip)); }
+  // ③ 打卡紀錄：本月有「算到哪天」＝已帶入 M/D；過去月份有算過＝整月已帶入；未連打卡的門市＝手動輸入；其他算不出來
+  { let t='',c='',tip='';
+    if(fresh){
+      if(S.hasClock===false){ t='手動輸入'; tip='這個門市沒有連打卡系統'; }
+      else if(!final&&asof&&asof.as_of){ t='已帶入 '+md(asof.as_of); c='ok'; tip='月中數字：算到 '+md(asof.as_of); }
+      else if(S.ym&&S.nowYm&&S.ym<S.nowYm&&res.length){ t='整月已帶入'; c='ok'; tip='過去的月份，整月打卡核定都已歸集'; }
+    }
+    on.push(mk('punch',t,c,tip)); }
+  // ④ 出勤資料：N 人要補＝有人頭的「要處理」提醒（有打卡沒核定、請假單對不上、跨店手填跟打卡不同、班表查不到、補休抵不掉、缺加班單），同一人只算一次；沒有提醒不寫綠勾（只有已鎖定才寫已核定）
+  { let t='',c='',tip='';
+    if(fresh){
+      const who={};
+      const add=(id,nm)=>{ const k=String(nm||id||'').trim(); if(k) who[k]=1; };
+      A(asof&&asof.unapproved).forEach(x=>add(x&&x.emp_id,x&&x.name));
+      A(S.leaveMm).forEach(x=>add(x&&x.emp_id,x&&x.name));
+      A(S.supDiffs).forEach(x=>add(x&&x.emp_id,x&&(x.name||x.emp_id)));
+      res.forEach(r=>{ const o=r&&r.ot_info; if(!o) return;
+        if((o.missing&&o.missing.length&&o.sched_free!==true)||o.comp_over_h>0||(o.ot_form_missing&&o.ot_form_missing.length)) add(r.emp_id,r.name); });
+      const k=Object.keys(who).length;
+      if(k){ t=k+' 人要補'; c='wn'; tip='有 '+k+' 人的出勤還有要處理的提醒'; }
+      else if(final){ t='已核定'; c='ok'; tip='這個月已鎖定'; }
+    }
+    on.push(mk('att',t,c,tip)); }
+  // ⑤ 獎金計算：記憶體裡有登記＝已登記 N 人（綠勾）；沒有＝還沒填
+  { let t='',c='',tip='';
+    if(fresh){
+      const ids={}; A(S.bonus).forEach(b=>{ if(b&&b.emp_id!=null) ids[String(b.emp_id)]=1; });
+      const k=Object.keys(ids).length;
+      if(k){ t='已登記 '+k+' 人'; c='ok'; } else t='還沒填';
+    }
+    on.push(mk('bonus',t,c,tip)); }
+  // ⑥ 薪資計算：已鎖定（綠勾）／月中試算／草稿；還沒算出來＝還沒算
+  { let t='',c='',tip='';
+    if(fresh){
+      if(!res.length) t='還沒算';
+      else if(final){ t='已鎖定'; c='ok'; }
+      else if(asof&&asof.as_of) t='月中試算';
+      else t='草稿';
+    }
+    on.push(mk('run',t,c,tip)); }
+  // ⑦ 薪資單、⑧ 匯出：沒有可靠的完成資料，一律「—」
+  on.push(mk('slip','','',''));
+  on.push(mk('export','','',''));
+  return on;
+}
+function nowYmTpe(){ try{ const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).formatToParts(new Date()); return p.find(x=>x.type==='year').value+'-'+p.find(x=>x.type==='month').value; }catch(e){ return ''; } }
+/** 把記憶體裡已經有的資料整理成 stepStates 要的樣子（不發請求）。fresh＝畫面上的資料就是現在這個店月、沒在讀、沒讀取失敗。 */
+function stepsInput(){
+  const key=STORE+'|'+ym(), hv=HOL[ym()];
+  const cfgBad=[]; try{ Object.keys(CFG_POS).forEach(k=>{ if(k in CFG&&!(typeof CFG[k]!=='boolean'&&isFinite(Number(String(CFG[k]).trim()))&&Number(String(CFG[k]).trim())>0)) cfgBad.push(CFG_POS[k]); }); }catch(e){}
+  return {
+    fresh: ATT_KEY===key&&MASTER_ST===STORE&&!LOAD_INFLIGHT&&!monUnsure(),
+    ym: ym(), nowYm: nowYmTpe(), status: STATUS, asof: ASOF, hasClock: HAS_CLOCK,
+    master: MASTER, results: RESULTS, bonus: BONUS, leaveMm: LEAVE_MM, supDiffs:(SUPA&&SUPA.diffs)||[],
+    sync: (SYNC_ROSTER&&SYNC_CNT&&SYNC_CNT.key===SYNC_KEY&&SYNC_KEY===syncCurStore())?{ready:true,check:SYNC_CNT.check}:null,
+    redDays: hv, cfgBad
+  };
+}
+function topUiRender(){
+  if(typeof document==='undefined') return;
+  const bar=$('stepBar'), lk=$('hdLinks'), lk2=$('hdLinks2');
+  if(!bar||!lk) return;
+  if(!EMBED||STEPS_CAN===null){ bar.hidden=true; lk.hidden=true; if(lk2) lk2.hidden=true; return; }
+  const cur=(document.querySelector('#nav button.on')||{dataset:{}}).dataset.p||'';
+  let st; try{ st=stepStates(stepsInput()); }catch(e){ st=STEP_DEF.map(x=>({id:x[0],text:'—',cls:'na',tip:''})); }
+  const can=STEPS_CAN, byId={}; st.forEach(x=>{ byId[x.id]=x; });
+  bar.innerHTML=STEP_DEF.map(([id,full,short],i)=>{
+    if(can.indexOf(id)<0) return '';
+    const s=byId[id]||{text:'—',cls:'na',tip:''}, isCur=id===cur;
+    return `<button type="button" class="stp ${esc(s.cls)}${isCur?' on':''}" data-go="${esc(id)}"${isCur?' aria-current="step"':''} title="${esc(s.tip||s.text)}">`
+      +`<b><i aria-hidden="true">${s.cls==='ok'?'✓':(i+1)}</i><span class="nm-f">${esc(full)}</span><span class="nm-s">${esc(short)}</span></b><small>${esc(s.text)}</small></button>`;
+  }).join('');
+  bar.hidden=false;
+  const links=LINK_DEF.filter(([id])=>can.indexOf(id)>=0&&!(id==='group'&&scopeLimited())).map(([id,lb])=>`<button type="button" class="hlk${id===cur?' on':''}" data-go="${esc(id)}"${id===cur?' aria-current="page"':''}>${esc(lb)}</button>`).join('')
+    +`<button type="button" class="hlk hlk-i" id="permBtn" title="${esc(STEP_PERM_HINT)}" aria-label="權限說明" aria-expanded="false">ⓘ</button><span class="hlk-pop" id="permPop" role="note" hidden>${esc(STEP_PERM_HINT)}</span>`;
+  lk.innerHTML=links; lk.hidden=false;
+  if(lk2){ lk2.innerHTML=links.replace(/ id="permBtn"/,'').replace(/ id="permPop"/,''); lk2.hidden=false; }
+  const on=bar.querySelector('.stp.on');   // 目前那一格捲到看得見（手機是可左右滑的一排膠囊；不用 scrollIntoView，避免外框跟著捲）
+  if(on&&bar.scrollWidth>bar.clientWidth){ const L=on.offsetLeft-(bar.clientWidth-on.offsetWidth)/2; bar.scrollLeft=Math.max(0,L); }
+}
+function topUiGo(id){
+  if(!EMBED||STEPS_CAN===null||STEPS_CAN.indexOf(id)<0) return;
+  window.parent.postMessage({type:'dzy-payroll-go',v:1,p:id},DZY_ORIGIN);
+}
+(function(){
+  const h=ev=>{ const b=ev.target.closest&&ev.target.closest('button[data-go]'); if(b){ topUiGo(b.dataset.go); return; }
+    const pb=ev.target.closest&&ev.target.closest('#permBtn'); if(pb){ const pop=$('permPop'); if(pop){ pop.hidden=!pop.hidden; pb.setAttribute('aria-expanded',String(!pop.hidden)); } } };
+  ['stepBar','hdLinks','hdLinks2'].forEach(id=>{ const el=$(id); if(el) el.addEventListener('click',h); });
+})();
+
+/* ═════ 分頁開頭的灰字說明：一行短提示＋「怎麼算的 ›」，點了展開原文（2026-12-16 改版）═════
+   原本的 <p class="hint"> 一個字都不刪（連 <b> 標記），只是搬進預設收起的區塊；有 data-short 的才收（原本就一句話的不動）。
+   搬的是元素本身（id、後來被程式改寫的內容，例如 #holHint、#expYm 都照舊有效）。操作警告（note warn）不動。 */
+function hintCollapse(){
+  if(typeof document==='undefined') return;
+  let seq=0;
+  document.querySelectorAll('.card').forEach(card=>{
+    const hs=Array.from(card.children).filter(x=>x.tagName==='P'&&x.classList.contains('hint'));
+    const first=hs.find(x=>x.hasAttribute('data-short')); if(!first) return;
+    const id='hintFull'+(++seq);
+    const box=document.createElement('div'); box.className='hintbox';
+    const row=document.createElement('div'); row.className='hint-row';
+    const t=document.createElement('span'); t.className='hint-short'; t.textContent=first.getAttribute('data-short');
+    const b=document.createElement('button'); b.type='button'; b.className='hint-btn'; b.textContent='怎麼算的 ›'; b.setAttribute('aria-expanded','false'); b.setAttribute('aria-controls',id);
+    row.appendChild(t); row.appendChild(b);
+    const full=document.createElement('div'); full.className='hint-full'; full.id=id; full.hidden=true;
+    card.insertBefore(box,hs[0]); box.appendChild(row); box.appendChild(full);
+    hs.forEach(h=>full.appendChild(h));
+    b.addEventListener('click',()=>{ full.hidden=!full.hidden; b.setAttribute('aria-expanded',String(!full.hidden)); b.textContent=full.hidden?'怎麼算的 ›':'收起 ‹'; });
+  });
+}
+hintCollapse();
+
 /* ═════ 啟動 ═════ */
 $('nav').addEventListener('click',ev=>{
   const b=ev.target.closest('button[data-p]');if(!b)return;
@@ -4703,6 +4914,7 @@ $('nav').addEventListener('click',ev=>{
   if(b.dataset.p==='bonus') renderBonus();
   if(b.dataset.p==='cfg') cfgLeaveLoad();   // 假別設定／事件日用到才讀（2026-11-30）
   ovSync();   // 覆蓋層跟著分頁換：這個分頁有上次的複本就換那張，沒有就收起來（切換順暢包 E）
+  topUiRender();   // 進度條目前那一格跟著換
 });
 // 預設月份＝開啟當下的月份（台北時區），而非寫死
 (function(){
@@ -4714,6 +4926,7 @@ $('ym').addEventListener('change',function(){
   // 切月份會重載 ATT，未存的東西就沒了——先問。使用者取消就把月份選回去。
   if(!confirmLeaveAtt('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }
   YM_LAST=$('ym').value;
+  if(typeof topUiSoon==='function') topUiSoon();   // 換月：進度條狀態字先換成「—」
   if(typeof ovSwitch==='function') ovSwitch();   // 先顯示這個月上次看過的結果（唯讀覆蓋層，切換順暢包 E）
   loadMonth();
   if(typeof tabLoadsNow==='function') tabLoadsNow();   // 開著的分頁同時讀（切換順暢包 C）
