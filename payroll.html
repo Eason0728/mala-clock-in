@@ -2286,7 +2286,7 @@ function renderRun(){
     const isMan=MANUAL_H.indexOf(String(r.emp_id))>=0;
     sh+=Number(r.total_hours)||0; sup+=Number(r.support_hours)||0; otp+=Number(r.ot_paid_hours)||0;
     h+=`<tr><td class="l rn"><b${isMan?' class="bad"':''}>${esc(r.name)}</b><span class="tag ${r.is_full_time?'ft':'pt'}">${r.is_full_time?'正職':'計時'}</span>${(r.is_full_time&&r.ratio<1)?`<span class="tag draft">折算${Math.round(r.ratio*100)}%</span>`:''}
-      <small class="rsub">${esc(r.emp_id)}・${roleCell}${isMan?'<span class="bad">・手動工時，沒跟考勤連動</span>':''}</small></td>
+      <small class="rsub">${esc(r.emp_id)}・${roleCell}${isMan?'<span class="bad">・手動工時・沒跟考勤連動</span>':''}</small></td>
       <td>${isMan?`<span class="bad">${r.total_hours}</span>`:r.total_hours}</td><td>${r.support_hours?r2(r.support_hours)+' H':'—'}</td>
       <td>${(r.ot_info&&r.ot_info.dir_exempt)?'<span style="color:var(--muted)" title="總監以上不打卡（管理系統總監名單）；只是顯示，金額不變">免打卡</span>':shortCell(r)}</td>
       <td>${r.ot_paid_hours==null?'—':(r.ot_info&&r.ot_info.over_cap?`<span class="bad" title="本月加班超過 ${OT_MONTH_CAP} 小時上限">${r2(r.ot_paid_hours)} H ⚠</span>`:r2(r.ot_paid_hours)+' H')}</td>
