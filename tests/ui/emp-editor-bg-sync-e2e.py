@@ -272,6 +272,13 @@ try:
             if W >= 1100: ok('E 寬 %d：（並排）儲存後 → 游標回「甲二」那一列' % W, active_desc() == 'row:編輯 甲二', active_desc())
             else: ok('E 寬 %d：（抽屜還開著）儲存後 → 游標留在編輯欄的「儲存」鈕' % W, active_in_card() and pg.evaluate("document.activeElement.dataset.act") == 'save', active_desc())
             ok('E 寬 %d：儲存確實送出了（只送一次、甲二底薪 42222）' % W, len(saves()) == 1 and {e['emp_id']: e for e in saves()[0]['master']}['A02']['base'] == 42222, len(saves()))
+        # ── F 員工設定頁列印：編輯欄不印、清單照印 ──
+        for W in (1360, 390):
+            pg.set_viewport_size({'width': W, 'height': 900}); start()
+            pg.emulate_media(media='print')
+            r = pg.evaluate("(()=>{ const c=document.querySelector('.emp-card:not([hidden])'), t=document.querySelector('.emp-tbl'), bk=document.querySelector('.emp-back'); return {card:getComputedStyle(c).display, back:getComputedStyle(bk).display, tbl:getComputedStyle(t).display, tblW:t.getBoundingClientRect().width, vw:document.documentElement.clientWidth}; })()")
+            ok('F 寬 %d：列印（員工設定頁，編輯欄開著）：編輯欄與遮罩 display:none、清單照印、清單沒有被留一欄空白擠窄' % W, r['card'] == 'none' and r['back'] == 'none' and r['tbl'] != 'none' and r['tblW'] > r['vw'] * 0.5, r)
+            pg.emulate_media(media='screen')
         ok('無頁面錯誤', not errs, errs[:3])
         b.close()
 finally:

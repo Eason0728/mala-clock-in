@@ -12,6 +12,10 @@
 #   7 月中試算黃框：手機 320、390 × 字體 1／2／3，「算到 12/15，整月過完才能鎖定」與「怎麼算的 ›」不重疊、字不切開、不超出框；390 標準字級仍一行
 #   8 有未存修改切到別的分頁：進度條第 1 格＝橘色「有修改沒存」（取消或存了就恢復原字；不多發任何請求）
 #   9 切店、換月：同一個動作裡（不等計時器）八格狀態字就已經是「—」
+#  10 五個摘要數字一條列：嵌入時 iframe 寬 964（外殼 1280 視窗）與 1066（1384 視窗）都五格同一列、七位數金額放得下不斷行；fz 3 才允許換行
+#  11 手機 390／320：小連結列與下面內容之間的空白收到約 8～20px
+#  12 員工設定編輯欄的切換點（嵌在新外殼＝iframe 寬 1000 以下是抽屜、1001 以上並排）；並排時清單七欄都看得到、不橫向捲動、不切字；頁面左右留白縮到 6px
+#  13 新外觀的主要按鈕滑過去不變橘紅（#c92f0a）
 import json, os, sys, threading, http.server, socketserver, functools
 
 ROOT = os.path.abspath(os.environ.get('LAYOUT_ROOT') or os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -35,7 +39,9 @@ STORES2 = STORES + [{'code': 'SS', 'name': '示範二店', 'clock_ss_id': 'demo2
 STATE = {'two': False}   # True＝後端假裝有兩家門市（第 9 項切店用）
 CALLS = []               # 頁面送出的每一個請求的 action（第 8 項數請求用）
 CONFIG = {'daily_hours': 8, 'leave_div_days': 30, 'leave_div_hours': 8, 'late_div_days': 30, 'late_div_hours': 8, 'meal_min_hours': 6, 'payday': 5, 'yearend_months': 1}
+STATE_BIG = {'on': False}   # True＝金額放大成七位數（第 10 項）
 def results_for(scale):
+    if STATE_BIG['on']: scale = scale * 14
     out = []
     for p in PEOPLE:
         net = round(p[4] * scale) - p[5]
@@ -197,6 +203,56 @@ try:
         pg.wait_for_timeout(1500)
         after = fr.evaluate(SNAP); ok('9 載完後換成新店月的字（不是卡在「—」）', sum(1 for t in after if t != '—') >= 3, after)
         ok('無錯誤（9）', not errs, errs[:3]); pg.context.close(); STATE['two'] = False
+
+        # 10 五個摘要數字一條列
+        SUM_JS = """()=>{ const cs=[...document.querySelectorAll('#runStats .rs-c')].filter(e=>e.offsetParent!==null), r=e=>e.getBoundingClientRect();
+          return {n:cs.length, tops:new Set(cs.map(e=>Math.round(r(e).top))).size, fit:cs.every(c=>[...c.children].every(k=>k.scrollWidth<=c.clientWidth-parseFloat(getComputedStyle(c).paddingLeft)-parseFloat(getComputedStyle(c).paddingRight)+1)),
+            vals:[...document.querySelectorAll('#runStats .rs-v')].map(e=>e.textContent.trim()), oneLine:[...document.querySelectorAll('#runStats .rs-v')].every(e=>r(e).height<40*1.3), doc:document.documentElement.scrollWidth<=document.documentElement.clientWidth, iw:innerWidth}; }"""
+        for big in (False, True):
+            STATE_BIG['on'] = big
+            for w in (1066, 964):
+                pg, fr, errs = open_page(w); m = fr.evaluate(SUM_JS)
+                ok('10 iframe %d%s：五個摘要數字排成一列、每個數字一行放得下' % (w, '（七位數金額）' if big else ''), m['n'] == 5 and m['tops'] == 1 and m['fit'] and m['oneLine'] and m['doc'], m)
+                if big: ok('10 iframe %d：金額確實是七位數（測試資料有效）' % w, any(__import__('re').search(r'\d,\d{3},\d{3}', v) for v in m['vals']), m['vals'])
+                pg.context.close()
+        STATE_BIG['on'] = False
+        pg, fr, errs = open_page(1066, fz='3'); m = fr.evaluate(SUM_JS)
+        ok('10 字體特大（fz=3）：允許換行，但整頁無橫向溢出、數字不被切', m['doc'] and m['fit'], m); pg.context.close()
+
+        # 11 手機：小連結列與內容的空白
+        GAP_JS = """()=>{ const lk=document.getElementById('hdLinks2'); let bot=0; lk.querySelectorAll('.hlk:not(.hlk-i)').forEach(a=>{ const rg=document.createRange(); rg.selectNodeContents(a); bot=Math.max(bot,rg.getBoundingClientRect().bottom); });
+          const first=document.querySelector('.panel.on > *:not([hidden])'); return {gap:Math.round((first.getBoundingClientRect().top-bot)*10)/10, bot, top:first.getBoundingClientRect().top}; }"""
+        for w in (390, 320):
+            pg, fr, errs = open_page(w); m = fr.evaluate(GAP_JS)
+            ok('11 手機 %d：小連結字的下緣到下面第一塊內容只有約 8～20px（現在 %.0f）' % (w, m['gap']), 8 <= m['gap'] <= 20, m); pg.context.close()
+
+        # 12 編輯欄切換點與並排版面（嵌在新外殼，頁面有 steps-on）
+        EMP_JS = """()=>{ const c=document.querySelector('.emp-card:not([hidden])'), t=document.querySelector('.emp-tbl'), sc=t.closest('.scroll'), m=document.querySelector('main');
+          return {pos:getComputedStyle(c).position, role:c.getAttribute('role'), inert:document.querySelectorAll('[inert]').length, scroll:sc.scrollWidth>sc.clientWidth+1, doc:document.documentElement.scrollWidth<=document.documentElement.clientWidth, padL:getComputedStyle(m).paddingLeft,
+            cols:[...t.querySelectorAll('thead th')].filter(e=>e.offsetParent!==null).length, cut:[...t.querySelectorAll('th,td')].filter(e=>e.scrollWidth>e.clientWidth+1).length, listW:sc.clientWidth, cardW:Math.round(c.getBoundingClientRect().width), steps:document.documentElement.classList.contains('steps-on')}; }"""
+        for w in (1066, 1001):
+            pg, fr, errs = open_page(w, 'emp'); fr.evaluate('empOpen(0)'); pg.wait_for_timeout(300); m = fr.evaluate(EMP_JS)
+            ok('12 iframe %d（新外殼）：編輯欄並排（不是蓋住清單的抽屜）、不是對話框、沒有 inert、無橫向捲動' % w, m['steps'] and m['pos'] != 'fixed' and m['role'] is None and m['inert'] == 0 and not m['scroll'] and m['doc'], m)
+            ok('12 iframe %d：清單七欄都看得到、沒有被切字；頁面左右留白縮到 6px；編輯欄寬 %d 以上' % (w, 390), m['cols'] == 7 and m['cut'] == 0 and m['padL'] == '6px' and m['cardW'] >= 390, m); pg.context.close()
+        for w in (1000, 964):
+            pg, fr, errs = open_page(w, 'emp'); fr.evaluate('empOpen(0)'); pg.wait_for_timeout(300); m = fr.evaluate(EMP_JS)
+            ok('12 iframe %d（新外殼）：維持抽屜（fixed）、是對話框、背景 inert、無橫向溢出' % w, m['pos'] == 'fixed' and m['role'] == 'dialog' and m['inert'] >= 3 and m['doc'], m); pg.context.close()
+        # 抽屜與並排之間來回改視窗：鎖跟著放開／套上
+        pg, fr, errs = open_page(964, 'emp'); fr.evaluate('empOpen(0)'); pg.wait_for_timeout(300)
+        pg.set_viewport_size({'width': 1066 + 40, 'height': 1400}); fr = [x for x in pg.frames if 'payroll.html' in x.url][0]
+        pg.evaluate("document.getElementById('f').style.width='1066px'"); pg.wait_for_timeout(500); m = fr.evaluate(EMP_JS)
+        ok('12 iframe 由 964 變 1066：抽屜的鎖放開（沒有 inert、不是對話框）', m['pos'] != 'fixed' and m['role'] is None and m['inert'] == 0, m)
+        pg.evaluate("document.getElementById('f').style.width='964px'"); pg.wait_for_timeout(500); m = fr.evaluate(EMP_JS)
+        ok('12 iframe 由 1066 變回 964：重新鎖上', m['pos'] == 'fixed' and m['role'] == 'dialog' and m['inert'] >= 3, m); pg.context.close()
+
+        # 13 按鈕滑過去不變橘紅
+        pg, fr, errs = open_page(1166, 'emp'); pg.mouse.move(0, 0)
+        bgs = fr.evaluate("(()=>{ const b=document.getElementById('empAddBtn'); return getComputedStyle(b).backgroundColor; })()")
+        box = fr.evaluate("(()=>{ const r=document.getElementById('empAddBtn').getBoundingClientRect(); return [r.x+r.width/2, r.y+r.height/2]; })()")
+        fo = pg.evaluate("(()=>{ const q=document.getElementById('f').getBoundingClientRect(); return [q.x,q.y]; })()")
+        pg.mouse.move(fo[0] + box[0], fo[1] + box[1]); pg.wait_for_timeout(400)
+        hov = fr.evaluate("getComputedStyle(document.getElementById('empAddBtn')).backgroundColor")
+        ok('13 新外觀「＋ 新增同仁」：平時藍（%s）、滑過去仍是藍系、不是橘紅 rgb(201, 47, 10)' % bgs, bgs == 'rgb(0, 102, 204)' and hov != 'rgb(201, 47, 10)' and hov.startswith('rgb(0,'), (bgs, hov)); pg.context.close()
         b.close()
 finally:
     srv.shutdown()

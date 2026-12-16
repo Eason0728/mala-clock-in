@@ -455,19 +455,46 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 .ec-body [data-role="emp-bank"]{margin-top:12px!important}
 .ec-act{display:flex;gap:8px;padding:calc(12px * var(--fz)) calc(18px * var(--fz));border-top:1px solid #f0f0f3;flex:none;background:#fff}
 .ec-act .btn{padding:calc(9px * var(--fz)) calc(22px * var(--fz));border-radius:10px}
+/* 編輯欄改成抽屜的切換點：一般 ≤1100px；嵌在新外殼裡（html.steps-on，頁面左右留白已縮小）≤1000px，
+   所以真外殼 1384 視窗（iframe 約 1068）並排、1280 視窗（iframe 約 964）是抽屜。JS 的 empDrawerMode 用同一組數字。 */
 @media(max-width:1100px){
- .emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr)}
- .emp-card{position:fixed;top:0;right:0;bottom:0;left:auto;z-index:40;width:min(calc(344px * var(--fz)),100%);max-height:none;margin:0;border-radius:16px 0 0 16px;box-shadow:-8px 0 30px rgba(0,0,0,.2);grid-column:auto;grid-row:auto}
- .emp-wrap:has(.emp-card:not([hidden])) .emp-back{display:block;position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:39}
+ html:not(.steps-on) .emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr)}
+ html:not(.steps-on) .emp-card{position:fixed;top:0;right:0;bottom:0;left:auto;z-index:40;width:min(calc(344px * var(--fz)),100%);max-height:none;margin:0;border-radius:16px 0 0 16px;box-shadow:-8px 0 30px rgba(0,0,0,.2);grid-column:auto;grid-row:auto}
+ html:not(.steps-on) .emp-wrap:has(.emp-card:not([hidden])) .emp-back{display:block;position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:39}
+}
+@media(max-width:1000px){
+ html.steps-on .emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr)}
+ html.steps-on .emp-card{position:fixed;top:0;right:0;bottom:0;left:auto;z-index:40;width:min(calc(344px * var(--fz)),100%);max-height:none;margin:0;border-radius:16px 0 0 16px;box-shadow:-8px 0 30px rgba(0,0,0,.2);grid-column:auto;grid-row:auto}
+ html.steps-on .emp-wrap:has(.emp-card:not([hidden])) .emp-back{display:block;position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:39}
 }
 @media(max-width:860px){
- .emp-card{width:100%;border-radius:0}
+ :root:root .emp-card{width:100%;border-radius:0}   /* 手機整張鋪滿（比上面兩個抽屜規則的優先度高） */
  .emp-top{padding:12px 14px 2px}
  .emp-top .ch h2{width:100%}
  .emp-top .ch .hd-sp{display:none}
  .emp-top .ch .btn{flex:1;min-height:44px;padding:0 10px}
  .emp-tbl th:nth-child(n+4),.emp-tbl td:nth-child(n+4){display:none}
 }
+/* ── 嵌在新外殼裡（html.steps-on，第二輪）：外殼已有留白，頁面自己左右不再留 30px（手機 16px），縮到 6px ── */
+html.steps-on .topbar,html.steps-on main{padding-left:6px;padding-right:6px}
+html.steps-on .emp-tbl th,html.steps-on .emp-tbl td{padding-left:5px;padding-right:5px}   /* 清單與右邊編輯欄並排時（iframe 約 1068）欄距縮一點，同仁欄的「編號・到職日」才不用折行 */
+html.steps-on .emp-tbl td.bk{white-space:normal}   /* 「先儲存主檔才能設定」這種長字允許折行，不撐寬整張表 */
+@media(min-width:1001px) and (max-width:1100px){html.steps-on .emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr) calc(312px * var(--fz))}}   /* 並排但 iframe 偏窄：編輯欄縮到約 390px，清單才放得下七欄 */
+html.steps-on .emp-tbl th:first-child,html.steps-on .emp-tbl td:first-child{padding-left:12px}
+html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{padding-right:12px}
+/* 五個摘要數字一條列（嵌入時 iframe 約 964～1068）：每格最小寬 140、內距 14，七位數金額放得下不斷行；字體特大（fz 3）才會換行 */
+.runsum{grid-template-columns:repeat(auto-fit,minmax(calc(140px * var(--fz)),1fr))}
+.rs-c{padding:calc(12px * var(--fz)) calc(14px * var(--fz))}
+@media(max-width:860px){
+ .runsum{grid-template-columns:1fr 1fr}
+ .rs-c{padding:10px 14px}
+ html.steps-on .hd-links2{margin-bottom:0}   /* 小連結列與下面內容的空白：原本約 40～60px，收到約 12～16px */
+ html.steps-on .topbar{padding-bottom:0}
+ html.steps-on main{padding-top:4px}
+}
+/* 新外觀的按鈕：滑過去（或手機點完留著的 :hover）不再變成舊外觀的橘紅 #c92f0a，改深一階的藍；灰框、完成（綠）、深色鈕照原樣 */
+@media(hover:hover){html.embed.ui-new .btn:not(.ghost):not(.done):not(.dark):not([aria-disabled="true"]):hover{background:#0058b0}}
+@media(hover:none){html.embed.ui-new .btn:not(.ghost):not(.done):not(.dark):hover{background:var(--red)}}
 </style>
 </head>
 <body>
@@ -3698,7 +3725,8 @@ function empDirtyUi(){ const el=$('empList'); if(!el) return; const d=empDirty()
    inert 跟 masterEditLock（儲存中鎖 #p-emp、#staffSync）各管各的：DRAWER_INERT 記「抽屜鎖的」，MASTER_LK 記「儲存中鎖的」，
    任何一邊放開時，另一邊還在鎖的那幾個元素不會被解開。 */
 const DRAWER_INERT=new Set(); let MASTER_LK=false;
-function empDrawerMode(){ try{ return !!(window.matchMedia&&window.matchMedia('(max-width:1100px)').matches); }catch(e){ return false; } }
+const EMP_DRAWER_Q=()=>(document.documentElement.classList.contains('steps-on')?'(max-width:1000px)':'(max-width:1100px)');   // 與上面 CSS 的切換點同一組數字（嵌在新外殼＝1000，其他＝1100）
+function empDrawerMode(){ try{ return !!(window.matchMedia&&window.matchMedia(EMP_DRAWER_Q()).matches); }catch(e){ return false; } }
 function empModalCard(){
   const pane=$('p-emp'), card=document.querySelector('#empList .emp-card:not([hidden])');
   return (card&&pane&&pane.classList.contains('on')&&empDrawerMode())?card:null;
@@ -3721,7 +3749,7 @@ function empModalSync(){
   if(card&&(!ae||ae===document.body||ae===document.documentElement)){ const f=card.querySelector('input,button'); if(f) try{ f.focus(); }catch(e){} }
 }
 (function(){   // 視窗由窄變寬／由寬變窄：重算；#empList 重畫（innerHTML 換掉清單與編輯欄）後也重算
-  try{ const mq=window.matchMedia('(max-width:1100px)'); if(mq.addEventListener) mq.addEventListener('change',empModalSync); else if(mq.addListener) mq.addListener(empModalSync); }catch(e){}
+  try{ ['(max-width:1100px)','(max-width:1000px)'].forEach(q=>{ const mq=window.matchMedia(q); if(mq.addEventListener) mq.addEventListener('change',empModalSync); else if(mq.addListener) mq.addListener(empModalSync); }); }catch(e){}
   const el=$('empList'); if(el&&window.MutationObserver) new MutationObserver(empModalSync).observe(el,{childList:true});
 })();
 /* 編輯欄關掉後，游標回到「原本那位同仁的清單列」；那一列不在了（新增還沒存就取消、被同步拿掉）就回「＋ 新增同仁」，不讓游標掉到頁面最上面 */
@@ -3737,7 +3765,7 @@ function empOpen(i){
   if(!(i>=0&&i<MASTER.length)) return;   // 剛才拿掉了新增還沒存的那一列
   empStartEdit(i,false); empSync();   // 每一位的編輯欄本來就畫好了，只換開關（游標、捲動位置都不動）
   const c=document.querySelector('#empList .emp-card:not([hidden])');
-  if(c&&window.matchMedia&&window.matchMedia('(max-width:1100px)').matches){ const f=c.querySelector('input'); if(f) f.focus(); }   // 抽屜模式：游標進編輯欄
+  if(c&&empDrawerMode()){ const f=c.querySelector('input'); if(f) f.focus(); }   // 抽屜模式：游標進編輯欄
 }
 function empClose(){ const k0=EMP_SNAP?rowKey(EMP_SNAP.obj):''; if(!empLeaveOk('關閉編輯欄')) return; EMP_OPEN=-1; EMP_SNAP=null; EMP_NOTE=null; empSync(); empFocusBack(k0); }
 function empCancel(){ if(empOpenIdx()<0) return; const nw=EMP_SNAP.isNew, k0=rowKey(EMP_SNAP.obj); empRestore(); renderEmp(); empSync(); toast(nw?'已取消新增':'已還原成打開時的值'); empFocusAfter(k0,'cancel'); }
@@ -5229,6 +5257,7 @@ window.addEventListener('message',e=>{
   const known=STEP_DEF.map(x=>x[0]).concat(LINK_DEF.map(x=>x[0]));
   STEPS_CAN=d.can.filter(x=>typeof x==='string'&&known.indexOf(x)>=0);
   if(document.documentElement) document.documentElement.classList.add('steps-on');
+  if(typeof empModalSync==='function') empModalSync();   // 切換點跟著 steps-on 變了（1100→1000），抽屜的鎖重算
   topUiRender();
 });
 /* 每一格的狀態字（純函式，tests/payroll-ui-1216.test.js 直接抽出來跑）：只讀 S（呼叫端從記憶體裡已有的資料整理好，見 stepsInput），不發請求、不碰畫面。
