@@ -3666,7 +3666,9 @@ async function empSave(btn){
   if(btn){ btn.disabled=true; btn.textContent='存取中…'; }
   let r=false;
   try{ r=await saveMaster(null); } finally{ if(btn&&btn.isConnected){ btn.disabled=false; btn.textContent='儲存'; } }
-  if(r===true){ const i=empOpenIdx(); if(i>=0){ EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:false}; empSync(); } }
+  if(r===true){ const i=empOpenIdx(); if(i>=0){ EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:false}; empSync(); }
+    const nb=document.querySelector('#empList .emp-card:not([hidden]) [data-act="save"]');   // 同其他儲存鈕：「✓ 存檔完成」1.8 秒（saveMaster 存完會重畫，原來那顆鈕已不在畫面上）
+    if(nb){ nb.classList.add('done'); nb.textContent='✓ 存檔完成'; setTimeout(()=>{ if(nb.isConnected){ nb.classList.remove('done'); nb.textContent='儲存'; } },1800); } }
   return r;
 }
 /** 月資料換掉 MASTER 之前（loadMonth）：編輯欄裡尚未儲存的那位，把他的修改帶到新的那一列，不讓它無聲消失；對不到人就提示 */
