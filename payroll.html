@@ -763,7 +763,7 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
   </div>
   <div class="card">
     <h2>紅字天數（行政院行事曆）</h2>
-    <p class="hint" data-short="基本工時 ＝ (當月天數 − 紅字天數) × 每日工時；紅字天數與國定假日自動帶入。" id="holHint">基本工時 ＝ (當月天數 − 紅字天數) × 每日工時。<br>
+    <p class="hint" id="holHint">基本工時 ＝ (當月天數 − 紅字天數) × 每日工時。<br>
       紅字天數與國定假日<b>全部自動帶入</b>：每次打開薪資頁都會對照人事行政總處的「政府行政機關辦公日曆表」，
       今年整年自動填好，不必手動輸入。已經過去的月份不會被改動。<br>
       國定假日碰到週末、有補假的，<b>正職雙薪算在補假那天</b>（例：國慶 10/10 週六 → 10/9 週五雙薪）；<b>計時認節日當天</b>，節日當天上班才雙倍、補假那天上班不加倍（2026-12 月份薪資起）。<br>計時把國定假日假排到同一期（28 天）別天的，原國定假日當天上班不加倍（同正職，2026-12 月份薪資起）。</p>
@@ -5223,16 +5223,18 @@ function topUiGo(id){
 /* ═════ 分頁開頭的灰字說明：一行短提示＋「怎麼算的 ›」，點了展開原文（2026-12-16 改版）═════
    原本的 <p class="hint"> 一個字都不刪（連 <b> 標記），只是搬進預設收起的區塊；有 data-short 的才收（原本就一句話的不動）。
    搬的是元素本身（id、後來被程式改寫的內容，例如 #holHint、#expYm 都照舊有效）。操作警告（note warn）不動。 */
+const HINT_SHORT_BY_ID={holHint:'基本工時 ＝ (當月天數 − 紅字天數) × 每日工時；紅字天數與國定假日自動帶入。'};   // 這一段的標籤有測試逐字比對（hol-publish-front），所以短提示放在這裡、不加 data-short 屬性
 function hintCollapse(){
   if(typeof document==='undefined') return;
   let seq=0;
   document.querySelectorAll('.card').forEach(card=>{
     const hs=Array.from(card.children).filter(x=>x.tagName==='P'&&x.classList.contains('hint'));
-    const first=hs.find(x=>x.hasAttribute('data-short')); if(!first) return;
+    const shortOf=x=>x.getAttribute('data-short')||HINT_SHORT_BY_ID[x.id]||'';
+    const first=hs.find(x=>shortOf(x)); if(!first) return;
     const id='hintFull'+(++seq);
     const box=document.createElement('div'); box.className='hintbox';
     const row=document.createElement('div'); row.className='hint-row';
-    const t=document.createElement('span'); t.className='hint-short'; t.textContent=first.getAttribute('data-short');
+    const t=document.createElement('span'); t.className='hint-short'; t.textContent=shortOf(first);
     const b=document.createElement('button'); b.type='button'; b.className='hint-btn'; b.textContent='怎麼算的 ›'; b.setAttribute('aria-expanded','false'); b.setAttribute('aria-controls',id);
     row.appendChild(t); row.appendChild(b);
     const full=document.createElement('div'); full.className='hint-full'; full.id=id; full.hidden=true;
