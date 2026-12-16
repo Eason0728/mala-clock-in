@@ -468,8 +468,10 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
  html.steps-on .emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr)}
  html.steps-on .emp-card{position:fixed;top:0;right:0;bottom:0;left:auto;z-index:40;width:min(calc(344px * var(--fz)),100%);max-height:none;margin:0;border-radius:16px 0 0 16px;box-shadow:-8px 0 30px rgba(0,0,0,.2);grid-column:auto;grid-row:auto}
  html.steps-on .emp-wrap:has(.emp-card:not([hidden])) .emp-back{display:block;position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:39}
- #p-emp.emp-foreign .emp-back{display:none!important}   /* 主檔不是這家店的：員工設定整區鎖住、抽屜不算開著，不留灰色遮罩蓋住整頁（遮罩不能點、但會讓人以為還有一層東西） */
+   /* 主檔不是這家店的：員工設定整區鎖住、抽屜不算開著，不留灰色遮罩蓋住整頁（遮罩不能點、但會讓人以為還有一層東西） */
 }
+/* 主檔不是這家店的（員工設定整區鎖住）：抽屜與灰色遮罩都不顯示，任何寬度、新舊外殼都一樣（外審第3輪小2：按重試讀取中不再露出鎖住的舊抽屜）；主檔讀回、恢復編輯時才再出現 */
+#p-emp.emp-foreign .emp-card,#p-emp.emp-foreign .emp-back{display:none!important}
 @media(max-width:860px){
  :root:root .emp-card{width:100%;border-radius:0}   /* 手機整張鋪滿（比上面兩個抽屜規則的優先度高） */
  .emp-top{padding:12px 14px 2px}
@@ -1138,7 +1140,7 @@ async function bootstrapFromRoster(){
 }
 
 /* ═════ 載入 ═════ */
-async function boot(){ BOOT_BUSY++; try{ return await bootRun(); } finally{ BOOT_BUSY--; if(typeof empGuardUi==='function') empGuardUi(); } }   // 結束後員工設定的提示／鎖／重試入口重算一次（開頁主檔讀取失敗時，BOOT_BUSY 還沒歸零就算過一次，會一直寫「正在讀取」）   // 開頁載入期間算「讀取在途」（寫入一律不送）
+async function boot(){ BOOT_BUSY++; if(typeof empGuardUi==='function') empGuardUi(); try{ return await bootRun(); } finally{ BOOT_BUSY--; if(typeof empGuardUi==='function') empGuardUi(); } }   // 結束後員工設定的提示／鎖／重試入口重算一次（開頁主檔讀取失敗時，BOOT_BUSY 還沒歸零就算過一次，會一直寫「正在讀取」）   // 開頁載入期間算「讀取在途」（寫入一律不送）
 async function bootRun(){
   if(!EMBED&&!ADMIN_KEY&&!LOCAL_HOST){
     document.body.insertAdjacentHTML('afterbegin','<div style="padding:24px;margin:16px;border:1px solid #c0392b;border-radius:10px;background:#fff;font-size:calc(16px * var(--fz));line-height:1.7">薪酬管理已搬進集團管理系統：請登入 <a href="https://dzy.mozhuting.com/">https://dzy.mozhuting.com/</a> → 人資部門 → 薪酬計算。<br>沒有看到這一項＝還沒開通權限，請找 Eason。</div>');
@@ -4154,7 +4156,7 @@ async function saveMasterAfterSync(btn){
     const r=await saveMaster(btn,sink);   // 同步已結束：照一般路徑再檢查一次（讀取在途、別的寫入）
     if(r===false) back();
     return r;
-  } finally{ masterEditLock(false); }
+  } finally{ MASTER_WAIT=false; masterEditLock(false); }   // 外審第3輪小3：取鎖丟例外時也不留下 MASTER_WAIT
 }
 async function saveMaster(btn){
   const out=arguments[1];   // out（選用）：empSave 傳進來，拿回「實際送出的那一份」{sent:深拷貝, rows:送出當下的列物件, src:送出當下的主檔陣列}
