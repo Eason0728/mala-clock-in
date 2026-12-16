@@ -8,6 +8,10 @@
 #   4 手機 390：薪資計算先列 6 人＋「看全部 N 人 ›」（按了展開全部）；小連結單列可左右滑（不折行）；月中試算黃框一行短句；整頁沒有橫向溢出
 #   5 ui-new 配色：表頭與合計列底色 #fafafa；員工設定編輯欄的數字欄（含健保眷屬人數）一律靠右
 #   6 上月小字：沒看過上個月不顯示；看過同店上個月才顯示「上月 N」（全部同仁實付加總）
+#   （第二輪 2026-12-16）
+#   7 月中試算黃框：手機 320、390 × 字體 1／2／3，「算到 12/15，整月過完才能鎖定」與「怎麼算的 ›」不重疊、字不切開、不超出框；390 標準字級仍一行
+#   8 有未存修改切到別的分頁：進度條第 1 格＝橘色「有修改沒存」（取消或存了就恢復原字；不多發任何請求）
+#   9 切店、換月：同一個動作裡（不等計時器）八格狀態字就已經是「—」
 import json, os, sys, threading, http.server, socketserver, functools
 
 ROOT = os.path.abspath(os.environ.get('LAYOUT_ROOT') or os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -27,6 +31,9 @@ MASTER = [{'emp_id': p[1], 'name': p[0], 'is_full_time': 'true' if p[2] else 'fa
            'attend_cap': 0, 'meal_allow': '', 'gap_rate': 0, 'labor_ins': 955, 'health_ins': 592, 'health_dep': '' if i else 1, 'group_ins': 0, 'pension': 0, 'dormitory': 0, 'co_labor': 0, 'co_health': 0, 'co_pension': 0,
            'yearend_months': 1, 'hire_date': '2023-01-15', 'leave_date': '', 'active': 'true', 'store': 'CF'} for i, p in enumerate(PEOPLE)]
 STORES = [{'code': 'CF', 'name': '中央廚房', 'clock_ss_id': 'demo', 'emp_prefix': 'CF', 'active': 'true', 'support_group': '*'}]
+STORES2 = STORES + [{'code': 'SS', 'name': '示範二店', 'clock_ss_id': 'demo2', 'emp_prefix': 'SS', 'active': 'true', 'support_group': '*'}]
+STATE = {'two': False}   # True＝後端假裝有兩家門市（第 9 項切店用）
+CALLS = []               # 頁面送出的每一個請求的 action（第 8 項數請求用）
 CONFIG = {'daily_hours': 8, 'leave_div_days': 30, 'leave_div_hours': 8, 'late_div_days': 30, 'late_div_hours': 8, 'meal_min_hours': 6, 'payday': 5, 'yearend_months': 1}
 def results_for(scale):
     out = []
@@ -37,11 +44,12 @@ def results_for(scale):
     return out
 ASOF = {'as_of': '2026-12-15', 'days_elapsed': 15, 'days_in_month': 31, 'run_at': '2026-12-16T01:00:00.000Z', 'unapproved': []}
 def backend(bd):
-    a = bd.get('action'); ymv = bd.get('ym') or '2026-12'
+    a = bd.get('action'); ymv = bd.get('ym') or '2026-12'; CALLS.append(a)
+    STORES = STORES2 if STATE['two'] else globals()['STORES']; stv = (bd.get('store') or 'CF') if STATE['two'] else 'CF'
     if a in ('payroll_master_get',): return {'ok': True, 'master': MASTER, 'config': CONFIG, 'stores': STORES, 'holidays': [{'ym': '2026-12', 'red_days': 8, 'dates': '', 'note': ''}, {'ym': '2026-11', 'red_days': 9, 'dates': '', 'note': ''}], 'scope': '*'}
     if a == 'payroll_month':
         cur = ymv == '2026-12'
-        return {'ok': True, 'ym': ymv, 'store': 'CF', 'inputs': {}, 'att_fmt': 2, 'bonuses': [], 'annual': {}, 'master': MASTER, 'config': CONFIG, 'holidays': [{'ym': '2026-12', 'red_days': 8, 'dates': '', 'note': ''}, {'ym': '2026-11', 'red_days': 9, 'dates': '', 'note': ''}],
+        return {'ok': True, 'ym': ymv, 'store': stv, 'inputs': {}, 'att_fmt': 2, 'bonuses': [], 'annual': {}, 'master': MASTER, 'config': CONFIG, 'holidays': [{'ym': '2026-12', 'red_days': 8, 'dates': '', 'note': ''}, {'ym': '2026-11', 'red_days': 9, 'dates': '', 'note': ''}],
                 'stores': STORES, 'has_clock': True, 'ot_period': {}, 'same_name': [], 'roster_mismatch': [], 'run': {'status': 'draft', 'results': results_for(1 if cur else 1.1), 'fp': 'fp'}, 'asof': ASOF if cur else None, 'hol_emp': [], 'config_src': {}}
     if a == 'payroll_dzy_staff': return {'ok': True, 'store': 'CF', 'staff': [], 'ids': {}}
     if a == 'payroll_bank_get': return {'ok': True, 'rows': []}
@@ -87,6 +95,7 @@ try:
         b = pw.chromium.launch()
         def open_page(w, p='run', fz='1', h=1400):
             ctx = b.new_context(viewport={'width': w, 'height': h}, locale='zh-TW'); pg = ctx.new_page()
+            pg.on('dialog', lambda d: d.accept())   # 儲存主檔的確認框一律按確定
             errs = []; pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
             pg.route('**/__host.html*', lambda route: route.fulfill(status=200, content_type='text/html', body=HOST))
             pg.route('**/__api', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps(backend(json.loads(route.request.post_data or '{}')))))
@@ -133,6 +142,61 @@ try:
         bg2 = fr.evaluate("getComputedStyle(document.querySelector('.emp-tbl th')).backgroundColor")
         ok('5 員工設定清單表頭 #fafafa', bg2 == 'rgb(250, 250, 250)', bg2)
         ok('無錯誤（emp）', not errs, errs[:3]); pg.context.close()
+
+        # 7 月中試算黃框（手機）：不重疊、不切字、不超出框
+        ASOF_JS = """()=>{ const r=e=>e.getBoundingClientRect(); const row=document.querySelector('.asof-line .asof-row'), bt=row.querySelector('.hint-btn');
+          const sv=[...row.querySelectorAll('.asof-s span')].find(x=>x.offsetParent!==null); const tn=sv.firstChild; const rg=document.createRange(); const rb=r(bt), rr=r(row);
+          const lines=[], ch=[]; for(let i=0;i<tn.length;i++){ rg.setStart(tn,i); rg.setEnd(tn,i+1); const q=rg.getClientRects()[0]; if(q) ch.push({c:tn.data[i],t:Math.round(q.top),l:q.left,r:q.right,b:q.bottom}); }
+          const overlap=ch.some(q=>q.l<rb.right-0.5&&q.r>rb.left+0.5&&q.t<rb.bottom-0.5&&q.b>rb.top+0.5);
+          const breaks=ch.filter((q,i)=>i>0&&q.t>ch[i-1].t).map(q=>ch[ch.indexOf(q)-1].c);   // 換行前的最後一個字
+          return {overlap, outside: Math.max.apply(null,ch.map(q=>q.r))>rr.right+0.5||Math.min.apply(null,ch.map(q=>q.l))<rr.left-0.5, breaks, nlines:new Set(ch.map(q=>q.t)).size, btnOutside: rb.right>rr.right+0.5, rowH:rr.height, txt:tn.data, docOk:document.documentElement.scrollWidth<=document.documentElement.clientWidth}; }"""
+        for w in (390, 320):
+            for fz in ('1', '2', '3'):
+                pg, fr, errs = open_page(w, 'run', fz); m = fr.evaluate(ASOF_JS)
+                ok('7 手機 %d、字體 %s：「怎麼算的 ›」不壓到黃框的字、字沒有超出框、整頁無橫向溢出' % (w, fz), not m['overlap'] and not m['outside'] and not m['btnOutside'] and m['docOk'], m)
+                ok('7 手機 %d、字體 %s：字不被切開（要換行只能換在「，」後面）' % (w, fz), all(c == '，' for c in m['breaks']), m)
+                if w == 390 and fz == '1': ok('7 手機 390、標準字級：維持一行', m['nlines'] == 1 and m['rowH'] < 60, m)
+                pg.context.close()
+
+        # 8 有未存修改切到別的分頁：第 1 格橘色「有修改沒存」
+        BASEF = '.emp-card:not([hidden]) input[onchange*="\'base\'"]'
+        def small0(fr): return fr.evaluate("document.querySelector('.stp[data-go=emp] small').textContent.replace(/\\u00a0/g,' ')")
+        def go(pg, fr, pid): fr.evaluate("(p)=>document.querySelector('.stp[data-go='+p+']').click()", pid); pg.wait_for_timeout(500)
+        def edit_base(pg, fr, v): fr.fill(BASEF, str(v)); fr.dispatch_event(BASEF, 'change'); pg.wait_for_timeout(100)
+        pg, fr, errs = open_page(1166, 'emp'); orig = small0(fr)
+        del CALLS[:]; go(pg, fr, 'run'); clean_calls = list(CALLS); pg.context.close()   # 對照組：同樣的切換、沒有未存修改
+        pg, fr, errs = open_page(1166, 'emp')
+        ok('8 沒有未存修改：第 1 格是原字（%s）' % orig, orig and orig != '有修改沒存', orig)
+        fr.evaluate('empOpen(0)'); pg.wait_for_timeout(150)
+        ok('8 只是開了編輯欄、沒改東西：切走也不會寫「有修改沒存」', (go(pg, fr, 'run') or True) and small0(fr) == orig, small0(fr)); go(pg, fr, 'emp')
+        edit_base(pg, fr, 55555)
+        ok('8 在員工設定頁本身：不改進度條（編輯欄自己有「有未儲存的修改」標籤）', small0(fr) == orig and fr.is_visible('.emp-card:not([hidden]) [data-role=emp-dirty]'), small0(fr))
+        del CALLS[:]; go(pg, fr, 'run')
+        cls = fr.evaluate("document.querySelector('.stp[data-go=emp]').className"); col = fr.evaluate("getComputedStyle(document.querySelector('.stp[data-go=emp] small')).color")
+        ok('8 有未存修改、切到薪資計算：第 1 格寫「有修改沒存」、橘色（class wn、字色 #8a4f00）', small0(fr) == '有修改沒存' and 'wn' in cls and col == 'rgb(138, 79, 0)', (small0(fr), cls, col))
+        ok('8 狀態字還是一行、沒超出格子', fr.evaluate("(()=>{ const s=document.querySelector('.stp[data-go=emp] small'); return s.scrollWidth<=s.clientWidth+1&&s.getBoundingClientRect().height<30; })()"))
+        ok('8 切換分頁沒有多發請求（跟「沒有未存修改」的同一個切換發的請求逐項相同）', CALLS == clean_calls, (CALLS, clean_calls))
+        go(pg, fr, 'cfg'); ok('8 再切到別的分頁仍在', small0(fr) == '有修改沒存', small0(fr))
+        go(pg, fr, 'emp'); fr.click('.emp-card:not([hidden]) [data-act=cancel]'); pg.wait_for_timeout(200); go(pg, fr, 'run')
+        ok('8 放棄（取消）後切走：恢復原字', small0(fr) == orig, small0(fr))
+        go(pg, fr, 'emp'); edit_base(pg, fr, 66666); go(pg, fr, 'run'); dirty_again = small0(fr)
+        go(pg, fr, 'emp'); fr.click('.emp-card:not([hidden]) [data-act=save]'); pg.wait_for_timeout(900); go(pg, fr, 'run')
+        ok('8 再改一次→切走又出現→回去按儲存→切走：恢復原字（存了就不算沒存）', dirty_again == '有修改沒存' and small0(fr) == orig, (dirty_again, small0(fr)))
+        ok('無錯誤（8）', not errs, errs[:3]); pg.context.close()
+
+        # 9 切店、換月：同一個動作裡就清成「—」（不等計時器）
+        STATE['two'] = True
+        SNAP = "()=>[...document.querySelectorAll('#stepBar small')].map(s=>s.textContent)"
+        pg, fr, errs = open_page(1166, 'run'); before = fr.evaluate(SNAP)
+        ok('9 前提：載好之後八格有真的字（不是全「—」）', sum(1 for t in before if t != '—') >= 4, before)
+        same = fr.evaluate("(()=>{ const snap=%s; const e=document.getElementById('ym'); e.value='2026-11'; e.dispatchEvent(new Event('change')); return snap(); })()" % SNAP)
+        ok('9 換月：change 事件處理完的同一個同步動作裡，八格都已經是「—」', same == ['—'] * 8, same)
+        pg.wait_for_timeout(1500)
+        same = fr.evaluate("(()=>{ const snap=%s; const s=document.getElementById('storeSel'); s.value='SS'; s.dispatchEvent(new Event('change')); return [snap(), STORE]; })()" % SNAP)
+        ok('9 切店：change 事件處理完的同一個同步動作裡，八格都已經是「—」', same[1] == 'SS' and same[0] == ['—'] * 8, same)
+        pg.wait_for_timeout(1500)
+        after = fr.evaluate(SNAP); ok('9 載完後換成新店月的字（不是卡在「—」）', sum(1 for t in after if t != '—') >= 3, after)
+        ok('無錯誤（9）', not errs, errs[:3]); pg.context.close(); STATE['two'] = False
         b.close()
 finally:
     srv.shutdown()

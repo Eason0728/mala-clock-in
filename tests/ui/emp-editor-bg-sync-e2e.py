@@ -8,6 +8,11 @@
 #     A3 沒有未存的修改時背景重讀：編輯欄維持開著、換成新讀來的同一個人
 #   B 同步中按「＋ 新增同仁」：重讀後編輯欄與那一列都還在；編號被同步新人用掉＝改成下一個空號並在編輯欄寫一行說明
 #   C 編輯欄開著、有未存的修改時：切分頁、切門市、換月、從打卡名冊建立、同仁名單一鍵帶入、重新比對——逐一看未存的修改「不會無聲消失、也不會無聲被一起存出去」
+#   D 手機／窄螢幕（≤1100px）編輯欄是抽屜＝對話框（2026-12-16 第二輪）：
+#     D1 開著時 role=dialog、aria-modal、標題關聯；以外的整頁 inert；Tab 連按 45 次（含 Shift+Tab）游標都不離開編輯欄
+#     D2 Esc／✕／切分頁／視窗由窄變寬／回到窄：inert 與 role 都正確解除或重新套上，不留下整頁點不動；重畫（renderEmp）後清單也被鎖
+#     D3 與儲存中的 masterEditLock 互不蓋掉（兩個順序都測）；電腦版並排（1360）不是對話框、不鎖
+#   E 關編輯欄後游標回到原本那位同仁的清單列；那一列不在了（新增沒存就取消）回「＋ 新增同仁」
 import json, os, sys, threading, http.server, socketserver, functools, copy
 
 ROOT = os.path.abspath(os.environ.get('EMPEDIT_ROOT') or os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -188,6 +193,85 @@ try:
         ok('C6a 重新比對、同步填了甲二的離職日：未存的底薪還在、編輯欄還開著、沒存出去', by_id('A02')['base'] == 55555 and by_id('A02')['leave_date'] == '2026-12-03' and card_open() == 1 and not saves(), (by_id('A02'), card_open(), len(saves())))
         pg.click(CARD + ' [data-act=cancel]'); pg.wait_for_timeout(400)
         ok('C6b 按「取消」只還原使用者改的底薪；同步剛填的離職日不被改回去', by_id('A02')['base'] == '30000' and by_id('A02')['leave_date'] == '2026-12-03', by_id('A02'))
+        # ── D 手機抽屜＝對話框 ──
+        INERT = "document.querySelectorAll('[inert]').length"
+        INERT_IDS = "[...document.querySelectorAll('[inert]')].map(e=>e.id||e.className)"
+        def drawer_state():
+            return pg.evaluate("""(()=>{ const c=document.querySelector('.emp-card:not([hidden])'); if(!c) return null; const t=c.querySelector('.ec-t b');
+              return {role:c.getAttribute('role'), modal:c.getAttribute('aria-modal'), lbl:c.getAttribute('aria-labelledby'), lblTxt:(document.getElementById(c.getAttribute('aria-labelledby')||'x')||{}).textContent, title:t&&t.textContent,
+                inert:[...document.querySelectorAll('[inert]')].map(e=>e.id||e.className||e.tagName)}; })()""")
+        def active_in_card():
+            return pg.evaluate("(()=>{ const a=document.activeElement; return !!(a&&a.closest&&a.closest('.emp-card:not([hidden])')); })()")
+        def tab_stays(n, shift=False):
+            seen_out = []
+            for i in range(n):
+                pg.keyboard.press('Shift+Tab' if shift else 'Tab')
+                if not active_in_card(): seen_out.append((i + 1, pg.evaluate("(document.activeElement.id||document.activeElement.tagName)+'|'+(document.activeElement.className||'')")))
+            return seen_out
+        for W, H in ((390, 800), (1000, 800)):
+            pg.set_viewport_size({'width': W, 'height': H})
+            start(); pg.wait_for_timeout(200)
+            d = drawer_state()
+            ok('D1 寬 %d：編輯欄開著＝role=dialog、aria-modal=true、aria-labelledby 指到標題（甲二）' % W, d and d['role'] == 'dialog' and d['modal'] == 'true' and d['lbl'] and d['lblTxt'] == d['title'] and '甲二' in d['title'], d)
+            ok('D1 寬 %d：頁面其他部分（清單、頁頂、同仁名單比對）都 inert' % W, d and 'staffSync' in d['inert'] and any('emp-listcard' in x for x in d['inert']) and any('emp-top' in x for x in d['inert']) and any('topbar' in x for x in d['inert']), d)
+            ok('D1 寬 %d：游標一開始就在編輯欄裡' % W, active_in_card())
+            out = tab_stays(45); ok('D1 寬 %d：連按 Tab 45 次（超過編輯欄所有可按的東西）游標都沒跑到編輯欄外' % W, not out, out[:3])
+            out = tab_stays(45, True); ok('D1 寬 %d：連按 Shift+Tab 45 次也沒跑出去' % W, not out, out[:3])
+            # D2 重畫後仍鎖住新的清單
+            pg.evaluate('renderEmp(); empSync()'); pg.wait_for_timeout(100)
+            ok('D2 寬 %d：整個重畫（renderEmp）後，新畫的清單也 inert、編輯欄仍是對話框' % W, pg.evaluate("document.querySelector('.emp-listcard').hasAttribute('inert')") and drawer_state()['role'] == 'dialog', drawer_state())
+            pg.evaluate('renderEmp()'); pg.wait_for_timeout(100)   # 只重畫、不呼叫 empSync：靠重畫偵測也要鎖
+            ok('D2 寬 %d：只呼叫 renderEmp（背景重讀就是這樣）也一樣鎖住新畫的清單' % W, pg.evaluate("document.querySelector('.emp-listcard').hasAttribute('inert')"))
+            # Esc 關
+            pg.keyboard.press('Escape'); pg.wait_for_timeout(150)
+            ok('D2 寬 %d：Esc 關掉後：沒有任何 inert 殘留、沒有任何 role=dialog' % W, pg.evaluate(INERT) == 0 and pg.evaluate("document.querySelectorAll('.emp-card[role]').length") == 0, pg.evaluate(INERT_IDS))
+            ok('D2 寬 %d：關掉後頁面真的點得到（點清單裡甲一那一列開得起來）' % W, (pg.click('tr.emprow[aria-label="編輯 甲一"]') or True) and '甲一' in card_title(), card_title())
+            # 切分頁
+            pg.evaluate("document.querySelector('#nav button[data-p=cfg]').click()"); pg.wait_for_timeout(200)
+            ok('D2 寬 %d：編輯欄開著時切到別的分頁：沒有任何 inert 殘留（頁面點得動）' % W, pg.evaluate(INERT) == 0, pg.evaluate(INERT_IDS))
+            pg.evaluate("document.querySelector('#nav button[data-p=emp]').click()"); pg.wait_for_timeout(200)
+            d = drawer_state(); ok('D2 寬 %d：切回員工設定（編輯欄還開著）又鎖上' % W, d and d['role'] == 'dialog' and len(d['inert']) >= 3, d)
+            # 視窗由窄變寬 → 解除；再變窄 → 重新鎖
+            pg.set_viewport_size({'width': 1360, 'height': H}); pg.wait_for_timeout(250)
+            d = drawer_state(); ok('D2 寬 %d → 1360：視窗變寬（並排顯示）：不再是對話框、沒有 inert 殘留、編輯欄仍開著' % W, d and d['role'] is None and d['modal'] is None and not d['inert'], d)
+            pg.set_viewport_size({'width': W, 'height': H}); pg.wait_for_timeout(250)
+            d = drawer_state(); ok('D2 1360 → %d：視窗再變窄：重新鎖上' % W, d and d['role'] == 'dialog' and len(d['inert']) >= 3, d)
+            # D3 與 masterEditLock 互不蓋掉
+            pg.evaluate('masterEditLock(true)'); pg.evaluate('masterEditLock(false)'); pg.wait_for_timeout(50)
+            d = drawer_state(); ok('D3 寬 %d：抽屜開著時儲存中鎖上又放開：抽屜的鎖還在（同仁名單比對區仍 inert）、p-emp 沒被鎖死' % W, d and 'staffSync' in d['inert'] and 'p-emp' not in d['inert'], d)
+            pg.evaluate('masterEditLock(true)'); pg.evaluate('empClose()'); pg.wait_for_timeout(100)
+            d = pg.evaluate("[...document.querySelectorAll('[inert]')].map(e=>e.id)")
+            ok('D3 寬 %d：儲存中鎖著、這時抽屜關了：儲存的鎖（p-emp、staffSync）沒被抽屜解掉' % W, sorted(d) == ['p-emp', 'staffSync'], d)
+            pg.evaluate('masterEditLock(false)'); pg.wait_for_timeout(50)
+            ok('D3 寬 %d：儲存的鎖放開後：沒有任何 inert 殘留' % W, pg.evaluate(INERT) == 0, pg.evaluate(INERT_IDS))
+        pg.set_viewport_size({'width': 1360, 'height': 1000}); start(); pg.wait_for_timeout(200)
+        d = drawer_state(); ok('D3 電腦版並排（1360）：編輯欄不是對話框（沒有 role／aria-modal）、不鎖任何東西', d and d['role'] is None and d['modal'] is None and not d['inert'], d)
+        pg.focus('.emp-card:not([hidden]) input'); out = []
+        for i in range(60):
+            pg.keyboard.press('Tab')
+            if not active_in_card(): out.append(i); break
+        ok('D3 電腦版：Tab 可以離開編輯欄（沒有被鎖在裡面）', len(out) == 1, out)
+
+        # ── E 關閉後游標回到清單那一列 ──
+        def active_desc(): return pg.evaluate("(()=>{ const a=document.activeElement; if(!a) return ''; const r=a.closest&&a.closest('tr.emprow'); return r?('row:'+r.getAttribute('aria-label')):(a.id||a.tagName); })()")
+        for W in (1360, 390):
+            pg.set_viewport_size({'width': W, 'height': 900})
+            start(); pg.focus(CARD + ' input'); pg.keyboard.press('Escape'); pg.wait_for_timeout(150)
+            ok('E 寬 %d：Esc 關編輯欄 → 游標回到「甲二」那一列' % W, active_desc() == 'row:編輯 甲二', active_desc())
+            pg.evaluate('empOpen(2)'); pg.wait_for_timeout(100); pg.click('.emp-card:not([hidden]) .ec-x'); pg.wait_for_timeout(150)
+            ok('E 寬 %d：✕ 關編輯欄 → 游標回到「甲三」那一列' % W, active_desc() == 'row:編輯 甲三', active_desc())
+            # 新增同仁後取消：那一列整個拿掉 → 回「＋ 新增同仁」
+            pg.evaluate('addEmpRow()'); pg.wait_for_timeout(150); pg.click('.emp-card:not([hidden]) [data-act=cancel]'); pg.wait_for_timeout(200)
+            ok('E 寬 %d：新增同仁後按「取消」（那一列整個拿掉）→ 游標回「＋ 新增同仁」' % W, active_desc() == 'empAddBtn' and card_open() == 0, (active_desc(), card_open()))
+            # 開著的人：改了再取消／儲存（編輯欄重畫，按鈕被換掉）
+            pg.evaluate('empOpen(1)'); pg.wait_for_timeout(100); edit('base', 41111)
+            pg.click('.emp-card:not([hidden]) [data-act=cancel]'); pg.wait_for_timeout(200)
+            if W >= 1100: ok('E 寬 %d：（並排）取消 → 游標回「甲二」那一列、不是掉到頁面最上面' % W, active_desc() == 'row:編輯 甲二', active_desc())
+            else: ok('E 寬 %d：（抽屜還開著）取消 → 游標留在編輯欄的「取消」鈕、不是掉到頁面最上面' % W, active_in_card() and pg.evaluate("document.activeElement.dataset.act") == 'cancel', active_desc())
+            edit('base', 42222); pg.click('.emp-card:not([hidden]) [data-act=save]'); pg.wait_for_timeout(900)
+            if W >= 1100: ok('E 寬 %d：（並排）儲存後 → 游標回「甲二」那一列' % W, active_desc() == 'row:編輯 甲二', active_desc())
+            else: ok('E 寬 %d：（抽屜還開著）儲存後 → 游標留在編輯欄的「儲存」鈕' % W, active_in_card() and pg.evaluate("document.activeElement.dataset.act") == 'save', active_desc())
+            ok('E 寬 %d：儲存確實送出了（只送一次、甲二底薪 42222）' % W, len(saves()) == 1 and {e['emp_id']: e for e in saves()[0]['master']}['A02']['base'] == 42222, len(saves()))
         ok('無頁面錯誤', not errs, errs[:3])
         b.close()
 finally:

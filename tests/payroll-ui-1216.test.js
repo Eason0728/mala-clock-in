@@ -170,10 +170,32 @@ console.log('\n══ (d) stepStates ══');
     a = by(st(Object.assign(base(), { results: r1, status: 'final' })), 'run'); eq([a.text, a.cls], ['已鎖定', 'ok'], 'run：已鎖定＝綠勾'); }
   // slip／export
   { const a = st(Object.assign(base(), { results: [{ emp_id: 'T0' }], status: 'final' })); eq([by(a, 'slip').text, by(a, 'export').text], ['—', '—'], 'slip、export：沒有可靠資料＝「—」'); }
+  // 第二輪：編輯欄有未存的修改（人在別的分頁）→ 第 1 格橘色「有修改沒存」；存了或放棄（empDirty 變 false）就回原字
+  { let a = by(st(Object.assign(base(), { empDirty: true, sync: { ready: true, check: 0 } })), 'emp'); eq([a.text, a.cls], ['有修改沒存', 'wn'], 'emp：編輯欄有未存的修改＝橘色「有修改沒存」');
+    a = by(st(Object.assign(base(), { empDirty: false, sync: { ready: true, check: 0 } })), 'emp'); eq([a.text, a.cls], ['17 人', 'ok'], 'emp：存了或放棄之後恢復原字（綠勾）');
+    a = by(st(Object.assign(base(), { empDirty: true, fresh: false })), 'emp'); eq(a.text, '—', 'emp：換店換月讀取中（fresh＝false）時仍是「—」，不顯示有修改沒存');
+    a = by(st(Object.assign(base(), { empDirty: true, master: [] })), 'emp'); eq(a.text, '有修改沒存', 'emp：新增同仁還沒存（主檔沒有別的在職）也提醒'); }
   // 純函式：不改傳進來的東西
   { const S = base(); S.master = act(2); const before = JSON.stringify(S); st(S); eq(JSON.stringify(S), before, '純函式：不改傳進來的資料'); }
   ok(!/post\(|bridgeCall|fetch\(/.test(slice(H, 'function stepStates(S){', "\n  return on;\n}")), 'stepStates 裡沒有任何請求');
   ok(!/post\(|bridgeCall|fetch\(/.test(slice(H, 'function stepsInput(){', '\n}')), 'stepsInput 只讀記憶體、沒有請求');
+}
+
+/* ══ (d2) stepsInput 的 empDirty：只有「編輯欄真的有未存修改、而且人不在員工設定頁」才是 true ══ */
+console.log('\n══ (d2) stepsInput.empDirty／切店同步清空 ══');
+{
+  const mkIn = (panel, dirty) => { const sb = { STORE: 'CF', ym: () => '2026-12', HOL: {}, CFG: {}, CFG_POS: {}, ATT_KEY: 'CF|2026-12', MASTER_ST: 'CF', LOAD_INFLIGHT: null, monUnsure: () => false, STATUS: 'draft', ASOF: null, HAS_CLOCK: true, MASTER: [], RESULTS: [], BONUS: [], LEAVE_MM: [], SUPA: null, SYNC_ROSTER: null, SYNC_KEY: '', SYNC_CNT: null, syncCurStore: () => 'CF', nowYmTpe: () => '2026-12', Object, Array, Number, String, Math, JSON, isFinite,
+      document: { querySelector: () => ({ dataset: { p: panel } }) }, empDirty: () => dirty };
+    vm.createContext(sb); vm.runInContext(slice(H, 'function stepsInput(){', '\n}'), sb); return vm.runInContext('stepsInput', sb)(); };
+  eq(mkIn('run', true).empDirty, true, 'stepsInput：有未存修改、人在薪資計算頁 → empDirty true');
+  eq(mkIn('emp', true).empDirty, false, 'stepsInput：人就在員工設定頁 → false（編輯欄自己有標籤）');
+  eq(mkIn('run', false).empDirty, false, 'stepsInput：沒有未存修改 → false');
+  // 切店、換月：在同一個動作裡就同步重畫（不是排計時器）
+  const sw = slice(H, 'async function switchStore(code){', '\n}'), ymc = slice(H, "$('ym').addEventListener('change',function(){", '\n});');
+  for (const [nm, src, first] of [['switchStore', sw, 'loadMonth()'], ['換月 change', ymc, 'loadMonth()']]) {
+    const i = src.indexOf('topUiNow()'), j = src.indexOf(first);
+    ok(i > 0 && j > i && !/topUiSoon\(\)/.test(src), nm + '：先同步 topUiNow()（清成「—」）再讀資料，沒有改用計時器的 topUiSoon'); }
+  ok(/function topUiNow\(\)\{[^\n]*clearTimeout\(TOPUI_T\)[^\n]*topUiRender\(\)/.test(H), 'topUiNow：取消排著的計時器、立刻重畫');
 }
 
 /* ══ (e) 握手 ══ */
@@ -196,7 +218,7 @@ console.log('\n══ (e) 握手：舊殼、新殼、獨立網址 ══');
       MASTER: [], RESULTS: [], BONUS: [], LEAVE_MM: [], SUPA: null, SYNC_ROSTER: null, SYNC_KEY: '', SYNC_CNT: null, syncCurStore: () => 'CF',
     };
     vm.createContext(sb);
-    vm.runInContext(slice(H, 'let TOPUI_T=0;', "  ['stepBar','hdLinks','hdLinks2'].forEach(id=>{ const el=$(id); if(el) el.addEventListener('click',h); });\n})();") + '\n;this.__x={get CAN(){return STEPS_CAN}, topUiRender, topUiGo};', sb);
+    vm.runInContext(slice(H, 'let TOPUI_T=0;', "  ['stepBar','hdLinks','hdLinks2'].forEach(id=>{ const el=$(id); if(el) el.addEventListener('click',h); });\n})();") + '\n;this.__x={get CAN(){return STEPS_CAN}, topUiRender, topUiGo, topUiNow};', sb);
     return { sb, sent, listeners, els, parent };
   }
   const fire = (w, e) => w.listeners.forEach((f) => f(e));
@@ -255,6 +277,8 @@ console.log('\n══ (f) 其他 ══');
 {
   ok(/function masterEditLock\(on\)/.test(H) && /setAttribute\('inert',''\)/.test(H), 'masterEditLock（inert）還在');
   ok(/#empList/.test(slice(H, 'function masterEditLock(on){', '\n}')) || /p-emp/.test(slice(H, 'function masterEditLock(on){', '\n}')), 'masterEditLock 鎖的還是整個員工設定分頁（#p-emp）');
+  ok(/function empModalSync\(\)/.test(H) && /aria-modal/.test(H) && /DRAWER_INERT/.test(H) && /MASTER_LK/.test(H), '手機編輯欄抽屜：對話框屬性＋inert 與 masterEditLock 各記各的');
+  ok(/@media print\{\.emp-card,\.emp-back\{display:none!important\}/.test(H), '列印：員工設定的編輯欄與遮罩不印');
   ok(/html\.embed\[data-fz="3"\]\{--fz:1\.3/.test(H), 'html.embed 的 --fz 放大還在');
   ok(/html\.embed\.ui-new\{--bg:#f5f5f7/.test(H), 'html.embed.ui-new 配色還在');
   ok(/@media print\{[^}]*\.sidebar,\.topbar,\.noprint\{display:none!important\}/.test(H), '列印規則還在（頁頂、側欄不印）');
