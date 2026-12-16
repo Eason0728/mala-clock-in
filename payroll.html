@@ -468,6 +468,7 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
  html.steps-on .emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr)}
  html.steps-on .emp-card{position:fixed;top:0;right:0;bottom:0;left:auto;z-index:40;width:min(calc(344px * var(--fz)),100%);max-height:none;margin:0;border-radius:16px 0 0 16px;box-shadow:-8px 0 30px rgba(0,0,0,.2);grid-column:auto;grid-row:auto}
  html.steps-on .emp-wrap:has(.emp-card:not([hidden])) .emp-back{display:block;position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:39}
+ #p-emp.emp-foreign .emp-back{display:none!important}   /* 主檔不是這家店的：員工設定整區鎖住、抽屜不算開著，不留灰色遮罩蓋住整頁（遮罩不能點、但會讓人以為還有一層東西） */
 }
 @media(max-width:860px){
  :root:root .emp-card{width:100%;border-radius:0}   /* 手機整張鋪滿（比上面兩個抽屜規則的優先度高） */
@@ -1137,7 +1138,7 @@ async function bootstrapFromRoster(){
 }
 
 /* ═════ 載入 ═════ */
-async function boot(){ BOOT_BUSY++; try{ return await bootRun(); } finally{ BOOT_BUSY--; } }   // 開頁載入期間算「讀取在途」（寫入一律不送）
+async function boot(){ BOOT_BUSY++; try{ return await bootRun(); } finally{ BOOT_BUSY--; if(typeof empGuardUi==='function') empGuardUi(); } }   // 結束後員工設定的提示／鎖／重試入口重算一次（開頁主檔讀取失敗時，BOOT_BUSY 還沒歸零就算過一次，會一直寫「正在讀取」）   // 開頁載入期間算「讀取在途」（寫入一律不送）
 async function bootRun(){
   if(!EMBED&&!ADMIN_KEY&&!LOCAL_HOST){
     document.body.insertAdjacentHTML('afterbegin','<div style="padding:24px;margin:16px;border:1px solid #c0392b;border-radius:10px;background:#fff;font-size:calc(16px * var(--fz));line-height:1.7">薪酬管理已搬進集團管理系統：請登入 <a href="https://dzy.mozhuting.com/">https://dzy.mozhuting.com/</a> → 人資部門 → 薪酬計算。<br>沒有看到這一項＝還沒開通權限，請找 Eason。</div>');
@@ -3173,6 +3174,8 @@ function loadBarInfo(){
   if(slow&&waitW) h+=(h?'<br>':'')+'正在等同仁名單同步或剛才的儲存完成（已等 '+waited+' 秒），完成後會自動讀取最新資料，不用按重試；也可以先切到別的門市／月份。';   // 排隊等寫入時重試沒有用：不給重試鈕（第 2 輪）
   else if(slow) h+=(h?'<br>':'')+'還在讀取（已等 '+waited+' 秒），Google 回應比較慢。可以繼續等、按「重試」，或先切到別的門市／月份。';
   retry=fail||(slow&&!waitW);
+  /* 員工設定的主檔不是這家店的、而且沒有任何讀取在途（同步結果不明、開頁主檔讀取失敗、切店讀取失敗）：員工設定整區鎖住，要有一個鎖之外的「重試」＝重讀這個店月（含主檔），讀成功就解鎖 */
+  if(!L&&!BOOT_BUSY&&!fail&&typeof empForeign==='function'&&empForeign()&&(EMBED||ADMIN_KEY||LOCAL_HOST)&&!(scopeLimited()&&!SCOPE.length)){   /* 沒登入（只顯示說明）、尚未指派負責門市＝根本不讀資料，不給重試 */ h+=(h?'<br>':'')+'這家店的員工資料沒有讀取成功（或剛才的同步結果不明），員工設定先鎖住。請按「重試」重新讀取，讀好就會解開。'; retry=true; }
   return {h,retry};
 }
 /** 畫面上方的提示列：覆蓋層的時間、讀取過久、讀取失敗＋重試。沒有要講的就收起來。 */
@@ -3695,7 +3698,7 @@ let EMP_OPEN=-1, EMP_SNAP=null, EMP_SAVED=0, EMP_NOTE=null;   // EMP_SNAP＝{obj
 let EMP_SAVING=null, EMP_FOREIGN=false, LK_N=0;
 /* 畫面上的主檔不是目前這家店的（切店讀取失敗、讀取中、剛被作廢）：不准編輯、新增、儲存、從名冊建立、帶入（外部審查擋項 2）；跟 saveMaster 的 dataStop(MASTER_ST!==STORE) 同一個判斷 */
 function empForeign(){ return MASTER_ST!==STORE; }
-const EMP_FOREIGN_MSG='這家店的員工資料沒有讀取成功，畫面上的不是這家店的最新資料，為了避免存錯，先不能修改、新增、儲存或帶入。請按上方「重試」，或重新整理頁面。';
+const EMP_FOREIGN_MSG='這家店的員工資料沒有讀取成功，畫面上的不是這家店的最新資料，為了避免存錯，先不能修改、新增、儲存或帶入。請按頁面最上方黃色提示列的「重試」重新讀取，或重新整理頁面。';
 const EMP_LOADING_MSG='正在讀取這家店的資料，讀好之前先不能修改員工設定。';
 function empEditStop(){ if(EMP_SAVING){ toast('正在儲存員工設定，請等儲存完成再操作。',true); return true; } if(empForeign()){ toast(LOAD_INFLIGHT?EMP_LOADING_MSG:EMP_FOREIGN_MSG,true); return true; } return false; }
 function empGuardUi(){   // 依 MASTER_ST／STORE 重算：鎖（inert）與提示字；讀取中只鎖＋寫一行「讀取中」，讀取失敗才把清單收起來（同出勤表單的 attForeign）
@@ -3704,11 +3707,14 @@ function empGuardUi(){   // 依 MASTER_ST／STORE 重算：鎖（inert）與提�
   EMP_FOREIGN=f;
   const p=$('p-emp'); if(p){
     p.classList.toggle('pay-foreign',f&&!loading);
+    p.classList.toggle('emp-foreign',f);
     let el=$('empForeign');
     if(f&&!el){ el=document.createElement('div'); el.id='empForeign'; el.className='note warn'; el.setAttribute('role','status'); p.insertBefore(el,p.firstChild); }
     if(el){ if(f) el.textContent=loading?EMP_LOADING_MSG:EMP_FOREIGN_MSG; el.style.display=f?'':'none'; }
   }
   masterEditLock();   // 不帶參數＝只依目前狀態重算 inert（不動儲存中的計數）
+  if(typeof empModalSync==='function') empModalSync();   // 主檔是不是這家店的變了：手機抽屜的鎖跟著重算（員工設定鎖住時抽屜不算開著，不能留著把整頁鎖死）
+  if(typeof loadBarRender==='function') loadBarRender();   // 「重試」入口在員工設定（會被鎖）之外的頁面上方提示列：狀態變了就跟著出現／收起
 }
 /* 編輯欄對應的人用「列物件本身」認（EMP_SNAP.obj），不靠列索引：背景同步在前面插入、重讀、刪除列之後，索引會變，物件不會。
    每一列物件配一個穩定識別 rowKey（WeakMap，不進 MASTER 的欄位、不會被送出去）；清單列、編輯欄都帶 data-k，點選、輸入前都用它核對。 */
@@ -3773,6 +3779,7 @@ const EMP_DRAWER_Q=()=>(document.documentElement.classList.contains('steps-on')?
 function empDrawerMode(){ try{ return !!(window.matchMedia&&window.matchMedia(EMP_DRAWER_Q()).matches); }catch(e){ return false; } }
 function empModalCard(){
   const pane=$('p-emp'), card=document.querySelector('#empList .emp-card:not([hidden])');
+  if(empForeign()) return null;   // 這家店的主檔沒讀到：員工設定整區鎖住、編輯欄不算開著（不然抽屜鎖解不開、整頁沒有入口，第 2 輪審查擋項）
   return (card&&pane&&pane.classList.contains('on')&&empDrawerMode())?card:null;
 }
 function empModalSync(){
@@ -3827,10 +3834,9 @@ async function empSave(btn){
   /* 從按下那刻（含健保確認框、等同步、代轉排隊與忙碌重試）到回應處理完，整個員工設定區塊鎖住；任何離開路徑（成功、失敗、逾時、結果不明、丟例外）都在 finally 解鎖。
      送出的是 saveMaster 在送出當下深拷貝的那一份（out.sent），成功後只把那一份記成「已存」——存的期間就算有東西動了 MASTER，也不會被當成已存。 */
   const sv={st:STORE,m0:MASTER,obj0:EMP_SNAP&&EMP_SNAP.obj}, out={};
-  EMP_SAVING=sv; masterEditLock(true);
-  if(btn){ btn.disabled=true; btn.textContent='存取中…'; }
   let r=false;
-  try{ r=await saveMaster(null,out); }
+  try{ EMP_SAVING=sv; masterEditLock(true); if(btn){ btn.disabled=true; btn.textContent='存取中…'; }   // 取鎖放在 try 裡：取鎖途中丟例外也走 finally 解開（計數在 masterEditLock 第一行就加，finally 一定對得上）
+    r=await saveMaster(null,out); }
   catch(e){ r=false; toast('儲存失敗：'+String(e&&e.message||e),true); }
   finally{ EMP_SAVING=null; masterEditLock(false); if(btn&&btn.isConnected){ btn.disabled=false; btn.textContent='儲存'; } }
   if(r===true){
@@ -4138,8 +4144,8 @@ async function saveMasterAfterSync(btn){
   if(btn){btn.disabled=true;btn.classList.remove('done');btn.textContent='存取中…';}
   /* 鎖之前先讓還有焦點的欄位提交：使用者按了儲存，最後打的字就是要存的。滑鼠點按鈕通常會先離焦；Safari 點按鈕不會移走焦點、change 不會觸發，所以這裡明確 blur（blur 會同步觸發 change）。 */
   try{ const ae=typeof document!=='undefined'?document.activeElement:null; if(ae&&ae.closest&&ae.closest('#p-emp')&&typeof ae.blur==='function') ae.blur(); }catch(e){}
-  masterEditLock(true);
   try{
+    masterEditLock(true);   // 取鎖放在 try 裡（同 empSave）
     const back=()=>{ if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} };
     let out;
     try{ out=await run.p; } finally{ MASTER_WAIT=false; }

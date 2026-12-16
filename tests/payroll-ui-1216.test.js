@@ -385,6 +385,12 @@ console.log('\n══ (h) 編輯欄穩定識別與 empCarry ══');
   // 編輯欄輸入前核對識別、清單列帶 data-k（原始碼層面）
   ok(/data-k="\$\{rk\(e\)\}"/.test(H) && /ev\.stopImmediatePropagation\(\);\s*ev\.stopPropagation\(\);/.test(H), '清單列與編輯欄帶 data-k；輸入前核對識別、對不上就擋下');
   ok(/const nm2=g2\.ok&&Array\.isArray\(g2\.master\)\?g2\.master:rows;\s*if\(typeof empCarry==='function'\) empCarry\(nm2,st\);/.test(H), '同仁名單寫入後重讀（帶入／停用）也走 empCarry（帶來源門市）');
+  // 第 2 輪外部審查（抽屜鎖 × 同步結果不明 × 重試入口；原始碼層面，真的操作見 tests/ui/emp-drawer-lock-e2e.py）
+  ok(/function empModalCard\(\)\{[^}]*if\(empForeign\(\)\) return null;/.test(H), '主檔不是這家店的：編輯欄不算開著（empModalCard 回 null），抽屜鎖解得開');
+  ok(/function empGuardUi\(\)\{[\s\S]*?masterEditLock\(\);[^\n]*\n\s*if\(typeof empModalSync==='function'\) empModalSync\(\);[^\n]*\n\s*if\(typeof loadBarRender==='function'\) loadBarRender\(\);/.test(H), 'empGuardUi 改完狀態後重算抽屜鎖與重試入口');
+  ok(/async function boot\(\)\{ BOOT_BUSY\+\+; try\{ return await bootRun\(\); \} finally\{ BOOT_BUSY--; if\(typeof empGuardUi==='function'\) empGuardUi\(\); \} \}/.test(H), '開頁載入結束（含失敗）後員工設定提示重算，不會一直寫「正在讀取」');
+  ok(/try\{ EMP_SAVING=sv; masterEditLock\(true\);/.test(H) && /\n  try\{\n    masterEditLock\(true\);/.test(H), '兩處 masterEditLock(true) 都在對應的 try 裡（取鎖丟例外也走 finally）');
+  ok(/if\(!L&&!BOOT_BUSY&&!fail&&typeof empForeign==='function'&&empForeign\(\)/.test(H) && /請按頁面最上方黃色提示列的「重試」/.test(H) && /id="loadRetryBtn" onclick="loadRetry\(\)">重試</.test(H), '重試入口：主檔不是這家店的又沒有讀取在途時，鎖之外的提示列給「重試」；EMP_FOREIGN_MSG 與按鈕字一致');
 }
 
 console.log('\n' + (fail ? '❌ ' + fail + ' 項失敗，' : '✅ ') + pass + ' 項通過');

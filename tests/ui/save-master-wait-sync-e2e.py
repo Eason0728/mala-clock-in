@@ -121,6 +121,24 @@ try:
             held[0].fulfill(status=200, content_type='application/json', body=json.dumps(SYNC)); pg.wait_for_timeout(1000)
             ok(bname + ' E9 等待中切了門市：不送、按鈕還原、提示既有的「先不能儲存…請重新整理」字句',
                len(saves()) == 0 and (sbtn().count() == 0 or (sbtn().inner_text() == '儲存' and not sbtn().is_disabled())) and ('先不能儲存' in pg.inner_text('#msg') or '別家店' in pg.inner_text('#msg')), (len(saves()), sbtn().count(), pg.inner_text('#msg')))   # 後面那句是重讀時 empCarry 的提示（舊店編輯欄的修改沒帶過來）   # 2026-12-16：這裡直接改 STORE 假裝切店，之後的重讀是「別家店」→ 舊店的編輯欄依規則關掉（sbtn 不在了也算還原）
+            # E9 補強（外部審查第 2 輪小問題 4）：放寬的只有「儲存鈕可以不在、提示可以是別家店」；其餘都要驗——沒送出、全部解鎖、編輯欄是正常關閉、頁頂與重新讀取入口點得到
+            st9 = pg.evaluate("[EMP_SAVING===null, MASTER_WAIT===false, LK_N===0, MASTER_LK===false, EMP_OPEN===-1, EMP_SNAP===null, document.querySelectorAll('#p-emp .emp-card:not([hidden])').length===0]")
+            def tclick(sel):
+                try: pg.click(sel, timeout=1500, trial=True); return True
+                except Exception: return False
+            ok(bname + ' E9b 等待中切了門市：沒送出主檔（連一次 master_set 都沒有）、EMP_SAVING===null、MASTER_WAIT===false、LK_N===0、MASTER_LK===false',
+               len(saves()) == 0 and st9[0] and st9[1] and st9[2] and st9[3], (len(saves()), st9))
+            ok(bname + ' E9c 編輯欄是「正常關閉」（EMP_OPEN=-1、EMP_SNAP=null、畫面上沒有開著的編輯卡），不是整個員工設定區消失', st9[4] and st9[5] and st9[6] and pg.evaluate("!!document.getElementById('p-emp')&&document.querySelectorAll('#empList').length===1"), st9)
+            ok(bname + ' E9d 頁頂導覽（門市選單、月份按鈕）點得到；主檔不是這家店的時，鎖之外有「重試」入口', tclick('#storeSel') and tclick('.hd-month .mstep >> nth=0') and (pg.evaluate('MASTER_ST===STORE') or tclick('#loadRetryBtn')), (tclick('#storeSel'), pg.evaluate('[MASTER_ST,STORE]')))
+            # E9e 單獨檢查「先不能儲存」提示：同步結果不明（回應壞掉）→ 不送、顯示既有的「先不能儲存」那句，沒有別的句子蓋掉
+            fresh(True)
+            edit_first_id('E781'); sbtn().click(); pg.wait_for_timeout(300)
+            held[0].fulfill(status=200, content_type='text/plain', body='<html>oops</html>'); pg.wait_for_timeout(500)
+            for r_ in held[1:]: r_.fulfill(status=200, content_type='text/plain', body='<html>oops</html>')   # 壞掉的回應會自動重送一次
+            pg.wait_for_timeout(900)
+            m9 = pg.inner_text('#msg')
+            ok(bname + ' E9e 同步結果不明：不送主檔、提示就是「先不能儲存」那句、解鎖旗標全歸零（MASTER_ST 作廢或已重讀回來都行）',
+               len(saves()) == 0 and '先不能儲存' in m9 and pg.evaluate("(MASTER_ST===''||MASTER_ST===STORE)&&EMP_SAVING===null&&MASTER_WAIT===false&&LK_N===0&&MASTER_LK===false"), (len(saves()), m9, pg.evaluate("[MASTER_ST,STORE,EMP_SAVING,MASTER_WAIT,LK_N,MASTER_LK]")))
             # ── 3 沒有同步在跑：與以前一樣直接存 ──
             fresh(False); cfg['sync_resp'] = None
             pg.wait_for_timeout(500)
