@@ -2328,7 +2328,7 @@ function handleMgrReqProxy_(body) {
      （營運系統 person.js dutyDirector＋duty.js rowGates dirHere）才會加；手機送來的在營運系統就被拿掉。只放行今天和以前的日子，
      90 天上限、鎖月、重複單照舊擋；代開的單照舊要由別的總監層級審（reqProxyBlock_ self_proxy）。 */
   var dirAnyDay = body.director_ok === true && diff <= 0;
-  if (!dirAnyDay && diff >= -limit && !(diff <= 0 && (reqNoLine_(me) || !reqTrue_(me.active)))) return { ok: false, error: 'not_old', message: limit > (kind === 'miss' ? REQ_MISS_DAYS : REQ_LEAVE_PAST_DAYS) ? '11/28 以前，11 月的請假、加班、出差、忘打卡請同仁自己在 LINE「加班請假」申請；同仁沒綁 LINE 才能由主管代開' : (kind === 'leave' || kind === 'trip') ? '當月份（或 ' + limit + ' 天內）的' + (kind === 'leave' ? '請假' : '出差') + '請同仁自己在 LINE「加班請假」申請；超過 ' + limit + ' 天或同仁沒綁 LINE 才能由主管代開（加班、忘打卡是 ' + limit + ' 天內同仁自己申請）' : limit + ' 天內請同仁自己在 LINE「加班請假」申請；超過 ' + limit + ' 天或同仁沒綁 LINE 才能由主管代開' };
+  if (!dirAnyDay && diff >= -limit && !(diff <= 0 && (reqNoLine_(me) || !reqTrue_(me.active)))) return { ok: false, error: 'not_old', message: limit > (kind === 'miss' ? REQ_MISS_DAYS : REQ_LEAVE_PAST_DAYS) ? '11/28 以前，11 月的請假、加班、出差、忘打卡請同仁自己在 LINE「加班請假」申請；同仁沒綁 LINE 才能由主管代開' : (kind === 'leave' || kind === 'trip') ? '這張' + (kind === 'leave' ? '請假' : '出差') + '請同仁自己在 LINE「加班請假」申請（請假、出差：這個月的日子或 ' + limit + ' 天內；加班、忘打卡：' + limit + ' 天內）；超過 ' + limit + ' 天或同仁沒綁 LINE 才能由主管代開' : limit + ' 天內請同仁自己在 LINE「加班請假」申請；超過 ' + limit + ' 天或同仁沒綁 LINE 才能由主管代開' };
   // 代開兩段（2026-11-18）：只有加班（N3），上限單張與合計都是 REQ_OT_PROXY_MAX_H（N1 更正：10 小時）
   var segP = reqSegsOf_(body, true);
   if (segP && segP.error) return reqSegFail_(segP);
