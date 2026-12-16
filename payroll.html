@@ -3623,7 +3623,7 @@ function addEmpRow(){
    有沒存的修改時，換人、關閉、新增同仁、切門市／月份都先問一次，選繼續＝還原成原本的值（不會無聲留在 MASTER 裡之後被一起存出去，也不會無聲消失）。
    「儲存」＝原本「儲存主檔」整條流程（saveMaster：等同步、鎖住、hdep 防舊分頁、確認框都不變）。
    新增同仁按下去就開編輯欄；沒存就離開（取消、關閉、換人）＝這一列整個拿掉，不會留一列空白被存出去。 */
-let EMP_OPEN=-1, EMP_SNAP=null;   // EMP_SNAP＝{obj:MASTER 裡那列（物件本身）, json:打開時的值, isNew:新增還沒存}
+let EMP_OPEN=-1, EMP_SNAP=null, EMP_SAVED=0;   // EMP_SNAP＝{obj:MASTER 裡那列（物件本身）, json:打開時的值, isNew:新增還沒存}
 function empOpenIdx(){ if(EMP_OPEN<0||!EMP_SNAP||MASTER[EMP_OPEN]!==EMP_SNAP.obj){ EMP_OPEN=-1; EMP_SNAP=null; } return EMP_OPEN; }
 function empDirty(){ const i=empOpenIdx(); return i>=0&&JSON.stringify(MASTER[i])!==EMP_SNAP.json; }
 function empStartEdit(i,isNew){ EMP_OPEN=i; EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:!!isNew}; }
@@ -3667,13 +3667,19 @@ async function empSave(btn){
   let r=false;
   try{ r=await saveMaster(null); } finally{ if(btn&&btn.isConnected){ btn.disabled=false; btn.textContent='儲存'; } }
   if(r===true){ const i=empOpenIdx(); if(i>=0){ EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:false}; empSync(); }
-    const nb=document.querySelector('#empList .emp-card:not([hidden]) [data-act="save"]');   // 同其他儲存鈕：「✓ 存檔完成」1.8 秒（saveMaster 存完會重畫，原來那顆鈕已不在畫面上）
-    if(nb){ nb.classList.add('done'); nb.textContent='✓ 存檔完成'; setTimeout(()=>{ if(nb.isConnected){ nb.classList.remove('done'); nb.textContent='儲存'; } },1800); } }
+    // 同其他儲存鈕：「✓ 存檔完成」1.8 秒。saveMaster 存完、背景重讀都會重畫編輯欄，所以記下時間讓重畫時也帶著（EMP_SAVED），到時間再把現在畫面上那顆換回「儲存」
+    EMP_SAVED=Date.now()+1800; renderEmp();
+    setTimeout(()=>{ document.querySelectorAll('#empList [data-act="save"]').forEach(b=>{ b.classList.remove('done'); b.textContent='儲存'; }); },1800); }
   return r;
 }
 /** 月資料換掉 MASTER 之前（loadMonth）：編輯欄裡尚未儲存的那位，把他的修改帶到新的那一列，不讓它無聲消失；對不到人就提示 */
 function empCarry(nm){
-  if(!empDirty()||!Array.isArray(nm)) return;
+  if(!Array.isArray(nm)||empOpenIdx()<0) return;
+  if(!empDirty()){   // 沒有未存的修改：換成新讀來的同一個人，編輯欄維持開著（存檔後背景重讀不會把編輯欄收掉）
+    const id=String((MASTER[EMP_OPEN]||{}).emp_id||''), row=EMP_SNAP.isNew?null:nm.find(x=>String(x&&x.emp_id)===id);
+    if(row){ EMP_SNAP={obj:row,json:JSON.stringify(row),isNew:false}; EMP_OPEN=nm.indexOf(row); } else { EMP_OPEN=-1; EMP_SNAP=null; }
+    return;
+  }
   const cur=MASTER[EMP_OPEN], was=JSON.parse(EMP_SNAP.json);
   if(EMP_SNAP.isNew){ nm.push(cur); EMP_OPEN=nm.length-1; return; }
   const row=nm.find(x=>String(x&&x.emp_id)===String(was.emp_id));
@@ -3751,6 +3757,7 @@ function renderEmp(){
      編輯欄的欄位、onchange 與改版前完全相同（欄位一個不少，仍寫進 MASTER[i]）；清單與編輯欄的開關用 data-act 交給 #empList 的事件委派（這個函式的輸出裡不放 onclick）。
      注意：整個函式最後一句必須維持「…}).join('');」，既有測試會用這個結尾切出 renderEmp 來跑。 */
   const open=(typeof empOpenIdx==='function')?empOpenIdx():-1;
+  const savedFx=(typeof EMP_SAVED!=='undefined')&&EMP_SAVED>Date.now();   // 剛存好 1.8 秒內重畫，「儲存」鈕仍顯示「✓ 存檔完成」
   const money=v=>(Math.round(n(v))||0).toLocaleString('zh-TW');   // 同 nf（測試沙盒沒有 nf）
   const dash=v=>n(v)?money(v):'—';
   const ymNow=(typeof ym==='function')?String(ym()):'';
@@ -3811,7 +3818,7 @@ function renderEmp(){
         </div>
         ${sec}
       </div>
-      <div class="ec-act"><button type="button" class="btn" data-act="save">儲存</button><button type="button" class="btn ghost" data-act="cancel">取消</button></div>
+      <div class="ec-act"><button type="button" class="btn${i===open&&savedFx?' done':''}" data-act="save">${i===open&&savedFx?'✓ 存檔完成':'儲存'}</button><button type="button" class="btn ghost" data-act="cancel">取消</button></div>
     </div>`;
   }).join('');
 }
