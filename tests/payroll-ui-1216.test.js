@@ -323,7 +323,7 @@ console.log('\n══ (h) 編輯欄穩定識別與 empCarry ══');
   const seg = H.slice(H.indexOf('const RKEY=new WeakMap();'), H.indexOf('\nfunction empBankCell(e){'));
   function mk(master) {
     const toasts = [];
-    const sb = { MASTER: master, STORE: 'A', STORE_LIST: [{ code: 'A', emp_prefix: 'A' }], toast: (m, b) => toasts.push(m), hSnap() {}, document: { activeElement: null }, JSON, Object, Array, Number, String, WeakMap, Math, parseInt };
+    const sb = { MASTER: master, STORE: 'A', STORE_LIST: [{ code: 'A', emp_prefix: 'A' }], toast: (m, b) => toasts.push(m), hSnap() {}, $: () => null, window: {}, document: { activeElement: null }, JSON, Object, Array, Number, String, WeakMap, Math, parseInt };
     vm.createContext(sb); vm.runInContext('let EMP_OPEN=-1, EMP_SNAP=null, EMP_NOTE=null;\n' + seg + '\n;this.__x={rowKey,empIdxByKey,empOpenIdx,empCarry,empNextId,empSnapPatch,start(i,isNew){EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:!!isNew};EMP_OPEN=i;},get SNAP(){return EMP_SNAP},get OPEN(){return EMP_OPEN},get NOTE(){return EMP_NOTE}};', sb);
     return { sb, toasts, x: sb.__x };
   }
