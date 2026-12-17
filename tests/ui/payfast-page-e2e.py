@@ -240,7 +240,8 @@ def scenario(name, fn, pw, br, width, on=True):
     tag = '[%s %d] ' % (br.browser_type.name, width)
     try:
         fn(cx, lambda n, c, e='': ok(tag + n, c, e))
-        ok(tag + name + '：沒有 JS 例外', not cx.errs, cx.errs[:2])
+        errs = [e for e in cx.errs if '__host.html' not in e]   # 假管理系統頁自己的 fetch 在換頁瞬間被取消（WebKit 偶發 access control checks）不算薪資頁的錯
+        ok(tag + name + '：沒有 JS 例外', not errs, errs[:2])
     except Exception as e:
         import traceback; ok(tag + name + '：情境本身出錯', False, traceback.format_exc()[-400:])
     finally:
@@ -542,7 +543,7 @@ def s11(c, chk):
 
 def s12(c, chk):
     c.open()
-    c.fr.evaluate("BR_BUSY_WAIT_MS=150")
+    c.fr.evaluate("BR_BUSY_WAIT_MS=150"); c.pg.evaluate("PLAT.voidMode='none'")   # 舊版平台：沒有 preview_void，只靠頁面自己收掉
     c.press_calc(); c.wait_held(1); c.preview(PREV_DIFF)
     chk('S12 前提：先算中', c.in_preview())
     c.give({'ok': False, 'error': '系統忙碌，請稍後再試', 'message': '系統忙碌，請稍後再試'})
@@ -587,7 +588,7 @@ def s13(c, chk):
     c.press_calc(); c.wait_held(1)
     chk('S13c 前提：先算中', c.preview(PREV_DIFF) and c.in_preview())
     c.give(FAIL)
-    chk('S13c 舊版平台（沒有 preview_void）只有失敗回應：清掉先算的、顯示錯誤、送 drop、可重試', mark(GOOG) in c.total() and not c.in_preview() and '暫時連不上' in c.toasts() and len(drops()) == 1, (c.msgs(), c.toasts()))
+    chk('S13c 舊版平台（沒有 preview_void）只有失敗回應：清掉先算的、顯示錯誤、橫條講沒確認成功、送 drop、可重試', mark(GOOG) in c.total() and not c.in_preview() and '暫時連不上' in c.toasts() and 'Google 沒有確認成功' in c.bar() and len(drops()) == 1, (c.msgs(), c.toasts(), c.bar()))
     n0 = len(c.calls('payroll_calc')); c.press_calc()
     chk('S13c 可重試', c.wait_held(1) and len(c.calls('payroll_calc')) == n0 + 1)
     c.give(calc_resp(GOOG))

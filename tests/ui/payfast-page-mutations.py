@@ -21,26 +21,24 @@ M = [
  ('M08', '切門市不還原先算的數字', [("  if(typeof pvCancel==='function') pvCancel(true);   // 畫面上若是先算的數字", "  // pvCancel removed   // 畫面上若是先算的數字")], 'S7'),
  ('M09', '切月份不還原先算的數字', [("  if(typeof pvCancel==='function') pvCancel(true);   // 同切門市", "  // pvCancel removed   // 同切門市")], 'S6'),
  ('M10', '關頁／上一頁快取還原不清先算的數字', [("window.addEventListener('pagehide',()=>{ try{ pvCancel(true); }catch(e){} });", ""), ("if(e&&e.persisted){ try{ pvCancel(true); }catch(err){} }", "")], 'S10'),
- ('M11', '先算比 Google 晚到也收（不看正式結果是不是已經回來）', [("const pv=BR_PV[d.id]; if(!pv||!BR_WAIT[d.id]||pv.id!==d.id) return;", "const pv=BR_PV[d.id]; if(!pv||pv.id!==d.id) return;")], 'S5'),
  ('M12', '不核對來源（任何視窗、任何網址的先算結果都收）', [("if(!EMBED||e.source!==window.parent||e.origin!==DZY_ORIGIN) return;\n  const d=e.data; if(!d||d.type!=='dzy-payroll-preview'", "if(!EMBED) return;\n  const d=e.data; if(!d||d.type!=='dzy-payroll-preview'")], 'U'),
- ('M13', '先算結果不看是不是最新一次請求', [("if(PVH!==h||h.ended||PV) return;", "if(h.ended||PV) return;")], 'S5b'),
  ('M14', '先算結果不看月份', [("if(res.ym!==undefined&&String(res.ym)!==ym()) return;", "")], 'S5b'),
  ('M15', '先算結果不看單位', [("if(res.store!==undefined&&wsKey(res.store)!==wsKey(STORE)) return;", "")], 'S5b'),
  ('M16', '先算結果沒有資料時間也收', [("const t=Date.parse(dataAt); if(typeof dataAt!=='string'||!isFinite(t)) return;", "const t=Date.parse(dataAt)||Date.now();")], 'S5b'),
  ('M17', '先算結果不看成功與否／有沒有 results', [("if(!res||typeof res!=='object'||res.ok!==true||!Array.isArray(res.results)) return;", "if(!res||typeof res!=='object') return;")], 'S5b'),
- ('M18', '已經有一份在顯示還收第二份', [("if(PVH!==h||h.ended||PV) return;", "if(PVH!==h||h.ended) return;")], 'S5b'),
- ('M19', 'Google 失敗時不還原先算的數字', [("  if(d) pvRestore(d);   // 沒套用 Google 的結果", "  // restore removed   // 沒套用 Google 的結果")], 'S3,S4'),
- ('M20', 'Google 失敗時不通知管理系統丟掉預覽', [("  if(h.recv&&!ok) pvDropSend(h);", "")], 'S3,S4,S12'),
+ ('M18', '已經有一份在顯示還收第二份', [("if(PVH!==h||h.ended||(h.voidFor&&h.voidFor===h.id)||PV) return;", "if(PVH!==h||h.ended||(h.voidFor&&h.voidFor===h.id)) return;")], 'S5b'),
+ ('M19', 'Google 失敗時不還原先算的數字', [("  if(d) pvRestore(d);   // 沒套用 Google 的結果", "  // restore removed   // 沒套用 Google 的結果")], 'S3,S4,S13'),
+ ('M20', 'Google 失敗時不通知管理系統丟掉預覽', [("  if(h.recv&&!ok) pvDropSend(h);", "")], 'S3,S4,S12,S13'),
  ('M21', 'Google 不同時不提示數字已更新', [("      if(df){   // 字串 3", "      if(false){   // 字串 3")], 'S2'),
  ('M22', '比對永遠說相同', [("  return (n||flags)?{n,names,flags}:null;", "  return null;")], 'S2'),
- ('M23', 'Google 失敗時不顯示「沒有確認成功」', [("  if(d&&!ok) pvNote('fail',", "  if(false) pvNote('fail',")], 'S3,S4'),
+ ('M23', 'Google 失敗時不顯示「沒有確認成功」', [("  if(d&&!ok) pvNote('fail',", "  if(false) pvNote('fail',")], 'S3,S4,S13'),
  ('M24', '先算中橫條不顯示', [("  if(PV) h='這是先算好的數字", "  if(false) h='這是先算好的數字")], 'S1'),
  ('M25', 'Google 回來後先算的橫條不收', [("function pvTake(h){ if(!PV||PV.h!==h) return null; const d=PV; PV=null; return d; }", "function pvTake(h){ if(!PV||PV.h!==h) return null; const d=PV; return d; }")], 'S1,S2'),
  ('M26', '重算不帶 preview:1（頁面沒有發起先算）', [("msg.preview=1;", "")], 'S1'),
  ('M27', '先算的結果進 localStorage', [("PV={h,key:h.key,snap,prev:res,at:t};", "PV={h,key:h.key,snap,prev:res,at:t}; try{ localStorage.setItem('pv_last',JSON.stringify(res)); }catch(e){}")], 'S11'),
  ('M28', '先算的結果印進 console', [("PV={h,key:h.key,snap,prev:res,at:t};", "PV={h,key:h.key,snap,prev:res,at:t}; console.log(JSON.stringify(res));")], 'S11'),
  ('M29', '被擋回系統忙碌時不收預覽', [("    if(pv&&typeof pvAbandon==='function') pvAbandon(pv);", "")], 'S12'),
- ('M30', 'doCalc 例外／任何出口不收尾', [("finally { pvDone(false); setBusy(false); }", "finally { setBusy(false); }")], 'S3'),
+ ('M30', 'doCalc 例外／任何出口不收尾', [("finally { pvDone(false); setBusy(false); }", "finally { setBusy(false); }")], 'U'),
  ('M31', '收到 preview_void 不處理', [("try{ if(typeof pvVoid==='function') pvVoid(pv0); }", "try{ }")], 'S13'),
  ('M32', 'preview_void 處理時不還原先算的數字', [("PV=null; pvRestore(d); pvNote('fail','Google 沒有確認成功，先算的數字已經清掉，畫面回到按重新計算之前。請再按一次「重新計算」。'); pvBarRender(); }   // 字串 4（同失敗）", "PV=null; }")], 'S13'),
  ('M33', 'preview_void 處理時不通知平台放開', [("  pvDropSend(h);\n}\n/** 切門市、切月份、關頁", "}\n/** 切門市、切月份、關頁")], 'S13'),
@@ -48,9 +46,10 @@ M = [
  ('M35', '舊版平台沒有 void 時，失敗回應也不放開（不送 drop）', [("  if(h.recv&&!ok) pvDropSend(h);", ""), ("  pvDropSend(h);\n}\n/** 切門市、切月份、關頁", "}\n/** 切門市、切月份、關頁")], 'S13'),
  ('M36', 'preview_void 收到時不核對登記（任何 id 都處理）', [("const pv0=BR_PV[d.id]; if(!pv0||pv0.id!==d.id) return;", "const pv0=BR_PV[d.id]||{id:d.id,recv:true}; if(!pv0) return;")], 'U'),
 ]
-# 雙重防線：單拿一道不會紅（另一道接手），兩道一起拿才紅
+# 雙重防線：單拿一道不會紅（另一道接手），兩道一起拿才紅（M11、M13 就是這種，併進 P02）
 PAIRS = [
- ('P01', '先算結果「切走後才到」：頁面兩道（pvCancel 清 PVH、店月核對）', [("PVH=null; pvNoteClear();\n  if(!PV)", "pvNoteClear();\n  if(!PV)"), ("if(h.key!==STORE+'|'+ym()) return;   // 切走了", "")], 'S6,S7'),
+ ('P01', '先算結果「切走後才到」：頁面六道（pvCancel 清 PVH、店月核對、月資料在讀、覆蓋層、回應月份、回應單位）一起拿', [("PVH=null; pvNoteClear();\n  if(!PV)", "pvNoteClear();\n  if(!PV)"), ("if(h.key!==STORE+'|'+ym()) return;   // 切走了", ""), ("||LOAD_INFLIGHT||BOOT_BUSY||(typeof OV_ON!=='undefined'&&OV_ON)||", "||BOOT_BUSY||"), ("if(res.ym!==undefined&&String(res.ym)!==ym()) return;", ""), ("if(res.store!==undefined&&wsKey(res.store)!==wsKey(STORE)) return;", "")], 'S6'),
+ ('P02', '先算比 Google 晚到：頁面四道（BR_WAIT 核對、結果回來時清登記、不是最新請求、請求已結束）一起拿', [("const pv=BR_PV[d.id]; if(!pv||!BR_WAIT[d.id]||pv.id!==d.id) return;", "const pv=BR_PV[d.id]; if(!pv||pv.id!==d.id) return;"), ("BR_WAIT[id]=r=>{ clearTimeout(t); delete BR_PV[id]; resolve(r); };", "BR_WAIT[id]=r=>{ clearTimeout(t); resolve(r); };"), ("if(PVH!==h||h.ended||(h.voidFor&&h.voidFor===h.id)||PV) return;", "if((h.voidFor&&h.voidFor===h.id)||PV) return;")], 'S5'),
 ]
 
 def run(mid, desc, edits, only):
