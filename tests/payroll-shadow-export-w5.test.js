@@ -6,6 +6,8 @@
  *   3. 內容：w5 回應拿掉那四欄、版本改回 w4 後與 w4 回應逐字相同；run 不出 name；人工列（source 不是 auto）不出 item_label／memo；分頁多出的新欄不出。
  *   4. 白名單常數：W5＝W4＋那四欄；PAY_SHEETS 每一欄不是在白名單、就是在「刻意不出」清單（日後多一欄兩邊都沒列＝紅燈）；白名單沒有銀行帳號／身分證／電話／地址類欄名。
  *   5. 唯讀：分頁、屬性、觸發器前後相同；寫入 0 次。
+ *   6. item_label／memo 走 item_key 允許清單（source 剛好是 auto 而且 key 在清單內才出）：custom_add／custom_ded／獎金類／cross_store／holiday_double／*_leave／舊 key／未知 key／
+ *      大小寫與空白變體的 key／非 auto 來源 一律不出；清單內的 key 照出；程式新增 item_key 而 docs/payroll-shadow-item-keys-w5.md 與常數沒登記 → 紅；拿掉防線或把自填 key 放進清單 → 紅（變異驗證）。
  * 假資料全部虛構。 */
 'use strict';
 try { require('v8').setFlagsFromString('--no-concurrent-marking'); } catch (e) { /* 設不進去就照原樣跑 */ }
@@ -118,8 +120,9 @@ function baseSheets(mut) {
   s[PS.N.run] = tab('run', run);
   const item = [];
   ['2026-11', '2026-10', '2026-06'].forEach((ym) => people.forEach(([id, , , st], i) => {
-    item.push({ ym, emp_id: id, item_type: 'earning', item_key: 'base', item_label: 'AUTO-LABEL-FAKE', qty: '', rate: '', amount: 30000, source: 'auto', memo: 'AUTO-MEMO-FAKE', store: st });
+    item.push({ ym, emp_id: id, item_type: 'earning', item_key: 'base_salary', item_label: 'AUTO-LABEL-FAKE', qty: '', rate: '', amount: 30000, source: 'auto', memo: 'NOT-IN-MEMO-LIST', store: st });
     if (i === 1) item.push({ ym, emp_id: id, item_type: 'earning', item_key: 'annual_payout', item_label: 'AUTO-LABEL-FAKE2', qty: 8, rate: 200, amount: ym === '2026-06' ? 0 : 1600, source: 'auto', memo: '', store: st });
+    if (i === 1) item.push({ ym, emp_id: id, item_type: 'earning', item_key: 'ot_rest', item_label: 'AUTO-LABEL-FAKE3', qty: 3, rate: '', amount: 800, source: 'auto', memo: 'AUTO-MEMO-FAKE', store: st });
     if (i === 0) {   // 人工加的明細列（會計自由輸入）：名稱與備註一律不出（source 不是 auto）
       item.push({ ym, emp_id: id, item_type: 'earning', item_key: 'bonus_x', item_label: 'SECRET-MANUAL-LABEL', qty: '', rate: '', amount: 500, source: 'manual', memo: 'SECRET-MANUAL-MEMO', store: st });
       item.push({ ym, emp_id: id, item_type: 'deduction', item_key: 'ded_x', item_label: 'SECRET-BLANK-SRC', qty: '', rate: '', amount: 50, source: '', memo: 'SECRET-BLANK-MEMO', store: st });
@@ -253,10 +256,12 @@ console.log('══ 3) 內容：w5＝w4＋run.ot_info／elec_fp＋item.item_labe
   chk('  run：沒有 name 鍵', runs.map((r) => 'name' in r), [false, false, false]);
   const items = R5.tables.item;
   const auto = items.filter((r) => r.source === 'auto'), other = items.filter((r) => r.source !== 'auto');
-  chk('  item：source＝auto 的列有 item_label、memo（照抄）', [auto.length > 0, auto.every((r) => 'item_label' in r && 'memo' in r), auto.map((r) => r.item_label).sort().filter((v, i, a) => a.indexOf(v) === i)], [true, true, ['AUTO-LABEL-FAKE', 'AUTO-LABEL-FAKE2']]);
+  chk('  item：source＝auto 而且 key 在 label 清單的列有 item_label（照抄）；memo 只有 ot_rest 有（key 在 memo 清單）', [auto.length > 0, auto.every((r) => 'item_label' in r), auto.map((r) => r.item_label).sort().filter((v, i, a) => a.indexOf(v) === i),
+    auto.filter((r) => 'memo' in r).map((r) => r.item_key).filter((v, i, a) => a.indexOf(v) === i), auto.filter((r) => 'memo' in r).every((r) => r.memo === 'AUTO-MEMO-FAKE')],
+    [true, true, ['AUTO-LABEL-FAKE', 'AUTO-LABEL-FAKE2', 'AUTO-LABEL-FAKE3'], ['ot_rest'], true]);
   chk('  item：人工列（manual）、source 空白、"Auto"、" auto" 一律不出 item_label、memo（只認逐字 auto）', [other.length, other.every((r) => !('item_label' in r) && !('memo' in r)), other.map((r) => r.source).sort()], [4, true, ['', ' auto', 'Auto', 'manual']]);
-  chk('  假敏感值沒出現（人工列名稱／備註、主檔身分證／銀行帳號假值、各種備註）', SECRET_RE.test(JSON.stringify(R5)), false);
-  chk('  w1～w4 回應沒有這四欄、也沒有它們的值', ['w1', 'w2', 'w3', 'w4'].map((v) => /ot_info|elec_fp|item_label|"memo"|FAKE-FP|AUTO-LABEL|AUTO-MEMO|"rdo"/.test(JSON.stringify(ask(world(baseSheets()), v)))), [false, false, false, false]);
+  chk('  假敏感值沒出現（人工列名稱／備註、主檔身分證／銀行帳號假值、各種備註、不在 memo 清單的自動列備註）', [SECRET_RE.test(JSON.stringify(R5)), /NOT-IN-MEMO-LIST/.test(JSON.stringify(R5))], [false, false]);
+  chk('  w1～w4 回應沒有這四欄、也沒有它們的值', ['w1', 'w2', 'w3', 'w4'].map((v) => /ot_info|elec_fp|item_label|"memo"|FAKE-FP|AUTO-LABEL|AUTO-MEMO|NOT-IN-MEMO-LIST|"rdo"/.test(JSON.stringify(ask(world(baseSheets()), v)))), [false, false, false, false]);
   // 其他月份
   const R5b = ask(world(baseSheets()), 'w5', { ym: '2026-10' });
   chk('  其他月份（2026-10）也一樣：ok、run 有 ot_info、item 人工列不出名稱', [R5b.ok, R5b.tables.run.length > 0 && R5b.tables.run.every((r) => typeof r.ot_info === 'string'), R5b.tables.item.filter((r) => r.source !== 'auto').every((r) => !('item_label' in r))], [true, true, true]);
@@ -314,6 +319,114 @@ console.log('══ 4) 白名單守門：日後多出來的新欄預設不匯出
   ask(w2, 'w5');
   chk('  w5 唯讀：沒寫入、沒建觸發器、屬性與分頁不變', [w2.writes, snapOf(w2) === snapOf(world(baseSheets(mut)))], [[], true]);
   chk('  w5 不用 getProperties、只讀白名單屬性', w2.propCalls.filter((c) => /PNL_KEY|PAY_DIR_LIST|SOME_PROP|getAll/.test(c)), []);
+}
+
+console.log('══ 5) item_label／memo 走 item_key 允許清單（source＝auto 也可能含會計自填文字）══');
+{
+  const DOC = fs.readFileSync(path.join(ROOT, 'docs', 'payroll-shadow-item-keys-w5.md'), 'utf8');
+  const blank = (v) => v === undefined || v === '';
+  /* 文件表：每列「| `key`… | 行號 | label | memo | label 清單 | memo 清單 |」（第一節 6 欄）；第二節 3 欄（不進清單） */
+  const docRows = DOC.split('\n').filter((l) => /^\| `/.test(l)).map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+  const docKeys = new Set(), docLabel = [], docMemo = [];
+  docRows.forEach((c) => {
+    (c[0].match(/`[^`]+`/g) || []).map((t) => t.slice(1, -1)).forEach((k) => docKeys.add(k));
+    if (c.length === 6) { const k = c[0].replace(/`/g, ''); if (c[4] === '是') docLabel.push(k); if (c[5] === '是') docMemo.push(k); }
+  });
+  const W = world(baseSheets());
+  const LABEL = JSON.parse(W.F('JSON.stringify(PAY_SHADOW_ITEM_LABEL_KEYS_)')), MEMO = JSON.parse(W.F('JSON.stringify(PAY_SHADOW_ITEM_MEMO_KEYS_)'));
+  const same = (a, b) => JSON.stringify(a.slice().sort()) === JSON.stringify(b.slice().sort());
+
+  /* ── 掃 Payroll.gs：所有會產生 item 的 key ── */
+  const FAMILY = (k) => /_leave$/.test(k);   // code + '_leave'：假別代碼家族，開放、列不完，一律不出
+  const KNOWN_EXPR = new Set(['key', 'k', "BONUS_KEY[t] || 'bonus_project'", "code + '_leave'"]);
+  function scanKeys(src) {
+    const keys = new Set(), odd = [];
+    const take = (e) => { const m = /^'([a-z_0-9]+)'$/.exec(e); if (m) keys.add(m[1]); else if (!KNOWN_EXPR.has(e)) odd.push(e); };
+    for (const m of src.matchAll(/(?<![.\w])push\((?:earn|ded|L),\s*([^,]+?),/g)) take(m[1]);
+    const i = src.indexOf('function payOtDailyItems(');
+    for (const m of src.slice(i, src.indexOf('\n}\n', i)).matchAll(/(?<![.\w])push\(\s*([^,]+?),/g)) take(m[1]);
+    for (const m of src.matchAll(/item_key:\s*([^,}]+?)\s*[,}]/g)) { const e = m[1]; if (!['key', 'i.item_key', 'x.item_key'].includes(e)) take(e); }
+    const b = /const BONUS_KEY = \{([^}]*)\}/.exec(src);
+    if (b) for (const m of b[1].matchAll(/'([a-z_0-9]+)'/g)) keys.add(m[1]); else odd.push('BONUS_KEY 找不到');
+    return { keys: [...keys].sort(), odd };
+  }
+  const unregistered = (src) => { const r = scanKeys(src); return r.keys.filter((k) => !FAMILY(k) && !docKeys.has(k)).concat(r.odd); };
+  const SC = scanKeys(GS);
+  chk('  掃到的 item_key 數量合理（至少 30 個）、沒有看不懂的寫法', [SC.keys.length >= 30, SC.odd], [true, []]);
+  chk('  程式裡每個會產生 item 的 key 都登記在 docs/payroll-shadow-item-keys-w5.md（沒登記＝沒人查過名稱與備註來源）', unregistered(GS), []);
+  chk('  文件表「label 清單」欄＝程式常數 PAY_SHADOW_ITEM_LABEL_KEYS_、「memo 清單」欄＝PAY_SHADOW_ITEM_MEMO_KEYS_', [same(docLabel, LABEL), same(docMemo, MEMO)], [true, true]);
+  chk('  清單裡每個 key 程式裡都真的有（沒有過期項目）、沒有重複', [LABEL.concat(MEMO).filter((k) => SC.keys.indexOf(k) < 0), new Set(LABEL).size === LABEL.length], [[], true]);
+  chk('  memo 清單只有 ot_rest（唯一會帶備註、而且備註只有固定文字與數字的自動 key）', MEMO, ['ot_rest']);
+  const NEVER = ['custom_add', 'custom_ded', 'bonus_sales', 'bonus_perf', 'bonus_project', 'cross_store', 'holiday_double', 'trip_meal', 'comp_bank', 'comp_expire'];
+  chk('  自填文字、含設定文字、舊 key 都不在任何清單（custom_*、獎金類、cross_store、holiday_double、舊 key、任何 *_leave）',
+    [NEVER.filter((k) => LABEL.indexOf(k) >= 0 || MEMO.indexOf(k) >= 0), LABEL.concat(MEMO).filter(FAMILY), LABEL.concat(MEMO).filter((k) => /^bonus_|^custom_/.test(k))], [[], [], []]);
+
+  /* ── 實際匯出：每種 key × 各種來源 ── */
+  const mkItem = (key, o) => Object.assign({ ym: '2026-11', emp_id: 'E1', item_type: 'earning', item_key: key, item_label: 'SECRET-LABEL-' + key, qty: '', rate: '', amount: 111, source: 'auto', memo: 'SECRET-MEMO-' + key, store: 'SSLGF' }, o || {});
+  const exportItems = (items, src, ver) => {
+    const w = world(baseSheets((sh) => { sh[PS.N.item] = tab('item', items); }), src);
+    return ask(w, ver || 'w5');
+  };
+  const ALL_KEYS = SC.keys.concat(['sick_leave', 'personal_leave', 'menstrual_leave', 'disaster_leave', 'zz_new_leave', 'bonus_other', 'brand_new_key_2027', 'comp_bank', 'comp_expire', 'trip_meal']).filter((v, i, a) => a.indexOf(v) === i);
+  const R = exportItems(ALL_KEYS.map((k) => mkItem(k)));
+  chk('  w5 匯出成功、每個 key 一列', [R.ok, R.tables.item.length], [true, ALL_KEYS.length]);
+  const byKey = {}; R.tables.item.forEach((r) => { byKey[r.item_key] = r; });
+  const labelOut = ALL_KEYS.filter((k) => !blank(byKey[k].item_label)), memoOut = ALL_KEYS.filter((k) => !blank(byKey[k].memo));
+  chk('  source＝auto：只有 label 清單內的 key 出 item_label（清單外含自填 custom_add／custom_ded、獎金類、未知 key、舊 key 全空白）', same(labelOut, LABEL), true);
+  chk('  source＝auto：只有 memo 清單內的 key 出 memo（其餘 key 即使分頁上有備註也不出）', memoOut, ['ot_rest']);
+  chk('  清單內的 key 名稱照抄', LABEL.every((k) => byKey[k].item_label === 'SECRET-LABEL-' + k) && byKey.ot_rest.memo === 'SECRET-MEMO-ot_rest', true);
+  chk('  會計自填名稱（custom_add／custom_ded）與獎金名稱（bonus_*）、自填備註不出', ['custom_add', 'custom_ded', 'bonus_sales', 'bonus_perf', 'bonus_project', 'bonus_other', 'cross_store'].map((k) => [blank(byKey[k].item_label), blank(byKey[k].memo)].join()), Array(7).fill('true,true'));
+  chk('  *_leave（含從沒見過的假別代碼）、舊 key（comp_bank、comp_expire、trip_meal）、未知新 key 都不出', ['sick_leave', 'personal_leave', 'menstrual_leave', 'disaster_leave', 'zz_new_leave', 'comp_bank', 'comp_expire', 'trip_meal', 'brand_new_key_2027', 'holiday_double'].map((k) => [blank(byKey[k].item_label), blank(byKey[k].memo)].join()), Array(10).fill('true,true'));
+  const outJson = JSON.stringify(R);
+  chk('  整份回應沒有任何 SECRET-LABEL／SECRET-MEMO 的非清單 key 值',
+    [...outJson.matchAll(/SECRET-(?:LABEL|MEMO)-([a-z_0-9]+)/g)].map((m) => m[0]).filter((t) => !(LABEL.some((k) => t === 'SECRET-LABEL-' + k) || t === 'SECRET-MEMO-ot_rest')), []);
+  // 同一個 key 的各種變體：大小寫、前後空白、Auto 來源
+  const V = exportItems([mkItem('base_salary', { item_key: 'BASE_SALARY' }), mkItem('base_salary', { item_key: ' base_salary' }), mkItem('base_salary', { item_key: 'base_salary ' }),
+    mkItem('base_salary', { item_key: 'base_salary　' }), mkItem('base_salary', { source: 'Auto' }), mkItem('base_salary', { source: 'manual' }), mkItem('base_salary', { source: '' }), mkItem('base_salary', { source: 'auto ' }),
+    mkItem('ot_rest', { source: 'manual' }), mkItem('ot_rest', { source: 'AUTO' })]);
+  chk('  key 的大小寫／前後空白變體、source 不是逐字 auto（Auto、AUTO、auto␠、空白、manual）：一律不出名稱與備註', V.tables.item.map((r) => [blank(r.item_label), blank(r.memo)].join()), Array(10).fill('true,true'));
+  // 人工列（manual）即使 key 是清單內的固定 key，也不出
+  const M = exportItems([mkItem('custom_add', { source: 'manual' }), mkItem('health_ins', { source: 'manual' })]);
+  chk('  人工列（source＝manual）不出，即使 key 在清單內（health_ins）', M.tables.item.map((r) => [blank(r.item_label), blank(r.memo)].join()), ['true,true', 'true,true']);
+  // 其他欄與 w4 相同：只有 item_label／memo 隨清單變，w4 完全不受影響
+  const R4 = exportItems(ALL_KEYS.map((k) => mkItem(k)), undefined, 'w4');
+  const R5s = JSON.parse(JSON.stringify(R)); R5s.tables.item.forEach((r) => { delete r.item_label; delete r.memo; }); R5s.tables.run.forEach((r) => { delete r.ot_info; delete r.elec_fp; }); R5s.whitelist_version = 'w4';
+  chk('  拿掉 item_label／memo、版本改回 w4 後，與 w4 回應逐字相同（只有那兩欄受清單影響）', [JSON.stringify(R5s) === JSON.stringify(R4), /SECRET-/.test(JSON.stringify(R4))], [true, false]);
+  // 舊表頭（item 分頁沒有 item_label／memo 欄）仍可匯出
+  const OLDH = world(baseSheets((sh) => { sh[PS.N.item] = tab('item', [mkItem('base_salary')]); dropCols(PS.N.item, ['item_label', 'memo'])(sh); }));
+  const RO = ask(OLDH, 'w5');
+  chk('  舊表頭（item 沒有 item_label、memo 欄）：照常回、不放那兩鍵', [RO.ok, RO.tables.item.some((r) => 'item_label' in r || 'memo' in r)], [true, false]);
+
+  /* ── 變異驗證：拿掉防線、把自填 key 放進清單、程式多一個 key 沒登記 → 都要被抓到 ── */
+  const leakFails = (src, doc) => {
+    const out = [];
+    try {
+      const r = exportItems(['custom_add', 'custom_ded', 'bonus_perf', 'cross_store', 'holiday_double', 'sick_leave', 'brand_new_key_2027', 'comp_bank', 'base_salary'].map((k) => mkItem(k)), src);
+      const j = JSON.stringify(r);
+      if (/SECRET-(?:LABEL|MEMO)-(?:custom_|bonus_|cross_|holiday_|sick_|brand_|comp_)/.test(j)) out.push('自填或非清單 key 的文字被匯出');
+      if (/SECRET-MEMO-base_salary/.test(j)) out.push('不在 memo 清單的備註被匯出');
+      if (!/SECRET-LABEL-base_salary/.test(j)) out.push('清單內 key 的名稱沒出');
+    } catch (e) { out.push('匯出丟錯：' + String(e && e.message).slice(0, 40)); }
+    return out;
+  };
+  chk('  現行程式：自填文字不出、清單內照出（防線檢查 0 項失敗）', leakFails(), []);
+  const mut = (a, b) => { if (GS.split(a).length !== 2) throw new Error('變異點應該剛好 1 處：' + a.slice(0, 40)); return Object.assign({}, { P: GS.replace(a, () => b), C, DF }); };
+  const FN = "function payShadowItemTextOk_(r, keys) { return String(r.source) === 'auto' && keys.indexOf(String(r.item_key)) >= 0; }";
+  chk('  變異 A：防線拿掉（只看 source＝auto，回到修之前）→ 防線檢查要紅', leakFails(mut(FN, "function payShadowItemTextOk_(r, keys) { return String(r.source) === 'auto'; }")).length > 0, true);
+  chk('  變異 B：把 custom_add 放進 label 清單 → 防線檢查要紅', leakFails(mut("const PAY_SHADOW_ITEM_LABEL_KEYS_ = ['base_salary',", "const PAY_SHADOW_ITEM_LABEL_KEYS_ = ['custom_add', 'base_salary',")).length > 0, true);
+  chk('  變異 C：把 bonus_perf 放進 memo 清單 → 防線檢查要紅', leakFails(mut("const PAY_SHADOW_ITEM_MEMO_KEYS_ = ['ot_rest'];", "const PAY_SHADOW_ITEM_MEMO_KEYS_ = ['ot_rest', 'bonus_perf'];")).length > 0, true);
+  chk('  變異 D：清單改成「不在黑名單就出」（排除法）→ 防線檢查要紅', leakFails(mut(FN, "function payShadowItemTextOk_(r, keys) { return String(r.source) === 'auto' && ['custom_add', 'custom_ded'].indexOf(String(r.item_key)) < 0; }")).length > 0, true);
+  chk('  變異 E：key 比對改成忽略大小寫＋去空白（把 BASE_SALARY 之類變體放進來）→ 變體檢查要紅', (() => {
+    const r = exportItems([mkItem('base_salary', { item_key: ' CUSTOM_ADD' })], mut(FN, "function payShadowItemTextOk_(r, keys) { return String(r.source) === 'auto' && keys.concat(['custom_add']).indexOf(String(r.item_key).trim().toLowerCase()) >= 0; }"));
+    return /SECRET-LABEL-base_salary/.test(JSON.stringify(r));
+  })(), true);
+  // 程式新增 item_key 而沒登記 → 登記檢查要紅
+  const addPush = (line) => GS.replace("  if (payNum(e.skill_allow))  push(earn, 'skill_allow',", () => line + "\n  if (payNum(e.skill_allow))  push(earn, 'skill_allow',");
+  chk('  變異 F：payCalcOne 多一個 push(earn, \'brand_new_key\', …) 沒登記 → 登記檢查抓到它', unregistered(addPush("  if (payNum(att.x_new)) push(earn, 'brand_new_key', '新項目', null, null, 1);")), ['brand_new_key']);
+  chk('  變異 G：payCalcOne 多一個用變數當 key 的 push（看不懂的寫法）→ 登記檢查抓到', unregistered(addPush("  if (payNum(att.x_new)) push(earn, att.some_key, '新項目', null, null, 1);")), ['att.some_key']);
+  chk('  變異 H：多一個回傳 { item_key: \'new_ded\', … } 的函式 → 登記檢查抓到', unregistered(GS + "\nfunction payNewDed_() { return { item_key: 'new_ded', item_label: '新扣款', qty: null, rate: null, amount: 1 }; }\n"), ['new_ded']);
+  chk('  變異 I：payOtDailyItems 多一個 push(\'ot_new\', …) → 登記檢查抓到', unregistered(GS.replace("  if (S.w43 > 0) push('ot_w43',", () => "  if (S.w9 > 0) push('ot_new', '新加班', S.w9, 1, 1);\n  if (S.w43 > 0) push('ot_w43',")), ['ot_new']);
+  chk('  變異 J：文件表少登記一個 key（mgr_allow）→ 登記檢查抓到', (() => { const sv = docKeys.has('mgr_allow'); docKeys.delete('mgr_allow'); const r = unregistered(GS); docKeys.add('mgr_allow'); return [sv, r]; })(), [true, ['mgr_allow']]);
 }
 
 console.log('\n── 小計：相符 ' + pass + '、不符 ' + fail + ' ──');
