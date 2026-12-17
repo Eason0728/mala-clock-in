@@ -25,6 +25,7 @@
 #   S11 先算的數字不進 localStorage／sessionStorage／console／網址
 #   S12 Google 回「系統忙碌」被重送：這一次的預覽收掉、重送後正常
 #   S13 平台另送 preview_void（先算作廢）：先 void 後失敗、先失敗後 void、舊版平台只有失敗、只收到 void；誰先到誰做、只做一次；失敗後立刻重試試算、存檔可以按
+#   S14 總額相同、只有明細不同（逐項費率、扣項明細）：Google 回來照樣出「數字已更新」並點名是哪一位（2026-12-17 驗收補的缺口）
 import hashlib, json, os, sys, threading, http.server, socketserver, functools, time, re
 
 ROOT = os.path.abspath(os.environ.get('E2E_ROOT') or os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -57,6 +58,9 @@ OLD = run_set(31000, 28000, 26000)        # 按重新計算之前、畫面上的
 GOOG = run_set(33333, 29000, 27000)       # Google 這次算出來的
 PREV_SAME = run_set(33333, 29000, 27000)  # 先算的（跟 Google 一樣）
 PREV_DIFF = run_set(33777, 29000, 27999)  # 先算的（跟 Google 不同：王小明、陳小美）
+PREV_RATE = run_set(33333, 29000, 27000); PREV_RATE[0]['earn'][1]['rate'] = 99.9      # 先算的：王小明伙食費率不同（數量、金額、總額都跟 Google 一樣）
+PREV_DED = run_set(33333, 29000, 27000)                                              # 先算的：李小華扣項拆成兩項（扣項總額一樣）
+PREV_DED[1]['ded'] = [{'item_key': 'labor_ins', 'item_label': '勞保', 'qty': None, 'rate': None, 'amount': PREV_DED[1]['deduction'] - 100}, {'item_key': 'health_ins', 'item_label': '健保', 'qty': None, 'rate': None, 'amount': 100}]
 OTHER_B = [person('B01', '趙小安', 30000, 2200)]
 OCT = run_set(30500, 27500, 25500)
 def net_total(rs): return sum(r['net'] for r in rs)
@@ -100,7 +104,7 @@ function createPreviewTracker() {
     staleCount() { return stale.size; }
   };
 }
-const READS = ['payroll_month','payroll_get','payroll_group','payroll_trend','payroll_inputs','payroll_punch','payroll_master_get','payroll_store_get','payroll_leave_type_get','payroll_leave_event_get','payroll_leave_options','payroll_attach_get','payroll_audit_get','payroll_xmap_get','payroll_status','payroll_net_list','payroll_bank_reveal','payroll_bank_get'];
+const READS = ['payroll_month','payroll_get','payroll_group','payroll_trend','payroll_inputs','payroll_punch','payroll_master_get','payroll_store_get','payroll_leave_type_get','payroll_leave_event_get','payroll_leave_options','payroll_attach_get','payroll_audit_get','payroll_xmap_get','payroll_status','payroll_net_list','payroll_bank_reveal','payroll_bank_get','payroll_dzy_staff','payroll_dzy_xmap'];   // 同 dzy PR 220 blockedWhileHolding：PLATFORM_ROUTES（payroll_dzy_staff／payroll_dzy_xmap）預覽期間不擋
 const f = document.getElementById('f');
 const PLAT = window.PLAT = { on: __ON__, calls: [], msgs: [], blocked: [], tr: createPreviewTracker(), tok: {}, shown: {}, voidMode: 'before', calcInflight: 0 };   // voidMode：before＝先送 preview_void 再回失敗；after＝先回失敗再送 void；none＝舊版平台（沒有 preview_void）
 PLAT.sendPreview = (id, result, dataAt) => {   // 照轉接：偷看先回、正式結果還沒回、還沒送過 → 才送
@@ -612,8 +616,20 @@ def s13(c, chk):
     c.pg.evaluate("(id)=>PLAT.sendVoid(id)", cid); c.pg.evaluate("PLAT.sendVoid('c999_zz')"); c.pg.wait_for_timeout(200)
     chk('S13f 成功之後才到的 void、不認得的 id：忽略（畫面、按鈕不變）', mark(GOOG) in c.total() and not c.bar_vis() and c.fr.evaluate("!readBusy()"))
 
+def s14(c, chk):
+    c.open()
+    for tag, prev, who, other in (('a 逐項費率不同', PREV_RATE, '王小明', '李小華'), ('b 扣項明細不同（總額相同）', PREV_DED, '李小華', '王小明')):
+        c.press_calc(); c.wait_held(1)
+        sent = c.preview(prev)
+        chk('S14%s 前提：先算中；先算的實付總額與 Google 一樣（%s）' % (tag, mark(GOOG)), sent and c.in_preview() and net_total(prev) == net_total(GOOG), c.total())
+        c.give(calc_resp(GOOG))
+        b = c.bar()
+        chk('S14%s：Google 回來照樣出「數字已更新」、只有 1 位同仁不同、點名 %s、沒點到 %s' % (tag, who, other), '數字已更新' in b and '有 1 位同仁' in b and who in b and other not in b, b)
+        chk('S14%s：畫面換成 Google 的、先算狀態結束' % tag, mark(GOOG) in c.total() and not c.in_preview(), c.total())
+        c.fr.evaluate("pvNoteClear(); pvBarRender()")
+
 SC = [('S1 先算＝Google', s1), ('S2 先算≠Google', s2), ('S3 Google 失敗', s3), ('S4 Google 逾時', s4), ('S5 先算晚到', s5), ('S5b 先算不合格', s5b),
-      ('S6 先算中切月份', s6), ('S7 先算中切單位', s7), ('S8 連按', s8), ('S9 按鈕全擋', s9), ('S10 重整與上一頁', s10), ('S11 不進儲存空間', s11), ('S12 系統忙碌重送', s12), ('S13 先算作廢', s13)]
+      ('S6 先算中切月份', s6), ('S7 先算中切單位', s7), ('S8 連按', s8), ('S9 按鈕全擋', s9), ('S10 重整與上一頁', s10), ('S11 不進儲存空間', s11), ('S12 系統忙碌重送', s12), ('S13 先算作廢', s13), ('S14 明細不同總額相同', s14)]
 
 # S0：開關關著
 def s0(c, chk):
@@ -639,16 +655,19 @@ def s0(c, chk):
         p = DUMP + '.%s.%d.json' % (c.b.browser_type.name, c.width)
         json.dump({'calls': calls, 'steps': steps, 'seen': S['seen']}, open(p, 'w', encoding='utf-8'), ensure_ascii=False)
 
-try:
-    with sync_playwright() as pw:
-        for bn in BROWSERS:
-            br = getattr(pw, bn).launch()
-            for w in WIDTHS:
-                scenario('S0 開關關著', s0, pw, br, w, on=False)
-                for name, fn in SC: scenario(name, fn, pw, br, w)
-            br.close()
-finally:
-    srv.shutdown()
-bad = [n for n, c in results if not c]
-print('\n%s %d/%d' % ('✅ 全部通過' if not bad else '❌ 有失敗', len(results) - len(bad), len(results)))
-sys.exit(1 if bad else 0)
+def main():
+    try:
+        with sync_playwright() as pw:
+            for bn in BROWSERS:
+                br = getattr(pw, bn).launch()
+                for w in WIDTHS:
+                    scenario('S0 開關關著', s0, pw, br, w, on=False)
+                    for name, fn in SC: scenario(name, fn, pw, br, w)
+                br.close()
+    finally:
+        srv.shutdown()
+    bad = [n for n, c in results if not c]
+    print('\n%s %d/%d' % ('✅ 全部通過' if not bad else '❌ 有失敗', len(results) - len(bad), len(results)))
+    sys.exit(1 if bad else 0)
+
+if __name__=='__main__': main()

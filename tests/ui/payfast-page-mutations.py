@@ -45,12 +45,19 @@ M = [
  ('M34', 'void 之後同一請求的先算還會收', [("||(h.voidFor&&h.voidFor===h.id)||PV) return;", "||PV) return;")], 'S13'),
  ('M35', '舊版平台沒有 void 時，失敗回應也不放開（不送 drop）', [("  if(h.recv&&!ok) pvDropSend(h);", ""), ("  pvDropSend(h);\n}\n/** 切門市、切月份、關頁", "}\n/** 切門市、切月份、關頁")], 'S13'),
  ('M36', 'preview_void 收到時不核對登記（任何 id 都處理）', [("const pv0=BR_PV[d.id]; if(!pv0||pv0.id!==d.id) return;", "const pv0=BR_PV[d.id]||{id:d.id,recv:true}; if(!pv0) return;")], 'U'),
+ ('M37', '比對不看逐項費率（總額相同、只有費率不同就不提示）', [("r:pvNorm(x&&x.rate),", "")], 'S14'),
+ ('M38', '比對不看扣項明細（扣項總額相同、只有拆法不同就不提示）', [(" o.ded=((r&&r.ded)||[]).map(it);", "")], 'S14'),
+ ('M39', '同 M37，單元測試守（不開瀏覽器）', [("r:pvNorm(x&&x.rate),", "")], 'U'),
+ ('M40', '同 M38，單元測試守（不開瀏覽器）', [(" o.ded=((r&&r.ded)||[]).map(it);", "")], 'U'),
 ]
 # 雙重防線：單拿一道不會紅（另一道接手），兩道一起拿才紅（M11、M13 就是這種，併進 P02）
 PAIRS = [
  ('P01', '先算結果「切走後才到」：頁面六道（pvCancel 清 PVH、店月核對、月資料在讀、覆蓋層、回應月份、回應單位）一起拿', [("PVH=null; pvNoteClear();\n  if(!PV)", "pvNoteClear();\n  if(!PV)"), ("if(h.key!==STORE+'|'+ym()) return;   // 切走了", ""), ("||LOAD_INFLIGHT||BOOT_BUSY||(typeof OV_ON!=='undefined'&&OV_ON)||", "||BOOT_BUSY||"), ("if(res.ym!==undefined&&String(res.ym)!==ym()) return;", ""), ("if(res.store!==undefined&&wsKey(res.store)!==wsKey(STORE)) return;", "")], 'S6'),
  ('P02', '先算比 Google 晚到：頁面四道（BR_WAIT 核對、結果回來時清登記、不是最新請求、請求已結束）一起拿', [("const pv=BR_PV[d.id]; if(!pv||!BR_WAIT[d.id]||pv.id!==d.id) return;", "const pv=BR_PV[d.id]; if(!pv||pv.id!==d.id) return;"), ("BR_WAIT[id]=r=>{ clearTimeout(t); delete BR_PV[id]; resolve(r); };", "BR_WAIT[id]=r=>{ clearTimeout(t); resolve(r); };"), ("if(PVH!==h||h.ended||(h.voidFor&&h.voidFor===h.id)||PV) return;", "if((h.voidFor&&h.voidFor===h.id)||PV) return;")], 'S5'),
 ]
+
+# 窮舉測試（payfast-page-exhaust.py）自己也要抓得到：拿掉這幾道防線，窮舉測試要紅（跑得久，每道約 3–4 分鐘，Chromium）
+XM = [('X-' + m[0], m[1] + '（窮舉測試要紅）', m[2], 'X') for m in M if m[0] in ('M01', 'M03', 'M04', 'M05', 'M06', 'M07')]
 
 def run(mid, desc, edits, only):
     d = tempfile.mkdtemp(prefix='payfast-mut-', dir=TMP)
@@ -67,6 +74,11 @@ def run(mid, desc, edits, only):
             p = subprocess.run(['node', os.path.join(ROOT, 'tests', 'payfast-page.test.js')], env=env, capture_output=True, text=True, timeout=300)
             reds = [l for l in p.stdout.splitlines() if l.startswith('✗')]
             return mid, desc, ('紅 %d 項（單元測試）' % len(reds)) if p.returncode != 0 else '沒變紅！', reds[:2]
+        if only == 'X':   # 窮舉測試（先算中、Chromium）
+            env = dict(os.environ, E2E_ROOT=d, E2E_BROWSERS='chromium', EX_PHASES='preview', EX_TOTAL_S='600', EX_PDF_DIR=os.path.join(d, 'pdf'))
+            p = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), 'payfast-page-exhaust.py')], env=env, capture_output=True, text=True, timeout=900)
+            reds = [l for l in p.stdout.splitlines() if l.startswith('✗')]
+            return mid, desc, ('紅 %d 項' % len(reds)) if p.returncode != 0 else '沒變紅！', reds[:2]
         env = dict(os.environ, E2E_ROOT=d, E2E_BROWSERS='chromium', E2E_WIDTHS='1280', E2E_ONLY=only)
         p = subprocess.run([sys.executable, E2E], env=env, capture_output=True, text=True, timeout=900)
         reds = [l for l in p.stdout.splitlines() if l.startswith('✗')]
@@ -80,7 +92,7 @@ if __name__ == '__main__':
     own = not os.environ.get('MUT_TMP')
     bad = 0
     try:
-        for mid, desc, edits, only in M + PAIRS:
+        for mid, desc, edits, only in M + PAIRS + XM:
             if want and mid not in want: continue
             r = run(mid, desc, edits, only)
             print('%s %s → %s %s' % (r[0], r[1], r[2], ('｜' + r[3][0][:90]) if r[3] else ''), flush=True)

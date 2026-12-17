@@ -45,6 +45,17 @@ const res = (ps, extra) => Object.assign({ ok: true, ym: '2026-11', store: 'A', 
   ok(ctx.pvDiff(res(A, { asof: { as_of: '2026-12-16' } }), res(A, { asof: { as_of: '2026-12-17' } })) && ctx.pvDiff(res(A, { asof: { as_of: '2026-12-16' } }), res(A, { asof: { as_of: '2026-12-17' } })).flags, 'A8 月中算到哪天不同 → 抓到');
   ok(ctx.pvDiff(res(A, { config: { a: 1 }, collected: { x: 1 } }), res(A, { config: { a: 2 }, collected: { x: 2 } })) === null, 'A9 config、collected 不比（不是金額）');
   ok(ctx.pvDiff(res(A), res(A, { dup_xacct_on: true })).flags, 'A10 跨帳號重複檢查開關不同 → 抓到');
+  // 總額相同、只有明細不同：也要出「數字已更新」（2026-12-17 驗收補的缺口：逐項費率、扣項明細以前沒有測試守）
+  const mealA = person('1', '甲', 1000, { earn: [{ item_key: 'base_pay', item_label: '底薪', qty: null, rate: null, amount: 1000 }, { item_key: 'meal', item_label: '伙食', qty: 22, rate: 100, amount: 2200 }], gross: 3200 });
+  const mealR = JSON.parse(JSON.stringify(mealA)); mealR.earn[1].rate = 99.9;   // 數量、金額、總額都一樣，只有費率不同
+  const dr = ctx.pvDiff(res([mealA]), res([mealR]));
+  ok(dr && dr.n === 1 && dr.names[0] === '甲' && mealA.net === mealR.net && mealA.gross === mealR.gross && mealA.earn[1].amount === mealR.earn[1].amount && mealA.earn[1].qty === mealR.earn[1].qty, 'A12 總額、金額、數量都相同、只有逐項費率不同 → 抓到', dr);
+  const dedA = person('1', '甲', 1000, { deduction: 300, ded: [{ item_key: 'labor_ins', item_label: '勞保', qty: null, rate: null, amount: 300 }] });
+  const dedB = JSON.parse(JSON.stringify(dedA)); dedB.ded = [{ item_key: 'labor_ins', item_label: '勞保', qty: null, rate: null, amount: 200 }, { item_key: 'health_ins', item_label: '健保', qty: null, rate: null, amount: 100 }];   // 扣項總額 300 一樣、明細拆法不同
+  const dd = ctx.pvDiff(res([dedA]), res([dedB]));
+  ok(dd && dd.n === 1 && dd.names[0] === '甲' && dedA.deduction === dedB.deduction && dedA.net === dedB.net, 'A13 扣項總額相同、只有扣項明細不同 → 抓到', dd);
+  const dedK = JSON.parse(JSON.stringify(dedA)); dedK.ded[0].item_key = 'pension';   // 同金額、換了項目
+  ok(ctx.pvDiff(res([dedA]), res([dedK])) && ctx.pvDiff(res([dedA]), res([dedK])).n === 1, 'A14 同金額、扣項換了項目名稱（item_key）→ 抓到');
   ok(ctx.pvNorm('') === null && ctx.pvNorm(undefined) === null && ctx.pvNorm(true) === 'true' && ctx.pvNorm('12') === 12 && ctx.pvNorm('甲') === '甲', 'A11 pvNorm：空＝null、布林、數字字串、文字');
 }
 
