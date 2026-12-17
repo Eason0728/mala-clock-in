@@ -96,7 +96,7 @@ TABS = ['dash', 'group', 'emp', 'cfg', 'punch', 'att', 'bonus', 'run', 'slip', '
 try:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
-        b = pw.chromium.launch()
+        b = getattr(pw, os.environ.get('E2E_BROWSER', 'chromium')).launch()   # E2E_BROWSER=webkit 也可跑
         pg = b.new_page(viewport={'width': 1360, 'height': 900})
         errs, dialogs = [], []
         pg.on('pageerror', lambda e: errs.append(str(e)))
@@ -166,7 +166,7 @@ try:
         n0 = len(n_set()); d0 = len(dialogs)
         pg.click('#staffSync button:text-is("帶入")'); pg.wait_for_timeout(1200)
         ok('4 「帶入」：確認框＋寫入一次、主檔多一位（甲九）', len(n_set()) == n0 + 1 and len(dialogs) == d0 + 1 and any(e['emp_id'] == 'A09' for e in S['master']['A']), (len(dialogs) - d0, len(n_set()) - n0))
-        ok('4 帶入後框內更新：新人 0', '新人 0' in txt(), txt()[:80])
+        ok('4 帶入後框內更新：提示列有內容（不是空白）、而且沒有寫新人數字（改版後新人是 0 就不寫那一段）', len(txt().strip()) > 0 and not __import__('re').search(r'新人\s*\d', txt()), txt()[:80])
         pg.click('#staffSync button:text-is("停用")'); pg.wait_for_timeout(1200)
         ok('4 「停用」：寫入、甲三停用', len(n_set()) == n0 + 2 and next(e for e in S['master']['A'] if e['emp_id'] == 'A03')['active'] == 'false', len(n_set()) - n0)
         ok('4 停用後框內：✓ 對得上', '✓ 對得上' in txt(), txt()[:80])
