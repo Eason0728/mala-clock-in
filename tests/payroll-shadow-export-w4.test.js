@@ -1,7 +1,7 @@
 /* 薪資影子匯出 w4（2026-12-12；主管 12/10「w4 匯出白名單加健保眷屬人數」）
  * w4＝w3＋master.health_dep（健保眷屬人數）。這包只多匯出一欄、不碰任何金額計算。守的事：
  *   1. 改版前（merge-base；拿不到就用 7d80223＝w3 已上線的 main）與這一版的 Payroll.gs 各跑一次同樣的請求：w1、w2、w3 匯出（多個月份、錯誤情境，含主檔已有 health_dep 欄的樣子）、
- *      不認得的版本（w5）、payroll_get／payroll_calc／payroll_month 的回應，跑完後的分頁、屬性、寫入紀錄，全部逐字相同（＝舊版請求逐位元組不變、金額計算沒動）。
+ *      不認得的版本（w6）、payroll_get／payroll_calc／payroll_month 的回應，跑完後的分頁、屬性、寫入紀錄，全部逐字相同（＝舊版請求逐位元組不變、金額計算沒動）。
  *   2. 誰能呼叫（只有總管理金鑰）對 w4 與 w3 一樣：錯金鑰／沒金鑰／主管金鑰 → unauthorized，帶門市範圍 → scope_forbidden，都不讀分頁。
  *   3. 內容：w4 回應＝w3 回應＋主檔每列一個 health_dep 鍵（排在最後，其他欄位與順序相同）；主檔沒有 health_dep 欄時 w4 與 w3 只差版本字串；值原樣不轉型。
  *   4. 白名單常數：W4＝W3＋master.health_dep、W3 與改版前相同。
@@ -155,7 +155,7 @@ console.log('══ 1) 舊版請求與改版前（' + BASE.slice(0, 7) + '）逐
     ['w1 匯出', mk('w1')], ['w2 匯出 2026-11', mk('w2')], ['w2 匯出 2026-10', mk('w2', '2026-10')],
     ['w3 匯出 2026-11', mk('w3')], ['w3 匯出 2026-10', mk('w3', '2026-10')], ['w3 匯出 2026-09', mk('w3', '2026-09')],
     ['w3 錯金鑰', mk('w3', '2026-11', { admin_key: 'WRONG' })], ['w3 壞月份', mk('w3', '2026-13')], ['w3 太早月份', mk('w3', '2026-06')],
-    ['w2 錯金鑰', mk('w2', '2026-11', { admin_key: 'WRONG' })], ['不認得的版本 w5', mk('w5')], ['沒帶版本', mk('')],
+    ['w2 錯金鑰', mk('w2', '2026-11', { admin_key: 'WRONG' })], ['不認得的版本 w6', mk('w6')], ['沒帶版本', mk('')],
     ['payroll_get', { action: 'payroll_get', admin_key: ADMIN, ym: '2026-11' }],
     ['payroll_calc 試算（dry_run）', { action: 'payroll_calc', admin_key: ADMIN, ym: '2026-11', store: 'SSLGF', dry_run: true }],
     ['payroll_month', { action: 'payroll_month', admin_key: ADMIN, ym: '2026-10', store: 'SSLGF' }],
@@ -167,7 +167,7 @@ console.log('══ 1) 舊版請求與改版前（' + BASE.slice(0, 7) + '）逐
       try { ra = a.post(body); } catch (e) { ra = { threw: String(e && e.message) }; }
       try { rb = b.post(body); } catch (e) { rb = { threw: String(e && e.message) }; }
       chk('  [' + shape + '] ' + lab + '：回應逐字相同', JSON.stringify(rb) === JSON.stringify(ra), true);
-      if (!/錯金鑰|壞月份|太早|w5|沒帶版本/.test(lab)) chk('  [' + shape + '] ' + lab + '：是成功的回應（比的是有內容的東西）', [rb && rb.ok, JSON.stringify(rb).length > 200], [true, true]);
+      if (!/錯金鑰|壞月份|太早|w6|沒帶版本/.test(lab)) chk('  [' + shape + '] ' + lab + '：是成功的回應（比的是有內容的東西）', [rb && rb.ok, JSON.stringify(rb).length > 200], [true, true]);
       chk('  [' + shape + '] ' + lab + '：跑完後分頁、屬性、觸發器、寫入紀錄逐字相同', [snapOf(b) === snapOf(a), JSON.stringify(b.writes) === JSON.stringify(a.writes)], [true, true]);
     }
   }
@@ -199,8 +199,8 @@ console.log('══ 2) 誰能呼叫（w4 與 w3 一樣）══');
   // 權限相關的程式碼段與改版前相同
   const fnSrc = (src, name) => { const i = src.indexOf('function ' + name + '('); return src.slice(i, src.indexOf('\n}\n', i)); };
   const hs = fnSrc(GS, 'handlePayrollShadowExport').split('\n'), ho = fnSrc(OLD.P, 'handlePayrollShadowExport').split('\n');
-  chk('  handlePayrollShadowExport 本體只多一行 w4 分流，其餘一個字沒動', [hs.filter((l) => ho.indexOf(l) < 0).map((l) => l.trim().slice(0, 50)), ho.filter((l) => hs.indexOf(l) < 0)],
-    [["if (ver === 'w4') return payShadowExportW3_(ym, curYm, 'w4');   // w4＝".slice(0, 50)], []]);
+  chk('  handlePayrollShadowExport 本體只多 w4、w5 兩行分流（w5＝2026-12-17 加），其餘一個字沒動', [hs.filter((l) => ho.indexOf(l) < 0).map((l) => l.trim().slice(0, 50)), ho.filter((l) => hs.indexOf(l) < 0)],
+    [["if (ver === 'w4') return payShadowExportW3_(ym, curYm, 'w4');   // w4＝".slice(0, 50), "if (ver === 'w5') return payShadowExportW3_(ym, curYm, 'w5');   // w5＝".slice(0, 50)], []]);
   chk('  checkAdmin 的呼叫在版本檢查之前（第一行）', hs[1].trim(), "if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };");
 }
 
