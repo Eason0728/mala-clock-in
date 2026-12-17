@@ -568,4 +568,54 @@ console.log('\n══ 批次：同人同日整組一次判（獨立審查第二�
   check('grp-i', '批次 vs 逐張（登記 2）：最終分頁除了留底理由都相同（都打回一次）；批次理由列出整組，逐張時第一張說已包含、第二張打回', cmp(2), { same: true, why: ['核准申請 G1、G2（值班主管）後打回：11/20 出差 09:00–11:00 2 小時；11/20 出差 14:00–16:00 2 小時'], batch: [0, 2], single: [true, false, false, true] });
 }
 
+console.log('══ 班別（2026-12-17 上線前必修）：營運系統帶的班表事實 reopen_sched，只信個人帳號代轉 ══');
+// 規則白話：加班單的「核定已包含」照核定時的檢查（reqBindCheck_）：休息日 H／例假 R＝核定全部時數都是加班；其他（W、L 含國定假日、查不到）＝超過 8 小時的部分。
+//   班表打卡端不知道，由營運系統代轉審單時帶（reopen_sched：{'日期|員編': {sched_day, sched_ft, sched_support, sched_home}}），只有營運系統專用鑰匙（allow_acting）＋acting_name 才採信。
+// 手算：休息日核定 08:00–12:30＝4.5 小時全是加班，加班單 08:00–12:30 4.5 小時 → 已包含（舊版當一般日：4.5−8＝0 → 誤判打回）
+{
+  const D = '2026-11-22', K = D + '|MZTGF06';
+  const w = (props, reqs, approved, leave) => world({ props: Object.assign({}, ON, props || {}), approved: approved || [AP(D, 'MZTGF06', '示意乙', '08:00-12:30', 4.5)], leave: leave || [],
+    reqs: reqs || [{ id: 'H1', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '08:00', end: '12:30', hours: 4.5 }] });
+  const ACT = { mgr_key: 'AK', acting_name: '示意主管（u1）' };
+  let m = w(), r = dec(m, 'H1', Object.assign({ reopen_sched: { [K]: { sched_day: 'H' } } }, ACT));
+  check('sch-a', '休息日（個人帳號帶 H）：整天加班單＝已包含 → day_ok、核定還在、沒有留底', [r.ok, !!r.day_ok, !!r.reopened, apRows(m).length, bakRows(m).length], [true, true, false, 1, 0]);
+  m = w(); r = dec(m, 'H1', Object.assign({ reopen_sched: { [K]: { sched_day: 'R' } } }, ACT));
+  check('sch-b', '例假 R 同上 → day_ok', [!!r.day_ok, !!r.reopened], [true, false]);
+  m = w(); r = dec(m, 'H1', Object.assign({ reopen_sched: { [K]: { sched_day: 'W' } } }, ACT));
+  check('sch-c', '工作日 W：核定 4.5 應有加班 0 → 打回', [!!r.day_ok, !!r.reopened, apRows(m).length], [false, true, 0]);
+  m = w(); r = dec(m, 'H1', Object.assign({ reopen_sched: { [K]: { sched_day: 'L' } } }, ACT));
+  check('sch-d', '請假日 L（國定假日也是 L）照一般日 → 打回', [!!r.reopened], [true]);
+  m = w(); r = dec(m, 'H1', ACT);
+  check('sch-e', '沒帶班表＝查不到＝一般日 → 打回（拿不準照樣打回）', [!!r.reopened], [true]);
+  m = w(); r = dec(m, 'H1', { reopen_sched: { [K]: { sched_day: 'H' } } });
+  check('sch-f', '門市鑰匙（MK，不是營運系統專用）帶 H：不採信 → 打回', [!!r.reopened], [true]);
+  m = w(); r = dec(m, 'H1', { mgr_key: 'AK', reopen_sched: { [K]: { sched_day: 'H' } } });
+  check('sch-g', '營運系統專用鑰匙但沒帶 acting_name（門市共用登入）：不採信 → 打回', [!!r.reopened], [true]);
+  m = w(); r = dec(m, 'H1', Object.assign({ reopen_sched: { [D + '|MZTJS07']: { sched_day: 'H' } } }, ACT));
+  check('sch-h', '班表帶的是別人那天：對不到 → 一般日 → 打回', [!!r.reopened], [true]);
+  m = w(); r = dec(m, 'H1', Object.assign({ reopen_sched: [{ sched_day: 'H' }] }, ACT));
+  check('sch-i', 'reopen_sched 格式不對（陣列）：當沒帶 → 打回', [!!r.reopened], [true]);
+  // 出差日：核定列是整天出差、沒有時段（登記 出差 8），休息日、加班單 5＋3（第二張是這張）→ 已包含
+  m = w(null, [{ id: 'T0', emp_id: 'MZTGF06', name: '示意乙', kind: 'trip', date: D, leave_type: '出差', hours: 8, status: 'approved' }, { id: 'O1', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '09:00', end: '14:00', hours: 5, status: 'approved' },
+    { id: 'O2', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '14:00', end: '17:00', hours: 3 }], [AP(D, 'MZTGF06', '示意乙', '', 8)], [[D, '示意乙', '出差', 8]]);
+  r = dec(m, 'O2', Object.assign({ reopen_sched: { [K]: { sched_day: 'H' } } }, ACT));
+  check('sch-j', '休息日整天出差（核定沒有時段、登記出差 8）＋加班單 5＋3 → 已包含（有出差時數不比時段）', [!!r.day_ok, !!r.reopened, lvRows(m).length], [true, false, 1]);
+  // 批次：同一份 reopen_sched
+  m = w(null, [{ id: 'B1', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '08:00', end: '10:00', hours: 2 }, { id: 'B2', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '10:00', end: '12:30', hours: 2.5 }]);
+  r = J(m.sb.handleMgrReqDecideBatch_(Object.assign({ ids: ['B1', 'B2'], decision: 'approve', pay_unlocked: UNL, reopen_sched: { [K]: { sched_day: 'H' } } }, ACT)));
+  check('sch-k', '批次（個人帳號帶 H）：2＋2.5＝4.5 → 兩張都 day_ok、沒打回', [(r.day_ok_items || []).map((x) => x.id), (r.warn_items || []).length, apRows(m).length], [['B1', 'B2'], 0, 1]);
+  // 待審清單：加班單多帶 day_approved_rest（營運系統照班表挑、不給畫面）；請假單不帶；開關關＝兩個都沒有
+  m = w(null, [{ id: 'P1', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '08:00', end: '12:30', hours: 4.5 }, { id: 'P2', emp_id: 'MZTGF06', name: '示意乙', kind: 'leave', date: D, leave_type: '事假', hours: 2, start: '13:00', end: '15:00' }]);
+  let items = J(m.sb.handleMgrReqPending_({ mgr_key: 'MK' })).items;
+  check('sch-l', '待審清單（開關開）：加班單 day_approved（一般日＝會打回）＋day_approved_rest:false（休息日＝已包含）；請假單沒有 day_approved_rest',
+    items.map((x) => [x.id, x.day_approved === true, 'day_approved_rest' in x ? x.day_approved_rest : '-']), [['P1', true, false], ['P2', true, '-']]);
+  m = world({ approved: [AP(D, 'MZTGF06', '示意乙', '08:00-12:30', 4.5)], reqs: [{ id: 'P1', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '08:00', end: '12:30', hours: 4.5 }] });
+  items = J(m.sb.handleMgrReqPending_({ mgr_key: 'MK' })).items;
+  check('sch-m', '待審清單（開關關）：沒有 day_approved、也沒有 day_approved_rest', items.map((x) => ['day_approved' in x, 'day_approved_rest' in x]), [[false, false]]);
+  // 開關關：帶了 reopen_sched 也跟改版前逐位元組相同
+  const offA = w({ REQ_REOPEN_ON: '' }), offB = world({ base: true, approved: [AP(D, 'MZTGF06', '示意乙', '08:00-12:30', 4.5)], reqs: [{ id: 'H1', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '08:00', end: '12:30', hours: 4.5 }] });
+  const ra = dec(offA, 'H1', Object.assign({ reopen_sched: { [K]: { sched_day: 'H' } } }, ACT)), rb = dec(offB, 'H1', Object.assign({ reopen_sched: { [K]: { sched_day: 'H' } } }, ACT));
+  check('sch-n', '開關關＋帶 reopen_sched：回應與分頁跟改版前相同', [JSON.stringify(ra) === JSON.stringify(rb), JSON.stringify(apRows(offA)) === JSON.stringify(apRows(offB))], [true, true]);
+}
+
 done();

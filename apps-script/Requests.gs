@@ -1731,6 +1731,11 @@ function handleMgrReqPending_(body) {
     if (reqDayDiff_(r.date, todayTaipeiStr()) <= 0) o.punches = reqDayPunches_(events, r.emp_id, r.date);   // 還沒到的日期沒有打卡可看，不顯示「沒有任何打卡」
     if (reopenOn && reqAffectsDay_(r) && String(r.date || '').slice(0, 10) <= todayR) {
       try { if (reqReopenJudge_(ss, r, reopenMemo).act === 'reopen') o.day_approved = true; } catch (e) {}
+      // 加班單（2026-12-17）：清單不知道班表，多帶一欄「那天若是休息日／例假」的判斷（day_approved_rest），營運系統照它的班表挑一個、這欄不給畫面；
+      //   班表查不到、跨店（清單拿不到正職／支援身分）＝照上面一般日那個。只有那天有本店核定才帶
+      if (String(r.kind) === 'ot') {
+        try { var jr = reqReopenJudge_(ss, r, reopenMemo, { sched_day: 'H' }).act; if (jr === 'reopen' || jr === 'covered') o.day_approved_rest = jr === 'reopen'; } catch (e) {}
+      }
     }
     return o;
   });
@@ -1826,11 +1831,12 @@ function reqDayOwnLatest_(rows, emp, date) {
 }
 /** 核定已經包含這張單嗎（2A）——跟核定時的檢查同一個口徑（2026-11-26 獨立審查第 1 項）：把這張單當成已核准，
  *  請假／出差＝這人這天這個假別「所有已核准單的時數合計」等於核定裡登記的合計（直接用 reqStrictLeaveProbs_，差 > 0.005 小時算不同）；
- *  加班＝這天所有已核准加班單（含這張）每張都落在核定時段內、前後可差 15 分（reqStrictSlotOk_），而且加班單時數合計跟核定應有的加班時數相符
- *  （reqStrictOtNeed_，打卡端不知道班表＝當一般日；不足、多超過 15 分、核定沒超過 8 小時卻有加班單，都算不包含）。
+ *  加班＝這天所有已核准加班單（含這張）時數合計跟核定應有的加班時數（reqReopenOtNeed_）相符（不足、多超過 15 分、應有是 0 卻有加班單，都算不包含），
+ *  而且每張都落在核定時段內、前後可差 15 分（reqStrictSlotOk_）；那天核定有登記出差時數＝不比時段（同 reqBindCheck_ 規則 1「那天有出差時數不比時段」），核定沒有時段也可以。
  *  以前只找「同假別同時數的任一列」，第二張同樣時數的單會重複用到第一張的登記（審查重現：出差 09–11 已核定登記 2 小時，再補 14–16 會被當成已包含）。
- *  核定沒有時段（整天請假、出差）或時段讀不懂＝加班單不包含；拿不準一律不包含（照樣打回）。登記只看本店的（總部鏡像列 mirror_src 不算）。
- *  memo（選填）：reqs＝申請列（批次、待審清單共用一份）、okIds＝這一批已核准的單號。 */
+ *  沒有出差時數、核定又沒有時段（或時段讀不懂）＝加班單不包含；拿不準一律不包含（照樣打回）。登記只看本店的（總部鏡像列 mirror_src 不算）。
+ *  memo（選填）：reqs＝申請列（批次、待審清單共用一份）、okIds＝這一批已核准的單號。
+ *  ctx（選填，2026-12-17 補）：這人這天的班表事實 {sched_day, sched_ft, sched_support, sched_home}，只信營運系統個人帳號代轉帶來的（reqReopenCtx_）；沒帶＝班表查不到＝一般日。 */
 function reqDayOkSlips_(ss, r, memo) {
   var date = String(r.date || '').slice(0, 10), emp = String(r.emp_id), id = String(r.id);
   var reqs = memo && memo.reqs ? memo.reqs : reqRows_(ss), okIds = (memo && memo.okIds) || {};
@@ -1838,24 +1844,72 @@ function reqDayOkSlips_(ss, r, memo) {
     return String(x.emp_id) === emp && String(x.date).slice(0, 10) === date && String(x.id) !== id && (x.status === 'approved' || okIds[String(x.id)]);
   }).concat([r]);
 }
-function reqDayCovers_(ss, r, latest, memo) {
+/* ── 補單打回：加班單「核定已包含」要照班別看（2026-12-17 上線前必修；舊版一律用一般日＝核定減 8，休息日／例假核定整天都是加班，已包含也被打回）──
+   應有加班時數跟核定時的檢查（reqBindCheck_）同一套，不另定口徑：
+   ‧班表日別（sched_day）：H＝休息日、R＝例假 → 核定全部時數都是加班；其他（W 工作日、L 請假含國定假日、空白＝查不到）→ 核定超過 8 小時的部分（reqStrictOtNeed_）。
+   ‧正職上班日跨店（reqFt8_ 跨店加班歸屬那段）：營運系統帶 sched_ft＝true、sched_support 是 true／false、班表不是 H／R、日期在 REQ_FT8_FROM 之後，
+     而且別家讀得到、有上班、都核定了 → 應有＝兩家合計超過 8 小時分到這家的那份（reqFt8Split_ 的 here）。
+     支援帳號、別家有卡還沒核定（正本這時不看這家的加班時數）＝拿不準 → 回 null（不包含、照樣打回）。別家讀不到、沒上班、原單位別家還沒核定＝照單店。
+   回 {need, cross}：need＝數字或 null（拿不準）。 */
+function reqReopenOtNeed_(date, hours, ctx, name, ownFs) {
+  ctx = ctx || {};
+  var sd = String(ctx.sched_day || '');
+  var single = reqStrictOtNeed_(hours, sd).need;
+  var from = reqFt8From_();
+  if (!from || date < from || ctx.sched_ft !== true || sd === 'H' || sd === 'R') return { need: single, cross: false };
+  var support = ctx.sched_support === true, home = ctx.sched_support === false;
+  if (!support && !home) return { need: single, cross: false };
+  var p2 = ctx.peer || reqPeerDay_(name, date);      // ctx.peer：只給測試用（營運系統帶來的不收，見 reqReopenCtx_）
+  if (!p2 || !p2.worked || p2.failed) return { need: single, cross: false };
+  if (p2.pending) return support ? { need: null, cross: true } : { need: single, cross: false };
+  var x = reqFt8Split_(Math.round(Number(hours) * 100) / 100, { sched_home: support ? String(ctx.sched_home || '') : '', own_fs: ownFs }, p2, support);
+  return { need: x.here, cross: true };
+}
+/** 營運系統代轉時帶的這張單那天的班表事實（reopen_sched：{'YYYY-MM-DD|員編': {sched_day, sched_ft, sched_support, sched_home}}）。
+ *  信任規則同 Code.gs 送出核定（2539 行附近）：只有營運系統個人帳號代轉（reqMgrActing_）才採信，其他一律當查不到（一般日、不跨店）。 */
+function reqReopenCtx_(body, mgr, r) {
+  if (!body || !reqMgrActing_(mgr, body)) return null;
+  var m = body.reopen_sched;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+  var k = String(r.date || '').slice(0, 10) + '|' + String(r.emp_id);
+  var v = Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  return { sched_day: typeof v.sched_day === 'string' ? v.sched_day.slice(0, 2) : '', sched_ft: v.sched_ft === true,
+           sched_support: typeof v.sched_support === 'boolean' ? v.sched_support : null,
+           sched_home: typeof v.sched_home === 'string' && /^[a-z]{1,8}$/.test(v.sched_home) ? v.sched_home : '' };
+}
+/** 這人這天本店（不算鏡像列）登記的出差時數合計（同 Code.gs tripHours：假別＝出差的登記時數） */
+function reqReopenTripH_(ss, memo, name, date) {
+  return reqReopenRows_(ss, memo, 'leave').reduce(function (t, x) {
+    if (normCellDate(x['日期']) !== date || String(x['姓名'] || '').trim() !== name || String(x.mirror_src || '').trim() || String(x['假別']) !== '出差') return t;
+    return t + (Number(x['時數']) || 0);
+  }, 0);
+}
+function reqDayCovers_(ss, r, latest, memo, ctx) {
   var date = String(r.date || '').slice(0, 10), kind = String(r.kind);
   var slips = reqDayOkSlips_(ss, r, memo);
   if (kind === 'ot') {
-    var ps = [], bad = false;
+    var ps = [], bad = false, fs = null;
     parsePeriodsStr(String(latest.periods == null ? '' : latest.periods)).forEach(function (p) {
       var a = reqMin_(String(p.start || '').trim()), b = reqMin_(String(p.end || '').trim());
       if (a === null || b === null) { bad = true; return; }
+      if (fs === null || a < fs) fs = a;
       var s = reqHmMs_(date, String(p.start).trim()), e = reqHmMs_(date, String(p.end).trim());
       if (e <= s) e += 86400000;
       ps.push({ startMs: s, endMs: e });
     });
-    if (bad || !ps.length) return false;
-    var merged = reqStrictMerged_(ps), ots = slips.filter(function (x) { return x.kind === 'ot'; });
-    if (!ots.every(function (x) { return reqStrictSlotOk_(date, String(x.start), String(x.end), merged); })) return false;
+    var nm = String(r.name || '');
+    try { nm = reqFinalName_(ss, r) || nm; } catch (eN) {}
+    var tripH = reqReopenTripH_(ss, memo, nm, date);
+    var ots = slips.filter(function (x) { return x.kind === 'ot'; });
+    if (!(tripH > 0)) {      // 有出差時數＝不比時段（reqBindCheck_ 規則 1）
+      if (bad || !ps.length) return false;
+      var merged = reqStrictMerged_(ps);
+      if (!ots.every(function (x) { return reqStrictSlotOk_(date, String(x.start), String(x.end), merged); })) return false;
+    }
     var have = ots.reduce(function (t, x) { return t + (Number(x.hours) || 0); }, 0);
-    var need = reqStrictOtNeed_(latest.approved_hours, '').need;      // 同 reqBindCheck_ 規則 2（一般日）
-    return need > 0.005 && have + 0.005 >= need && have <= need + REQ_STRICT_TOL_MIN / 60 + 0.005;
+    var need = reqReopenOtNeed_(date, latest.approved_hours, ctx, nm, bad ? null : fs).need;
+    return need !== null && need > 0.005 && have + 0.005 >= need && have <= need + REQ_STRICT_TOL_MIN / 60 + 0.005;
   }
   var name = reqFinalName_(ss, r);
   if (!name || !reqLeaveOwner_(ss, String(r.emp_id), name)) return false;
@@ -1870,11 +1924,11 @@ function reqDayCovers_(ss, r, latest, memo) {
   return reqStrictLeaveProbs_(oks, leaves).length === 0;
 }
 /** 開關開著、種類是請假／出差／加班時才叫。回 {act}：'reopen'＝要打回；'covered'＝核定已包含；'old_warn'＝只有總部鏡像核定（照今天提醒）；'none'＝那天沒有核定 */
-function reqReopenJudge_(ss, r, memo) {
+function reqReopenJudge_(ss, r, memo, ctx) {
   var date = String(r.date || '').slice(0, 10), emp = String(r.emp_id);
   var rows = reqReopenRows_(ss, memo, 'approved');
   var latest = reqDayOwnLatest_(rows, emp, date);
-  if (latest) return { act: reqDayCovers_(ss, r, latest, memo) ? 'covered' : 'reopen' };
+  if (latest) return { act: reqDayCovers_(ss, r, latest, memo, ctx) ? 'covered' : 'reopen' };
   var any = rows.some(function (x) { return normCellDate(x.date) === date && String(x.emp_id) === emp; });
   return { act: any ? 'old_warn' : 'none' };
 }
@@ -1928,7 +1982,7 @@ function handleMgrReqDecide_(body, viaAuth) {
     if (decision === 'approve' && reqAffectsDay_(r) && reqReopenOn_() && reqReopenLockOk_(r, body, ss)) {
       var judged = false;
       try {
-        rj = reqReopenJudge_(ss, r, {});
+        rj = reqReopenJudge_(ss, r, {}, reqReopenCtx_(body, mgr, r));      // 班表事實（休息日／例假、跨店）：營運系統個人帳號代轉才帶（2026-12-17）
         judged = true;
         if (rj.act === 'reopen') rj.revoked = reqReopenDay_(ss, r, actor);
       } catch (errR) { console.log('mgr_req_decide 打回核定失敗：' + errR); return { ok: false, error: 'revoke_failed', message: judged ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_ }; }
@@ -2257,7 +2311,7 @@ function handleMgrReqDecideBatch_(body, viaAuth) {
         var rows = reqReopenRows_(ss, memoG, 'approved');
         reopenMemo.approved = memoG.approved; reopenMemo.leave = memoG.leave;
         var date = k.slice(0, 10), emp = k.slice(11), latest = reqDayOwnLatest_(rows, emp, date);
-        if (latest) g.act = g.items.every(function (it) { return reqDayCovers_(ss, it.r, latest, memoG); }) ? 'covered' : 'reopen';
+        if (latest) g.act = g.items.every(function (it) { return reqDayCovers_(ss, it.r, latest, memoG, reqReopenCtx_(body, mgr, it.r)); }) ? 'covered' : 'reopen';
         else g.act = rows.some(function (x) { return normCellDate(x.date) === date && String(x.emp_id) === emp; }) ? 'old_warn' : 'none';
         judgedG = true;
         if (g.act === 'reopen') g.revoked = reqReopenDay_(ss, first, actor, g.items.map(function (it) { return it.r; }));
