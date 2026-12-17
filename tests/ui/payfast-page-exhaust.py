@@ -88,6 +88,12 @@ FAKE_RESP = {
                        'days': [{'date': '2026-11-02', 'weekday': '一', 'segments': [], 'approved_hours': 8}]}]},
     'payroll_audit_get': {'ok': True, 'total': 1, 'items': [{'ts': '2026-11-02T08:00:00', 'ym': '2026-11', 'store': 'A', 'action': 'payroll_calc', 'operator': '示範人員', 'detail': '假資料'}]},
 }
+POSTLOG_JS = "(()=>{window.__postLog=[];if(typeof post==='function'&&!post.__w){const _p=post;const w=function(a){window.__postLog.push(a);return _p.apply(this,arguments)};w.__w=1;post=w;}})()"   # 記下頁面呼叫 post 的動作：寫入、匯出在「送出之前」就該被各按鈕自己擋掉（第一層），不是靠 post 最低一層才擋
+# 會寫入、匯出、列印、鎖定的入口（取自 e2e 的 WRITE_CLICKS）：先算中被擋時一定要講先算的原因，不能只說「存取中…／讀取中…」（那是別的原因擋的，先算狀態沒被認）
+WRITE_OC = tuple(m.group(1) + '(' for m in (re.match(r'\[onclick\^="(\w+)\("\]', sel) for _, sel, _ in E.WRITE_CLICKS) if m)
+WRITE_IDS = tuple(sel[1:] for _, sel, _ in E.WRITE_CLICKS if sel.startswith('#'))
+SECOND_LAYER_ONLY = {'loadStaffSync(true)': {'payroll_master_set'}}   # 已知：「重新比對」會觸發同仁名單自動同步（autoSyncMaster）呼叫 post('payroll_master_set')，先算中由 post 最低一層擋掉、請求沒出去（本測試也確認）；沒有自己的第一層。不是外洩，但記在回報
+POST_LOAD_OK = {'payroll_attendance_export', 'payroll_audit_get'}   # 出勤紀錄表、操作紀錄的載入本來就直接呼叫 post（先算中由最低一層擋、頁面顯示原因），不是按鈕的第一層
 XLSX_STUB = "window.XLSX={utils:{book_new:()=>({}),aoa_to_sheet:()=>({}),book_append_sheet:()=>{}},writeFile:(wb,name)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['x']));a.download=name;a.click();}}"   # 不連 CDN：先放一個假的 XLSX（頁面看到 window.XLSX 就不載入外部函式庫）
 
 class XCtx(E.Ctx):
@@ -112,8 +118,12 @@ class XCtx(E.Ctx):
         def on_page(p): self.popup_urls.append(p.url[:80]); p.close()
         self.cx.on('page', on_page)
         self.pg.on('framenavigated', lambda f: self.navs.append(f.url[:80]))
+    def open(self, *a, **k):   # 開頁（載入、開機讀取）給長一點的逾時；之後每一步回到 EX_STEP_MS
+        self.pg.set_default_timeout(max(STEP_MS, 15000))
+        try: super().open(*a, **k)
+        finally: self.pg.set_default_timeout(STEP_MS)
     def prep(self):
-        self.fr.evaluate(SW_JS); self.fr.evaluate(XLSX_STUB)
+        self.fr.evaluate(SW_JS); self.fr.evaluate(XLSX_STUB); self.fr.evaluate(POSTLOG_JS)
     def st(self): return self.fr.evaluate(STATE_JS)
     def acts(self): return self.pg.evaluate("PLAT.calls.map(x=>x.action)")
     def blocked(self): return self.pg.evaluate("PLAT.blocked.slice()")
@@ -227,7 +237,7 @@ def run_phase(pw, br, phase, has_pv, report):
                 hh = c.fr.evaluate_handle("([k,o])=>__sw.find(k,o)", [ent['key'], ent['occ']]); h = hh.as_element()
                 if h is None:
                     stats['skipped'].append({'key': ent['key'], 'label': ent['label'], 'why': '前面的操作讓畫面重畫、這個元素消失（動態重畫；下一輪重新列舉會再找）'}); return
-                s0 = c.st(); a0 = len(c.acts()); b0 = len(c.blocked()); d0 = len(c.downloads); e0 = len(c.errs); dl0 = len(c.dialogs); dr0 = c.drops(); held0 = len(E.S['held']); x0 = len(c.ext); p0 = len(c.popup_urls)
+                pl0 = c.fr.evaluate("window.__postLog.length"); s0 = c.st(); a0 = len(c.acts()); b0 = len(c.blocked()); d0 = len(c.downloads); e0 = len(c.errs); dl0 = len(c.dialogs); dr0 = c.drops(); held0 = len(E.S['held']); x0 = len(c.ext); p0 = len(c.popup_urls)
                 done, vis, reach = exercise(c, ent, h, stats, diag)
                 c.pg.wait_for_timeout(60)
                 at('比對 ' + ent['key'][:70])
@@ -241,12 +251,17 @@ def run_phase(pw, br, phase, has_pv, report):
                     if m_[:40] not in stats.setdefault('dialog_msgs', []): stats['dialog_msgs'].append(m_[:40])   # 彈窗一律「確定」（最壞情況：使用者按了確定，也不能寫入）
                 for er in c.errs[e0:]: stats['errors'].append({'phase': phase, 'key': ent['key'], 'label': ent['label'], 'msg': re.sub(r'\s+@ .*$', '', er, flags=re.S)[:160]})
                 nonread = [a for a in new if a not in allowed]
+                plall = [a for a in c.fr.evaluate("(n)=>window.__postLog.slice(n)", pl0) if a not in allowed and a not in POST_LOAD_OK] if not ent['key'].endswith('|nav') else []
+                plnew = [a for a in plall if a not in SECOND_LAYER_ONLY.get(ent['oc'], ())]
+                if len(plall) != len(plnew) and s0['pv']: stats.setdefault('second_layer_only', {})[ent['oc']] = sorted(set(plall) - set(plnew))
                 if nonread: stats['writes_seen'].append({'key': ent['key'], 'label': ent['label'], 'actions': nonread})
                 if nb: stats['hostblocked'].append({'key': ent['key'], 'label': ent['label'], 'actions': nb})
                 if not strict: return
                 v = lambda kind, detail: stats['viol'].append({'key': ent['key'], 'label': ent['label'], 'kind': kind, 'detail': str(detail)[:200]})
                 exited = (not s1['pv']) and s0['pv']
                 if nonread: v('送出了非讀取請求', nonread)
+                if (ent['oc'].startswith(WRITE_OC) or ent['id'] in WRITE_IDS) and s0['pv'] and not exited and BLOCK_MSG not in s1['toast']: v('寫入／匯出／列印鈕被擋時沒有講先算的原因', s1['toast'][:30])
+                if plnew and s0['pv']: v('按鈕沒有在 post 之前擋（只靠 post 最低一層）', plnew)
                 if nb: v('請求到了管理系統才被擋（頁面自己這一層沒擋住）', nb)
                 if len(c.downloads) > d0: v('下載了檔案', c.downloads[d0:])
                 if s1['pc'] > s0['pc']: v('呼叫了列印', s1['pc'] - s0['pc'])

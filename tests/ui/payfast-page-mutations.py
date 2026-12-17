@@ -13,7 +13,7 @@ SRC = open(os.path.join(ROOT, 'payroll.html'), encoding='utf-8').read()
 M = [
  ('M01', 'readBusy 不認先算狀態（存檔鈕第一層擋）', [("||(typeof PV!=='undefined'&&PV)); }   // PV＝", "); }   // PV＝")], 'S9'),
  ('M02', 'loadingStop 被擋時不講先算的原因（只說讀取中）', [("toast((typeof PV!=='undefined'&&PV)?PV_MSG:'讀取中…',true)", "toast('讀取中…',true)")], 'S8,S9'),
- ('M03', 'readExportStop 不認先算狀態（匯出、列印）', [("  if(typeof PV!=='undefined'&&PV){ toast(PV_MSG,true); return true; }   // 先算的數字還沒被 Google 確認：不匯出、不列印", "")], 'S9'),
+ ('M03', 'readExportStop 不認先算狀態（匯出、列印）', [("  if(typeof PV!=='undefined'&&PV){ toast(PV_MSG,true); return true; }   // 先算的數字還沒被 Google 確認：不匯出、不列印（先算先顯示，2026-12-17）", "")], 'S9'),
  ('M04', 'post 最低一層不擋', [("if(typeof PV!=='undefined'&&PV&&typeof pvBlocks==='function'&&pvBlocks(action)){", "if(false){")], 'S9'),
  ('M05', '出勤匯出／列印／操作紀錄匯出不擋先算狀態', [("if(typeof pvStop==='function'&&pvStop()) return;   // 先算的數字還沒被 Google 確認：不匯出\n", ""), ("if(typeof pvStop==='function'&&pvStop()) return;   // 同上：不列印\n", ""), ("if(typeof pvStop==='function'&&pvStop()) return;   // 同上：不匯出\n", "")], 'S9'),
  ('M06', 'elecBtns 先算中不停用鎖定、重新計算鈕', [("if(lb) lb.disabled=true; if(cb) cb.disabled=true; } }", "} }")], 'S1'),
