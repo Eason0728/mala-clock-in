@@ -64,8 +64,10 @@ function world(o) {
 }
 // 沙盒沒有薪資模組＝打卡端自己讀不到鎖月 → 照營運系統代轉時帶的 pay_unlocked（先向光復確認過沒鎖的月份）；測試預設帶 11、12 月（鎖月讀不到另有一段測試）
 const UNL = ['2026-11', '2026-12'];
-const dec = (m, id, x) => J(m.sb.handleMgrReqDecide_(Object.assign({ mgr_key: 'MK', id, decision: 'approve', pay_unlocked: UNL }, x || {})));
-const batch = (m, ids) => J(m.sb.handleMgrReqDecideBatch_({ mgr_key: 'MK', ids, decision: 'approve', pay_unlocked: UNL }));
+// 2026-12-18（外審 BLOCKER-1）：證明要帶「營運系統現場問到沒鎖」的時間（毫秒）；沙盒時鐘凍結在 NOW＝剛問到
+const PU = (at) => ({ pay_unlocked: UNL, pay_unlocked_at: at === undefined ? T(NOW) : at });
+const dec = (m, id, x) => J(m.sb.handleMgrReqDecide_(Object.assign({ mgr_key: 'MK', id, decision: 'approve', ...PU() }, x || {})));
+const batch = (m, ids) => J(m.sb.handleMgrReqDecideBatch_({ mgr_key: 'MK', ids, decision: 'approve', ...PU() }));
 const st = (m, id) => m.sb.reqRows_(m.sb.getSS()).find((x) => String(x.id) === String(id)).status;
 const sheetVals = (m, nm) => { const s = m.self.sh[nm]; return s ? s.values.map((r) => r.slice()) : null; };
 const apRows = (m) => (sheetVals(m, 'approved') || []).slice(1);
@@ -293,7 +295,7 @@ console.log('\n══ 不重複打回、退回、同名 ══');
   const r2 = dec(m, 'D2');
   check('dup-c', '同一天第二張單另外核准：那天已沒核定 → 不打回、不提醒', [r2.ok, 'warn' in r2, 'reopened' in r2, bakRows(m).length], [true, false, false, 1]);
   const m2 = world({ props: ON, approved: [AP('2026-11-20', 'MZTJS07', '示意甲', '10:00-13:00', 3)], reqs: [TRIP8('D3', 'MZTJS07', '2026-11-20', { name: '示意甲' })] });
-  const rj = J(m2.sb.handleMgrReqDecide_({ mgr_key: 'MK', id: 'D3', decision: 'reject', reason: '日期錯了', pay_unlocked: UNL }));
+  const rj = J(m2.sb.handleMgrReqDecide_({ mgr_key: 'MK', id: 'D3', decision: 'reject', reason: '日期錯了', ...PU() }));
   check('dup-d', '退回：不打回、不提醒', [rj.ok, rj.status, 'warn' in rj, 'reopened' in rj, apRows(m2).length], [true, 'rejected', false, false, 1]);
   // 同名：名冊最後一位同名的是 E06；E05 的出差單、登記是「同名 出差 8」→ 不是他的登記 → 不算包含 → 打回；假別登記不搬（B14 同規則）
   const m3 = world({ props: ON, approved: [AP('2026-11-20', 'E05', '同名', '', 8, '出差')], leave: [['2026-11-20', '同名', '出差', 8]], reqs: [TRIP8('N1', 'E05', '2026-11-20', { name: '同名' })] });
@@ -318,14 +320,14 @@ console.log('\n══ mini 引擎路徑與開關帶到引擎 ══');
   const g0 = world(Object.assign({ relay: true, props: { RELAY_KEY: KEY } }, fx()));
   check('mini-b', '沒設開關 → relay_pull 的 props 跟以前一樣（不帶這個鍵）', dropBind(J(g0.sb.handleRelayPull_({ relay_key: KEY, with: { props: true } })).props), {});
   const eng = world(Object.assign({ props: Object.assign({ REQ_BIND_FROM: 'off' }, pulled) }, fx()));      // 引擎沙盒：屬性只看拉回來的 props
-  const rg = dec(g, 'G1'), re = J(eng.sb.handleMgrReqDecide_({ mgr_key: 'MK', id: 'G1', decision: 'approve', pay_unlocked: UNL }, true));      // viaAuth＝引擎／寫回那條
+  const rg = dec(g, 'G1'), re = J(eng.sb.handleMgrReqDecide_({ mgr_key: 'MK', id: 'G1', decision: 'approve', ...PU() }, true));      // viaAuth＝引擎／寫回那條
   check('mini-c', '引擎（viaAuth）與 Google 判同一份資料：回應逐字相同（含 reopened／revoked）', JSON.stringify(re), JSON.stringify(rg));
   check('mini-d', '引擎路徑也真的打回', [re.reopened, apRows(eng).length], [true, 0]);
   const engOff = world(Object.assign({ props: { REQ_BIND_FROM: 'off' } }, fx()));
-  const ro = J(engOff.sb.handleMgrReqDecide_({ mgr_key: 'MK', id: 'G1', decision: 'approve', pay_unlocked: UNL }, true));
+  const ro = J(engOff.sb.handleMgrReqDecide_({ mgr_key: 'MK', id: 'G1', decision: 'approve', ...PU() }, true));
   check('mini-e', '引擎沒拿到開關 → 照今天只提醒、不打回', [ro.warn, 'reopened' in ro, apRows(engOff).length], ['already_approved_day', false, 1]);
   const gb = world(Object.assign({ relay: true, props: { REQ_REOPEN_ON: '1', RELAY_KEY: KEY } }, fx())), eb = world(Object.assign({ props: Object.assign({ REQ_BIND_FROM: 'off' }, pulled) }, fx()));
-  const b1 = J(gb.sb.handleMgrReqDecideBatch_({ mgr_key: 'MK', ids: ['G1'], decision: 'approve', pay_unlocked: UNL })), b2 = J(eb.sb.handleMgrReqDecideBatch_({ mgr_key: 'MK', ids: ['G1'], decision: 'approve', pay_unlocked: UNL }, true));
+  const b1 = J(gb.sb.handleMgrReqDecideBatch_({ mgr_key: 'MK', ids: ['G1'], decision: 'approve', ...PU() })), b2 = J(eb.sb.handleMgrReqDecideBatch_({ mgr_key: 'MK', ids: ['G1'], decision: 'approve', ...PU() }, true));
   check('mini-f', '批次：引擎與 Google 回應逐字相同（含 warn_items 的 reopened／revoked）', [JSON.stringify(b2) === JSON.stringify(b1), (b1.warn_items || [])[0] && b1.warn_items[0].reopened], [true, true]);
 }
 
@@ -382,8 +384,8 @@ console.log('\n══ 開關關著：回應與寫入跟改版前逐位元組相�
     const run = (m) => {
       const out = [];
       out.push(J(m.sb.handleMgrReqPending_({ mgr_key: 'MK' })));
-      if (useBatch) out.push(J(m.sb.handleMgrReqDecideBatch_({ mgr_key: 'MK', ids, decision: 'approve', pay_unlocked: UNL })));
-      else ids.forEach((id, i) => out.push(J(m.sb.handleMgrReqDecide_(i % 4 === 3 ? { mgr_key: 'MK', id, decision: 'reject', reason: '錯', pay_unlocked: UNL } : { mgr_key: 'MK', id, decision: 'approve', pay_unlocked: UNL }))));
+      if (useBatch) out.push(J(m.sb.handleMgrReqDecideBatch_({ mgr_key: 'MK', ids, decision: 'approve', ...PU() })));
+      else ids.forEach((id, i) => out.push(J(m.sb.handleMgrReqDecide_(i % 4 === 3 ? { mgr_key: 'MK', id, decision: 'reject', reason: '錯', ...PU() } : { mgr_key: 'MK', id, decision: 'approve', ...PU() }))));
       out.push(Object.keys(m.self.sh).sort().map((nm) => [nm, m.self.sh[nm].values]));
       return JSON.stringify(out);
     };
@@ -418,6 +420,45 @@ console.log('\n══ 鎖月狀態讀不到：照常核准、不打回、照今�
   check('lock-g', '已鎖月（就算帶了 pay_unlocked）→ 核准本身被擋、不打回', [rl.error, apRows(m).length, st(m, 'K1')], ['pay_locked', 1, 'pending']);
   m = fx(); m.run('payLockedFor_ = function () { return undefined; };');
   check('lock-h', '本店讀不到（payLockedFor_ 回 undefined，它自己吃掉例外）、也沒帶 → 照今天提醒（不卡核准）', pk(m, dec(m, 'K1', { pay_unlocked: undefined })), OLD);
+}
+
+console.log('\n══ 沒鎖證明要新、要驗得過（2026-12-18 外審第 1 輪 BLOCKER-1／N1）══');
+{
+  // 規則白話：光復以外的店，營運系統要在送出前「現場」問光復、問到沒鎖，才帶 pay_unlocked＋問到的時間 pay_unlocked_at（＋有門鈴金鑰的店再帶簽名）。
+  //   Google 只認 2 分鐘內的證明；有金鑰的店簽名要對（對象＝動作＋單號＋決定＋月份＋時間）。否則照今天：核准、不打回、提醒重核。
+  const crypto = require('crypto');
+  const PKEY = 'push-key-for-tests-0123456789abcdef0123', PST = 'mztjs';
+  const fx = (props) => world({ props: Object.assign({}, ON, props || {}), approved: [AP('2026-11-20', 'MZTJS07', '示意甲', '10:00-13:00', 3)],
+    reqs: [TRIP8('Q1', 'MZTJS07', '2026-11-20', { name: '示意甲' }), TRIP8('Q2', 'MZTJS07', '2026-11-20', { name: '示意甲', hours: 4 })] });
+  const OLD = ['already_approved_day', '11/20 已經核定過，請重新核定一次，假別才會寫進薪資', false, 1];
+  const pk = (m, r) => [r.warn, r.message, 'reopened' in r, apRows(m).length];
+  const sig = (act, target, yms, at) => crypto.createHmac('sha256', PKEY).update(['pul', '1', PST, act, target, yms.join(','), String(at)].join('|')).digest('hex');
+  const now = T(NOW);
+  let m = fx(); check('proof-a', '證明是 121 秒前問到的（鎖月快取時代的舊結果、入列後才鎖月）→ 不打回、照今天提醒', pk(m, dec(m, 'Q1', PU(now - 121000))), OLD);
+  m = fx(); check('proof-b', '證明是 119 秒前 → 打回（還在有效時間內）', !!dec(m, 'Q1', PU(now - 119000)).reopened, true);
+  m = fx(); check('proof-c', '舊格式（只有月份、沒有時間；舊版營運系統）→ 不打回', pk(m, dec(m, 'Q1', { pay_unlocked_at: undefined })), OLD);
+  m = fx(); check('proof-d', '時間比 Google 晚超過 1 分鐘（亂填未來時間）→ 不打回', pk(m, dec(m, 'Q1', PU(now + 61000))), OLD);
+  m = fx(); check('proof-e', '時間是字串 → 不打回', pk(m, dec(m, 'Q1', PU(String(now)))), OLD);
+  // 有門鈴金鑰的店（光復以外、直接打 Google 也一樣）：沒簽名、簽錯、簽給別張單、簽別的月份都不算
+  const KP = { DUTY_PUSH_KEY: PKEY, DUTY_PUSH_STORE: PST };
+  m = fx(KP); check('proof-f', '有金鑰、沒簽名（直接打 Google 自己塞月份＋時間）→ 不打回', pk(m, dec(m, 'Q1')), OLD);
+  m = fx(KP); check('proof-g', '有金鑰、簽名給別張單（Q2）→ 不打回', pk(m, dec(m, 'Q1', { pay_unlocked_sig: sig('mgr_req_decide', 'Q2|approve', UNL, now) })), OLD);
+  m = fx(KP); check('proof-h', '有金鑰、簽名的時間跟帶的時間不同 → 不打回', pk(m, dec(m, 'Q1', { pay_unlocked_sig: sig('mgr_req_decide', 'Q1|approve', UNL, now - 1) })), OLD);
+  m = fx(KP); check('proof-i', '有金鑰、簽名對（營運系統）→ 打回', !!dec(m, 'Q1', { pay_unlocked_sig: sig('mgr_req_decide', 'Q1|approve', UNL, now) }).reopened, true);
+  m = fx(KP); check('proof-j', '有金鑰、簽名對但過期 → 不打回', pk(m, dec(m, 'Q1', Object.assign(PU(now - 121000), { pay_unlocked_sig: sig('mgr_req_decide', 'Q1|approve', UNL, now - 121000) }))), OLD);
+  m = fx(KP);
+  const bOk = J(m.sb.handleMgrReqDecideBatch_(Object.assign({ mgr_key: 'MK', ids: ['Q1', 'Q2'], decision: 'approve' }, PU(), { pay_unlocked_sig: sig('mgr_req_decide_batch', 'Q1,Q2|approve', UNL, now) })));
+  check('proof-k', '批次：簽名對（對象＝Q1,Q2|approve）→ 整組打回一次', [bOk.done, (bOk.warn_items || []).filter((x) => x.reopened).length, apRows(m).length], [['Q1', 'Q2'], 2, 0]);
+  m = fx(KP);
+  const bBad = J(m.sb.handleMgrReqDecideBatch_(Object.assign({ mgr_key: 'MK', ids: ['Q1', 'Q2'], decision: 'approve' }, PU(), { pay_unlocked_sig: sig('mgr_req_decide', 'Q1|approve', UNL, now) })));
+  check('proof-l', '批次：拿單筆的簽名來用 → 兩張都照今天提醒、不打回', [bBad.done, (bBad.warn_items || []).map((x) => 'reopened' in x), apRows(m).length], [['Q1', 'Q2'], [false, false], 1]);
+  // 光復兩邊讀鎖月要一致：光復的核定引擎沙盒有薪資程式、沒有 payroll_run 分頁 → 不可以當「沒鎖」，要看營運系統的證明
+  m = fx(); m.run("PAY_SHEET_NAME = { run: 'payroll_run' }; payLockedFor_ = function () { return false; };");
+  check('proof-m', '光復引擎沙盒（有薪資程式、沒有 payroll_run）、證明過期 → 不打回', pk(m, dec(m, 'Q1', PU(now - 121000))), OLD);
+  m = fx(); m.run("PAY_SHEET_NAME = { run: 'payroll_run' }; payLockedFor_ = function () { return false; };");
+  check('proof-n', '光復引擎沙盒、證明新 → 打回', !!dec(m, 'Q1').reopened, true);
+  m = fx(); m.run("PAY_SHEET_NAME = { run: 'approved' }; payLockedFor_ = function () { return false; };");
+  check('proof-o', '光復 Google（payroll_run 分頁在、讀到沒鎖）→ 不用證明也打回', !!dec(m, 'Q1', { pay_unlocked: undefined }).reopened, true);
 }
 
 console.log('\n══ 打回做到一半失敗：每一個寫入步驟各失敗一次 → 單子不核准、不留半套 → 再按一次＝跟一次成功逐格相同（驗收第 1 項）══');
@@ -602,7 +643,7 @@ console.log('══ 班別（2026-12-17 上線前必修）：營運系統帶的�
   check('sch-j', '休息日整天出差（核定沒有時段、登記出差 8）＋加班單 5＋3 → 已包含（有出差時數不比時段）', [!!r.day_ok, !!r.reopened, lvRows(m).length], [true, false, 1]);
   // 批次：同一份 reopen_sched
   m = w(null, [{ id: 'B1', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '08:00', end: '10:00', hours: 2 }, { id: 'B2', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '10:00', end: '12:30', hours: 2.5 }]);
-  r = J(m.sb.handleMgrReqDecideBatch_(Object.assign({ ids: ['B1', 'B2'], decision: 'approve', pay_unlocked: UNL, reopen_sched: { [K]: { sched_day: 'H' } } }, ACT)));
+  r = J(m.sb.handleMgrReqDecideBatch_(Object.assign({ ids: ['B1', 'B2'], decision: 'approve', ...PU(), reopen_sched: { [K]: { sched_day: 'H' } } }, ACT)));
   check('sch-k', '批次（個人帳號帶 H）：2＋2.5＝4.5 → 兩張都 day_ok、沒打回', [(r.day_ok_items || []).map((x) => x.id), (r.warn_items || []).length, apRows(m).length], [['B1', 'B2'], 0, 1]);
   // 待審清單：加班單多帶 day_approved_rest（營運系統照班表挑、不給畫面）；請假單不帶；開關關＝兩個都沒有
   m = w(null, [{ id: 'P1', emp_id: 'MZTGF06', name: '示意乙', kind: 'ot', date: D, start: '08:00', end: '12:30', hours: 4.5 }, { id: 'P2', emp_id: 'MZTGF06', name: '示意乙', kind: 'leave', date: D, leave_type: '事假', hours: 2, start: '13:00', end: '15:00' }]);

@@ -1800,15 +1800,50 @@ function reqReopenOn_() {
   return String(v == null ? '' : v).trim() === '1';
 }
 /** 鎖月狀態確定「沒鎖」才打回（2026-11-26 補單打回驗收第 2 項，大腦裁定保守解讀第 7 題）：讀不到鎖月＝照常核准、不打回、照今天的提醒。
- *  本店讀得到（光復有薪資模組）＝看本店：沒鎖才打回；其他店打卡端讀不到鎖月 → 看營運系統代轉時帶的 pay_unlocked（它先向光復問過、確定沒鎖的月份 ['YYYY-MM'…]）。
- *  已鎖的月份核准本身就被 reqPayLock_ 擋下，走不到這裡。直接打 Google 的舊值班核定頁不帶 pay_unlocked＝光復以外的店不打回。 */
-function reqReopenLockOk_(r, body, ss) {
-  var d = String(r.date || '').slice(0, 10), lk;
-  try { lk = typeof payLockedFor_ === 'function' ? payLockedFor_(d, ss) : undefined; } catch (e) { lk = undefined; }
+ *  本店讀得到（光復有薪資模組、payroll_run 分頁在）＝看本店：沒鎖才打回；其他店打卡端讀不到鎖月 → 看營運系統代轉時帶的「沒鎖證明」。
+ *  已鎖的月份核准本身就被 reqPayLock_ 擋下，走不到這裡。直接打 Google 的舊值班核定頁不帶證明＝光復以外的店不打回。
+ *  2026-12-18（外審第 1 輪 BLOCKER-1）：證明＝pay_unlocked（月份）＋pay_unlocked_at（營運系統「現場」向光復問到沒鎖、送出查詢的毫秒）＋pay_unlocked_sig。
+ *    ‧只認 REQ_PAY_OK_TTL_MS_ 內的證明（營運系統每次送出前都重問、不用 60 秒鎖月快取；背景送出、寫回重送也在送出前重問）：過期、沒有時間＝不打回。
+ *    ‧這家店有門鈴金鑰（DUTY_PUSH_KEY≥32 字＋DUTY_PUSH_STORE）＝還要驗簽名（HMAC，跟寫回簽名同一把，見 reqPayOkMsg_）：直接打 Google 自己塞的月份不算。
+ *      沒有金鑰（mini 核定引擎的沙盒：指令碼屬性白名單不帶金鑰；沒設門鈴的店）＝只看時間。
+ *  act＝'mgr_req_decide'｜'mgr_req_decide_batch'（簽名綁住動作與單號，同寫回簽名的對象）。 */
+var REQ_PAY_OK_TTL_MS_ = 120000;      // 證明的有效時間：營運系統查到沒鎖之後 2 分鐘內送到才算
+var REQ_PAY_OK_SKEW_MS_ = 60000;      // 兩邊時鐘差：證明時間比這裡晚最多 1 分鐘還算
+function reqReopenLockOk_(r, body, ss, act) {
+  var d = String(r.date || '').slice(0, 10), lk = reqPayLockLocal_(d, ss);
   if (lk === false) return true;
   if (lk === true) return false;
-  var ok = body && Array.isArray(body.pay_unlocked) ? body.pay_unlocked.map(String) : [];
-  return ok.indexOf(d.slice(0, 7)) >= 0;
+  return reqPayOkProof_(body, d.slice(0, 7), act || 'mgr_req_decide');
+}
+/** 本店自己讀得到的鎖月：true／false；讀不到回 undefined。
+ *  光復的 mini 核定引擎沙盒有薪資程式、但沒有 payroll_run 分頁（快速通道不帶這張），payLockedFor_ 會把「沒有分頁」當「從沒算過＝沒鎖」——
+ *  打回不能這樣算（2026-12-18 光復兩邊讀鎖月要一致）：有薪資程式、卻沒有 payroll_run 分頁＝當讀不到，改看營運系統的證明（跟 Google 同一個來源：光復的 payroll_run）。 */
+function reqPayLockLocal_(d, ss) {
+  var lk;
+  try { lk = typeof payLockedFor_ === 'function' ? payLockedFor_(d, ss) : undefined; } catch (e) { lk = undefined; }
+  if (lk !== false) return lk === true ? true : undefined;
+  try { if (typeof PAY_SHEET_NAME !== 'undefined' && !(ss || getSS()).getSheetByName(PAY_SHEET_NAME.run)) return undefined; } catch (e2) { return undefined; }
+  return false;
+}
+/** 營運系統的「沒鎖證明」簽名內容：pul|1|店|動作|對象（同寫回簽名的對象：單號|決定／單號,單號|決定）|月份,月份|時間 */
+function reqPayOkMsg_(store, act, body, yms, at) {
+  return ['pul', '1', store, act, dutyWbTarget_(act, body), yms.join(','), String(at)].join('|');
+}
+function reqPayOkProof_(body, ym, act) {
+  if (!body || !Array.isArray(body.pay_unlocked)) return false;
+  var yms = body.pay_unlocked.map(String), at = body.pay_unlocked_at;
+  if (yms.indexOf(ym) < 0) return false;
+  if (typeof at !== 'number' || !isFinite(at)) return false;
+  var age = Date.now() - at;
+  if (age > REQ_PAY_OK_TTL_MS_ || age < -REQ_PAY_OK_SKEW_MS_) return false;
+  var key = '', st = '';
+  try { key = String(reqProp_('DUTY_PUSH_KEY') || ''); st = String(reqProp_('DUTY_PUSH_STORE') || '').trim(); } catch (e) { key = ''; st = ''; }
+  if (key.length < 32 || !st) return true;
+  if (typeof dutyWbSign_ !== 'function' || typeof dutyWbTarget_ !== 'function') return false;
+  var sig = String(body.pay_unlocked_sig == null ? '' : body.pay_unlocked_sig);
+  if (!/^[0-9a-f]{64}$/.test(sig)) return false;
+  var want = dutyWbSign_(reqPayOkMsg_(st, act, body, yms, at), key);
+  return typeof dutyWbSame_ === 'function' ? dutyWbSame_(want, sig) : want === sig;
 }
 function reqMD_(d) { return (+String(d).slice(5, 7)) + '/' + (+String(d).slice(8, 10)); }
 function reqReopenMsg_(d) { return reqMD_(d) + ' 原本已核定，已打回待核定，請重新核定這天'; }
@@ -1979,7 +2014,7 @@ function handleMgrReqDecide_(body, viaAuth) {
     }
     // 補單核准後打回（2026-11-26，開關 REQ_REOPEN_ON）：先判、要打回就先打回，打回失敗單子也不核准；開關關著整段不跑
     var rj = null;
-    if (decision === 'approve' && reqAffectsDay_(r) && reqReopenOn_() && reqReopenLockOk_(r, body, ss)) {
+    if (decision === 'approve' && reqAffectsDay_(r) && reqReopenOn_() && reqReopenLockOk_(r, body, ss, 'mgr_req_decide')) {
       var judged = false;
       try {
         rj = reqReopenJudge_(ss, r, {}, reqReopenCtx_(body, mgr, r));      // 班表事實（休息日／例假、跨店）：營運系統個人帳號代轉才帶（2026-12-17）
@@ -2295,7 +2330,7 @@ function handleMgrReqDecideBatch_(body, viaAuth) {
     oks.forEach(function (it) {
       if (!reqAffectsDay_(it.r)) return;
       if (reopenOn === null) reopenOn = reqReopenOn_();
-      if (!reopenOn || !reqReopenLockOk_(it.r, body, ss)) return;      // 鎖月讀不到＝這筆照今天的提醒
+      if (!reopenOn || !reqReopenLockOk_(it.r, body, ss, 'mgr_req_decide_batch')) return;      // 鎖月讀不到＝這筆照今天的提醒
       var k = String(it.r.date || '').slice(0, 10) + '|' + String(it.r.emp_id);
       if (!grp[k]) { grp[k] = { items: [], act: null }; order.push(k); }
       grp[k].items.push(it); it.g = grp[k];
