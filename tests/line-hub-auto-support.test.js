@@ -295,6 +295,17 @@ ok('確認後原單位綁好、但管理系統不讓加入 → support_failed（
   assert.strictEqual(r.error, 'support_failed'); assert.strictEqual(r.home_bound, true);
   assert(/已綁定你在「鼎兆元 總部」/.test(r.message), r.message);
   assert.strictEqual(m.sheets.hq.roster[0].line_user_id, 'U1');
+  // 2026-12-16（PR 271 併入）：最後一步沒成功＝請稍等再按一次，不是「不能打卡」；按鈕字要跟畫面 clock-line.html 一致
+  assert(/這一步沒有完成，請稍等幾秒再按一次「是我，加入並打卡」；再按還是不行，請找店長或主管協助。$/.test(r.message), r.message);
+  assert(!/沒辦法自動把你加入/.test(r.message), r.message);
+  assert(/'是我，加入並打卡'/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'clock-line.html'), 'utf8')), 'clock-line.html 沒有這個按鈕字');
+});
+ok('已在別家綁定、最後一步沒成功 → support_failed，訊息不帶「已綁定你在…」前綴、一樣請稍等再按', () => {
+  const m = scene({ hubReply: () => ({ ok: false, error: 'not_confirmed' }) });
+  const r = bind(m);
+  assert.strictEqual(r.error, 'support_failed'); assert.strictEqual(r.home_bound, false);
+  assert.strictEqual(r.message.indexOf('已綁定你在'), -1, r.message);
+  assert(/請稍等幾秒再按一次「是我，加入並打卡」/.test(r.message), r.message);
 });
 ok('開頁（line_hub_status）：已在總部綁定、金山名冊沒有 → 綁定框帶出名字與原單位，不自動加入', () => {
   const m = scene();
