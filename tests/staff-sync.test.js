@@ -268,7 +268,7 @@ async function run() {
   s8.renderStaffSync();
   const h = box4.innerHTML;
   const secCheck = h.slice(h.indexOf('④ 待確認'));
-  ok(h.indexOf('④ 待確認') >= 0 && h.indexOf('這裡不能停用') >= 0 && /待確認 <b>4<\/b>/.test(h) && /該停用 <b>4<\/b>/.test(h), '4e: 摘要與「④ 待確認」區塊文字', h.slice(0, 400));
+  ok(h.indexOf('④ 待確認') >= 0 && h.indexOf('這裡不能停用') >= 0 && /<b>4<\/b> 人待確認/.test(h) && /該停用 <b>4<\/b>/.test(h), '4e: 摘要與「④ 待確認」區塊文字', h.slice(0, 400));
   ok(secCheck.indexOf('onclick') === -1 && secCheck.indexOf('<button') === -1 && secCheck.indexOf('A1') >= 0, '4f: 待確認列沒有按鈕、沒有 onclick');
   ok((h.match(/syncStop\(/g) || []).length === 4, '4g: 停用鈕只有 4 個（stop 項）', (h.match(/syncStop\(/g) || []).length);
   // syncStop 拒絕 check（直接用 check 的 index 呼叫）

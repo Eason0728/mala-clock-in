@@ -13,6 +13,7 @@
    只有嵌在管理系統裡（html.embed）且收到 fz 才放大；獨立網址（?k=）永遠標準。畫面字級寫成 calc(原本px * var(--fz))，標準段 --fz:1 算出來跟改之前一樣。
    列印固定標準（下面 @media print 把兩個都壓回 1）；列印專用的 px（body.att-printing …）本來就不乘。 */
 html{--fz:1;--fz-tbl:1}
+:root{--acc:var(--red);--acc-soft:var(--gold-soft);--lk:var(--red)}   /* 新頁頂的重點色：舊外觀＝品牌紅／淡金；ui-new 換成藍（下面 html.embed.ui-new） */
 html.embed[data-fz="2"]{--fz:1.15;--fz-tbl:1.15}
 html.embed[data-fz="3"]{--fz:1.3;--fz-tbl:1.15}
 @media print{html,html.embed[data-fz]{--fz:1!important;--fz-tbl:1!important}}
@@ -46,18 +47,51 @@ body{font-family:"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);co
 .tbrow{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap}
 .topbar h1{font-size:calc(23px * var(--fz));font-weight:900;letter-spacing:-.01em}
 .topbar .sub{color:var(--muted);font-size:calc(13px * var(--fz));margin-top:3px}
-/* 薪資月份：顯眼大橫條，置中、含上/下月 */
-.monthbar{display:flex;align-items:center;justify-content:center;gap:14px;background:var(--card);
- border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:14px;
- padding:14px 18px;margin-top:14px;box-shadow:var(--shadow);flex-wrap:wrap}
-.monthbar .mcur{display:flex;align-items:center;gap:12px}
-.monthbar .ml{font-size:calc(13px * var(--fz));color:var(--muted);font-weight:800;white-space:nowrap}
-.monthbar input[type=month]{font:inherit;font-size:calc(24px * var(--fz));font-weight:900;border:0;background:none;color:var(--ink);
- width:auto;min-width:172px;text-align:center;padding:0}
-.monthbar input[type=month]:focus{outline:0}
+/* ── 頁頂（2026-12-16 改版）：第一行＝門市｜‹ 月份 ›｜狀態｜右邊小連結；第二行＝8 步進度條。
+   本頁 body 有 zoom:1.25，原型標的 px（選單高 38、小連結 14、狀態字 12）是「螢幕上看到的大小」，所以程式裡用 --u（＝0.8px × --fz）：calc(38 * var(--u)) 在螢幕上就是 38px；字級仍然跟著 --fz 放大（字體大小設定 2／3）。 ── */
+html{--u:calc(.8px * var(--fz))}
+.hdr1{display:flex;align-items:center;gap:calc(8 * var(--u)) calc(10 * var(--u));margin-top:calc(14 * var(--u));flex-wrap:wrap}
+.hd-store{display:flex;align-items:center;min-width:0}
+.hd-store select{width:auto;min-width:calc(112 * var(--u));max-width:100%;height:calc(38 * var(--u));font-size:calc(11.2px * var(--fz));font-weight:600;padding:0 calc(10 * var(--u));border-radius:calc(10 * var(--u));text-align:left}
+.hd-month{display:flex;align-items:center;gap:calc(6 * var(--u));min-width:0}
+.hd-month .mcur{position:relative;display:flex;align-items:center;gap:calc(4 * var(--u));min-width:0;border-radius:calc(8 * var(--u))}
+.hd-month .mtxt{font-size:calc(16px * var(--fz));font-weight:700;white-space:nowrap;padding:0 calc(6 * var(--u));line-height:calc(38 * var(--u));letter-spacing:-.01em}
+.hd-month input[type=month]{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0;margin:0;background:none;font-size:calc(12.8px * var(--fz))}
+.hd-month input[type=month]::-webkit-calendar-picker-indicator{display:none}
+.hd-month .mcur:has(input:focus-visible){outline:2px solid var(--acc);outline-offset:2px}
 .mstep{font:inherit;font-weight:800;font-size:calc(14px * var(--fz));border:1px solid var(--line);background:#fff;color:var(--ink);
  padding:10px 16px;border-radius:11px;cursor:pointer;white-space:nowrap}
 .mstep:hover{background:var(--gold-soft);border-color:var(--gold)}
+.mstep.ar{width:calc(38 * var(--u));height:calc(38 * var(--u));padding:0;font-size:calc(14.4px * var(--fz));line-height:1;border-radius:calc(10 * var(--u));display:inline-flex;align-items:center;justify-content:center}
+.hd-lock:empty{display:none}
+.hd-lock .tag{font-size:calc(10.4px * var(--fz));padding:calc(3 * var(--u)) calc(10 * var(--u));border-radius:calc(7 * var(--u));white-space:nowrap}
+.hd-lock .tag.draft{background:#fff1dc;color:#8a4f00}
+.hd-sp{flex:1}
+.hd-links{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:2px calc(12 * var(--u));position:relative;margin-left:auto}
+.hd-links[hidden],.hdr2[hidden]{display:none!important}
+.hlk{font:inherit;font-size:calc(11.2px * var(--fz));font-weight:600;border:0;background:none;color:var(--lk);cursor:pointer;padding:calc(6 * var(--u)) 2px;white-space:nowrap;border-radius:6px}
+.hlk:hover{text-decoration:underline}
+.hlk.on{color:var(--ink);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}
+.hlk:focus-visible,.stp:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.hlk-i{color:var(--muted);font-size:calc(12.8px * var(--fz))}
+.hlk-pop{position:absolute;right:0;top:100%;z-index:30;width:min(calc(320px * var(--fz)),100vw / 1.25 - 24px);background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:10px 12px;font-size:calc(12.5px * var(--fz));line-height:1.6;color:var(--ink);text-align:left}
+.hlk-pop[hidden]{display:none}
+.hd-links2{display:none}
+/* 8 步進度條：每格寬度跟著內容（最長的狀態字一行放得下），放不下才整條左右捲；標題固定貼上排（不被按鈕的垂直置中拉歪），狀態字一律一行、太長收成 … */
+.hdr2{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);margin:calc(14 * var(--u)) 0 calc(6 * var(--u));background:var(--card);border-radius:14px;box-shadow:var(--shadow);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+.stp{position:relative;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;font:inherit;color:inherit;text-align:left;border:0;border-left:1px solid #eeeef1;background:none;cursor:pointer;padding:calc(11 * var(--u)) calc(10 * var(--u)) calc(10 * var(--u));min-width:0}
+.stp:first-child{border-left:0}
+.stp:hover{background:#faf8f5}
+.stp b{display:flex;align-items:center;gap:calc(7 * var(--u));font-size:calc(11.2px * var(--fz));font-weight:700;white-space:nowrap;line-height:calc(22 * var(--u))}
+.stp i{width:calc(22 * var(--u));height:calc(22 * var(--u));border-radius:50%;font:normal 700 calc(9.6px * var(--fz))/calc(22 * var(--u)) sans-serif;text-align:center;flex:none;background:#e8e8ed;color:#55555b}
+.stp small{display:block;color:var(--muted);font-size:calc(9.6px * var(--fz));line-height:1.4;margin:calc(2 * var(--u)) 0 0 calc(29 * var(--u));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.stp .nm-s{display:none}
+.stp.ok i{background:#e6f4ea;color:var(--ok)}
+.stp.wn i{background:#fff1dc;color:#8a4f00}
+.stp.wn small{color:#8a4f00}
+.stp.on{background:var(--acc-soft)}
+.stp.on:after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--acc)}
+.stp.on i{background:var(--acc);color:#fff}
 /* 切換月份／計算時的讀取回饋（純視覺，不影響計算）*/
 .mspin{display:none;width:18px;height:18px;border:3px solid var(--gold-soft);border-top-color:var(--red);
  border-radius:50%;animation:mspin .7s linear infinite;flex:none;margin-left:4px}
@@ -213,6 +247,8 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px;borde
  body.att-printing .att-sign{margin-top:14px}
  body.att-printing .att-sign div{padding-bottom:20px}}
 @page attpage{size:A4 portrait;margin:9mm 9mm}
+/* 列印（2026-12-16 第二輪）：員工設定頁的右邊編輯欄、手機抽屜的遮罩不印（清單照印）；只動 #p-emp 裡的東西，薪資單等其他分頁的列印版面不變 */
+@media print{.emp-card,.emp-back{display:none!important}.emp-wrap,.emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr)!important}}
 @media(max-width:860px){
  .app{flex-direction:column}
  .sidebar{width:100%;height:auto;position:static;flex-direction:row;align-items:center;overflow-x:auto}
@@ -222,8 +258,6 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px;borde
  #snapOv{padding:12px 16px 60px}#loadBar{margin:0 16px 12px}
  .slipcols{grid-template-columns:1fr}
  /* 手機版面（2026-10-26 巡檢）：body 有 zoom:1.25（字體放大，保留），窄螢幕要讓寬元素自己收縮，不可撐破整頁 */
- .monthbar .mcur{flex-wrap:wrap;justify-content:center;min-width:0;max-width:100%}
- .monthbar input[type=month]{font-size:calc(19px * var(--fz));min-width:0;max-width:100%}
  .grid2{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
  #exportDetail{overflow-x:auto;max-width:100%} #exportDetail table{min-width:100%}
  .qz-bd{min-height:0}
@@ -232,14 +266,242 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px;borde
    本頁自己的側欄整排隱藏；管理系統換分頁時送 dzy-payroll-nav 過來切換 */
 html.embed .sidebar{display:none}
 html.embed .topbar{padding-top:16px}
-html.embed .topbar h1{display:none}   /* 管理系統頁頂已有「薪酬計算」 */
+html.embed .topbar h1,html.embed .topbar .tbrow{display:none}   /* 管理系統頁頂已有「薪酬計算」；標題下的灰字說明也不放（2026-12-16 改版） */
 /* 管理系統新外觀（2026-11-16）：嵌入且網址帶 ui=new 時換成 Apple 淺灰底、主要按鈕 Apple 藍；草稿、警示仍是紅色。只換外觀，計算不動 */
 html.embed.ui-new{--bg:#f5f5f7;--ink:#1d1d1f;--black:#1d1d1f;--line:#e5e5ea;--muted:#6e6e73;--bad:#d70015;--shadow:0 1px 2px rgba(0,0,0,.04)}
 html.embed.ui-new body{-webkit-font-smoothing:antialiased}
 html.embed.ui-new .btn{--red:#0066cc;border-radius:10px}
-html.embed.ui-new .monthbar{border-left-color:#0066cc}
+html.embed.ui-new{--acc:#0071e3;--acc-soft:#f2f7fe;--lk:#0066cc}
+html.embed.ui-new th,html.embed.ui-new .run-tbl tr.tot td,html.embed.ui-new .hint-full,html.embed.ui-new .stp:hover{background:#fafafa}   /* 表頭、合計列、展開說明：原型的 #fafafa（原本偏米色） */
+html.embed.ui-new tr.emprow:hover td{background:#f7faff}
+.ec-g input[inputmode="numeric"]{text-align:right}   /* 健保眷屬人數是文字欄（要擋非數字），但屬數字欄：一樣靠右 */
+.ec-g input[inputmode="numeric"]::placeholder{text-align:right}
 .asof-b{background:#fbf1d2;color:#6b4e00;border-radius:8px;padding:10px 12px;font-size:calc(13.5px * var(--fz));line-height:1.6;margin:0 0 10px}
 .asof-w{background:#fbe5e2;color:#8f2a21;border-radius:8px;padding:10px 12px;font-size:calc(13.5px * var(--fz));line-height:1.6;margin:0 0 10px}
+
+/* ── 分頁開頭的說明：一行短提示＋「怎麼算的 ›」 ── */
+.hintbox{margin:5px 0 12px}
+.hint-row{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap;color:var(--muted);font-size:calc(12.5px * var(--fz))}
+.hint-btn{font:inherit;font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--lk);background:none;border:0;cursor:pointer;padding:2px 0;white-space:nowrap;border-radius:5px}
+.hint-btn:hover{text-decoration:underline}
+.hint-btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.hint-full{margin-top:8px;padding:10px 12px;background:#faf8f5;border-radius:10px}
+.hint-full[hidden]{display:none}
+.hint-full p.hint{color:var(--muted);font-size:calc(12.5px * var(--fz));margin:0 0 8px}
+.hint-full p.hint:last-child{margin-bottom:0}
+
+/* ── 6 薪資計算（2026-12-16 改版）：摘要列、月中試算一行、總覽表（標題右邊放重新計算／鎖定）── */
+.runsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(calc(150px * var(--fz)),1fr));background:var(--card);border-radius:14px;box-shadow:var(--shadow);margin-bottom:12px;overflow:hidden}
+.runsum:empty{display:none}
+.rs-c{padding:calc(12px * var(--fz)) calc(18px * var(--fz));border-left:1px solid #eeeef1;min-width:0}
+.rs-c:first-child{border-left:0}
+.rs-l{display:block;color:var(--muted);font-size:calc(12.5px * var(--fz));font-weight:600}
+.rs-v{display:block;font-size:calc(22px * var(--fz));font-weight:800;white-space:nowrap;letter-spacing:-.01em}
+.rs-v u{text-decoration:none;font-size:calc(13px * var(--fz));font-weight:600;color:var(--muted);margin-left:3px}
+.rs-s{display:block;font-style:normal;color:var(--muted);font-size:calc(12px * var(--fz));white-space:nowrap;margin-top:1px;min-height:1.4em}
+.asof-line{padding:0}
+.asof-line .asof-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}
+.asof-line .asof-s{flex:1;min-width:0}
+.asof-line .as-short{display:none}
+.asof-line .asof-row b{white-space:nowrap}
+.asof-line .asof-full{padding:0 14px 12px;border-top:1px solid rgba(107,78,0,.15);padding-top:10px}
+.asof-full[hidden]{display:none}
+.run-card{padding:0;overflow:hidden}
+.rc-head{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:calc(14px * var(--fz)) calc(20px * var(--fz)) 4px}
+.rc-head h2{font-size:calc(16px * var(--fz));font-weight:900;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rc-act{display:flex;gap:8px;flex-wrap:wrap}
+.rc-act .btn{padding:calc(8px * var(--fz)) calc(16px * var(--fz));border-radius:10px;white-space:nowrap}
+.btn[aria-disabled="true"]{opacity:.45;cursor:default}
+.btn[aria-disabled="true"]:hover{background:var(--red)}
+.run-card>.hintbox{margin:0 calc(20px * var(--fz)) 10px}
+.run-card .rc-tbl{border-radius:0}
+.run-tbl th{padding:8px 12px;white-space:nowrap}
+.run-tbl td{padding:calc(9px * var(--fz)) 12px}
+.run-tbl td.rn{white-space:normal;min-width:calc(150px * var(--fz))}
+.run-tbl td.rn b{font-size:calc(14px * var(--fz))}
+.run-tbl td.rn .tag{margin-left:6px;vertical-align:1px}
+.run-tbl .rsub{display:block;font-weight:400;color:var(--muted);font-size:calc(12px * var(--fz));line-height:1.45}
+.run-tbl .rsub b{font-weight:700;color:var(--ink);font-size:inherit}
+.run-tbl td.pay{font-weight:900;font-size:calc(15px * var(--fz))}
+.run-tbl td.dt{padding-left:4px}
+.run-tbl tr.tot td{font-weight:800;background:#faf7f3;border-top:1.5px solid var(--line)}
+.neg{color:var(--bad)}
+.lnk-d{font:inherit;font-size:calc(13px * var(--fz));font-weight:600;color:var(--lk);background:none;border:0;cursor:pointer;padding:4px 2px;white-space:nowrap;border-radius:6px}
+.lnk-d:hover{text-decoration:underline}
+.lnk-d:focus-visible,.mr:focus-visible,.mr-more:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+html.embed:not(.steps-on) .lnk-d{display:none}   /* 舊殼（沒回 dzy-payroll-steps）：本頁不自己切分頁，沒有「明細」連結 */
+.runmob{display:none}
+.mr-w{display:inline-block;margin-left:6px;padding:0 6px;border-radius:4px;background:#fdf1e0;color:#b4762a;font-weight:700;font-size:.92em;line-height:1.5;white-space:nowrap}   /* 手機薪資列的橘色短標（手動工時等） */
+html.embed:not(.steps-on) .mr{pointer-events:none;cursor:default}   /* 舊殼：本頁切不過去薪資單，不做成可點的樣子 */
+html.embed.ui-new .tag.ft{background:#eef3fb;color:#2f5f9e}
+html.embed.ui-new .tag.pt{background:#f0f0f3;color:#55555b}
+
+@media(max-width:860px){
+ /* 頁頂：標題不重複（殼的頂端列已有「薪酬計算」）；門市＋狀態一行、‹ 月份 › 一行、步驟膠囊可左右滑、小連結單列可左右滑（不折行） */
+ html.embed .topbar{padding:10px 12px 4px}
+ .hdr1{gap:calc(8 * var(--u));margin-top:calc(6 * var(--u))}
+ .hd-store{flex:1 1 auto}
+ .hd-store select{width:100%;min-width:0;height:calc(44 * var(--u))}
+ .hd-month{order:3;flex:1 1 100%;justify-content:space-between}
+ .hd-month .mcur{flex:1;justify-content:center}
+ .hd-month .mtxt{font-size:calc(14.4px * var(--fz));line-height:calc(44 * var(--u))}
+ .mstep.ar{width:calc(44 * var(--u));height:calc(44 * var(--u))}
+ .hd-lock{order:2}
+ .hd-sp{display:none}
+ #hdLinks{display:none!important}
+ .hd-links2{display:flex;flex-wrap:nowrap;justify-content:flex-start;align-items:center;gap:calc(16 * var(--u));margin:0 0 calc(6 * var(--u));padding:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+ .hd-links2::-webkit-scrollbar{display:none}
+ .hd-links2 .hlk{flex:none;padding:calc(8 * var(--u)) 2px}
+ .hd-links2[hidden]{display:none!important}
+ .hlk-pop2{position:static;width:auto;margin:0 0 calc(6 * var(--u))}
+ .hdr2{display:flex;gap:6px;overflow-x:auto;background:none;box-shadow:none;border-radius:0;margin:calc(8 * var(--u)) 0 calc(4 * var(--u));padding:0 0 6px;scroll-snap-type:x proximity}
+ .stp{flex:none;scroll-snap-align:center;flex-direction:row;align-items:center;border:1px solid #e0e0e5;border-radius:999px;background:#fff;padding:0 calc(12px * var(--fz));height:calc(34px * var(--fz))}
+ .stp:first-child{border-left:1px solid #e0e0e5}
+ .stp small,.stp .nm-f{display:none}
+ .stp .nm-s{display:inline}
+ .stp b{font-size:calc(13.5px * var(--fz));gap:6px}
+ .stp i{width:calc(20px * var(--fz));height:calc(20px * var(--fz));line-height:calc(20px * var(--fz));font-size:calc(11px * var(--fz))}
+ .stp.on:after{display:none}
+ .stp.on{background:var(--acc);border-color:var(--acc);color:#fff}
+ .stp.on i{background:#fff;color:var(--acc)}
+ /* 6 薪資計算：兩個大數字＋一人一行＋兩顆並排按鈕 */
+ .runsum{grid-template-columns:1fr 1fr;background:none;box-shadow:none;gap:8px;overflow:visible}
+ .rs-c{background:var(--card);border-radius:12px;border-left:0;padding:10px 14px}
+ .rs-c.rs-x{display:none}
+ .rs-v{font-size:calc(19px * var(--fz))}
+ .rs-s{display:none}
+ .asof-line .asof-row{flex-wrap:wrap;gap:2px 8px;padding:8px 12px}   /* 一行放得下（390）就一行；放不下（320、字體特大）整個「怎麼算的 ›」掉到下一行靠右，不疊在字上、不把字切開 */
+ .asof-line .asof-row b{display:none}
+ .asof-line .asof-s{flex:1 1 auto;min-width:0;word-break:keep-all}
+ .asof-line .asof-row .hint-btn{margin-left:auto}
+ .asof-line .as-long{display:none}
+ .asof-line .as-short{display:inline}
+ .asof-line .asof-row,.asof-line .hint-btn{font-size:calc(11.4px * var(--fz))}
+ .rc-head h2{flex-direction:column;align-items:flex-start;gap:0}
+ #baseHint{margin-left:0!important;font-size:calc(10.4px * var(--fz))!important}
+ .run-card{display:flex;flex-direction:column;padding:0 0 12px}
+ .rc-head{display:contents}
+ .rc-head h2{order:0;padding:12px 14px 4px;width:100%}
+ .hd-sp{display:none}
+ .run-card>.hintbox{order:1;margin:0 14px 8px}
+ .run-card .rc-tbl{order:2;overflow:visible}
+ .run-card .rc-tbl>table{display:none}
+ .runmob{order:3;display:block;padding:0 6px}
+ .rc-act{order:4;display:flex;gap:8px;padding:10px 12px 0}
+ .rc-act .btn{flex:1;height:44px;padding:0}
+ .mr{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;font:inherit;color:inherit;background:none;border:0;border-top:1px solid #f0f0f3;padding:10px 8px;min-height:48px;cursor:pointer}
+ .mr:first-child{border-top:0}
+ .mr-l,.mr-r{display:block;min-width:0}
+ .mr-l b{font-size:calc(15px * var(--fz));display:block}
+ .mr-r{text-align:right}
+ .mr-r b{font-size:calc(16px * var(--fz));display:block}
+ .mr small{display:block;color:var(--muted);font-size:calc(12.5px * var(--fz))}
+ .mr-x{display:none}
+ .runmob.all .mr-x{display:flex}
+ .mr-more{display:block;width:100%;text-align:left;font:inherit;font-weight:700;color:var(--lk);background:none;border:0;border-top:1px solid #f0f0f3;padding:12px 8px;cursor:pointer;min-height:44px}
+}
+
+/* ── 1 員工設定（2026-12-16 改版）：藍底比對提示、一人一行清單、右邊編輯欄（寬度不夠時從右滑出）── */
+.sync-card{background:#f2f7fe;border:1px solid #cfe0f7;box-shadow:none;border-radius:12px;padding:calc(9px * var(--fz)) calc(14px * var(--fz));margin-bottom:12px}
+.syncline{display:flex;align-items:center;gap:4px calc(14px * var(--fz));flex-wrap:wrap;font-size:calc(13.5px * var(--fz))}
+.syncline .sl-t{font-size:calc(14px * var(--fz))}
+.syncline .hint-btn{font-size:calc(13.5px * var(--fz))}
+.emp-wrap{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;gap:0 14px;align-items:start}   /* 右邊編輯欄比清單高時，多出來的高度給第二列（清單那列），標題列不被撐開 */
+.emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr) calc(336px * var(--fz))}
+.emp-list{display:contents}
+.emp-top{grid-column:1;grid-row:1;margin-bottom:0;border-radius:16px 16px 0 0;border-bottom:0;box-shadow:none;padding:calc(14px * var(--fz)) calc(20px * var(--fz)) 2px}
+.emp-top .ch{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
+.emp-top .ch h2{font-size:calc(16px * var(--fz));font-weight:900;display:flex;align-items:center;gap:8px}
+.emp-top .btn{padding:calc(8px * var(--fz)) calc(16px * var(--fz));border-radius:10px;white-space:nowrap}
+.emp-cnt{font-size:calc(13px * var(--fz));color:var(--muted);font-weight:600}
+.emp-top>.hintbox{margin:6px 0 4px}
+.emp-listcard{grid-column:1;grid-row:2;padding:0;margin-bottom:18px;border-radius:0 0 16px 16px;border-top:1px solid var(--line);overflow:hidden}
+.emp-listcard .scroll{border-radius:0}
+.emp-tbl th,.emp-tbl td{padding:calc(9px * var(--fz)) 8px}
+.emp-tbl th:first-child,.emp-tbl td:first-child{padding-left:14px}
+.emp-tbl th:last-child,.emp-tbl td:last-child{padding-right:14px}
+.emp-tbl td.rn{white-space:normal;min-width:calc(120px * var(--fz))}
+.emp-tbl td.rn b{font-size:calc(14px * var(--fz))}
+.emp-tbl td.rn .tag{margin-left:6px;vertical-align:1px}
+.emp-tbl .rsub{display:block;font-weight:400;color:var(--muted);font-size:calc(12px * var(--fz));line-height:1.45}
+.emp-tbl td.bk{white-space:nowrap}
+tr.emprow{cursor:pointer}
+tr.emprow:hover td{background:#f7faff}
+tr.emprow.cur td{background:var(--acc-soft)}
+tr.emprow.off td{opacity:.62}
+tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.tag[hidden]{display:none}
+.tag.off{background:#f0f0f3;color:#55555b}
+.tag.blank,.tag.emp-w{background:#fff1dc;color:#8a4f00}
+.mut{color:var(--muted)}
+.emp-back{display:none}
+.emp-card{grid-column:2;grid-row:1 / span 2;position:sticky;top:8px;display:flex;flex-direction:column;padding:0;margin-bottom:18px;max-height:calc(100vh / 1.25 - 16px);overflow:hidden;background:#fff}
+.emp-card[hidden]{display:none}
+.ec-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:calc(14px * var(--fz)) calc(18px * var(--fz)) 4px;flex:none}
+.ec-t{min-width:0}
+.ec-t b{font-size:calc(17px * var(--fz));font-weight:900}
+.ec-sub{color:var(--muted);font-size:calc(13px * var(--fz));margin-left:8px}
+.ec-dirty{display:inline-block;margin-left:8px;font-size:calc(12px * var(--fz));font-weight:700;color:#8a4f00;background:#fff1dc;border-radius:6px;padding:1px 8px}
+.ec-dirty[hidden]{display:none}
+.ec-x{font:inherit;font-size:calc(18px * var(--fz));line-height:1;border:0;background:none;color:var(--muted);cursor:pointer;padding:6px 9px;border-radius:8px}
+.ec-x:hover{background:#f0f0f3}
+.ec-x:focus-visible{outline:2px solid var(--acc)}
+.ec-body{overflow-y:auto;padding:0 calc(18px * var(--fz)) 8px;flex:1;min-height:0}
+.ec-top{margin:6px 0 0;gap:6px 14px}
+.ec-h{font-size:calc(13px * var(--fz));color:var(--muted);font-weight:800;margin:calc(14px * var(--fz)) 0 6px}
+.ec-g{grid-template-columns:1fr 1fr;gap:9px 10px}
+.ec-g input{min-width:0}
+.ec-note{margin-top:8px;font-size:calc(12.5px * var(--fz));color:var(--muted);background:#f7f7f9;border-radius:10px;padding:8px 12px}
+.ec-note:empty{display:none}
+.ec-carry{margin:4px calc(18px * var(--fz)) 0;background:#fff1dc;color:#8a4f00}
+.ec-body [data-role="emp-bank"]{margin-top:12px!important}
+.ec-act{display:flex;gap:8px;padding:calc(12px * var(--fz)) calc(18px * var(--fz));border-top:1px solid #f0f0f3;flex:none;background:#fff}
+.ec-act .btn{padding:calc(9px * var(--fz)) calc(22px * var(--fz));border-radius:10px}
+/* 編輯欄改成抽屜的切換點：一般 ≤1100px；嵌在新外殼裡（html.steps-on，頁面左右留白已縮小）≤1000px，
+   所以真外殼 1384 視窗（iframe 約 1068）並排、1280 視窗（iframe 約 964）是抽屜。JS 的 empDrawerMode 用同一組數字。 */
+@media(max-width:1100px){
+ html:not(.steps-on) .emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr)}
+ html:not(.steps-on) .emp-card{position:fixed;top:0;right:0;bottom:0;left:auto;z-index:40;width:min(calc(344px * var(--fz)),100%);max-height:none;margin:0;border-radius:16px 0 0 16px;box-shadow:-8px 0 30px rgba(0,0,0,.2);grid-column:auto;grid-row:auto}
+ html:not(.steps-on) .emp-wrap:has(.emp-card:not([hidden])) .emp-back{display:block;position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:39}
+}
+@media(max-width:1000px){
+ html.steps-on .emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr)}
+ html.steps-on .emp-card{position:fixed;top:0;right:0;bottom:0;left:auto;z-index:40;width:min(calc(344px * var(--fz)),100%);max-height:none;margin:0;border-radius:16px 0 0 16px;box-shadow:-8px 0 30px rgba(0,0,0,.2);grid-column:auto;grid-row:auto}
+ html.steps-on .emp-wrap:has(.emp-card:not([hidden])) .emp-back{display:block;position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:39}
+   /* 主檔不是這家店的：員工設定整區鎖住、抽屜不算開著，不留灰色遮罩蓋住整頁（遮罩不能點、但會讓人以為還有一層東西） */
+}
+/* 主檔不是這家店的（員工設定整區鎖住）：抽屜與灰色遮罩都不顯示，任何寬度、新舊外殼都一樣（外審第3輪小2：按重試讀取中不再露出鎖住的舊抽屜）；主檔讀回、恢復編輯時才再出現 */
+#p-emp.emp-foreign .emp-card,#p-emp.emp-foreign .emp-back{display:none!important}
+@media(max-width:860px){
+ :root:root .emp-card{width:100%;border-radius:0}   /* 手機整張鋪滿（比上面兩個抽屜規則的優先度高） */
+ .emp-top{padding:12px 14px 2px}
+ .emp-top .ch h2{width:100%}
+ .emp-top .ch .hd-sp{display:none}
+ .emp-top .ch .btn{flex:1;min-height:44px;padding:0 10px}
+ .emp-tbl th:nth-child(n+4),.emp-tbl td:nth-child(n+4){display:none}
+}
+/* ── 嵌在新外殼裡（html.steps-on，第二輪）：外殼已有留白，頁面自己左右不再留 30px（手機 16px），縮到 6px ── */
+html.steps-on .topbar,html.steps-on main{padding-left:6px;padding-right:6px}
+html.steps-on .emp-tbl th,html.steps-on .emp-tbl td{padding-left:5px;padding-right:5px}   /* 清單與右邊編輯欄並排時（iframe 約 1068）欄距縮一點，同仁欄的「編號・到職日」才不用折行 */
+html.steps-on .emp-tbl td.bk{white-space:normal}   /* 「先儲存主檔才能設定」這種長字允許折行，不撐寬整張表 */
+@media(min-width:1001px) and (max-width:1100px){html.steps-on .emp-wrap:has(.emp-card:not([hidden])){grid-template-columns:minmax(0,1fr) calc(312px * var(--fz))}}   /* 並排但 iframe 偏窄：編輯欄縮到約 390px，清單才放得下七欄 */
+html.steps-on .emp-tbl th:first-child,html.steps-on .emp-tbl td:first-child{padding-left:12px}
+html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{padding-right:12px}
+/* 五個摘要數字一條列（嵌入時 iframe 約 964～1068）：每格最小寬 140、內距 14，七位數金額放得下不斷行；字體特大（fz 3）才會換行 */
+.runsum{grid-template-columns:repeat(auto-fit,minmax(calc(140px * var(--fz)),1fr))}
+.rs-c{padding:calc(12px * var(--fz)) calc(14px * var(--fz))}
+@media(max-width:860px){
+ .runsum{grid-template-columns:1fr 1fr}
+ .rs-c{padding:10px 14px}
+ html.steps-on .hd-links2{margin-bottom:0}   /* 小連結列與下面內容的空白：原本約 40～60px，收到約 12～16px */
+ html.steps-on .topbar{padding-bottom:0}
+ html.steps-on main{padding-top:4px}
+}
+/* 新外觀的按鈕：滑過去（或手機點完留著的 :hover）不再變成舊外觀的橘紅 #c92f0a，改深一階的藍；灰框、完成（綠）、深色鈕照原樣 */
+@media(hover:hover){html.embed.ui-new .btn:not(.ghost):not(.done):not(.dark):not([aria-disabled="true"]):hover{background:#0058b0}}
+@media(hover:none){html.embed.ui-new .btn:not(.ghost):not(.done):not(.dark):hover{background:var(--red)}}
+/* 列印：上面 steps-on 的 6px 內距優先度比列印規則高，要在這裡歸零，薪資單印出來才跟改版前一樣寬 */
+@media print{html.steps-on main{padding:0}}
 </style>
 </head>
 <body>
@@ -274,24 +536,29 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
     </div>
   </aside>
   <div class="main-wrap">
-    <div class="topbar">
+    <div class="topbar" id="topbar">
       <div class="tbrow">
         <div>
           <h1>薪酬計算</h1>
           <div class="sub" id="topSub">選擇月份，計算與匯出同仁薪資</div>
         </div>
-        <span id="lock" style="margin-left:auto"></span>
       </div>
-      <div class="monthbar">
-        <div class="mcur" style="margin-right:auto">
-          <span class="ml">門市</span>
-          <select id="storeSel" onchange="switchStore(this.value)"
-            style="min-width:190px;font-size:calc(17px * var(--fz));font-weight:800;padding:8px 10px"></select>
+      <!-- 頁頂第一行（2026-12-16 改版）：門市｜‹ 月份 ›｜狀態標籤｜右邊小連結（嵌入且管理系統回了 dzy-payroll-steps 才畫）。#storeSel、#ym、#lock 與原本同 id、同 onchange -->
+      <div class="hdr1" id="hdr1">
+        <div class="hd-store"><select id="storeSel" onchange="switchStore(this.value)" aria-label="門市"></select></div>
+        <div class="hd-month">
+          <button class="mstep ar" type="button" onclick="stepMonth(-1)" aria-label="上個月">‹</button>
+          <div class="mcur"><span class="mtxt" id="ymTxt" aria-hidden="true">—</span><input type="month" id="ym" value="2026-06" aria-label="薪資月份"><span class="mspin" aria-hidden="true"></span><span class="mload-txt">讀取中…</span></div>
+          <button class="mstep ar" type="button" onclick="stepMonth(1)" aria-label="下個月">›</button>
         </div>
-        <button class="mstep" onclick="stepMonth(-1)">‹ 上個月</button>
-        <div class="mcur"><span class="ml">薪資月份</span><input type="month" id="ym" value="2026-06"><span class="mspin" aria-hidden="true"></span><span class="mload-txt">讀取中…</span></div>
-        <button class="mstep" onclick="stepMonth(1)">下個月 ›</button>
+        <span id="lock" class="hd-lock"></span>
+        <span class="hd-sp"></span>
+        <nav class="hd-links" id="hdLinks" aria-label="其他功能" hidden></nav>
       </div>
+      <!-- 頁頂第二行：8 步進度條（只有嵌入且收到 dzy-payroll-steps 才畫；舊殼沒有這則訊息＝仍由殼的分頁列當選單） -->
+      <div class="hdr2" id="stepBar" role="navigation" aria-label="薪資結算步驟" hidden></div>
+      <nav class="hd-links hd-links2" id="hdLinks2" aria-label="其他功能" hidden></nav>
+      <div class="hlk-pop hlk-pop2" id="permPop2" role="note" hidden></div>
     </div>
 
 <main>
@@ -305,7 +572,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>加班費占比</h2>
-    <p class="hint">加班費 ÷ 薪資費用小計。比例持續攀升代表人力吃緊。<b>支援時數會把正職的超時墊高</b>，可切換是否扣除。</p>
+    <p class="hint" data-short="加班費占薪資費用的比例；持續升高代表人力吃緊，可切換是否扣除支援時數。">加班費 ÷ 薪資費用小計。比例持續攀升代表人力吃緊。<b>支援時數會把正職的超時墊高</b>，可切換是否扣除。</p>
     <div class="mode" style="margin-bottom:12px">
       <button id="otModeAll" class="on" onclick="setOtMode(0)">含支援</button>
       <button id="otModeLocal" onclick="setOtMode(1)">扣除支援</button>
@@ -322,7 +589,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-group">
   <div class="card">
     <h2>集團總覽 <span id="groupYm" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">各門市當月人事成本並列與合計。口徑與人事成本分類一致：薪資費用＝應收−(請假扣款＋不足倒扣)，加上公司負擔＝人事總成本。</p>
+    <p class="hint" data-short="各門市當月人事成本並列與合計。">各門市當月人事成本並列與合計。口徑與人事成本分類一致：薪資費用＝應收−(請假扣款＋不足倒扣)，加上公司負擔＝人事總成本。</p>
     <div id="groupBody"></div>
   </div>
 </section>
@@ -359,20 +626,24 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 </section>
 
 <section class="panel" id="p-run">
-  <div class="stats" id="runStats"></div>
-  <div class="card">
-    <h2>當月薪資總覽 <span id="baseHint" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">工時直接從打卡系統的核定紀錄歸集，不需人工搬。金額四捨五入到元。本月的數字每天早上自動更新、只算到昨天；整個月過完才是整月數字。</p>
-    <div id="asofBox"></div>
-    <div class="row" style="margin-bottom:14px">
-      <button class="btn" id="calcBtn" onclick="doCalc()">重新計算</button>
-      <button class="btn ghost" id="lockBtn" onclick="toggleLock()">鎖定本月</button>
+  <div class="runsum" id="runStats"></div>
+  <div id="asofBox"></div>
+  <div class="card run-card" id="runCard">
+    <div class="rc-head">
+      <h2>當月薪資總覽 <span id="baseHint" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
+      <span class="hd-sp"></span>
+      <div class="rc-act">
+        <button class="btn ghost" id="calcBtn" onclick="doCalc()">重新計算</button>
+        <button class="btn ghost" id="lockBtn" onclick="toggleLock()">鎖定本月</button>
+      </div>
     </div>
-    <div class="scroll"><table id="runTbl"></table></div>
+    <p class="hint" data-short="工時從打卡系統的核定紀錄歸集，金額四捨五入到元；本月數字每天早上更新、只算到昨天。">工時直接從打卡系統的核定紀錄歸集，不需人工搬。金額四捨五入到元。本月的數字每天早上自動更新、只算到昨天；整個月過完才是整月數字。</p>
+    <div class="scroll rc-tbl"><table id="runTbl" class="run-tbl"></table></div>
+    <div class="runmob" id="runMob"></div>
   </div>
   <div class="card" id="costCard" style="display:none">
     <h2>人事成本分類（對應損益表）</h2>
-    <p class="hint">依損益表科目彙總本月人事成本，每一列都是可直接認列的實際金額。<b>薪資費用／正職</b>＝底薪 −（請假扣款＋不足倒扣）；正職的勞健保自付與宿舍代扣<b>另列為小計前的兩列減項</b>。<b>薪資費用／PT</b>＝計時同仁領到的全部（時薪＋跨店支援＋津貼），且已扣掉計時的請假／不足、勞健保自付與宿舍。<b>各列相加＝薪資費用小計＝全體實付總額</b>（對不上就是漏算或重複算）。勞健保自付額計入下方<b>保險成本</b>（公司代扣後要繳出去），宿舍代扣列為<b>租金收入</b>。正職才依項目分科目。獎金三類不分正職計時，一律獨立科目。公司負擔（勞健保、負責人、團險）另計於下方，兩者相加＝人事總成本。<br><b>跨店支援請款</b>是另一件事：向支援門市收款＝支援時數×每小時費率（2026-11 起看同仁原單位：總部 300、其他 250，不分加班；之前月份＝支援門市費率），<b>不影響</b>上方薪資費用。</p>
+    <p class="hint" data-short="依損益表科目彙總本月人事成本；各列相加＝全體實付總額。">依損益表科目彙總本月人事成本，每一列都是可直接認列的實際金額。<b>薪資費用／正職</b>＝底薪 −（請假扣款＋不足倒扣）；正職的勞健保自付與宿舍代扣<b>另列為小計前的兩列減項</b>。<b>薪資費用／PT</b>＝計時同仁領到的全部（時薪＋跨店支援＋津貼），且已扣掉計時的請假／不足、勞健保自付與宿舍。<b>各列相加＝薪資費用小計＝全體實付總額</b>（對不上就是漏算或重複算）。勞健保自付額計入下方<b>保險成本</b>（公司代扣後要繳出去），宿舍代扣列為<b>租金收入</b>。正職才依項目分科目。獎金三類不分正職計時，一律獨立科目。公司負擔（勞健保、負責人、團險）另計於下方，兩者相加＝人事總成本。<br><b>跨店支援請款</b>是另一件事：向支援門市收款＝支援時數×每小時費率（2026-11 起看同仁原單位：總部 300、其他 250，不分加班；之前月份＝支援門市費率），<b>不影響</b>上方薪資費用。</p>
     <div class="scroll"><table id="costTbl"></table></div>
     <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <button class="btn ghost" onclick="costAudit()">🧮 對帳檢查</button>
@@ -399,7 +670,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-attexp">
   <div class="card noprint">
     <h2>出勤紀錄匯出</h2>
-    <p class="hint">正式出勤紀錄（勞基法施行細則第 21 條：逐日記載至分鐘），供勞檢、稽核、同仁索取。資料來自打卡系統，唯讀；門市與月份跟著頁面最上方，再選一位同仁或「全部」。每人每月一張表，整月每天都列，Excel 一人一個工作表，PDF 一人一頁（A4，底部留員工／主管簽名）。</p>
+    <p class="hint" data-short="正式出勤紀錄，逐日記載至分鐘，供勞檢、稽核與同仁索取（唯讀）。">正式出勤紀錄（勞基法施行細則第 21 條：逐日記載至分鐘），供勞檢、稽核、同仁索取。資料來自打卡系統，唯讀；門市與月份跟著頁面最上方，再選一位同仁或「全部」。每人每月一張表，整月每天都列，Excel 一人一個工作表，PDF 一人一頁（A4，底部留員工／主管簽名）。</p>
     <div class="row" style="margin-bottom:12px;align-items:flex-end">
       <div class="fld"><label for="axWho">同仁</label><select id="axWho" onchange="renderAttExp()" style="min-width:calc(160px * var(--fz))"><option value="">全部</option></select></div>
       <button class="btn ghost" onclick="loadAttExp(true)">重新載入</button>
@@ -414,7 +685,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-oplog">
   <div class="card noprint">
     <h2>操作紀錄</h2>
-    <p class="hint">薪資定案、解鎖（含原因）、假別設定、假日同步等操作的紀錄，新到舊，最多 1000 筆（唯讀）。從管理系統操作的，操作人是「姓名（帳號）（管理系統）」；系統自動執行的標 auto。</p>
+    <p class="hint" data-short="定案、解鎖、假別設定等操作的紀錄，新到舊，最多 1000 筆（唯讀）。">薪資定案、解鎖（含原因）、假別設定、假日同步等操作的紀錄，新到舊，最多 1000 筆（唯讀）。從管理系統操作的，操作人是「姓名（帳號）（管理系統）」；系統自動執行的標 auto。</p>
     <div class="row" style="margin-bottom:12px;align-items:flex-end">
       <div class="fld"><label for="olYm">月份</label><input type="month" id="olYm" onchange="loadOplog(true)" style="min-width:calc(150px * var(--fz))"></div>
       <div class="fld"><label for="olStore">門市</label><select id="olStore" onchange="renderOplog()" style="min-width:calc(150px * var(--fz))"><option value="">全部門市</option></select></div>
@@ -432,7 +703,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   <div id="supWarn"></div>
   <div class="card">
     <h2>工時（從打卡系統歸集）</h2>
-    <p class="hint">
+    <p class="hint" data-short="數字預設跟著打卡系統自動更新；改過的格子變成手填（黃底）。">
       這些數字預設跟著打卡系統（主管核定、請假）自動更新。<br>
       直接改某一格再按「<b>儲存工時</b>」，只有改過的那一格變成<b>手填</b>（黃底，下面寫打卡現在是多少），之後不再跟打卡更新；沒改的格子照樣跟打卡走。
       填自訂加薪、扣款、時薪、宿舍費或勾選，不會讓時數變成手填。<br>
@@ -447,7 +718,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>跨店支援明細</h2>
-    <p class="hint">
+    <p class="hint" data-short="到別家門市上的班填在這裡；支援時數不計入本店工時。">
       到別家門市上的班填在這裡。<b>支援時數不計入本店工時</b>，所以不會影響基本工時與加班的判斷。<br>
       支援薪資留空＝自動用「支援時數 × 支援費率」；有特殊協議就直接填金額覆蓋（2026-11 起這欄鎖住、不能填）。<br>
       <b>2026-11 起</b>：同組門市（小辛辣↔小辛辣、墨竹亭↔墨竹亭；央廚、總部跟誰都同組）主管核定過的時數會<b>自動帶入</b>，標「打卡帶入」、不能改，點「逐日」看每天明細；
@@ -463,24 +734,27 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
        顯示與否只交給分頁切換（.panel.on），這個框自己的 style.display 仍只管載入中／失敗／沒資料，兩邊互不蓋掉；
        載入與自動同步照舊在開頁、換門市／月份時背景跑（loadStaffSync），不看現在停在哪一頁。
        noprint：列印時不印這個框（2026-11-01 e2e 抓到會多印一頁） -->
-  <div class="card noprint" id="staffSync" style="display:none;padding:14px 18px"></div>
-  <div class="card">
-    <h2>員工薪資主檔</h2>
-    <p class="hint">員工的基本固定資料（底薪／時薪／加班費率／各津貼／勞健保／宿舍／到職日）填一次就固定在這裡，之後只有調薪或新人才要動。正職用「底薪＋加班費率」，計時用「時薪」。填了到職／離職日才會做月中折算。</p>
+  <div class="card noprint sync-card" id="staffSync" style="display:none"></div>
+  <!-- 員工設定（2026-12-16 改版）：左邊一人一行清單，點一行開右邊編輯欄（頁面寬不夠時改成從右滑出的抽屜）。#empList 由 renderEmp 畫（清單＋每人一張編輯欄，同時間只開一張） -->
+  <div class="emp-wrap">
+    <div class="card emp-top">
+      <div class="ch">
+        <h2>員工薪資主檔 <span class="emp-cnt" id="empCnt"></span></h2>
+        <span class="hd-sp"></span>
+        <button class="btn ghost" id="bootstrapBtn" onclick="bootstrapFromRoster()">從打卡名冊建立</button>
+        <button class="btn" id="empAddBtn" onclick="addEmpRow()">＋ 新增同仁</button>
+      </div>
+    <p class="hint" data-short="填一次就固定，之後只有調薪或新人才要動；正職用底薪＋加班費率，計時用時薪。">員工的基本固定資料（底薪／時薪／加班費率／各津貼／勞健保／宿舍／到職日）填一次就固定在這裡，之後只有調薪或新人才要動。正職用「底薪＋加班費率」，計時用「時薪」。填了到職／離職日才會做月中折算。</p>
     <p class="hint">第一次或有新人時按「<b>從打卡名冊建立</b>」——會用打卡系統的名冊自動帶出同仁（含正確員工編號，對得上工時），欄位先給空白／0，你再逐一填上金額後按「儲存主檔」。已存在的人不會被覆蓋。</p>
-    <div class="row" style="margin-bottom:14px">
-      <button class="btn" style="font-size:calc(16px * var(--fz));padding:10px 22px" onclick="addEmpRow()">＋ 新增同仁</button>
-      <button class="btn" onclick="saveMaster(this)">儲存主檔</button>
-      <button class="btn ghost" id="bootstrapBtn" onclick="bootstrapFromRoster()">從打卡名冊建立</button>
     </div>
-    <div id="empList"></div>
+    <div id="empList" class="emp-list"></div>
   </div>
 </section>
 
 <section class="panel" id="p-cfg">
   <div class="card" id="storeCard">
     <h2>門市設定</h2>
-    <p class="hint">一套系統管多家門市。<b>打卡試算表 ID</b> 是薪酬去該店抓工時的來源（留空＝用本系統所在的試算表）；<b>編號前綴</b>會加在該店新建員工的編號前面（如 <code>CF-</code>）。</p>
+    <p class="hint" data-short="打卡試算表 ID 是抓工時的來源；編號前綴會加在新建員工的編號前面。">一套系統管多家門市。<b>打卡試算表 ID</b> 是薪酬去該店抓工時的來源（留空＝用本系統所在的試算表）；<b>編號前綴</b>會加在該店新建員工的編號前面（如 <code>CF-</code>）。</p>
     <div class="scroll"><table id="storeTbl"></table></div>
     <div class="row" style="margin-top:12px">
       <button class="btn ghost" onclick="addStoreRow()">＋ 新增門市</button>
@@ -500,7 +774,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>績效獎金參數（原全勤） <span id="attScope" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint"><b>績效獎金（2026-11 起由「全勤獎金」改名，規則不變）兩段式</b>：先算<b>遞減</b>（全勤上限 − 缺勤天數 × 每日倒扣；「每日倒扣算哪些日子」選<b>只算請假日</b>時，忘刷／遲到那天不倒扣），再看<b>門檻</b>——
+    <p class="hint" data-short="先遞減（全勤上限 − 缺勤天數 × 每日倒扣），再看三個門檻；門檻填 0 ＝不啟用。"><b>績效獎金（2026-11 起由「全勤獎金」改名，規則不變）兩段式</b>：先算<b>遞減</b>（全勤上限 − 缺勤天數 × 每日倒扣；「每日倒扣算哪些日子」選<b>只算請假日</b>時，忘刷／遲到那天不倒扣），再看<b>門檻</b>——
       忘刷次數／遲到累計分鐘／早退累計分鐘任一達標，該月全勤獎金就<b>整筆歸零</b>，薪資單上會標明原因。
       三個門檻<b>填 0 就是不啟用</b>（＝純遞減，光復現行做法）。<br>
       「有某種假就沒全勤」不在這裡設，去下面<b>假別設定</b>把該假的「對全勤」改成<b>歸零</b>。
@@ -515,7 +789,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>計時加給 <span id="ptScope" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">只影響<b>計時同仁</b>。有效時薪 ＝ 基本時薪 ＋ <b>全勤津貼</b>（在「出勤資料」勾了<b>才有資格</b>，
+    <p class="hint" data-short="只影響計時同仁：有效時薪 ＝ 基本時薪 ＋ 全勤津貼 ＋ 年資加給；填 0 ＝不給。">只影響<b>計時同仁</b>。有效時薪 ＝ 基本時薪 ＋ <b>全勤津貼</b>（在「出勤資料」勾了<b>才有資格</b>，
       實際給不給由系統自動偵測：時數達門檻且缺勤 0，與餐費補助同一套做法）
       ＋ <b>年資加給</b>（到職滿門檻月數<b>之後的次月</b>起），兩者可<b>疊加</b>。<br>
       <b>填 0 ＝該門市不給這項加給</b>。各店規則不同時記得勾「只套用到目前門市」。<br>
@@ -531,7 +805,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>公司負擔（非逐人費用） <span id="coScope" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint"><b>勞保／健保／退休金</b>已改到<b>員工設定</b>逐人填，系統自動加總（人員增減自動反映；月中到離職按在職比例折算），這裡不再重複輸入。<br>
+    <p class="hint" data-short="勞保／健保／退休金已改到員工設定逐人填；這裡只留負責人勞健保與團險。"><b>勞保／健保／退休金</b>已改到<b>員工設定</b>逐人填，系統自動加總（人員增減自動反映；月中到離職按在職比例折算），這裡不再重複輸入。<br>
       下面兩項不是逐人費用，維持手動填：<br>
       <b>負責人勞健保</b>＝全公司一份，各門市<b>平均分攤</b>（填分攤後的金額，三家店會一樣）。<br>
       <b>團險</b>＝<b>每店自己投保、金額不同</b> → 改這項一定要勾「只套用到目前門市」，否則會蓋掉別店。</p>
@@ -554,7 +828,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card" id="elecCard">
     <h2>選舉假名單 <span id="elecYm" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">勾選的同仁，選舉日<b>班表是上班日</b>又有出勤，那天比照國定假日加發（正職：8 小時內的出勤時數 × 月工資÷240；計時：當天時數再給一倍），
+    <p class="hint" data-short="勾選的同仁，選舉日班表是上班日又有出勤，比照國定假日加發。">勾選的同仁，選舉日<b>班表是上班日</b>又有出勤，那天比照國定假日加發（正職：8 小時內的出勤時數 × 月工資÷240；計時：當天時數再給一倍），
       薪資單項目是「選舉日出勤」。<br>
       <b>不套用</b>：班表是休息日、例假、請假，或查不到班表（照原本算法）；那天已經是國定假日（以國定假日為準）；沒出勤的計時同仁不給。<br>
       一次選舉一份，存的是上面選的月份。存好後請到「6 薪資計算」重新計算。</p>
@@ -571,7 +845,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>假別設定 <span id="ltScope" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint">一列一種假。<b>值班核定的下拉、薪資扣款、額度上限全部讀這張表</b>——在這裡加一列就多一種假，不用改程式。<br>
+    <p class="hint" data-short="一列一種假；值班核定、薪資扣款、額度上限都讀這張表。">一列一種假。<b>值班核定的下拉、薪資扣款、額度上限全部讀這張表</b>——在這裡加一列就多一種假，不用改程式。<br>
       <b>給薪</b>：100%＝不扣款、50%＝扣一半、0%＝全額扣。
       <b>扣全勤</b>：這種假算不算缺勤天數（公司自訂規則，不是法規）。
       <b>抵不足</b>：請假時數可否抵掉「不足時數倒扣」（那天沒上班就不該再倒扣，通常都要勾）。<br>
@@ -594,7 +868,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
   </div>
   <div class="card">
     <h2>假別事件日</h2>
-    <p class="hint">有<b>期限規定</b>的假別（婚假、陪產檢及陪產假）要先登記「事件那天」，系統才算得出可請期間。<br>
+    <p class="hint" data-short="有期限規定的假別要先登記事件日，系統才算得出可請期間。">有<b>期限規定</b>的假別（婚假、陪產檢及陪產假）要先登記「事件那天」，系統才算得出可請期間。<br>
       婚假填<b>結婚登記日</b>、陪產假填<b>配偶分娩日</b>。沒登記不會擋人，只是值班核定時不做期限檢查。<br>
       同一人同一種假只留最新一筆；同仁請完假之後這筆可以刪掉。</p>
     <div class="scroll"><table id="levTbl"></table></div>
@@ -625,7 +899,7 @@ html.embed.ui-new .monthbar{border-left-color:#0066cc}
 <section class="panel" id="p-export">
   <div class="card noprint">
     <h2>匯出當月薪資明細</h2>
-    <p class="hint">匯出所選月份（<b id="expYm"></b>）全體同仁的完整薪資明細，含每人加項／扣項逐筆。Excel 供存檔與分析，PDF 供列印與存證。未鎖定的月份匯出的是草稿。</p>
+    <p class="hint" data-short="匯出所選月份全體同仁的完整薪資明細；未鎖定的月份匯出的是草稿。">匯出所選月份（<b id="expYm"></b>）全體同仁的完整薪資明細，含每人加項／扣項逐筆。Excel 供存檔與分析，PDF 供列印與存證。未鎖定的月份匯出的是草稿。</p>
     <div class="row">
       <button class="btn" onclick="exportExcel()">匯出 Excel</button>
       <button class="btn ghost" onclick="exportPDF()">匯出 PDF</button>
@@ -720,7 +994,7 @@ async function bridgeCallQueued(action,body,stale){
     await new Promise(r=>setTimeout(r,BR_BUSY_WAIT_MS));
   }
 }
-if(EMBED) window.parent.postMessage({type:'dzy-payroll-ready',v:1},DZY_ORIGIN);
+if(EMBED) window.parent.postMessage({type:'dzy-payroll-ready',v:1,steps:1},DZY_ORIGIN);   // steps:1＝本頁會畫自己的進度條與右邊小連結；殼收到後回 dzy-payroll-steps（2026-12-16 改版），舊殼不認得＝照舊由殼畫分頁列
 
 let MASTER=[], CFG={}, HOL={}, HOLD={}, HOLSRC={}, HOLN={}, ATT={}, RESULTS=[], STATUS='draft', ANNUAL={}, BONUS=[], STORE_LIST=[], CFGSRC={};
 let HOLEMP=[], HOLEMP_OTHER=[], ELEC_DAYS=null, ELEC_KEY='', ELEC_STALE=false, ELEC_PEND={}, ELEC_PSEQ=0, LOCK_BUSY=false;   // ELEC_PEND＝{'店|月': 序號}：名單存檔中＋存完的重算還沒確認（Codex 第五次：各店月各自記，別的店月的請求解不掉）   // ELEC_STALE＝草稿不是用現在的名單算的（存名單後重算沒成功；後端 payroll_month 的 elec_stale）：重算成功前不顯示舊數字、不能匯出   // 選舉假名單（本店本月；後端 payroll_month 的 hol_emp，沒有＝空）；ELEC_KEY＝讀到的是哪家店哪個月（讀失敗＝空，卡片停用）
@@ -850,19 +1124,23 @@ async function post(action,body,opt){   // opt.quiet：被擋（scope_forbidden�
 
 async function bootstrapFromRoster(){
   if(loadingStop()) return;   // 規則一
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 儲存中、或畫面上的主檔不是這家店的：不建立（外部審查擋項 1、2）
+  if(typeof empLeaveAsk==='function'&&!empLeaveAsk('從打卡名冊建立')) return;   // 先問員工修改、再問建立；兩個都同意才真的放棄員工修改（外部審查小問題 4）
   if(!confirm('從打卡名冊建立主檔？\n\n會把打卡系統名冊裡、還沒在主檔的同仁自動加進來（含正確員工編號），金額欄位先給空白／0。\n已存在的人不會被覆蓋。\n\n建立後請逐一填上金額，再按「儲存主檔」。')) return;
+  if(typeof empLeaveCommit==='function') empLeaveCommit(false);
   const r=await wpost('payroll_bootstrap',{});
   if(!r.ok){toast('建立失敗：'+(r.message||r.error||''),true);return}   // 同「儲存工時」：有後端說明（例：忙碌）就顯示說明，沒有才顯示代碼
   // 後端回 {added:<人數>, names:[姓名...]}（payroll-scope fix2-3 修正：以前當成陣列讀 r.added.length，永遠顯示「沒有新增」）
   const names=Array.isArray(r.names)?r.names:[], cnt=Number(r.added)||names.length;
   if(!cnt){toast('名冊裡的同仁都已在主檔，沒有新增。');await boot();return}
   MASTER_ST='';   // 規則三：後端剛新增了同仁；主檔重讀（boot）成功前，畫面上的主檔視同沒讀到（否則下一次存主檔會把新同仁刪掉）
-  toast('已從打卡名冊新增 '+cnt+' 人'+(names.length?'：'+names.join('、'):'')+'。請填上金額後儲存主檔。');
+  if(typeof empGuardUi==='function') empGuardUi();   // 重讀成功前員工設定鎖住（不然這段空檔打的字會被當成這家店的、再被整店存回去）
+  toast('已從打卡名冊新增 '+cnt+' 人'+(names.length?'：'+names.join('、'):'')+'。請填上金額後儲存。');
   await boot();
 }
 
 /* ═════ 載入 ═════ */
-async function boot(){ BOOT_BUSY++; try{ return await bootRun(); } finally{ BOOT_BUSY--; } }   // 開頁載入期間算「讀取在途」（寫入一律不送）
+async function boot(){ BOOT_BUSY++; if(typeof empGuardUi==='function') empGuardUi(); try{ return await bootRun(); } finally{ BOOT_BUSY--; if(typeof empGuardUi==='function') empGuardUi(); } }   // 結束後員工設定的提示／鎖／重試入口重算一次（開頁主檔讀取失敗時，BOOT_BUSY 還沒歸零就算過一次，會一直寫「正在讀取」）   // 開頁載入期間算「讀取在途」（寫入一律不送）
 async function bootRun(){
   if(!EMBED&&!ADMIN_KEY&&!LOCAL_HOST){
     document.body.insertAdjacentHTML('afterbegin','<div style="padding:24px;margin:16px;border:1px solid #c0392b;border-radius:10px;background:#fff;font-size:calc(16px * var(--fz));line-height:1.7">薪酬管理已搬進集團管理系統：請登入 <a href="https://dzy.mozhuting.com/">https://dzy.mozhuting.com/</a> → 人資部門 → 薪酬計算。<br>沒有看到這一項＝還沒開通權限，請找 Eason。</div>');
@@ -893,6 +1171,7 @@ async function bootRun(){
   if(STORE!==usedStore){   // 平行發出的 month 是用舊門市打的 → 改用選定的門市重載
     monP=post('payroll_month',{ym:ym(),inputs:{},att_fmt:2}); monSeq=++LOAD_SEQ; monGen=RES_GEN[STORE+'|'+ym()]||0;
   }
+  if(typeof empCarry==='function') empCarry(m.master,mStore);   // 開頁重讀（例如從打卡名冊建立後）：編輯欄裡沒存的修改帶到新的那一列
   MASTER=m.master; CFG=m.config; CFG_DIRTY={}; MASTER_ST=CFG_ST=mStore;
   if(monSeq===LOAD_SEQ){ HOLEMP=[]; ELEC_DAYS=null; ELEC_KEY=''; }   // 名單跟著 payroll_month 讀（loadMonth）；預抓發出後使用者已切過店月＝那次載入已經設好，不清掉
   // ⚠ 門市下拉一定要在這裡先建好：若等到 loadMonth，該門市讀取失敗就會提早 return，
@@ -1017,6 +1296,8 @@ function guardPanel(id,noteId,f,msg){
 function attGuardUi(){
   guardPanel('p-att','attForeign',attForeign(),ATT_FOREIGN_MSG);
   guardPanel('p-bonus','bonusForeign',bonusForeign(),SAVE_UNSURE_MSG);
+  if(typeof empGuardUi==='function') empGuardUi();   // 員工設定同理：主檔不是這家店的就鎖住、收起來
+  if(typeof topUiSoon==='function') topUiSoon();   // 讀取失敗／結束：進度條狀態字跟著換
 }
 function clearAttDirty(){
   ATT_DIRTY = false;
@@ -1267,6 +1548,7 @@ function asofFromCalc(r){   // 重新計算的回應沒有「還沒核定」清�
   const keep=(ASOF&&ASOF.as_of&&ASOF.as_of===a.as_of)?ASOF:{};
   ASOF=Object.assign({},a,{unapproved:keep.unapproved,unapproved_failed:keep.unapproved_failed,run_at:new Date().toISOString()});
 }
+function asofToggle(b){ const f=b.closest('.asof-b').querySelector('.asof-full'); f.hidden=!f.hidden; b.setAttribute('aria-expanded',String(!f.hidden)); b.textContent=f.hidden?'怎麼算的 ›':'收起 ‹'; }
 const mdOf=d=>(+String(d).slice(5,7))+'/'+(+String(d).slice(8,10));
 /** 整筆手動工時的人（按過「儲存工時」→ 之後的核定不會流進來）。只在有打卡的門市才算異常。 */
 function manualHourIds(){
@@ -1283,7 +1565,9 @@ function renderAsof(){
   } else if(STATUS!=='final'&&ASOF&&ASOF.as_of){
     let at=''; try{ const t=new Date(ASOF.run_at); if(!isNaN(t)) at='・'+t.toLocaleString('zh-TW',{timeZone:'Asia/Taipei',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+' 更新'; }catch(e){}
     if(ASOF.stale) out.push(`<div class="asof-w"><b>這份數字沒有更新到昨天。</b>請按「重新計算」；還是不行就重新整理頁面。</div>`);
-    out.push(`<div class="asof-b"><b>月中數字：算到 ${mdOf(ASOF.as_of)}</b>（已過 ${n(ASOF.days_elapsed)}／${n(ASOF.days_in_month)} 天）${at}。正職本薪與津貼照已過天數折算，加班、扣款、計時時數只算主管已核定的。整個月過完後自動改成整月數字，才能鎖定。</div>`);
+    /* 一行：月中試算＋算到哪天＋「怎麼算的 ›」；原本整段說明（一個字沒改）收進展開（2026-12-16 改版） */
+    out.push(`<div class="asof-b asof-line"><div class="asof-row"><b>月中試算</b><span class="asof-s"><span class="as-long">算到 ${mdOf(ASOF.as_of)}（${n(ASOF.days_elapsed)}／${n(ASOF.days_in_month)} 天），正職本薪照天數折算。整月過完才能鎖定。</span><span class="as-short">算到 ${mdOf(ASOF.as_of)}，整月過完才能鎖定</span></span><button type="button" class="hint-btn" aria-expanded="false" onclick="asofToggle(this)">怎麼算的 ›</button></div>`
+      +`<div class="asof-full" hidden><b>月中數字：算到 ${mdOf(ASOF.as_of)}</b>（已過 ${n(ASOF.days_elapsed)}／${n(ASOF.days_in_month)} 天）${at}。正職本薪與津貼照已過天數折算，加班、扣款、計時時數只算主管已核定的。整個月過完後自動改成整月數字，才能鎖定。</div></div>`);
     const un=ASOF.unapproved||[];
     if(ASOF.unapproved_failed) out.push(`<div class="asof-w">讀不到「有打卡還沒核定」的名單，請重新整理再看一次。</div>`);
     else if(un.length){
@@ -1310,7 +1594,7 @@ async function loadRun(){
 }
 /* 切月份一次到位：一個請求回工時＋月結（必要時後端自動算），比原本三次往返快很多 */
 let BUSY_N=0;   // 載入中計數（Codex 第六次 13a）：loadMonth 與 doCalc 可能同時在跑，先結束的那支不可以把還在讀的畫面提早放開
-function setBusy(on){ BUSY_N=Math.max(0,BUSY_N+(on?1:-1)); document.body.classList.toggle('loading', BUSY_N>0); }
+function setBusy(on){ BUSY_N=Math.max(0,BUSY_N+(on?1:-1)); document.body.classList.toggle('loading', BUSY_N>0); if(typeof topUiSoon==='function') topUiSoon(); }   // 讀取中／讀完：進度條狀態字跟著換
 /* 載入失敗時在畫面上方顯示原因；不處理的話畫面會全空、看起來像資料不見 */
 function showLoadError(msg){
   let el=$('loadErr');
@@ -1352,7 +1636,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
      結束時只有清掉 LOAD_INFLIGHT 的那支（＝最新那支）才放開。以前每支各加一格，被取代的舊讀取卡在 Google 117 秒，整頁就灰 117 秒。 */
   const busyTaken=!!LOAD_INFLIGHT;
   const t0=(LOAD_INFLIGHT&&LOAD_INFLIGHT.key===reqKey&&LOAD_INFLIGHT.t0)||Date.now();   // 讀取過久提示從哪時開始算（同一個店月接手＝沿用；重試會自己歸零）
-  const inf={seq,key:reqKey,t0,waitW:false,expOk:!!(opts&&opts.expOk)}; LOAD_INFLIGHT=inf;   // expOk＝這次重讀期間可以照畫面匯出／列印（只有背景對照同步、紅字同步的重讀會帶，見 readExportStop）   // waitW＝正在排隊等寫入（名單同步、存檔）結束：這時按重試也一樣要等，提示列改說在等什麼、不給重試（第 2 輪）
+  const inf={seq,key:reqKey,t0,waitW:false,expOk:!!(opts&&opts.expOk)}; LOAD_INFLIGHT=inf; if(typeof empGuardUi==='function') empGuardUi();   // expOk＝這次重讀期間可以照畫面匯出／列印（只有背景對照同步、紅字同步的重讀會帶，見 readExportStop）   // waitW＝正在排隊等寫入（名單同步、存檔）結束：這時按重試也一樣要等，提示列改說在等什麼、不給重試（第 2 輪）
   const stale=()=>seq!==LOAD_SEQ||STORE+'|'+ym()!==reqKey;   // 被新的切換／重讀取代
   try{
     if(!busyTaken) setBusy(true);   // 放在 try 裡：它丟例外時 finally 也會清旗標、喚醒排隊的重算
@@ -1410,7 +1694,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     QUOTA=null; QUOTA_KEY=''; closeQuota();   // 假別額度同理：換店換年度都要重抓（快取 key 是 店|年）
     if(r.stores&&r.stores.length){STORE_LIST=r.stores;STORES_OK=true;renderStoreSel()}
     // 主檔與參數都會隨門市不同 → 切換門市時一併更新（否則會看到別店的員工）
-    if(r.master){MASTER=r.master;MASTER_ST=STORE;renderEmp()}
+    if(r.master){ if(typeof empCarry==='function') empCarry(r.master,STORE); MASTER=r.master;MASTER_ST=STORE;renderEmp() }   // empCarry：編輯欄裡沒存的修改帶到新的那一列，不無聲消失（2026-12-16）
     loadStaffSync();   // 背景跑，不擋畫面
     // 紅字天數也隨門市不同（本店專屬／集團共用），而且「來源」決定存到哪一層 → 切門市一定要重載
     if(r.holidays) applyHol(r.holidays);
@@ -1492,18 +1776,26 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
 }
 
 /* ═════ 月結 ═════ */
+const NET_MEM=new Map();   // '店|月' → 該月全部同仁實付加總（只在這頁的記憶體，切換月份時留下；給摘要列「上月」小字用）
 function renderStats(){
   const w=$('runStats'); if(!w) return;
   if(!RESULTS.length){w.innerHTML='';return}
-  let g=0,d=0,net=0,hrs=0;
-  RESULTS.forEach(r=>{g+=r.gross;d+=r.deduction;net+=r.net;hrs+=Number(r.total_hours)||0});
-  const tile=(ic,lb,v,u)=>`<div class="stat"><div class="lb"><span class="ic">${ic}</span>${lb}</div><div class="v">${v}${u?`<small>${u}</small>`:''}</div></div>`;
-  // 管理者視角（Eason 定義）：應付＝付給同仁的薪資(gross)、應收＝同仁扣款(deduction)
-  w.innerHTML=tile('💰','本月實付總額','NT$ '+nf(net))
-    +tile('👥','應發人數',RESULTS.length,'人')
-    +tile('🕒','總核定時數',r2(hrs),'H')
-    +tile('📤','應付總額',nf(g))
-    +tile('📥','應收總額',nf(d));
+  let g=0,d=0,net=0,hrs=0,ot=0,ft=0;
+  RESULTS.forEach(r=>{g+=r.gross;d+=r.deduction;net+=r.net;hrs+=Number(r.total_hours)||0;ot+=Number(r.ot_paid_hours)||0;if(r.is_full_time)ft++});
+  /* 上月：只有「同一家店上個月的實付總額真的已在記憶體」才顯示（切換月份時留下的：每次畫摘要列就把這個店月全部同仁的實付加總記起來），沒有就整行不顯示，不發請求、不推算；
+     只記整月數字（月中試算、沒更新到昨天的不記，免得拿「算到一半」的數字當上月）。 */
+  let prev='';
+  try{ const cur=STORE+'|'+ym();
+    if(ATT_KEY===cur&&(STATUS==='final'||!(ASOF&&(ASOF.as_of||ASOF.stale||ASOF.day1)))) NET_MEM.set(cur,net);
+    const m=/^(\d{4})-(\d{2})$/.exec(ym()); if(m){ const y=+m[1], mo=+m[2], pm=STORE+'|'+(mo===1?(y-1)+'-12':y+'-'+String(mo-1).padStart(2,'0'));
+      if(NET_MEM.has(pm)&&isFinite(NET_MEM.get(pm))) prev='上月 '+nf(NET_MEM.get(pm)); } }catch(e){}
+  const cell=(cls,lb,v,u,sub)=>`<div class="rs-c ${cls}"><small class="rs-l">${lb}</small><b class="rs-v">${v}${u?`<u>${u}</u>`:''}</b>${sub?`<em class="rs-s">${sub}</em>`:''}</div>`;
+  // 管理者視角（Eason 定義）：應付＝付給同仁的薪資(gross)、應扣＝同仁扣款(deduction)（2026-12-16 改版起欄名由「應收」改「應扣」，照主管給的原型）
+  w.innerHTML=cell('rs-pay','本月實付總額',nf(net),'元',prev)
+    +cell('rs-cnt','發薪人數',RESULTS.length,'人','正職 '+ft+'・計時 '+(RESULTS.length-ft))
+    +cell('rs-x','總核定時數',r2(hrs),'小時',ot>0?'加班 '+r2(ot)+' 小時':'')
+    +cell('rs-x','應付總額',nf(g),'','含津貼、獎金')
+    +cell('rs-x','應扣總額',nf(d),'','含勞健保、請假等扣款');
 }
 // 薪資費用要扣的只有「真的少領」：請假扣款＋不足倒扣。勞健保自付留在薪資費用內、宿舍當租金收入不在此表。
 /* 薪資費用＝應收 −（請假扣款＋不足倒扣）：只扣「真的少領」的，勞健保自付與宿舍不扣。
@@ -1961,24 +2253,28 @@ function ptTenurePlus(m){
   return (new Date(ym()+'-01T00:00:00') > due) ? plus : 0;
 }
 function renderRun(){
+  if(typeof topUiSoon==='function') topUiSoon();   // 進度條「薪資計算」「出勤資料」等狀態字
   renderStats();
   renderCost();
   renderExport();
-  $('lock').innerHTML=RESULTS.length?`<span class="tag ${STATUS==='final'?'final':'draft'}">${STATUS==='final'?'已鎖定':'草稿'}</span>`:'';
+  $('lock').innerHTML=RESULTS.length?`<span class="tag ${STATUS==='final'?'final':'draft'}">${STATUS==='final'?'已鎖定':'草稿・未鎖定'}</span>`:'';
   const lb=$('lockBtn');
-  // 未鎖定＝白底（尚未定案）；已鎖定＝深底（已定案、同仁看得到），一眼區分
+  // 未鎖定＝主色（尚未定案）；已鎖定＝深底（已定案、同仁看得到），一眼區分
   lb.textContent=STATUS==='final'?'🔒 解鎖本月':'鎖定本月';
-  lb.className='btn '+(STATUS==='final'?'dark':'ghost');
+  lb.className='btn '+(STATUS==='final'?'dark':'');
+  /* 現在鎖不了（月中、整月還沒過完）＝看起來灰（aria-disabled），但不用 disabled：點下去照舊走 toggleLock 的擋法與提示（「還沒過完，不能鎖定」） */
+  if(STATUS!=='final'&&ASOF&&!ASOF.day1) lb.setAttribute('aria-disabled','true'); else lb.removeAttribute('aria-disabled');
   elecBtns();   // 鎖定、重新計算鈕只看目前這個店月自己的名單存檔狀態（別的店月存檔不影響）
   renderAsof();
   const MANUAL_H=STATUS==='final'?[]:manualHourIds();
   const t=$('runTbl');
   if(!RESULTS.length){t.innerHTML='<tr><td style="text-align:center;padding:34px;color:#8a817a">'+(ELEC_STALE?'<b class="bad">名單已儲存，但重新計算沒有完成，請再按一次「重新計算」</b>':(ASOF&&ASOF.day1)?'今天是 1 號，明天開始有本月的數字':'按「重新計算」產生本月薪資')+'</td></tr>';
+    { const mb0=$('runMob'); if(mb0) mb0.innerHTML=''; }
     renderOtInfo(t); return}   // 還沒算也要看得到「工號對不到名冊」
-  let h=`<thead><tr><th>姓名</th><th style="text-align:left">型態</th>
-    <th style="text-align:left">職稱／時薪<br><span style="font-weight:400;color:var(--muted)">計時＝實際生效時薪</span></th>
-    <th>核定時數</th><th>支援時數</th><th>超時/不足</th>
-    <th>計薪加班</th><th>應付</th><th>應收</th><th>實付</th></tr></thead><tbody>`;
+  let h=`<thead><tr><th class="l">同仁</th>
+    <th>核定時數</th><th>支援時數</th><th>超時 / 不足</th>
+    <th>計薪加班</th><th>應付</th><th>應扣</th><th>實付</th><th></th></tr></thead><tbody>`;
+  let sh=0,sup=0,otp=0,mob='',mobN=0;   // mobN：手機清單先列 6 人（以前用字串裡「class="mr」出現幾次來算，每一列會被數到 3 次，只列得出 2 人）
   let g=0,d=0,net=0;
   RESULTS.forEach(r=>{
     g+=r.gross;d+=r.deduction;net+=r.net;
@@ -2029,17 +2325,20 @@ function renderRun(){
     const roleCell=r.is_full_time?(n(m.mgr_allow)>0?'<b>店長</b>':'正職')
       :(`時薪 <b>${nf(eff)}</b>`+(wageNote?`<span style="color:var(--muted);font-size:calc(11.5px * var(--fz))"> (${wageNote})</span>`:'')+attNote);
     const isMan=MANUAL_H.indexOf(String(r.emp_id))>=0;
-    h+=`<tr><td><b${isMan?' class="bad"':''}>${esc(r.name)}</b>${isMan?'<br><span class="bad" style="font-size:calc(11.5px * var(--fz))">手動工時・沒跟考勤連動</span>':''}</td>
-      <td style="text-align:left"><span class="tag ${r.is_full_time?'ft':'pt'}">${r.is_full_time?'正職':'計時'}</span>
-      ${(r.is_full_time&&r.ratio<1)?`<span class="tag draft">折算${Math.round(r.ratio*100)}%</span>`:''}</td>
-      <td style="text-align:left">${roleCell}</td>
-      <td>${isMan?`<span class="bad">${r.total_hours}</span>`:r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):'—'}</td>
+    sh+=Number(r.total_hours)||0; sup+=Number(r.support_hours)||0; otp+=Number(r.ot_paid_hours)||0;
+    h+=`<tr><td class="l rn"><b${isMan?' class="bad"':''}>${esc(r.name)}</b><span class="tag ${r.is_full_time?'ft':'pt'}">${r.is_full_time?'正職':'計時'}</span>${(r.is_full_time&&r.ratio<1)?`<span class="tag draft">折算${Math.round(r.ratio*100)}%</span>`:''}
+      <small class="rsub">${esc(r.emp_id)}・${roleCell}${isMan?'<span class="bad">・手動工時・沒跟考勤連動</span>':''}</small></td>
+      <td>${isMan?`<span class="bad">${esc(r.total_hours)}</span>`:esc(r.total_hours)}</td><td>${r.support_hours?r2(r.support_hours)+' H':'—'}</td>
       <td>${(r.ot_info&&r.ot_info.dir_exempt)?'<span style="color:var(--muted)" title="總監以上不打卡（管理系統總監名單）；只是顯示，金額不變">免打卡</span>':shortCell(r)}</td>
       <td>${r.ot_paid_hours==null?'—':(r.ot_info&&r.ot_info.over_cap?`<span class="bad" title="本月加班超過 ${OT_MONTH_CAP} 小時上限">${r2(r.ot_paid_hours)} H ⚠</span>`:r2(r.ot_paid_hours)+' H')}</td>
-      <td>${nf(r.gross)}</td><td>${nf(r.deduction)}</td><td class="big">${nf(r.net)}</td></tr>`;
+      <td${r.gross<0?' class="neg"':''}>${nf(r.gross)}</td><td${r.deduction<0?' class="neg"':''}>${nf(r.deduction)}</td><td class="pay${r.net<0?' neg':''}">${nf(r.net)}</td>
+      <td class="dt"><button type="button" class="lnk-d" onclick="goSlip(${jsa(r.emp_id)})" aria-label="看 ${esc(r.name)} 的薪資單明細">明細 ›</button></td></tr>`;
+    const mwt=[]; if(isMan) mwt.push(['手動工時','手動工時・沒跟考勤連動']); if(r.ot_info&&r.ot_info.over_cap) mwt.push(['加班超上限','本月加班超過 '+OT_MONTH_CAP+' 小時上限']); if(attNote) mwt.push(['全勤未達標','全勤津貼未達標']);   // 電腦版這一列有警告，手機同一列小字補一個橘色短標（外部審查小問題 8）
+    mobN++; mob+=`<button type="button" class="mr${mobN>6?' mr-x':''}" onclick="goSlip(${jsa(r.emp_id)})"><span class="mr-l"><b>${esc(r.name)}</b><small>${r.is_full_time?'正職':'計時'}・${esc(r.total_hours)} 小時${(r.is_full_time&&r.ratio<1)?'・折算'+Math.round(r.ratio*100)+'%':''}${mwt.map(x=>`<span class="mr-w" title="${esc(x[1])}">${esc(x[0])}</span>`).join('')}</small></span><span class="mr-r"><b${r.net<0?' class="neg"':''}>${nf(r.net)}</b><small>應付 ${nf(r.gross)}</small></span></button>`;
   });
-  t.innerHTML=h+`</tbody><tfoot><tr style="background:#f6f2ee;font-weight:900">
-    <td colspan="7">合計 ${RESULTS.length} 人</td><td>${nf(g)}</td><td>${nf(d)}</td><td>${nf(net)}</td></tr></tfoot>`;
+  t.innerHTML=h+`</tbody><tfoot><tr class="tot">
+    <td class="l">合計 ${RESULTS.length} 人</td><td>${r2(sh)}</td><td>${sup?r2(sup)+' H':'—'}</td><td></td><td>${otp?r2(otp)+' H':'—'}</td><td>${nf(g)}</td><td>${nf(d)}</td><td>${nf(net)}</td><td></td></tr></tfoot>`;
+  const mb=$('runMob'); if(mb) mb.innerHTML=mob+(RESULTS.length>6?`<button type="button" class="mr-more" onclick="this.parentNode.classList.toggle('all');this.textContent=this.parentNode.classList.contains('all')?'收起 ‹':'看全部 ${RESULTS.length} 人 ›'">看全部 ${RESULTS.length} 人 ›</button>`:'');
   const ftBase=(RESULTS.find(x=>x.is_full_time&&x.base_hours!=null)||{}).base_hours;
   if($('baseHint')) $('baseHint').textContent=ftBase!=null?`（正職當月基本工時 ${ftBase} 小時）`:'';
   renderOtInfo(t);
@@ -2877,6 +3176,8 @@ function loadBarInfo(){
   if(slow&&waitW) h+=(h?'<br>':'')+'正在等同仁名單同步或剛才的儲存完成（已等 '+waited+' 秒），完成後會自動讀取最新資料，不用按重試；也可以先切到別的門市／月份。';   // 排隊等寫入時重試沒有用：不給重試鈕（第 2 輪）
   else if(slow) h+=(h?'<br>':'')+'還在讀取（已等 '+waited+' 秒），Google 回應比較慢。可以繼續等、按「重試」，或先切到別的門市／月份。';
   retry=fail||(slow&&!waitW);
+  /* 員工設定的主檔不是這家店的、而且沒有任何讀取在途（同步結果不明、開頁主檔讀取失敗、切店讀取失敗）：員工設定整區鎖住，要有一個鎖之外的「重試」＝重讀這個店月（含主檔），讀成功就解鎖 */
+  if(!L&&!BOOT_BUSY&&!fail&&typeof empForeign==='function'&&empForeign()&&(EMBED||ADMIN_KEY||LOCAL_HOST)&&!(scopeLimited()&&!SCOPE.length)){   /* 沒登入（只顯示說明）、尚未指派負責門市＝根本不讀資料，不給重試 */ h+=(h?'<br>':'')+'這家店的員工資料沒有讀取成功（或剛才的同步結果不明），員工設定先鎖住。請按「重試」重新讀取，讀好就會解開。'; retry=true; }
   return {h,retry};
 }
 /** 畫面上方的提示列：覆蓋層的時間、讀取過久、讀取失敗＋重試。沒有要講的就收起來。 */
@@ -2921,14 +3222,19 @@ function renderStoreSel(){
 async function switchStore(code){
   // 切門市和切月份一樣會把 ATT 整份換掉，未存的變更救不回來——先問一次（2026-09-03 補；
   // 原本只有切月份會問，切門市是靜默丟掉）
-  if(!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
+  /* 員工設定編輯欄有沒存的修改（2026-12-16）＋出勤有沒存的變更：兩個確認都通過才真的放棄員工修改（先同意員工、再取消出勤＝員工修改要留著，外部審查小問題 4）；
+     儲存中不能切。放棄後編輯欄也關掉：舊店的編輯欄、未存狀態不帶到新店（外部審查擋項 2）。 */
+  if((typeof empLeaveAsk==='function'&&!empLeaveAsk('切換門市'))||!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
+  if(typeof empLeaveCommit==='function') empLeaveCommit(true);
   STORE=String(code); localStorage.setItem('pay_store',STORE); vClear();
+  if(typeof topUiNow==='function') topUiNow();   // 切店：進度條狀態字「同一個動作裡」就換成「—」（不等下一輪計時器；2026-12-16 第二輪實測：計時器那 0～60ms 內還看得到上一家店的字），不留上一家店的
   if(typeof applyBrand==='function') applyBrand();   // 左上品牌名／標誌切換當下就換成新店（只換畫面，第 2 輪）；以前要等月資料回來，覆蓋層期間還寫著上一家店
   attFollowTop();   // 出勤紀錄表跟著最上方的門市：舊表立刻清掉（不等 loadMonth），在出勤分頁就同時載新的（代轉自己排隊，同時最多 3 件）
   if(typeof ovSwitch==='function') ovSwitch();   // 先顯示這家店上次看過的結果（唯讀覆蓋層，切換順暢包 E）
   /* 月資料先發、目前開著的分頁同時讀（切換順暢包 C）：以前等月資料回來（約 12 秒）才發打卡紀錄／儀表板／集團總覽。
      三者都只顯示、不存回；儀表板與總覽若月資料這次自動重算過，loadMonth 會丟掉重抓（vDrop）。 */
   const lm=loadMonth();
+  if(typeof empGuardUi==='function') empGuardUi();   // 新店的主檔還沒讀到（MASTER_ST 還是舊店）：員工設定先鎖住，讀好才放開
   if(typeof tabLoadsNow==='function') tabLoadsNow();
   await lm;
   toast('已切換到 '+((STORE_LIST.find(s=>String(s.code)===STORE)||{}).name||STORE));
@@ -2990,6 +3296,7 @@ function addBonus(){
   renderBonus();toast('已加入，記得按「儲存獎金」');
 }
 function renderBonus(){
+  if(typeof topUiSoon==='function') topUiSoon();   // 進度條「獎金計算」那格
   const box=$('bonusList'); if(!box) return;
   bonusWhoOptions();
   const nameOf=id=>(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id;
@@ -3043,7 +3350,7 @@ let DASH=[], OT_LOCAL=0;
 async function loadDash(force){
   const box=$('dashCost'); if(!box) return;
   const c=vGet('dash');
-  if(c&&!force){ DASH=c; renderDash(); return; }
+  if(c&&!force){ DASH=c; renderDash(); if(typeof renderStats==='function'&&RESULTS.length) renderStats(); return; }   // renderStats：薪資計算摘要的「上月 人均」用這份趨勢（2026-12-16）
   const ik='inf:'+vKey('dash'), inf=VCACHE[ik];
   if(inf&&inf.g===VGEN) return;   // 同一個店月、同一版快取已經在讀（切換時跟月資料同時發、月資料回來又叫一次）：不重發，那一支回來會畫（2026-12-07）
   box.innerHTML='<div style="color:var(--muted);padding:14px 2px">載入中…</div>';
@@ -3054,6 +3361,7 @@ async function loadDash(force){
   if(g0!==VGEN) return loadDash(true);   // 等回應時清過快取（名單送出、重算）：這份可能是舊的，重抓
   if(!r.ok){box.innerHTML='<div class="bad" style="padding:14px 2px">讀取失敗：'+esc(r.error||'')+'</div>';return}
   DASH=r.months||[];vSet('dash',DASH);renderDash();
+  if(typeof renderStats==='function'&&RESULTS.length) renderStats();   // 同上：趨勢到了，薪資計算摘要才有「上月」可寫
   if(typeof snapTake==='function') snapTake(['dash']);   // 先顯示上次結果用的複本（切換順暢包 E）
 }
 function bars(data,valKey,color,fmtFn){
@@ -3360,6 +3668,8 @@ const EF=[['name','姓名','text'],['wage','時薪'],['base','底薪'],['ot_rate
 /** 手動新增一位同仁（未連打卡的門市必用；有打卡的門市也可以補新人）。
  *  員工編號自動產生＝門市前綴＋流水號，可自行改；改號前提是還沒有該員工的月結資料。 */
 function addEmpRow(){
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 儲存中、或畫面上的主檔不是這家店的：不新增（外部審查擋項 1、2）
+  if(typeof empLeaveOk==='function'&&!empLeaveOk('新增同仁')) return;   // 編輯欄正開著、有沒存的修改：先問
   const st=STORE_LIST.find(x=>String(x.code)===String(STORE))||{};
   const prefix=String(st.emp_prefix||'');
   let maxN=0;
@@ -3373,11 +3683,259 @@ function addEmpRow(){
     labor_ins:0,health_ins:0,group_ins:0,pension:0,dormitory:0,
     co_labor:0,co_health:0,co_pension:0,
     hire_date:'',leave_date:'',active:'true',store:STORE});
+  if(typeof empStartEdit==='function') empStartEdit(MASTER.length-1,true);   // 新增後直接開這個人的編輯欄
   renderEmp();
-  toast('已新增一列（編號 '+id+'），填好資料後按「儲存主檔」');
-  const el=document.querySelector('#empList .card:last-child input');
+  toast('已新增一列（編號 '+id+'），填好資料後按「儲存」');
+  const el=document.querySelector('#empList .emp-card:not([hidden]) input');
   if(el) el.focus();
 }
+/* ═════ 員工設定：清單＋右邊編輯欄（2026-12-16 改版）═════
+   一次只開一位；打開時記下他「原本的值」（EMP_SNAP），「取消」就是還原成它。
+   有沒存的修改時，換人、關閉、新增同仁、切門市／月份都先問一次，選繼續＝還原成原本的值（不會無聲留在 MASTER 裡之後被一起存出去，也不會無聲消失）。
+   「儲存」＝原本「儲存主檔」整條流程（saveMaster：等同步、鎖住、hdep 防舊分頁、確認框都不變）。
+   新增同仁按下去就開編輯欄；沒存就離開（取消、關閉、換人）＝這一列整個拿掉，不會留一列空白被存出去。 */
+let EMP_OPEN=-1, EMP_SNAP=null, EMP_SAVED=0, EMP_NOTE=null;   // EMP_SNAP＝{obj:MASTER 裡那列（物件本身）, json:打開時的值, isNew:新增還沒存, st:這一列屬於哪家店（MASTER_ST）}；EMP_NOTE＝編輯欄上方的一行說明 {k:列識別, t:字}
+/* 儲存進行中（2026-12-16 第三輪，外部審查擋項 1）：按下「儲存」那刻到回應處理完，整個員工設定區塊（欄位、清單、＋新增同仁、從名冊建立、同仁名單帶入／停用）鎖住；
+   EMP_SAVING＝{st,m0,obj0}（按下時的店、主檔陣列、開著的那一列）。送出的是「送出當下深拷貝」的那一份，成功後只把那一份記成已存。 */
+let EMP_SAVING=null, EMP_FOREIGN=false, LK_N=0;
+/* 畫面上的主檔不是目前這家店的（切店讀取失敗、讀取中、剛被作廢）：不准編輯、新增、儲存、從名冊建立、帶入（外部審查擋項 2）；跟 saveMaster 的 dataStop(MASTER_ST!==STORE) 同一個判斷 */
+function empForeign(){ return MASTER_ST!==STORE; }
+const EMP_FOREIGN_MSG='這家店的員工資料沒有讀取成功，畫面上的不是這家店的最新資料，為了避免存錯，先不能修改、新增、儲存或帶入。請按頁面最上方黃色提示列的「重試」重新讀取，或重新整理頁面。';
+const EMP_LOADING_MSG='正在讀取這家店的資料，讀好之前先不能修改員工設定。';
+function empEditStop(){ if(EMP_SAVING){ toast('正在儲存員工設定，請等儲存完成再操作。',true); return true; } if(empForeign()){ toast(LOAD_INFLIGHT?EMP_LOADING_MSG:EMP_FOREIGN_MSG,true); return true; } return false; }
+function empGuardUi(){   // 依 MASTER_ST／STORE 重算：鎖（inert）與提示字；讀取中只鎖＋寫一行「讀取中」，讀取失敗才把清單收起來（同出勤表單的 attForeign）
+  if(typeof document==='undefined') return;
+  const f=empForeign(), loading=!!(LOAD_INFLIGHT||BOOT_BUSY);
+  EMP_FOREIGN=f;
+  const p=$('p-emp'); if(p){
+    p.classList.toggle('pay-foreign',f&&!loading);
+    p.classList.toggle('emp-foreign',f);
+    let el=$('empForeign');
+    if(f&&!el){ el=document.createElement('div'); el.id='empForeign'; el.className='note warn'; el.setAttribute('role','status'); p.insertBefore(el,p.firstChild); }
+    if(el){ if(f) el.textContent=loading?EMP_LOADING_MSG:EMP_FOREIGN_MSG; el.style.display=f?'':'none'; }
+  }
+  masterEditLock();   // 不帶參數＝只依目前狀態重算 inert（不動儲存中的計數）
+  if(typeof empModalSync==='function') empModalSync();   // 主檔是不是這家店的變了：手機抽屜的鎖跟著重算（員工設定鎖住時抽屜不算開著，不能留著把整頁鎖死）
+  if(typeof loadBarRender==='function') loadBarRender();   // 「重試」入口在員工設定（會被鎖）之外的頁面上方提示列：狀態變了就跟著出現／收起
+}
+/* 編輯欄對應的人用「列物件本身」認（EMP_SNAP.obj），不靠列索引：背景同步在前面插入、重讀、刪除列之後，索引會變，物件不會。
+   每一列物件配一個穩定識別 rowKey（WeakMap，不進 MASTER 的欄位、不會被送出去）；清單列、編輯欄都帶 data-k，點選、輸入前都用它核對。 */
+const RKEY=new WeakMap(); let RKEY_N=0;
+function rowKey(e){ if(!e||typeof e!=='object') return ''; let k=RKEY.get(e); if(!k){ k='r'+(++RKEY_N); RKEY.set(e,k); } return k; }
+function empIdxByKey(k){ return k?MASTER.findIndex(e=>rowKey(e)===k):-1; }
+function empOpenIdx(){ if(!EMP_SNAP){ EMP_OPEN=-1; return -1; } const i=MASTER.indexOf(EMP_SNAP.obj); EMP_OPEN=i; if(i<0) EMP_SNAP=null; return i; }
+/** 還沒離焦的欄位先提交（blur 會同步觸發 change）。只有畫面上那張編輯欄對得上 MASTER 現在那一列時才提交，對不上就不寫（不會寫到別人身上） */
+function empCommitFocus(){
+  try{ const ae=document.activeElement; if(!ae||!/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
+    const card=ae.closest&&ae.closest('#empList .emp-card'); if(card&&rowKey(MASTER[Number(card.dataset.i)])===card.dataset.k) ae.blur(); }catch(e){}
+}
+function empNextId(list){   // 跟「＋ 新增同仁」同一個編號算法（前綴＋最大號＋1）
+  const st=STORE_LIST.find(x=>String(x.code)===String(STORE))||{}, prefix=String(st.emp_prefix||'');
+  let maxN=0; list.forEach(e=>{ const m=String(e&&e.emp_id||'').match(/(\d+)\s*$/); if(m) maxN=Math.max(maxN,parseInt(m[1],10)); });
+  return (prefix||'E')+String(maxN+1).padStart(2,'0');
+}
+function empDirty(){ const i=empOpenIdx(); return i>=0&&JSON.stringify(MASTER[i])!==EMP_SNAP.json; }
+function empStartEdit(i,isNew){ EMP_NOTE=null; EMP_OPEN=i; EMP_SNAP={obj:MASTER[i],json:JSON.stringify(MASTER[i]),isNew:!!isNew,st:(typeof MASTER_ST!=='undefined'?MASTER_ST:undefined)}; }
+function empRestore(){   // 還原成打開時的值（原物件就地改，健保兩欄的「讀出時的值」記錄不受影響）；新增還沒存的列＝整列拿掉
+  if(!EMP_SNAP) return;
+  const e=EMP_SNAP.obj;
+  if(EMP_SNAP.isNew){ const k=MASTER.indexOf(e); if(k>=0) MASTER.splice(k,1); EMP_OPEN=-1; EMP_SNAP=null; return; }
+  const old=JSON.parse(EMP_SNAP.json);
+  Object.keys(e).forEach(k=>{ if(!(k in old)) delete e[k]; });
+  Object.assign(e,old);
+}
+/** 要離開目前這位（換人／關閉／新增／切店切月）：沒有未存的修改就放行；有就問，選繼續＝還原。回 true＝可以繼續。
+ *  拆成「問」與「放棄」兩步（外部審查小問題 4）：切店、換月還有出勤的確認框要問，兩個都同意才真的放棄員工修改；
+ *  先同意員工、再取消出勤，員工修改要留著。 */
+function empLeaveAsk(what){   // 只問、不改任何東西
+  if(EMP_SAVING){ toast('正在儲存員工設定，請等儲存完成再操作。',true); return false; }
+  try{ const ae=document.activeElement; if(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&ae.closest&&ae.closest('#empList')) ae.blur(); }catch(e){}   // 還在打的字先提交（blur 會同步觸發 change）
+  if(!empDirty()) return true;
+  const nm=String((MASTER[EMP_OPEN]||{}).name||'').trim()||'（未命名）';
+  return !!confirm('「'+nm+'」的編輯欄有尚未儲存的修改。\n\n'+(what||'離開')+'會放棄這些修改（還原成打開時的值）。確定要繼續嗎？\n\n取消 → 回去按「儲存」');
+}
+function empRedraw(){ renderEmp(); if(typeof renderAtt==='function') renderAtt(); }   // 員工設定與出勤表一起重畫（出勤表的人員名單、正職／計時欄位都跟主檔；ATT 未存的格子在 ATT 變數裡，重畫不會掉）
+function empLeaveCommit(close){   // 全部確認都通過後才放棄：還原、重畫員工設定＋出勤；close＝連編輯欄也關掉（切店）
+  if(EMP_SNAP&&(EMP_SNAP.isNew||empDirty())) { empRestore(); empRedraw(); }
+  if(close){ EMP_OPEN=-1; EMP_SNAP=null; EMP_NOTE=null; if(typeof empSync==='function') empSync(); }
+}
+function empLeaveOk(what){
+  if(!empLeaveAsk(what)) return false;
+  empLeaveCommit(false); return true;
+}
+function empSync(){   // 只換開關（不整個重畫，不洗掉正在打的字）
+  const el=$('empList'); if(!el) return;
+  const o=empOpenIdx(), ok=o>=0?rowKey(MASTER[o]):'';
+  el.querySelectorAll('tr.emprow').forEach(tr=>tr.classList.toggle('cur',!!ok&&tr.dataset.k===ok));
+  el.querySelectorAll('.emp-card').forEach(c=>{ c.hidden=!(ok&&c.dataset.k===ok); });
+  empDirtyUi(); empModalSync();
+}
+function empDirtyUi(){ const el=$('empList'); if(!el) return; const d=empDirty(); el.querySelectorAll('[data-role="emp-dirty"]').forEach(x=>{ x.hidden=!d; }); if(typeof topUiSoon==='function') topUiSoon(); }   // 進度條第 1 格「有修改沒存」跟著換（只重畫本頁，不發請求）
+/* ── 手機／窄螢幕（≤1100px）編輯欄是蓋在清單上的抽屜＝對話框（2026-12-16 第二輪）──
+   開著時：編輯欄 role="dialog"＋aria-modal＋標題關聯；它以外的整頁（頁頂、進度條、側欄、清單）設 inert，Tab 出不去、點不到；Tab 在最後一個再按回到第一個（鎖在框裡）。
+   電腦版並排顯示（>1100px）不是對話框，不鎖。關閉、切分頁、重畫、視窗由窄變寬都會重算（empModalSync），解除時不留下 inert。
+   inert 跟 masterEditLock（儲存中鎖 #p-emp、#staffSync）各管各的：DRAWER_INERT 記「抽屜鎖的」，MASTER_LK 記「儲存中鎖的」，
+   任何一邊放開時，另一邊還在鎖的那幾個元素不會被解開。 */
+const DRAWER_INERT=new Set(); let MASTER_LK=false;
+const EMP_DRAWER_Q=()=>(document.documentElement.classList.contains('steps-on')?'(max-width:1000px)':'(max-width:1100px)');   // 與上面 CSS 的切換點同一組數字（嵌在新外殼＝1000，其他＝1100）
+function empDrawerMode(){ try{ return !!(window.matchMedia&&window.matchMedia(EMP_DRAWER_Q()).matches); }catch(e){ return false; } }
+function empModalCard(){
+  const pane=$('p-emp'), card=document.querySelector('#empList .emp-card:not([hidden])');
+  if(empForeign()) return null;   // 這家店的主檔沒讀到：員工設定整區鎖住、編輯欄不算開著（不然抽屜鎖解不開、整頁沒有入口，第 2 輪審查擋項）
+  return (card&&pane&&pane.classList.contains('on')&&empDrawerMode())?card:null;
+}
+function empModalSync(){
+  if(typeof document==='undefined') return;
+  const card=empModalCard();
+  document.querySelectorAll('#empList .emp-card').forEach(c=>{
+    if(c===card){ const t=c.querySelector('.ec-t b'); if(t&&!t.id) t.id='ect-'+(c.dataset.k||'x'); c.setAttribute('role','dialog'); c.setAttribute('aria-modal','true'); if(t) c.setAttribute('aria-labelledby',t.id); }
+    else { c.removeAttribute('role'); c.removeAttribute('aria-modal'); c.removeAttribute('aria-labelledby'); }
+  });
+  const want=new Set();
+  if(card){ for(let n=card;n&&n.parentElement&&n!==document.body;n=n.parentElement){
+    Array.prototype.forEach.call(n.parentElement.children,sib=>{
+      if(sib===n||/^(SCRIPT|STYLE|LINK|TEMPLATE)$/.test(sib.tagName)||sib.id==='msg'||sib.classList.contains('emp-back')||sib.classList.contains('qz-mask')||sib.getAttribute('role')==='dialog') return;   // 提示條、點外面關閉的遮罩、別的對話框（匯款帳戶）不鎖
+      want.add(sib); }); } }
+  Array.from(DRAWER_INERT).forEach(el=>{ if(want.has(el)) return; DRAWER_INERT.delete(el); if(!((MASTER_LK||EMP_FOREIGN)&&(el.id==='p-emp'||el.id==='staffSync'))) el.removeAttribute('inert'); });
+  want.forEach(el=>{ if(!DRAWER_INERT.has(el)){ DRAWER_INERT.add(el); el.setAttribute('inert',''); } });
+  const ae=document.activeElement;   // 抽屜開著、整張編輯欄被重畫掉（背景重讀、取消）：游標不能掉到頁面最上面（Esc 也才收得到），回到編輯欄第一格
+  if(card&&(!ae||ae===document.body||ae===document.documentElement)){ const f=card.querySelector('input,button'); if(f) try{ f.focus(); }catch(e){} }
+}
+(function(){   // 視窗由窄變寬／由寬變窄：重算；#empList 重畫（innerHTML 換掉清單與編輯欄）後也重算
+  try{ ['(max-width:1100px)','(max-width:1000px)'].forEach(q=>{ const mq=window.matchMedia(q); if(mq.addEventListener) mq.addEventListener('change',empModalSync); else if(mq.addListener) mq.addListener(empModalSync); }); }catch(e){}
+  const el=$('empList'); if(el&&window.MutationObserver) new MutationObserver(empModalSync).observe(el,{childList:true});
+})();
+/* 編輯欄關掉後，游標回到「原本那位同仁的清單列」；那一列不在了（新增還沒存就取消、被同步拿掉）就回「＋ 新增同仁」，不讓游標掉到頁面最上面 */
+function empFocusBack(k){
+  const el=$('empList'); let t=null;
+  if(k&&el) t=Array.prototype.find.call(el.querySelectorAll('tr.emprow'),tr=>tr.dataset.k===k);
+  if(!t||t.closest('[inert]')) t=$('empAddBtn');
+  if(t&&t.focus) try{ t.focus(); }catch(e){}
+}
+function empOpen(i){
+  if(!(i>=0&&i<MASTER.length)||empOpenIdx()===i) return;
+  const k=rowKey(MASTER[i]);
+  if(!empLeaveOk('換到別的同仁')) return;
+  i=empIdxByKey(k);   // 問的時候（或放棄新增還沒存的那一列之後）索引可能變了：用穩定識別找回要開的人
+  if(!(i>=0&&i<MASTER.length)) return;
+  empStartEdit(i,false); empSync();   // 每一位的編輯欄本來就畫好了，只換開關（游標、捲動位置都不動）
+  const c=document.querySelector('#empList .emp-card:not([hidden])');
+  if(c&&empDrawerMode()){ const f=c.querySelector('input'); if(f) f.focus(); }   // 抽屜模式：游標進編輯欄
+}
+function empClose(){ const k0=EMP_SNAP?rowKey(EMP_SNAP.obj):''; if(!empLeaveOk('關閉編輯欄')) return; EMP_OPEN=-1; EMP_SNAP=null; EMP_NOTE=null; empSync(); empFocusBack(k0); }
+function empCancel(){ if(EMP_SAVING||empOpenIdx()<0) return; const nw=EMP_SNAP.isNew, k0=rowKey(EMP_SNAP.obj); empRestore(); empRedraw(); empSync(); toast(nw?'已取消新增':'已還原成打開時的值'); empFocusAfter(k0,'cancel'); }
+/* 取消／儲存之後：按鈕所在的編輯欄整張被重畫，游標會掉到頁面最上面。編輯欄關了或並排顯示 → 回清單那一列（列不在回「＋ 新增同仁」）；手機抽屜還開著（整頁是 inert）→ 留在抽屜裡同一顆按鈕 */
+function empFocusAfter(k,act){
+  if(empModalCard()){ const b=document.querySelector('#empList .emp-card:not([hidden]) [data-act="'+act+'"]'); if(b){ b.focus(); return; } }
+  empFocusBack(k);
+}
+async function empSave(btn){
+  if(EMP_SAVING) return false;   // 已經在存了：連按不送第二次
+  if(empForeign()){ toast(LOAD_INFLIGHT?EMP_LOADING_MSG:EMP_FOREIGN_MSG,true); return false; }
+  try{ const ae=document.activeElement; if(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&ae.closest&&ae.closest('#empList')) ae.blur(); }catch(e){}   // 最後打的字先提交，再鎖
+  /* 從按下那刻（含健保確認框、等同步、代轉排隊與忙碌重試）到回應處理完，整個員工設定區塊鎖住；任何離開路徑（成功、失敗、逾時、結果不明、丟例外）都在 finally 解鎖。
+     送出的是 saveMaster 在送出當下深拷貝的那一份（out.sent），成功後只把那一份記成「已存」——存的期間就算有東西動了 MASTER，也不會被當成已存。 */
+  const sv={st:STORE,m0:MASTER,obj0:EMP_SNAP&&EMP_SNAP.obj}, out={};
+  let r=false;
+  try{ EMP_SAVING=sv; masterEditLock(true); if(btn){ btn.disabled=true; btn.textContent='存取中…'; }   // 取鎖放在 try 裡：取鎖途中丟例外也走 finally 解開（計數在 masterEditLock 第一行就加，finally 一定對得上）
+    r=await saveMaster(null,out); }
+  catch(e){ r=false; toast('儲存失敗：'+String(e&&e.message||e),true); }
+  finally{ EMP_SAVING=null; masterEditLock(false); if(btn&&btn.isConnected){ btn.disabled=false; btn.textContent='儲存'; } }
+  if(r===true){
+    // 只有「還是同一家店、同一份主檔、同一個人」才換基準；基準＝送出去的那一份該列（含存好後後端回的健保 hdep_v），不是回應當下的畫面
+    if(STORE===sv.st&&MASTER===sv.m0&&EMP_SNAP&&EMP_SNAP.obj===sv.obj0&&out.rows&&out.sent){
+      const k=out.rows.indexOf(sv.obj0);
+      if(k>=0&&out.sent[k]){ EMP_SNAP.json=JSON.stringify(out.sent[k]); EMP_SNAP.isNew=false; }
+    }
+    if(typeof empSync==='function') empSync();
+    // 同其他儲存鈕：「✓ 存檔完成」1.8 秒。saveMaster 存完、背景重讀都會重畫編輯欄，所以記下時間讓重畫時也帶著（EMP_SAVED），到時間再把現在畫面上那顆換回「儲存」
+    EMP_SAVED=Date.now()+1800; const k0=EMP_SNAP?rowKey(EMP_SNAP.obj):''; empRedraw(); empFocusAfter(k0,'save');   // 出勤表也重畫：名字、在職、正職／計時都跟剛存好的主檔一致
+    setTimeout(()=>{ document.querySelectorAll('#empList [data-act="save"]').forEach(b=>{ b.classList.remove('done'); b.textContent='儲存'; }); },1800); }
+  else if(sv.obj0&&EMP_SNAP&&EMP_SNAP.obj===sv.obj0){ const k0=rowKey(sv.obj0); empFocusAfter(k0,'save'); }   // 失敗／取消：解鎖後游標回儲存鈕（鎖住時游標被收走），修改還在、仍標「有未儲存的修改」
+  return r;
+}
+/** 主檔要被整份換成新讀來的那一份之前（loadMonth、開頁重讀、同仁名單寫入後重讀）：編輯欄裡的人帶到新的那一列，不讓編輯欄或未存的修改無聲消失。
+ *  ‧ 新增還沒存的列（按了「＋ 新增同仁」）：不論有沒有打字都帶過去；編號跟新讀來的人撞了就改成下一個空號，並在編輯欄上方寫一行說明
+ *  ‧ 沒有未存的修改：換成新讀來的同一個人（認編號），編輯欄維持開著
+ *  ‧ 有未存的修改：只把「使用者改過的格子」帶過去（後端剛填的離職日、停用等其他格子照新的，不被舊值蓋回去）；對不到人就提示 */
+function empSameSt(a,b){ return String(a==null?'':a).toUpperCase()===String(b==null?'':b).toUpperCase(); }
+function empCarry(nm,target){   // target＝新讀來的這份主檔是哪家店的；編輯欄這一列的來源門市（EMP_SNAP.st）跟它不同＝不帶、編輯欄關掉（外部審查擋項 2）
+  if(!Array.isArray(nm)) return;
+  empCommitFocus();   // 還在打的字先提交到現在這份主檔（換掉之前）
+  if(empOpenIdx()<0) return;
+  const snap=EMP_SNAP, cur=snap.obj, was=JSON.parse(snap.json), dirty=JSON.stringify(cur)!==snap.json;
+  if(target!==undefined&&snap.st!==undefined&&!empSameSt(snap.st,target)){
+    if(dirty||snap.isNew) toast('已換到別家店，上一家店編輯欄裡沒存的修改沒有帶過來',true);
+    EMP_OPEN=-1; EMP_SNAP=null; EMP_NOTE=null; return;
+  }
+  if(snap.isNew){
+    const id=String(cur.emp_id==null?'':cur.emp_id).trim();
+    if(id&&nm.some(x=>String(x&&x.emp_id==null?'':x.emp_id).trim()===id)){
+      const nid=empNextId(nm); cur.emp_id=nid; if(!dirty) snap.json=JSON.stringify(cur);
+      EMP_NOTE={k:rowKey(cur),t:'重新讀取後，原本的編號 '+id+' 已被同仁名單帶入的人用掉，這一列改成編號 '+nid+'。'};
+    } else EMP_NOTE=null;
+    nm.push(cur); EMP_OPEN=nm.length-1; return;
+  }
+  const row=nm.find(x=>String(x&&x.emp_id)===String(was.emp_id));
+  if(!row){ if(dirty) toast('重新讀取後找不到「'+String(was.name||'')+'」，編輯欄的修改沒有帶過來',true); EMP_OPEN=-1; EMP_SNAP=null; return; }
+  if(!dirty){ EMP_SNAP={obj:row,json:JSON.stringify(row),isNew:false,st:snap.st}; EMP_OPEN=nm.indexOf(row); return; }
+  if(typeof hSnap==='function') hSnap(row);   // 健保兩欄「讀出時的值」要先記下新讀來的，再套使用者改的（存檔前確認框才看得出有改）
+  const pristine=JSON.stringify(row), sv=v=>JSON.stringify(v===undefined?null:v);
+  Object.keys(cur).forEach(k=>{ if(sv(cur[k])!==sv(was[k])) row[k]=cur[k]; });
+  EMP_SNAP={obj:row,json:pristine,isNew:false,st:snap.st}; EMP_OPEN=nm.indexOf(row);
+}
+/** 背景同步直接改了某一列的某一格（離職日、停用）：那一列正開在編輯欄時，把「打開時的值」也一起換成新的，不然會被當成使用者改的、按「取消」還會把同步結果改回去 */
+function empSnapPatch(row,k,v){
+  if(!EMP_SNAP||EMP_SNAP.obj!==row) return;
+  try{ const o=JSON.parse(EMP_SNAP.json); o[k]=v; EMP_SNAP.json=JSON.stringify(o); }catch(e){}
+}
+function empBankCell(e){   // 清單裡的「匯款帳戶」欄：已設定／還沒設定／讀不到（字照編輯欄裡原本的說法）
+  if(BANKS.loading||BANKS.store!==STORE) return '<span class="mut">讀取中…</span>';
+  const x=BANKS.by&&BANKS.by[String(e.emp_id)];
+  if(!BANKS.by) return '<span class="mut">帳戶讀不到</span>';
+  if(!x) return '<span class="mut">先儲存主檔才能設定</span>';
+  if(x.bank_bad) return '<span class="bad">帳戶資料格式壞了</span>';
+  if(!x.bank) return '<span class="tag blank">還沒設定</span>';
+  return '已設定';
+}
+function empWarnMark(){   // 同仁名單比對有新結果：清單裡的「待確認」小標籤跟著換（只換標籤，不重畫）
+  const el=$('empList'); if(!el) return;
+  el.querySelectorAll('tr.emprow').forEach(tr=>{ const e=MASTER[empIdxByKey(tr.dataset.k)>=0?empIdxByKey(tr.dataset.k):Number(tr.dataset.i)], w=tr.querySelector('[data-role="emp-w"]'); if(!e||!w) return;
+    w.hidden=!SYNC_ITEMS.some(it=>it&&it.row===e&&it.kind==='check'); });
+}
+(function(){
+  const el=$('empList'); if(!el) return;
+  el.addEventListener('click',ev=>{
+    const t=ev.target.closest&&ev.target.closest('[data-act]'); if(!t||!el.contains(t)) return;
+    const a=t.dataset.act;
+    if(a==='open'){ const i=t.dataset.k?empIdxByKey(t.dataset.k):Number(t.dataset.i); if(i<0){ renderEmp(); return; } empOpen(i); }   // 認穩定識別，不靠畫面上的列索引
+    else if(a==='close') empClose();
+    else if(a==='save') empSave(t);
+    else if(a==='cancel') empCancel();
+  });
+  el.addEventListener('keydown',ev=>{
+    if(ev.key==='Escape'&&empOpenIdx()>=0){ ev.stopPropagation(); empClose(); return; }
+    if(ev.key==='Tab'){ const card=empModalCard();   // 抽屜開著：游標只在編輯欄裡繞（最後一個再按 Tab 回第一個，Shift+Tab 反過來）
+      if(card&&card.contains(ev.target)){ const fs=Array.prototype.filter.call(card.querySelectorAll('input,select,textarea,button,[tabindex]:not([tabindex="-1"])'),x=>!x.disabled&&x.offsetParent!==null);
+        if(fs.length){ const i=fs.indexOf(document.activeElement), n=fs.length;   // 自己算下一個（Safari 預設 Tab 不會停在按鈕上，靠瀏覽器原本的順序鎖不住）
+          ev.preventDefault(); fs[i<0?(ev.shiftKey?n-1:0):(i+(ev.shiftKey?n-1:1))%n].focus(); } } return; }
+    if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches&&ev.target.matches('tr.emprow')){ ev.preventDefault(); const i=ev.target.dataset.k?empIdxByKey(ev.target.dataset.k):Number(ev.target.dataset.i); if(i<0){ renderEmp(); return; } empOpen(i); }
+  });
+  el.addEventListener('change',empDirtyUi);
+  /* 輸入欄的 onchange 寫的是 MASTER[列索引]：背景同步重讀、插列後，畫面上的索引可能已不是原來那個人。在欄位自己的 onchange 之前先核對這張編輯欄的識別，
+     對不上就擋下來（不寫、不寫到別人身上）、重畫、提示——不會無聲寫錯，也不會無聲吃掉（有提示）。 */
+  el.addEventListener('change',ev=>{
+    const t=ev.target, card=t&&t.closest&&t.closest('.emp-card'); if(!card) return;
+    if(EMP_SAVING||empForeign()){ ev.stopImmediatePropagation(); ev.stopPropagation(); empEditStop(); renderEmp(); empSync(); return; }   // 儲存中、或畫面上的主檔不是這家店的：這一格不寫（外部審查擋項 1、2）
+    if(rowKey(MASTER[Number(card.dataset.i)])===card.dataset.k) return;
+    ev.stopImmediatePropagation(); ev.stopPropagation();
+    toast('同仁名單剛更新，這一格的修改沒有套用，請重新輸入一次',true); renderEmp(); empSync();
+  },true);
+})();
+window.addEventListener('beforeunload',function(e){   // 關頁面／重新整理：編輯欄有沒存的修改也問一次（瀏覽器原生確認框）
+  if(!empDirty()) return;
+  e.preventDefault(); e.returnValue='';
+});
 /* 健保眷屬人數（health_dep，主管 2026-12-07：「眷屬上限只能填三個人」「從12月開始」）。
    只收空白或 0、1、2、3（全形數字照轉）；4 以上、負數、小數、文字 → 存檔前擋下（後端 payMasterDepBad_ 同一條，是最後防線）。
    hdepVal：合格回 '' 或 0～3，不合格回 null。hdepNote：欄位下方小字（扣款試算；不合格、有眷屬但健保費空白 → 紅字）。
@@ -3407,30 +3965,82 @@ function hSnap(e){ if(e&&typeof e==='object'&&!HORIG.has(e)) HORIG.set(e,{ins:e.
 function renderEmp(){
   // 在職但底薪、時薪都空白（差異清單「帶入」的新人就是這樣）：結算會是 0 元，標紅提醒（2026-10-29；放在函式裡，output-escaping 測試會單獨抽 renderEmp 跑）
   function empPayBlank(e){ return (String(e.active)==='true'||e.active===true)&&!n(e.base)&&!n(e.wage); }
+  if(typeof empGuardUi==='function') empGuardUi();   // 主檔是不是這家店的：鎖與提示跟著（切店讀取失敗、讀取中、被作廢）
   // 未連打卡的門市：從名冊建立按不了，明講原因
   const bb=$('bootstrapBtn');
   if(bb){ bb.disabled=!HAS_CLOCK; bb.title=HAS_CLOCK?'':'此門市尚未連結打卡系統，請用「＋ 新增同仁」手動建立'; }
-  $('empList').innerHTML=MASTER.map((e,i)=>{
+  /* 2026-12-16 改版：#empList＝一人一行清單（點一行開右邊編輯欄）＋每人一張編輯欄（同時間只開一張，其餘 hidden）。
+     編輯欄的欄位、onchange 與改版前完全相同（欄位一個不少，仍寫進 MASTER[i]）；清單與編輯欄的開關用 data-act 交給 #empList 的事件委派（這個函式的輸出裡不放 onclick）。
+     注意：整個函式最後一句必須維持「…}).join('');」，既有測試會用這個結尾切出 renderEmp 來跑。 */
+  if(typeof empCommitFocus==='function') empCommitFocus();   // 還沒離焦的字先提交，整個重畫不會把它吃掉（對不上列就不寫）
+  const open=(typeof empOpenIdx==='function')?empOpenIdx():-1;
+  const rk=e=>(typeof rowKey==='function')?rowKey(e):'';   // 每一列的穩定識別（清單列、編輯欄都帶，點選與輸入前核對）
+  const dirtyNow=(typeof empDirty==='function')&&open>=0&&empDirty();   // 重畫時「有未儲存的修改」標籤要跟著現況（以前重畫後會消失）
+  const noteFx=(typeof EMP_NOTE!=='undefined'&&EMP_NOTE)?EMP_NOTE:null;
+  const savedFx=(typeof EMP_SAVED!=='undefined')&&EMP_SAVED>Date.now();   // 剛存好 1.8 秒內重畫，「儲存」鈕仍顯示「✓ 存檔完成」
+  const money=v=>(Math.round(n(v))||0).toLocaleString('zh-TW');   // 同 nf（測試沙盒沒有 nf）
+  const dash=v=>n(v)?money(v):'—';
+  const ymNow=(typeof ym==='function')?String(ym()):'';
+  const syncItems=(typeof SYNC_ITEMS!=='undefined'&&Array.isArray(SYNC_ITEMS))?SYNC_ITEMS:[];
+  const bankCell=e=>(typeof empBankCell==='function')?empBankCell(e):'';
+  const cnt=$('empCnt'); if(cnt) cnt.textContent='在職 '+MASTER.filter(e=>String(e.active)==='true').length+' 人';
+  const rows=MASTER.map((e,i)=>{
+    const ft=isFT(e), on=String(e.active)==='true';
+    const dep=(typeof hdepVal==='function')?(hdepVal(e.health_dep)||0):0, H=Math.round(n(e.health_ins));
+    const hv=(ymNow>='2026-12'||!ymNow)&&dep>0?H*(1+dep):H;   // 每月健保扣款：跟試算同一個算法（本人 × (1＋眷屬) 口，2026-12 起；hdepNote 小字同）
+    const hd=String(e.hire_date||'').slice(0,10).replace(/-/g,'/');
+    const warn=syncItems.some(it=>it&&it.row===e&&it.kind==='check');
+    return `<tr class="emprow${i===open?' cur':''}${on?'':' off'}" data-act="open" data-i="${i}" data-k="${rk(e)}" tabindex="0" role="button" aria-label="編輯 ${esc(e.name||'（未命名）')}">
+      <td class="l rn"><b>${esc(e.name||'（未命名）')}</b><span class="tag ${ft?'ft':'pt'}">${ft?'正職':'計時'}</span>${on?'':'<span class="tag off">停用</span>'}<span class="tag emp-w" data-role="emp-w"${warn?'':' hidden'}>待確認</span>${empPayBlank(e)?'<span class="tag blank">金額未填</span>':''}
+        <small class="rsub">${esc(e.emp_id||'')}${hd?'・到職 '+esc(hd):''}</small></td>
+      <td>${ft?dash(e.base):'—'}</td><td>${ft?'—':dash(e.wage)}</td><td>${dash(e.job_allow)}</td><td>${dash(e.labor_ins)}</td><td>${hv?money(hv):'—'}</td>
+      <td class="l bk" data-role="emp-bank-cell" data-i="${i}" data-k="${rk(e)}">${bankCell(e)}</td></tr>`;
+  }).join('');
+  const list=`<div class="card emp-listcard"><div class="scroll"><table class="emp-tbl">
+    <thead><tr><th class="l">同仁</th><th>底薪</th><th>時薪</th><th>職務加給</th><th>勞保</th><th>健保</th><th class="l">匯款帳戶</th></tr></thead>
+    <tbody>${rows||'<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:30px">還沒有同仁。按「從打卡名冊建立」或「＋ 新增同仁」。</td></tr>'}</tbody></table></div></div>
+    <div class="emp-back" data-act="close"></div>`;
+  // 編輯欄分四段：薪資／扣項／公司負擔／日期與帳戶；EF 裡有、四段沒列到的欄位自動加在最下面「其他」（欄位一個不少）
+  const SECT=[['薪資',['name','wage','base','ot_rate','skill_allow','job_allow','night_allow','mgr_allow','attend_cap','meal_allow','yearend_months']],
+    ['扣項',['labor_ins','health_ins','health_dep','group_ins','pension','dormitory']],
+    ['公司負擔',['co_labor','co_health','co_pension']],
+    ['日期與帳戶',['hire_date','leave_date']]];
+  const listed=[].concat.apply([],SECT.map(x=>x[1]));
+  const SECT_ALL=SECT.concat([['其他',EF.map(x=>x[0]).filter(k=>listed.indexOf(k)<0)]]);
+  $('empList').innerHTML=list+MASTER.map((e,i)=>{
     typeof hSnap==='function'&&hSnap(e);   // 記下健保兩欄讀出時的值（存檔前確認框用；output-escaping、health-dep 測試只抽 renderEmp，沒有 hSnap 就跳過）
     const ft=isFT(e);
-    return `<div class="card" style="background:#fdfcfb">
-      <div class="row" style="margin-bottom:12px">
-        <span style="font-size:calc(12px * var(--fz));color:var(--muted);font-weight:700">編號</span>
-        <input type="text" value="${esc(e.emp_id||'')}" style="width:calc(96px * var(--fz));text-align:left"
-          onchange="MASTER[${i}].emp_id=this.value.trim()">
-        <b style="font-size:calc(15px * var(--fz))">${esc(e.name||'（未命名）')}</b>
-        ${empPayBlank(e)?'<span class="tag" style="background:#c0392b;color:#fff">金額未填：底薪、時薪都空白，結算會是 0 元</span>':''}
-        <label style="font-size:calc(12.5px * var(--fz))"><input type="checkbox" ${ft?'checked':''}
-          onchange="MASTER[${i}].is_full_time=this.checked?'true':'false';renderEmp();renderAtt()"> 正職</label>
-        <label style="font-size:calc(12.5px * var(--fz))"><input type="checkbox" ${String(e.active)==='true'?'checked':''}
-          onchange="MASTER[${i}].active=this.checked?'true':'false';renderEmp();renderAtt()"> 在職</label>
-      </div><div class="grid2">`+
-      EF.filter(([k])=>!( (!ft&&['base','ot_rate','attend_cap','meal_allow','skill_allow','job_allow','night_allow','mgr_allow'].includes(k))
-                        || (ft&&k==='wage') ))
-        .map(([k,lb,ty])=>`<div class="fld"><label>${lb}</label>
+    const show=([k])=>!( (!ft&&['base','ot_rate','attend_cap','meal_allow','skill_allow','job_allow','night_allow','mgr_allow'].includes(k))
+                        || (ft&&k==='wage') );
+    const field=([k,lb,ty])=>`<div class="fld"><label>${lb}</label>
           <input type="${ty==='dep'?'text':(ty||'number')}"${ty==='dep'?' inputmode="numeric" placeholder="0～3"':''} value="${esc(e[k]??'')}"
-            onchange="MASTER[${i}]['${k}']=${ty==='text'||ty==='date'||ty==='dep'?'this.value':'n(this.value)'}${k==='health_dep'||k==='health_ins'?`;hdepNoteUpd(${i})`:''}"></div>`).join('')+
-      `</div><div id="hdepNote${i}" style="font-size:calc(12.5px * var(--fz));color:var(--muted);margin-top:6px">${typeof hdepNote==='function'?hdepNote(e):''}</div>`+(typeof empBankHtml==='function'?empBankHtml(e,i):'')+'</div>';
+            onchange="MASTER[${i}]['${k}']=${ty==='text'||ty==='date'||ty==='dep'?'this.value':'n(this.value)'}${k==='health_dep'||k==='health_ins'?`;hdepNoteUpd(${i})`:''}"></div>`;
+    const sec=SECT_ALL.map(([title,keys])=>{
+      const fs=keys.map(k=>EF.find(x=>x[0]===k)).filter(f=>f&&show(f));
+      if(!fs.length&&title!=='日期與帳戶') return '';
+      return `<h3 class="ec-h">${title}</h3><div class="grid2 ec-g">${fs.map(field).join('')}</div>`
+        +(title==='扣項'?`<div id="hdepNote${i}" class="ec-note">${typeof hdepNote==='function'?hdepNote(e):''}</div>`:'')
+        +(title==='日期與帳戶'?(typeof empBankHtml==='function'?empBankHtml(e,i):''):'');
+    }).join('');
+    return `<div class="card emp-card" data-i="${i}" data-k="${rk(e)}"${i===open?'':' hidden'}>
+      <div class="ec-head"><div class="ec-t"><b>${esc(e.name||'（未命名）')}</b><span class="ec-sub">${esc(e.emp_id||'')}・${ft?'正職':'計時'}</span><span class="ec-dirty" data-role="emp-dirty"${i===open&&dirtyNow?'':' hidden'}>有未儲存的修改</span></div>
+        <button type="button" class="ec-x" data-act="close" aria-label="關閉編輯欄">✕</button></div>
+      ${noteFx&&noteFx.k===rk(e)?`<div class="ec-note ec-carry" data-role="emp-note" role="status">${esc(noteFx.t)}</div>`:''}
+      <div class="ec-body">
+        <div class="row ec-top">
+          <span style="font-size:calc(12px * var(--fz));color:var(--muted);font-weight:700">編號</span>
+          <input type="text" value="${esc(e.emp_id||'')}" style="width:calc(96px * var(--fz));text-align:left"
+            onchange="MASTER[${i}].emp_id=this.value.trim()">
+          <label style="font-size:calc(12.5px * var(--fz))"><input type="checkbox" ${ft?'checked':''}
+            onchange="MASTER[${i}].is_full_time=this.checked?'true':'false';renderEmp();renderAtt()"> 正職</label>
+          <label style="font-size:calc(12.5px * var(--fz))"><input type="checkbox" ${String(e.active)==='true'?'checked':''}
+            onchange="MASTER[${i}].active=this.checked?'true':'false';renderEmp();renderAtt()"> 在職</label>
+          ${empPayBlank(e)?'<span class="tag" style="background:#c0392b;color:#fff">金額未填：底薪、時薪都空白，結算會是 0 元</span>':''}
+        </div>
+        ${sec}
+      </div>
+      <div class="ec-act"><button type="button" class="btn${i===open&&savedFx?' done':''}" data-act="save">${i===open&&savedFx?'✓ 存檔完成':'儲存'}</button><button type="button" class="btn ghost" data-act="cancel">取消</button></div>
+    </div>`;
   }).join('');
 }
 /* ═════ 匯款帳戶（2026-12-09，管理系統匯款清單「薪資」分頁用；docs/remit-salary/progress.md）═════
@@ -3450,7 +4060,8 @@ async function loadEmpBanks(force){
   if(r&&r.ok&&Array.isArray(r.rows)) r.rows.forEach(x=>{ by[String(x.emp_id)]=x; });
   BANKS={store:st,by:(r&&r.ok)?by:null,loading:false,err:(r&&r.ok)?'':((r&&r.error)||'讀不到')};
   /* 只換每張卡片的帳戶那一行（不整個 renderEmp：正在打字、還沒離焦的欄位不會被洗掉） */
-  if(typeof document!=='undefined') document.querySelectorAll('[data-role="emp-bank"]').forEach(el=>{ const i=Number(el.dataset.i); if(MASTER[i]) el.outerHTML=empBankHtml(MASTER[i],i); });
+  if(typeof document!=='undefined') document.querySelectorAll('[data-role="emp-bank"]').forEach(el=>{ const i=el.dataset.k?empIdxByKey(el.dataset.k):Number(el.dataset.i); if(i>=0&&MASTER[i]) el.outerHTML=empBankHtml(MASTER[i],i); });
+  if(typeof document!=='undefined') document.querySelectorAll('[data-role="emp-bank-cell"]').forEach(el=>{ const i=el.dataset.k?empIdxByKey(el.dataset.k):Number(el.dataset.i); if(i>=0&&MASTER[i]&&typeof empBankCell==='function') el.innerHTML=empBankCell(MASTER[i]); });   // 清單裡的帳戶欄（2026-12-16 改版）
 }
 function empBankHtml(e,i){
   if(BANKS.store!==STORE&&!BANKS.loading) setTimeout(()=>loadEmpBanks(),0);
@@ -3463,11 +4074,12 @@ function empBankHtml(e,i){
   else if(!x.bank) t='<span style="color:#c0392b">還沒設定</span>';
   else t=esc(bankText(x.bank));
   const can=!!(BANKS.by&&x);
-  return `<div class="row" style="margin-top:10px;font-size:calc(12.5px * var(--fz));gap:8px" data-role="emp-bank" data-i="${i}">
+  return `<div class="row" style="margin-top:10px;font-size:calc(12.5px * var(--fz));gap:8px" data-role="emp-bank" data-i="${i}" data-k="${(typeof rowKey==='function')?rowKey(e):''}">
     <span style="color:var(--muted);font-weight:700">匯款帳戶</span><span>${t}</span>
-    ${can?`<button type="button" class="btn ghost" style="padding:3px 10px;font-size:calc(12px * var(--fz))" onclick="openBankBox(${i})">設定帳戶</button>`:''}</div>`;
+    ${can?`<button type="button" class="btn ghost" style="padding:3px 10px;font-size:calc(12px * var(--fz))" onclick="openBankBox(${i},'${(typeof rowKey==='function')?rowKey(e):''}')">設定帳戶</button>`:''}</div>`;
 }
-function openBankBox(i){
+function openBankBox(i,k){
+  if(k&&rowKey(MASTER[i])!==k) i=empIdxByKey(k);   // 畫面上的列索引過期（名單剛更新）：用穩定識別找回那個人，找不到就不開
   const e=MASTER[i]; if(!e) return;
   const x=BANKS.by&&BANKS.by[String(e.emp_id)]; if(!x) return;
   const old=x.bank||null, st=STORE, id=String(e.emp_id);
@@ -3521,30 +4133,35 @@ let MSYNC_RUN=null, MASTER_WAIT=false;
    用容器的 inert 屬性（renderEmp 重建裡面的內容後仍有效），不逐欄 disabled；opacity 沿用停用的灰階樣式（同 .btn:disabled）。解鎖一定在 finally。 */
 function masterEditLock(on){
   if(typeof document==='undefined') return;
+  if(on!=null&&typeof MASTER_LK!=='undefined'){ LK_N=Math.max(0,LK_N+(on?1:-1)); MASTER_LK=LK_N>0; }   // 計數：「按下儲存」與「等同步」可以疊著鎖，內層放開不會把外層還在鎖的解掉；不帶參數＝只依目前狀態重算
+  /* 手機編輯欄抽屜（empModalSync）也用 inert，主檔不是這家店的（EMP_FOREIGN）也鎖：三邊各記各的，任何一邊放開都不會把另一邊還在鎖的解掉 */
+  const lk=(typeof MASTER_LK!=='undefined')?MASTER_LK:!!on, hold=!!(lk||(typeof EMP_FOREIGN!=='undefined'&&EMP_FOREIGN));
   ['p-emp','staffSync'].forEach(id=>{ const el=document.getElementById(id); if(!el) return;
-    if(on){ el.setAttribute('inert',''); el.style.opacity='.6'; } else { el.removeAttribute('inert'); el.style.opacity=''; } });
+    if(hold){ el.setAttribute('inert',''); el.style.opacity='.6'; } else { if(!(typeof DRAWER_INERT!=='undefined'&&DRAWER_INERT.has(el))) el.removeAttribute('inert'); el.style.opacity=''; } });
 }
 async function saveMasterAfterSync(btn){
+  const sink=arguments[1];   // 選用，見 saveMaster 的 out（這裡 out 是同步結果，不能同名）
   const run=MSYNC_RUN, st=STORE, m0=MASTER, label='儲存主檔';
   MASTER_WAIT=true;
   if(btn){btn.disabled=true;btn.classList.remove('done');btn.textContent='存取中…';}
   /* 鎖之前先讓還有焦點的欄位提交：使用者按了儲存，最後打的字就是要存的。滑鼠點按鈕通常會先離焦；Safari 點按鈕不會移走焦點、change 不會觸發，所以這裡明確 blur（blur 會同步觸發 change）。 */
   try{ const ae=typeof document!=='undefined'?document.activeElement:null; if(ae&&ae.closest&&ae.closest('#p-emp')&&typeof ae.blur==='function') ae.blur(); }catch(e){}
-  masterEditLock(true);
   try{
+    masterEditLock(true);   // 取鎖放在 try 裡（同 empSave）
     const back=()=>{ if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} };
     let out;
     try{ out=await run.p; } finally{ MASTER_WAIT=false; }
-    if(out!=='ok'){ if(MASTER===m0&&STORE===st) MASTER_ST=''; toast(SAVE_UNSURE_MSG,true); back(); return false; }
+    if(out!=='ok'){ if(MASTER===m0&&STORE===st){ MASTER_ST=''; if(typeof empGuardUi==='function') empGuardUi(); } toast(SAVE_UNSURE_MSG,true); back(); return false; }
     if(STORE!==st||MASTER!==m0||MASTER_ST!==st){ toast(SAVE_UNSURE_MSG,true); back(); return false; }
-    const r=await saveMaster(btn);   // 同步已結束：照一般路徑再檢查一次（讀取在途、別的寫入）
+    const r=await saveMaster(btn,sink);   // 同步已結束：照一般路徑再檢查一次（讀取在途、別的寫入）
     if(r===false) back();
     return r;
-  } finally{ masterEditLock(false); }
+  } finally{ MASTER_WAIT=false; masterEditLock(false); }   // 外審第3輪小3：取鎖丟例外時也不留下 MASTER_WAIT
 }
 async function saveMaster(btn){
+  const out=arguments[1];   // out（選用）：empSave 傳進來，拿回「實際送出的那一份」{sent:深拷貝, rows:送出當下的列物件, src:送出當下的主檔陣列}
   if(MASTER_WAIT){ toast('存取中…',true); return false; }   // 已經在等同步了：連按不送第二次
-  if(MSYNC_RUN&&MSYNC_RUN.st===syncCurStore()&&WRITING===1&&!readBusy()) return saveMasterAfterSync(btn);
+  if(MSYNC_RUN&&MSYNC_RUN.st===syncCurStore()&&WRITING===1&&!readBusy()) return saveMasterAfterSync(btn,out);
   if(loadingStop()) return false;   // 規則一
   if(dataStop(MASTER_ST!==STORE,SAVE_UNSURE_MSG)) return false;   // 主檔是別店的或沒讀到：不送（後端整店取代，2026-11-23）
   // 健保眷屬人數（2026-12-07）：只收空白或 0～3 的整數，不合就不送（後端 payMasterDepBad_ 是最後防線）。寫在這裡面：有測試只抽 saveMaster 出來跑
@@ -3567,9 +4184,13 @@ async function saveMaster(btn){
   return saveFX(btn,'儲存主檔',async()=>{
     writeFence();   // 寫入柵欄（送出時，2026-11-23）
     const sentM=MASTER;
-    const r=await wpost('payroll_master_set',{master:MASTER});
-    // 健保兩欄存好後的值（後端 payHdepTokMap_，Codex 2026-12-11 擋項②）：換上，同一頁再存才不會被當成舊分頁；回應沒帶＝沒人填眷屬（或舊後端）→ 拿掉
-    if(r.ok) sentM.forEach(e=>{ if(!e) return; const t=r.hdep_v&&r.hdep_v[String(e.emp_id==null?'':e.emp_id).trim()]; if(t) e.hdep_v=t; else delete e.hdep_v; if(typeof HORIG!=='undefined') HORIG.delete(e); });   // 存好＝新的「讀出時的值」，下面 renderEmp 重記
+    /* 送出當下深拷貝（外部審查擋項 1）：送出去的就是這份拷貝。嵌入模式代轉排隊、忙碌重試會隔一陣子才真的送（甚至重送），以前送的是會被改動的 MASTER 參照，後面的修改可能一起被送出。
+       內容與以前逐字相同（JSON 序列化結果一樣）；成功後要記成「已存」的也是這一份，不是回應當下的畫面。 */
+    const sent=JSON.parse(JSON.stringify(sentM));
+    if(out){ out.sent=sent; out.rows=sentM.slice(); out.src=sentM; }
+    const r=await wpost('payroll_master_set',{master:sent});
+    // 健保兩欄存好後的值（後端 payHdepTokMap_，Codex 2026-12-11 擋項②）：換上，同一頁再存才不會被當成舊分頁；回應沒帶＝沒人填眷屬（或舊後端）→ 拿掉（送出的拷貝同步換，之後拿它當「已存」的基準）
+    if(r.ok) sentM.forEach((e,i)=>{ if(!e) return; const t=r.hdep_v&&r.hdep_v[String(e.emp_id==null?'':e.emp_id).trim()], c=sent[i]; if(t) e.hdep_v=t; else delete e.hdep_v; if(c&&typeof c==='object'){ if(t) c.hdep_v=t; else delete c.hdep_v; } if(typeof HORIG!=='undefined') HORIG.delete(e); });   // 存好＝新的「讀出時的值」，下面 renderEmp 重記
     if(!r.ok){toast('儲存失敗：'+(r.message||r.error||''),true);return false}
     writeFence();   // 寫入柵欄（成功時）
     renderEmp();toast('主檔已儲存');return true;
@@ -3685,8 +4306,8 @@ async function autoSyncMaster1(st,r,run){
       if(x.kind==='leave'){
         const cur=d10(e.leave_date);
         if(cur!==d10(x.leave_date)&&cur!==d10(x.old)){ run.out='unsure'; if(waiting) return; }   // 使用者改過這一格：等著儲存時不蓋掉
-        e.leave_date=x.leave_date;
-      } else if(x.kind==='stop') e.active='false'; });
+        e.leave_date=x.leave_date; if(typeof empSnapPatch==='function') empSnapPatch(e,'leave_date',e.leave_date);   // 這一列正開在編輯欄：同步結果算「原本的值」，不算使用者改的
+      } else if(x.kind==='stop'){ e.active='false'; if(typeof empSnapPatch==='function') empSnapPatch(e,'active','false'); } });
     renderEmp(); renderAtt(); vClear();
   } else run.out='unsure';   // 後端有寫入、但這份畫面主檔不是這家店的（MASTER_ST 與 st 大小寫／空字串寫法不同、或還沒讀到）＝併不進去：等著儲存的人不能送，否則整店取代會把新人、離職日、停用蓋掉
   const nStop=ch.filter(x=>x.kind==='stop').length, nLeave=ch.filter(x=>x.kind==='leave').length;
@@ -3717,13 +4338,16 @@ function renderStaffSync(){
   SYNC_ITEMS=d.items;
   const cnt={new:0,stop:0,check:0,nm:0}; d.items.forEach(it=>{cnt[it.kind==="reactivate"?"new":(it.kind==="name"?"nm":it.kind)]++});
   box.style.display='';
-  const head=`<div class="row" style="gap:14px;align-items:center;flex-wrap:wrap">
-    <b style="font-size:calc(15px * var(--fz))">同仁名單 ${d.n} 人／薪資主檔 ${d.m} 人</b>
-    ${d.items.length?`<span style="font-size:calc(13px * var(--fz))">新人 <b>${cnt.new}</b>・該停用 <b>${cnt.stop}</b>・待確認 <b>${cnt.check}</b>・姓名不一致 <b>${cnt.nm}</b></span>
-      <button class="btn ghost" style="padding:5px 12px" onclick="SYNC_OPEN=!SYNC_OPEN;renderStaffSync()">${SYNC_OPEN?'收起':'看清單'}</button>`
-      :'<span style="color:var(--ok);font-size:calc(13px * var(--fz));font-weight:800">✓ 對得上</span>'}
-    ${MSYNC&&!MSYNC.error?`<span style="font-size:calc(13px * var(--fz));color:var(--muted)">自動同步：要人工確認 <b>${(MSYNC.flags||[]).length}</b>・本月自動異動 <b>${(MSYNC.recent||[]).filter(x=>String(x.ym)===String(ym())).length}</b></span>`:''}
-    <button class="btn ghost" style="padding:5px 12px" onclick="loadStaffSync(true)">重新比對</button></div>`;
+  SYNC_CNT={key:SYNC_KEY,check:cnt.check,nw:cnt.new,stop:cnt.stop,nm:cnt.nm}; if(typeof topUiSoon==='function') topUiSoon(); if(typeof empWarnMark==='function') empWarnMark();   // 進度條「員工設定」那格要用的比對數字
+  /* 一行藍底提示（2026-12-16 改版）：同仁名單 N 人／薪資主檔 M 人　X 人待確認，Y 人姓名不一致＋「看清單 ›」（展開原本整塊內容與每顆按鈕）＋「重新比對」；新人、該停用的人數有才寫 */
+  const head=`<div class="syncline">
+    <b class="sl-t">同仁名單 ${d.n} 人／薪資主檔 ${d.m} 人</b>
+    ${d.items.length?`<span class="sl-c">${cnt.new?`新人 <b>${cnt.new}</b> 人，`:''}${cnt.stop?`該停用 <b>${cnt.stop}</b> 人，`:''}<b>${cnt.check}</b> 人待確認，<b>${cnt.nm}</b> 人姓名不一致</span>`
+      :'<span class="sl-c" style="color:var(--ok);font-weight:800">✓ 對得上</span>'}
+    ${MSYNC&&!MSYNC.error?`<span class="sl-c" style="color:var(--muted)">自動同步：要人工確認 <b>${(MSYNC.flags||[]).length}</b>・本月自動異動 <b>${(MSYNC.recent||[]).filter(x=>String(x.ym)===String(ym())).length}</b></span>`:''}
+    <span class="hd-sp"></span>
+    ${d.items.length?`<button type="button" class="hint-btn" aria-expanded="${SYNC_OPEN?'true':'false'}" onclick="SYNC_OPEN=!SYNC_OPEN;renderStaffSync()">${SYNC_OPEN?'收起 ‹':'看清單 ›'}</button>`:''}
+    <button type="button" class="hint-btn" onclick="loadStaffSync(true)">重新比對</button></div>`;
   const ms=msyncHtml(MSYNC,ym());
   // 清單收起來時：同步失敗、要人工確認的一定顯示；最近異動要按「看清單」（沒有差異、沒有按鈕可按時直接列）
   if(!SYNC_OPEN||!d.items.length){ box.innerHTML=head+(d.items.length?msyncHtml(MSYNC,ym(),true):ms); return; }
@@ -3765,6 +4389,7 @@ function syncStoreGuard(st){
 }
 async function syncWrite(btn,label,st,mutate){
   if(loadingStop()) return;   // 規則一
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 同 syncAdd（確認框開著時狀態變了也擋）
   if(SYNC_BUSY) return; SYNC_BUSY=true;
   WRITING++;   // 名冊同步「先讀主檔→寫回→再讀」整段都算寫入在途：中間不可以有別的使用者寫入插進來（2026-11-23）
   if(btn){btn.disabled=true;btn.textContent='處理中…';}
@@ -3782,11 +4407,14 @@ async function syncWrite(btn,label,st,mutate){
     if(st!==syncCurStore()){ toast(msg+'（已寫入 '+st+'；目前畫面是別家店）'); return; }
     const g2=await post('payroll_master_get',{store:st});
     if(st!==syncCurStore()){ toast(msg+'（已寫入 '+st+'；目前畫面是別家店）'); return; }   // 等重讀時切了店：不把這家店的主檔換進現在這家店的畫面（MASTER_ST 會誤放行，2026-11-23）
-    MASTER=g2.ok&&Array.isArray(g2.master)?g2.master:rows;
+    const nm2=g2.ok&&Array.isArray(g2.master)?g2.master:rows;
+    if(typeof empCarry==='function') empCarry(nm2,st);   // 編輯欄裡沒存的修改／新增還沒存的列帶到新讀來的主檔，不無聲消失（也不會被一起存出去：這裡存的是後端讀回來的那份）
+    MASTER=nm2;
     renderEmp(); renderAtt(); vClear(); renderStaffSync(); toast(msg);
   } finally { WRITING--; if(WRITE_WAITERS.length) setTimeout(wakeWriteWaiters,0); SYNC_BUSY=false; if(btn&&btn.isConnected){btn.disabled=false;btn.textContent=label;} }   // 每次結束都喚醒（別家店的自動同步還在途時，排隊的月資料讀取也要能重新判斷，2026-12-07）
 }
 function syncAdd(i,btn){
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 儲存中、或畫面上的主檔不是這家店的：不帶入（外部審查擋項 1、2）
   const it=SYNC_ITEMS[i]; if(!it||it.block) return;
   const st=it.store;   // 按下當下記住：這筆是哪一家店的差異
   if(!syncStoreGuard(st)) return;
@@ -3799,7 +4427,7 @@ function syncAdd(i,btn){
   if(!confirm((it.kind==='reactivate'?'把「'+p.name+'」在薪資主檔重新啟用？\n到職日改成 '+backDay+'、清掉舊的離職日。':'把「'+p.name+'」帶入 '+st+' 的薪資主檔？')
     +'\n\n編號 '+p.emp_id+'・'+(ft?'正職':'計時')+'（依職稱「'+(p.title_name||p.title)+'」）'+(p.hire_date?'・到職 '+p.hire_date:'')
     +'\n底薪／時薪、加班費率、勞健保等金額都留空，請到「員工設定」填好後按「儲存主檔」。'
-    +'\n\n⚠ 員工設定頁如果有還沒儲存的修改，會被重新載入蓋掉。')) return;
+    +'\n\n員工設定編輯欄裡還沒儲存的修改會留在編輯欄，不會跟著存進去（要存請按編輯欄的「儲存」）。')) return;
   if(!syncStoreGuard(st)) return;   // 確認框開著時切了門市
   return syncWrite(btn,it.kind==='reactivate'?'重新啟用':'帶入',st,rows=>{
     const ex=rows.find(e=>String(e.emp_id||'').trim()===p.emp_id);
@@ -3825,6 +4453,7 @@ function syncAskDay(q,def){
   return t;
 }
 function syncStop(i,btn){
+  if(typeof empEditStop==='function'&&empEditStop()) return;   // 同 syncAdd
   const it=SYNC_ITEMS[i]; if(!it||it.kind!=='stop') return;
   const st=it.store;
   if(!syncStoreGuard(st)) return;
@@ -3835,7 +4464,7 @@ function syncStop(i,btn){
   if(!confirm('把「'+e.name+'」（編號 '+e.emp_id+'）在薪資主檔停用？\n\n原因：'+it.why
     +'\n\n取消「在職」勾選、離職日填 '+lastDay+'，不刪資料。'
     +'\n⚠ 停用後，之後解鎖重算的月份就不會再算到這個人。'
-    +'\n⚠ 員工設定頁如果有還沒儲存的修改，會被重新載入蓋掉。')) return;
+    +'\n員工設定編輯欄裡還沒儲存的修改會留在編輯欄，不會跟著存進去（要存請按編輯欄的「儲存」）。')) return;
   if(!syncStoreGuard(st)) return;
   return syncWrite(btn,'停用',st,rows=>{
     const ex=rows.find(x=>String(x.emp_id||'').trim()===String(e.emp_id||'').trim()&&String(x.name)===String(e.name));
@@ -3973,6 +4602,7 @@ function applyHol(list,resp){   // resp＝整包回應（payroll_master_get／pa
   if(Array.isArray(list)) list.forEach(h=>{ if(h&&h.ym!=null) add(String(h.ym),h); });
   else if(list) Object.keys(list).forEach(k=>add(k,{red_days:list[k]}));   // 相容舊物件格式 {ym:red_days}
   if(resp&&resp.hol_source==='mini') holMiniUi(resp);
+  if(typeof topUiSoon==='function') topUiSoon();   // 紅字天數變了：進度條「參數設定」那格
 }
 /* 節日表改由營運系統發布（後端 PAY_HOL_SOURCE=mini 才會回 hol_source:'mini'，2026-11-24）：
    說明段落換成新說法、紅字天數表上方顯示版本行；共用登入（有門市範圍、不呼叫 syncHol）也從 payroll_master_get 拿到同一份。開關預設時這裡不會被呼叫。 */
@@ -4688,6 +5318,188 @@ async function exportOplogExcel(){
   toast('已匯出 Excel（'+list.length+' 筆）');
 }
 
+let TOPUI_T=0;
+function topUiNow(){ if(TOPUI_T){ clearTimeout(TOPUI_T); TOPUI_T=0; } try{ topUiRender(); }catch(e){} }   // 立刻重畫（切店、換月用：資料的身分變了，這一刻起畫面不能再寫上一個店月的狀態字）
+function topUiSoon(){ if(TOPUI_T) return; TOPUI_T=setTimeout(()=>{ TOPUI_T=0; try{ topUiRender(); }catch(e){} },0); }   // 同一輪的多次通知合成一次重畫
+/** 薪資總覽「明細 ›」：打開那位同仁的薪資單（7 薪資單分頁）。嵌入時請管理系統切（網址跟著變），獨立網址直接切 */
+function goSlip(empId){
+  if(EMBED&&(STEPS_CAN===null||STEPS_CAN.indexOf('slip')<0)) return;   // 舊管理系統殼（沒回 dzy-payroll-steps）或沒有薪資單權限：本頁切不過去，連薪資單的選人也不改（外部審查小問題 5）
+  const sel=$('slipSel'); if(sel&&RESULTS.some(r=>String(r.emp_id)===String(empId))){ sel.value=String(empId); renderSlip(); }
+  if(EMBED){ topUiGo('slip'); return; }
+  const b=document.querySelector('#nav button[data-p="slip"]'); if(b) b.click();
+}
+/* ═════ 頁頂：8 步進度條＋右邊小連結（2026-12-16 薪酬計算改版；只改畫面，不碰任何計算、不發任何請求）═════
+   握手（與管理系統 modules/payroll 的約定）：
+   ①本頁載好送 {type:'dzy-payroll-ready',v:1,steps:1}；②殼回 {type:'dzy-payroll-steps',v:1,can:[可看的分頁 id…]}（同時藏掉殼自己的分頁列）；
+   ③本頁「收到 steps 之後」才畫進度條與小連結（舊殼不回＝不畫，選單仍由殼畫，所以任一邊先上線都不會沒有選單、也不會兩排）；
+   ④點進度條／小連結：送 {type:'dzy-payroll-go',v:1,p:'<id>'} 給殼，殼驗過後改網址、再用 dzy-payroll-nav 叫本頁切換——本頁自己不先切，避免網址與畫面不一致。
+   獨立網址（?k=）側欄維持原樣，只畫第一行（門市、月份、狀態），沒有進度條與小連結。 */
+const STEP_DEF=[['emp','員工設定','員工'],['cfg','參數設定','參數'],['punch','打卡紀錄','打卡'],['att','出勤資料','出勤'],['bonus','獎金計算','獎金'],['run','薪資計算','薪資'],['slip','薪資單','薪資單'],['export','匯出','匯出']];
+const LINK_DEF=[['dash','儀表板'],['group','集團總覽'],['attexp','出勤紀錄表'],['oplog','操作紀錄'],['guide','手冊']];
+const STEP_PERM_HINT='薪資資料只有被開通「薪酬計算」權限的人看得到；所有修改都會記錄是誰做的。';
+let STEPS_CAN=null;   // null＝沒收到 dzy-payroll-steps（舊殼或獨立網址）；陣列＝殼回的「可看的分頁 id」
+let SYNC_CNT=null;    // renderStaffSync 算好的比對數字 {key,check,nw,stop,nm}（員工設定那一格用，不重算）
+window.addEventListener('message',e=>{
+  if(!EMBED||e.source!==window.parent||e.origin!==DZY_ORIGIN) return;
+  const d=e.data; if(!d||d.type!=='dzy-payroll-steps'||d.v!==1||!Array.isArray(d.can)) return;
+  const known=STEP_DEF.map(x=>x[0]).concat(LINK_DEF.map(x=>x[0]));
+  STEPS_CAN=d.can.filter(x=>typeof x==='string'&&known.indexOf(x)>=0);
+  if(document.documentElement) document.documentElement.classList.add('steps-on');
+  if(typeof empModalSync==='function') empModalSync();   // 切換點跟著 steps-on 變了（1100→1000），抽屜的鎖重算
+  topUiRender();
+});
+/* 每一格的狀態字（純函式，tests/payroll-ui-1216.test.js 直接抽出來跑）：只讀 S（呼叫端從記憶體裡已有的資料整理好，見 stepsInput），不發請求、不碰畫面。
+   算不出來＝「—」（cls:'na'），寧可「—」也不猜。cls：ok＝做完（綠勾）、wn＝要處理（橘）、''＝一般。規則白話版見 step-rules.md。 */
+function stepStates(S){
+  S=S||{};
+  const NA='—', A=a=>Array.isArray(a)?a:[];
+  const md=d=>{ const m=/^\d{4}-(\d{2})-(\d{2})/.exec(String(d||'')); return m?(+m[1])+'/'+(+m[2]):''; };
+  const mk=(id,text,cls,tip)=>({id,text:text||NA,cls:text?(cls||''):'na',tip:tip||''});
+  const fresh=!!S.fresh, final=S.status==='final', asof=S.asof||null;
+  const res=A(S.results);
+  const on=[];
+  // ① 員工設定：N 人（在職）・M 人待確認（M＝同仁名單比對 renderStaffSync 已算好的「待確認」）；比對還沒回來只寫「N 人」
+  { let t='',c='',tip='';
+    if(fresh){
+      const N=A(S.master).filter(e=>e&&(e.active===true||String(e.active)==='true')).length;
+      if(!N){ t='還沒有人'; c='wn'; tip='薪資主檔沒有在職的人'; }
+      else if(S.sync&&S.sync.ready){ const M=Number(S.sync.check)||0; t=N+' 人'+(M?'・'+M+' 人待確認':''); c=M?'wn':'ok'; tip=M?'同仁名單比對有 '+M+' 人待確認':'同仁名單比對沒有待確認'; }
+      else { t=N+' 人'; tip='同仁名單比對還沒讀到'; }
+      if(S.empDirty){ t='有修改沒存'; c='wn'; tip='員工設定的編輯欄有沒存的修改：回「員工設定」按儲存，或按取消放棄'; }   // 編輯欄真的有未存的修改、人又在別的分頁時（S.empDirty 由 stepsInput 整理）；存了或放棄就回到上面的原字
+    }
+    on.push(mk('emp',t,c,tip)); }
+  // ② 參數設定：這個月的紅字天數（空白時計算會被擋）＋六個要大於 0 的參數；缺哪個寫哪個
+  { let t='',c='',tip='';
+    if(fresh){
+      const miss=[];
+      if(S.redDays==null||S.redDays===''||(typeof S.redDays!=='number'&&!isFinite(Number(String(S.redDays).trim())))) miss.push('紅字天數');
+      A(S.cfgBad).forEach(x=>miss.push(String(x)));
+      if(miss.length){ t='缺'+miss.join('、'); c='wn'; tip='這個月還缺：'+miss.join('、'); } else { t='已設定'; c='ok'; tip='這個月的紅字天數與必要參數都有'; }
+    }
+    on.push(mk('cfg',t,c,tip)); }
+  // ③ 打卡紀錄：本月有「算到哪天」＝已帶入 M/D；過去月份有算過＝整月已帶入；未連打卡的門市＝手動輸入；其他算不出來
+  { let t='',c='',tip='';
+    if(fresh){
+      if(S.hasClock===false){ t='手動輸入'; tip='這個門市沒有連打卡系統'; }
+      else if(!final&&asof&&asof.as_of){ t='已帶入 '+md(asof.as_of); c='ok'; tip='月中數字：算到 '+md(asof.as_of); }
+      else if(S.ym&&S.nowYm&&S.ym<S.nowYm&&res.length){ t='整月已帶入'; c='ok'; tip='過去的月份，整月打卡核定都已歸集'; }
+    }
+    on.push(mk('punch',t,c,tip)); }
+  // ④ 出勤資料：N 人要補＝有人頭的「要處理」提醒（有打卡沒核定、請假單對不上、跨店手填跟打卡不同、班表查不到、補休抵不掉、缺加班單），同一人只算一次；沒有提醒不寫綠勾（只有已鎖定才寫已核定）
+  { let t='',c='',tip='';
+    if(fresh){
+      /* 同一人只算一次，認「工號」：有工號用工號；只有姓名的，用主檔／本月結果的「姓名→工號」對回工號（姓名剛好只對到一個工號才對）；對不到才用姓名。
+         不再單用姓名去重（同名不同工號會少算、同一人有的來源只有工號會重複算；外部審查小問題 6）。 */
+      const who={}, byName={};
+      const feed=(id,nm)=>{ const i=String(id==null?'':id).trim(), t=String(nm==null?'':nm).trim(); if(i&&t){ (byName[t]=byName[t]||{})[i]=1; } };
+      A(S.master).forEach(e=>e&&feed(e.emp_id,e.name)); res.forEach(r=>r&&feed(r.emp_id,r.name));
+      const add=(id,nm)=>{ const i=String(id==null?'':id).trim(), t=String(nm==null?'':nm).trim(); let k='';
+        if(i) k='id:'+i; else if(t){ const c=Object.keys(byName[t]||{}); k=c.length===1?'id:'+c[0]:'n:'+t; }
+        if(k) who[k]=1; };
+      A(asof&&asof.unapproved).forEach(x=>add(x&&x.emp_id,x&&x.name));
+      A(S.leaveMm).forEach(x=>add(x&&x.emp_id,x&&x.name));
+      A(S.supDiffs).forEach(x=>add(x&&x.emp_id,x&&x.name));
+      res.forEach(r=>{ const o=r&&r.ot_info; if(!o) return;
+        if((o.missing&&o.missing.length&&o.sched_free!==true)||o.comp_over_h>0||(o.ot_form_missing&&o.ot_form_missing.length)) add(r.emp_id,r.name); });
+      const k=Object.keys(who).length;
+      if(k){ t=k+' 人要補'; c='wn'; tip='有 '+k+' 人的出勤還有要處理的提醒'; }
+      else if(final){ t='已核定'; c='ok'; tip='這個月已鎖定'; }
+    }
+    on.push(mk('att',t,c,tip)); }
+  // ⑤ 獎金計算：記憶體裡有登記＝已登記 N 人（綠勾）；沒有＝還沒填
+  { let t='',c='',tip='';
+    if(fresh){
+      const ids={}; A(S.bonus).forEach(b=>{ if(b&&b.emp_id!=null) ids[String(b.emp_id)]=1; });
+      const k=Object.keys(ids).length;
+      if(k){ t='已登記 '+k+' 人'; c='ok'; } else t='還沒填';
+    }
+    on.push(mk('bonus',t,c,tip)); }
+  // ⑥ 薪資計算：已鎖定（綠勾）／月中試算／草稿；還沒算出來＝還沒算
+  { let t='',c='',tip='';
+    if(fresh){
+      if(!res.length) t='還沒算';
+      else if(final){ t='已鎖定'; c='ok'; }
+      else if(asof&&asof.as_of) t='月中試算';
+      else t='草稿';
+    }
+    on.push(mk('run',t,c,tip)); }
+  // ⑦ 薪資單、⑧ 匯出：沒有可靠的完成資料，一律「—」
+  on.push(mk('slip','','',''));
+  on.push(mk('export','','',''));
+  return on;
+}
+function nowYmTpe(){ try{ const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).formatToParts(new Date()); return p.find(x=>x.type==='year').value+'-'+p.find(x=>x.type==='month').value; }catch(e){ return ''; } }
+/** 把記憶體裡已經有的資料整理成 stepStates 要的樣子（不發請求）。fresh＝畫面上的資料就是現在這個店月、沒在讀、沒讀取失敗。 */
+function stepsInput(){
+  const key=STORE+'|'+ym(), hv=HOL[ym()];
+  const cfgBad=[]; try{ Object.keys(CFG_POS).forEach(k=>{ if(k in CFG&&!(typeof CFG[k]!=='boolean'&&isFinite(Number(String(CFG[k]).trim()))&&Number(String(CFG[k]).trim())>0)) cfgBad.push(CFG_POS[k]); }); }catch(e){}
+  return {
+    fresh: ATT_KEY===key&&MASTER_ST===STORE&&!LOAD_INFLIGHT&&!monUnsure(),
+    ym: ym(), nowYm: nowYmTpe(), status: STATUS, asof: ASOF, hasClock: HAS_CLOCK,
+    master: MASTER, results: RESULTS, bonus: BONUS, leaveMm: LEAVE_MM, supDiffs:(SUPA&&SUPA.diffs)||[],
+    sync: (SYNC_ROSTER&&SYNC_CNT&&SYNC_CNT.key===SYNC_KEY&&SYNC_KEY===syncCurStore())?{ready:true,check:SYNC_CNT.check}:null,
+    redDays: hv, cfgBad,
+    empDirty: (typeof empDirty==='function')&&((document.querySelector('#nav button.on')||{dataset:{}}).dataset.p||'')!=='emp'&&empDirty()   // 編輯欄有未存的修改、而且現在不在員工設定頁（在那頁編輯欄自己會寫「有未儲存的修改」）
+  };
+}
+function topUiRender(){
+  if(typeof document==='undefined') return;
+  const bar=$('stepBar'), lk=$('hdLinks'), lk2=$('hdLinks2');
+  if(!bar||!lk) return;
+  if(!EMBED||STEPS_CAN===null){ bar.hidden=true; lk.hidden=true; if(lk2) lk2.hidden=true; return; }
+  const cur=(document.querySelector('#nav button.on')||{dataset:{}}).dataset.p||'';
+  let st; try{ st=stepStates(stepsInput()); }catch(e){ st=STEP_DEF.map(x=>({id:x[0],text:'—',cls:'na',tip:''})); }
+  const can=STEPS_CAN, byId={}; st.forEach(x=>{ byId[x.id]=x; });
+  bar.innerHTML=STEP_DEF.map(([id,full,short],i)=>{
+    if(can.indexOf(id)<0) return '';
+    const s=byId[id]||{text:'—',cls:'na',tip:''}, isCur=id===cur;
+    return `<button type="button" class="stp ${esc(s.cls)}${isCur?' on':''}" data-go="${esc(id)}"${isCur?' aria-current="step"':''} title="${esc(s.tip||s.text)}">`
+      +`<b><i aria-hidden="true">${s.cls==='ok'?'✓':(i+1)}</i><span class="nm-f">${esc(full)}</span><span class="nm-s">${esc(short)}</span></b><small>${esc(s.text).replace(/ /g,'\u00a0').replace(/・/g,'・<wbr>')}</small></button>`;
+  }).join('');
+  bar.hidden=false;
+  const links=LINK_DEF.filter(([id])=>can.indexOf(id)>=0&&!(id==='group'&&scopeLimited())).map(([id,lb])=>`<button type="button" class="hlk${id===cur?' on':''}" data-go="${esc(id)}"${id===cur?' aria-current="page"':''}>${esc(lb)}</button>`).join('')
+    +`<button type="button" class="hlk hlk-i" id="permBtn" title="${esc(STEP_PERM_HINT)}" aria-label="權限說明" aria-expanded="false">ⓘ</button><span class="hlk-pop" id="permPop" role="note" hidden>${esc(STEP_PERM_HINT)}</span>`;
+  lk.innerHTML=links; lk.hidden=false;
+  if(lk2){ lk2.innerHTML=links.replace(/<span class="hlk-pop"[\s\S]*?<\/span>/,'').replace(/ id="permBtn"/,' id="permBtn2"'); lk2.hidden=false;   // 手機：小連結單列可左右滑；ⓘ 的說明放在這一列下面（不放在會捲動的列裡面，免得被切掉）
+    const p2=$('permPop2'); if(p2){ p2.textContent=STEP_PERM_HINT; if(!lk2.querySelector('#permBtn2')) p2.hidden=true; } }
+  const on=bar.querySelector('.stp.on');   // 目前那一格捲到看得見（手機是可左右滑的一排膠囊；不用 scrollIntoView，避免外框跟著捲）；本來就看得到就不動
+  if(on&&bar.scrollWidth>bar.clientWidth){ const l=on.offsetLeft, r=l+on.offsetWidth; if(l<bar.scrollLeft||r>bar.scrollLeft+bar.clientWidth) bar.scrollLeft=Math.max(0,l-(bar.clientWidth-on.offsetWidth)/2); }
+}
+function topUiGo(id){
+  if(!EMBED||STEPS_CAN===null||STEPS_CAN.indexOf(id)<0) return;
+  window.parent.postMessage({type:'dzy-payroll-go',v:1,p:id},DZY_ORIGIN);
+}
+(function(){
+  const h=ev=>{ const b=ev.target.closest&&ev.target.closest('button[data-go]'); if(b){ topUiGo(b.dataset.go); return; }
+    const pb=ev.target.closest&&ev.target.closest('#permBtn,#permBtn2'); if(pb){ const pop=$(pb.id==='permBtn2'?'permPop2':'permPop'); if(pop){ pop.hidden=!pop.hidden; pb.setAttribute('aria-expanded',String(!pop.hidden)); } } };
+  ['stepBar','hdLinks','hdLinks2'].forEach(id=>{ const el=$(id); if(el) el.addEventListener('click',h); });
+})();
+
+/* ═════ 分頁開頭的灰字說明：一行短提示＋「怎麼算的 ›」，點了展開原文（2026-12-16 改版）═════
+   原本的 <p class="hint"> 一個字都不刪（連 <b> 標記），只是搬進預設收起的區塊；有 data-short 的才收（原本就一句話的不動）。
+   搬的是元素本身（id、後來被程式改寫的內容，例如 #holHint、#expYm 都照舊有效）。操作警告（note warn）不動。 */
+const HINT_SHORT_BY_ID={holHint:'基本工時 ＝ (當月天數 − 紅字天數) × 每日工時；紅字天數與國定假日自動帶入。'};   // 這一段的標籤有測試逐字比對（hol-publish-front），所以短提示放在這裡、不加 data-short 屬性
+function hintCollapse(){
+  if(typeof document==='undefined') return;
+  let seq=0;
+  document.querySelectorAll('.card').forEach(card=>{
+    const hs=Array.from(card.children).filter(x=>x.tagName==='P'&&x.classList.contains('hint'));
+    const shortOf=x=>x.getAttribute('data-short')||HINT_SHORT_BY_ID[x.id]||'';
+    const first=hs.find(x=>shortOf(x)); if(!first) return;
+    const id='hintFull'+(++seq);
+    const box=document.createElement('div'); box.className='hintbox';
+    const row=document.createElement('div'); row.className='hint-row';
+    const t=document.createElement('span'); t.className='hint-short'; t.textContent=shortOf(first);
+    const b=document.createElement('button'); b.type='button'; b.className='hint-btn'; b.textContent='怎麼算的 ›'; b.setAttribute('aria-expanded','false'); b.setAttribute('aria-controls',id);
+    row.appendChild(t); row.appendChild(b);
+    const full=document.createElement('div'); full.className='hint-full'; full.id=id; full.hidden=true;
+    card.insertBefore(box,hs[0]); box.appendChild(row); box.appendChild(full);
+    hs.forEach(h=>full.appendChild(h));
+    b.addEventListener('click',()=>{ full.hidden=!full.hidden; b.setAttribute('aria-expanded',String(!full.hidden)); b.textContent=full.hidden?'怎麼算的 ›':'收起 ‹'; });
+  });
+}
+hintCollapse();
+
 /* ═════ 啟動 ═════ */
 $('nav').addEventListener('click',ev=>{
   const b=ev.target.closest('button[data-p]');if(!b)return;
@@ -4703,6 +5515,8 @@ $('nav').addEventListener('click',ev=>{
   if(b.dataset.p==='bonus') renderBonus();
   if(b.dataset.p==='cfg') cfgLeaveLoad();   // 假別設定／事件日用到才讀（2026-11-30）
   ovSync();   // 覆蓋層跟著分頁換：這個分頁有上次的複本就換那張，沒有就收起來（切換順暢包 E）
+  if(typeof empModalSync==='function') empModalSync();   // 換分頁：手機編輯欄抽屜的鎖跟著放開（回到員工設定且編輯欄還開著就再鎖）
+  topUiRender();   // 進度條目前那一格跟著換
 });
 // 預設月份＝開啟當下的月份（台北時區），而非寫死
 (function(){
@@ -4710,10 +5524,22 @@ $('nav').addEventListener('click',ev=>{
   const y=p.find(x=>x.type==='year').value, mo=p.find(x=>x.type==='month').value;
   if(y&&mo) $('ym').value=y+'-'+mo;
 })();
+/* 月份顯示成「2026 年 12 月」文字；原本的 input#ym 疊在上面透明、照樣可點（跳出選月）、鍵盤照樣可用。程式設 ym.value 時文字跟著換 */
+(function(){
+  const el=$('ym'), t=$('ymTxt'); if(!el||!t) return;
+  const show=()=>{ const m=/^(\d{4})-(\d{2})$/.exec(el.value||''); t.textContent=m?m[1]+' 年 '+(+m[2])+' 月':'—'; };
+  try{ const d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
+    Object.defineProperty(el,'value',{configurable:true,get(){ return d.get.call(this); },set(v){ d.set.call(this,v); show(); }}); }catch(e){}
+  el.addEventListener('input',show); el.addEventListener('change',show);
+  el.addEventListener('click',()=>{ try{ if(el.showPicker) el.showPicker(); }catch(e){} });
+  show();
+})();
 $('ym').addEventListener('change',function(){
   // 切月份會重載 ATT，未存的東西就沒了——先問。使用者取消就把月份選回去。
-  if(!confirmLeaveAtt('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }
+  if((typeof empLeaveAsk==='function'&&!empLeaveAsk('切換月份'))||!confirmLeaveAtt('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }   // 員工設定編輯欄有沒存的修改（2026-12-16）＋出勤：兩個確認都通過才放棄員工修改；儲存中不能換月
+  if(typeof empLeaveCommit==='function') empLeaveCommit(false);
   YM_LAST=$('ym').value;
+  if(typeof topUiNow==='function') topUiNow();   // 換月：進度條狀態字「同一個動作裡」就換成「—」（同切店）
   if(typeof ovSwitch==='function') ovSwitch();   // 先顯示這個月上次看過的結果（唯讀覆蓋層，切換順暢包 E）
   loadMonth();
   if(typeof tabLoadsNow==='function') tabLoadsNow();   // 開著的分頁同時讀（切換順暢包 C）

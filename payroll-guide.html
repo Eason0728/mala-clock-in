@@ -4,7 +4,7 @@
 <title>薪資結算手冊</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=JetBrains+Mono:wght@500&display=swap">
 <style>
-/* Layout: the top strip copies the real tab row in the payroll screen, and the page follows it left to right. */
+/* Layout: the top strip is this page's own table of contents (not the payroll screen's step bar), and the page follows it left to right. */
 :root{
   --bg:#f7f4f1; --surface:#ffffff; --ink:#231815; --muted:#6f645c; --line:#e4dcd5;
   --red:#d6330b; --red-wash:#fbe7e0; --gold:#fabe00; --gold-wash:#fdf3cf; --gold-ink:#6b5200;
@@ -78,12 +78,12 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
 <header class="g">
   <div class="kicker">財務同仁用</div>
   <h1>薪資結算手冊</h1>
-  <p class="lede">每個月結算上個月的薪資。打開「薪酬計算」，照上方分頁從 1 做到 8。計算規則在本頁最後。適用 2026 年 11 月薪資起。</p>
+  <p class="lede">每個月結算上個月的薪資。打開「薪酬計算」，照畫面上的 8 步進度條，從第 1 步做到第 8 步。計算規則在本頁最後。適用 2026 年 11 月薪資起。</p>
 </header>
 
 <nav class="tabs" aria-label="本頁目錄">
   <div class="tabrow">
-    <a href="#before">開始前</a><a href="#switch">切換門市或月份</a><a href="#s1">1 員工設定</a><a href="#s2">2 參數設定</a><a href="#s3">3 打卡紀錄</a><a href="#s4">4 出勤資料</a><a href="#s5">5 獎金計算</a><a href="#s6">6 薪資計算</a><a href="#s7">7 薪資單</a><a href="#s8">8 匯出</a><a href="#lock">鎖定擋住時</a><a href="#rules">計算規則</a><a href="#fix">常見狀況</a>
+    <a href="#before">開始前</a><a href="#look">畫面怎麼看</a><a href="#switch">切換門市或月份</a><a href="#s1">1 員工設定</a><a href="#s2">2 參數設定</a><a href="#s3">3 打卡紀錄</a><a href="#s4">4 出勤資料</a><a href="#s5">5 獎金計算</a><a href="#s6">6 薪資計算</a><a href="#s7">7 薪資單</a><a href="#s8">8 匯出</a><a href="#lock">鎖定擋住時</a><a href="#rules">計算規則</a><a href="#fix">常見狀況</a>
   </div>
 </nav>
 
@@ -91,8 +91,21 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
   <section id="before">
     <div class="start">
       <div><h3>從哪裡進去</h3><p>登入管理系統，左側「人資部門」，點「薪酬計算」。財務部同仁（含兼任）自動看得到全部門市和集團總覽；剛調進財務部後要登出再登入一次。其他人要找系統管理者開權限。</p></div>
-      <div><h3>先選門市和月份</h3><p>畫面上方選門市，「薪資月份」選要結算的月份。結算 11 月薪資，就選 2026-11。</p></div>
+      <div><h3>先選門市和月份</h3><p>頁頂左邊選門市，旁邊的月份選要結算的月份（可用兩邊的左右箭頭翻月）。結算 11 月薪資，就選 2026-11。</p></div>
       <div><h3>什麼時候開始</h3><p>等門市主管把當月工時都核定完再開始。鎖定是在下個月做，月底當下還沒鎖是正常的。</p></div>
+    </div>
+  </section>
+
+  <section id="look">
+    <h2>畫面怎麼看</h2>
+    <p class="sub">薪酬計算改成新外觀：上面一列管門市和月份，下面一排 8 步進度條帶你從頭做到尾。規則沒變，只是換了找東西的方式。</p>
+    <div class="start">
+      <div><h3>頁頂只有一列</h3><p>由左到右：門市選單、月份（兩邊有左右箭頭，可以往前後翻一個月）、目前這個月的狀態標籤，最右邊是幾個小連結：儀表板、集團總覽（有權限的人才看得到）、出勤紀錄表、操作紀錄、手冊。管理系統原本頁頂那排分頁，在薪酬計算裡不再出現，換成下面的進度條。</p></div>
+      <div><h3>8 步進度條</h3><p>員工設定、參數設定、打卡紀錄、出勤資料、獎金計算、薪資計算、薪資單、匯出，一步一格。每格有編號、名稱和一行狀態字，<b>點一格就切到那一步</b>。三種顏色：<b>綠勾</b>＝這一步完成；<b>橘色</b>＝還有事要處理；<b>藍底加底線</b>＝你現在在的這一步。本手冊說「第 N 步」，就是進度條上的第 N 格。</p></div>
+      <div><h3>一行提示與「怎麼算的 ›」</h3><p>每一步上方原本一大段灰色說明，現在收成一行提示。想看完整說明，按提示旁的「怎麼算的 ›」展開，再按一次收起。</p></div>
+      <div><h3>員工設定：清單加編輯欄</h3><p>左邊是一人一行的清單，點一位同仁，右側的編輯欄就是這位的資料，在那裡改。畫面比較窄時，編輯欄會從右邊滑出來。改完一樣按 <span class="btn">儲存主檔</span>。</p></div>
+      <div><h3>薪資計算：摘要、總覽、合計</h3><p>最上面一條摘要列，下面是每人一行的總覽表，最底下是合計列。</p></div>
+      <div><h3>用手機看</h3><p>畫面寬度窄於 860 時，8 步變成一排可以左右滑動的按鈕，點哪個就到哪一步。薪資計算頁最上面是兩個大數字，下面一人一行。</p></div>
     </div>
   </section>
 
@@ -107,7 +120,7 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
 
   <section aria-labelledby="steps-h">
     <h2 id="steps-h">每月結算 8 步</h2>
-    <p class="sub">前兩步只有人員或設定變動時才要改，沒變動就確認一下往下走。</p>
+    <p class="sub">點進度條上的格子，就切到那一步。前兩步只有人員或設定變動時才要改，沒變動就確認一下往下走。</p>
 
     <article class="step" id="s1"><div class="num">1</div><div>
       <h3>員工設定</h3>
@@ -116,7 +129,7 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
         <li>看頁面最上方「同仁名單 N 人／薪資主檔 M 人」。人數不同就按 <span class="btn">看清單</span>。</li>
         <li>新人按該列的 <span class="btn">帶入</span>；已離職的按 <span class="btn">停用</span>。姓名不一致的，到員工設定改成一致。</li>
         <li>補齊底薪或時薪、加班費率、津貼、績效上限、餐費補助、宿舍、到職日、離職日，以及勞健保、退休金的自付額和公司負擔額，按 <span class="btn">儲存主檔</span>。健保費填<b>本人一口</b>的整月金額；有健保眷屬再填「健保眷屬人數」（只能填 0～3，眷屬最多 3 人），2026 年 12 月起的薪資系統自動乘口數，薪資單顯示「4 口 × 500」。到職日、離職日要用日期選擇器選，其他寫法存不進去。</li>
-        <li>每位同仁卡片下方有一行「匯款帳戶」，顯示銀行、分行、戶名和<b>遮住中間的帳號</b>（這頁看不到帳號全碼）。按 <span class="btn">設定帳戶</span>，填銀行代碼（3 碼）、銀行名稱、分行、戶名（空白＝同姓名）、帳號（6～16 位數字），按 <span class="btn">儲存帳戶</span>。帳戶<b>單獨儲存，不用再按「儲存主檔」</b>。已有帳號、只改其他欄時，帳號留空＝沿用原本的；全部欄位清空再存＝刪掉這位的帳戶。每次修改都會留紀錄（誰、何時、改前改後）。新同仁要先儲存主檔，才能設定帳戶。</li>
+        <li>點清單裡的某位同仁，右側編輯欄有一行「匯款帳戶」（清單最右邊也有一欄看有沒有設定），顯示銀行、分行、戶名和<b>遮住中間的帳號</b>（這頁看不到帳號全碼）。按 <span class="btn">設定帳戶</span>，填銀行代碼（3 碼）、銀行名稱、分行、戶名（空白＝同姓名）、帳號（6～16 位數字），按 <span class="btn">儲存帳戶</span>。帳戶<b>單獨儲存，不用再按「儲存主檔」</b>。已有帳號、只改其他欄時，帳號留空＝沿用原本的；全部欄位清空再存＝刪掉這位的帳戶。每次修改都會留紀錄（誰、何時、改前改後）。新同仁要先儲存主檔，才能設定帳戶。</li>
         <li>改健保費（本人）或健保眷屬人數後按 <span class="btn">儲存主檔</span>，會先跳出確認框，列出這幾位改完每月扣多少（例如「健保費 500 × 2 口 ＝ 1,000」）。金額對就按「確定」儲存；不對（健保費還是合計、或忘了填眷屬人數）按「取消」，改好再存。只改別的欄位不會問。存的時候若畫面寫「這幾位的健保費或健保眷屬人數，在你打開這一頁之後已經被改過」，表示別的分頁或別人已經改過這兩欄，這次<b>整批都沒有儲存</b>：請重新整理頁面、重新載入員工設定後再改。</li>
       </ul>
       <div class="warn"><b>月中離職一定要填離職日。</b>只按「停用」沒填離職日，離職當月的薪水不會算進去，薪資計算頁會出現紅字提醒。填了離職日，停用與否都會照在職天數算到離職那個月。</div>
@@ -156,7 +169,7 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
         <li>全部確認後按 <span class="btn">儲存工時</span>。</li>
       </ul>
       <div class="warn"><b>按了「儲存工時」，這個月的工時就固定了。</b>之後主管再改核定，數字不會自動跟著變。所以要等第 3 步全部確認好才按。真的要更新，按 <span class="btn">清除本月手動工時</span>，再重新勾選餐費、填自訂項目並存檔。</div>
-      <div class="tip"><b>已鎖定的月份不能存工時、也不能清除。</b>畫面會提示「已鎖定，請先解鎖」。要改請先到薪資計算解鎖（會留紀錄）。</div>
+      <div class="tip"><b>已鎖定的月份不能存工時、也不能清除。</b>畫面會提示「已鎖定，請先解鎖」。要改請先點進度條第 6 步「薪資計算」解鎖（會留紀錄）。</div>
     </div></article>
 
     <article class="step" id="s5"><div class="num">5</div><div>
@@ -192,7 +205,7 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
       <p class="why">給匯款、損益和存檔用。</p>
       <ul><li>按 <span class="btn">匯出 Excel</span> 或 <span class="btn">匯出 PDF</span>。還沒鎖定的月份，匯出的是草稿，不要拿去匯款。</li></ul>
       <div class="tip"><b>匯款請用管理系統「匯款清單」的「薪資」分頁</b>：財務部門 → 匯款清單 → 薪資。薪資<b>鎖定</b>後才會列出那家店（沒鎖定只顯示狀態），每位同仁一行實付金額、其中獎金（業績、績效、專案獎金，不含全勤）和遮住中間的帳號。要看完整帳號，在該店按 <span class="btn">看帳號全碼</span>，每按一次系統都會留紀錄；匯出的檔案仍然只有遮住中間的帳號。要有「匯款清單」權限，而且負責該門市才看得到。勾選同仁、按 <span class="btn">勾選的標記已匯款</span> 標記；之後若薪資解鎖重算、金額變了，會標紅「金額已變動」。實付為負數的人不能標記，請另外處理。</div>
-      <div class="tip"><b>另外兩個查詢頁</b>：「出勤紀錄表」匯出逐日到分鐘的正式出勤紀錄，勞檢或同仁索取時使用，有員工和主管簽名欄。「操作紀錄」查誰在什麼時候鎖定、解鎖或改過設定。</div>
+      <div class="tip"><b>另外兩個查詢頁</b>：頁頂右邊小連結裡的「出勤紀錄表」匯出逐日到分鐘的正式出勤紀錄，勞檢或同仁索取時使用，有員工和主管簽名欄。「操作紀錄」查誰在什麼時候鎖定、解鎖或改過設定。</div>
     </div></article>
   </section>
 
@@ -330,18 +343,18 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
     <div class="tw"><table>
       <thead><tr><th>看到的狀況</th><th>先查</th></tr></thead>
       <tbody>
-        <tr><td>主管改了核定，薪資沒變</td><td>這個月按過「儲存工時」。到出勤資料按「清除本月手動工時」，重新勾選與填寫後存檔，再重新計算。</td></tr>
+        <tr><td>主管改了核定，薪資沒變</td><td>這個月按過「儲存工時」。點進度條第 4 步「出勤資料」，按「清除本月手動工時」，重新勾選與填寫後存檔，再重新計算。</td></tr>
         <tr><td>某人時數是 0</td><td>主檔工號和打卡名冊不同。看薪資計算的紅字提醒。</td></tr>
-        <tr><td>月中離職的人薪資不見了</td><td>主檔停用了但沒填離職日。到員工設定填離職日，再重新計算。</td></tr>
-        <tr><td>按儲存出現「已鎖定，請先解鎖」</td><td>這個月已經鎖定。到薪資計算解鎖（填原因），改完重新計算再鎖定。</td></tr>
+        <tr><td>月中離職的人薪資不見了</td><td>主檔停用了但沒填離職日。點進度條第 1 步「員工設定」填離職日，再重新計算。</td></tr>
+        <tr><td>按儲存出現「已鎖定，請先解鎖」</td><td>這個月已經鎖定。點進度條第 6 步「薪資計算」解鎖（填原因），改完重新計算再鎖定。</td></tr>
         <tr><td>同仁說查不到薪資</td><td>這個月還沒鎖定。鎖定後才看得到。</td></tr>
-        <tr><td>改了獎金或參數，金額沒變</td><td>要回到薪資計算按「重新計算」。</td></tr>
-        <tr><td>公司負擔的金額看起來是別家店的</td><td>主檔沒填逐人的公司負擔，系統改用參數設定的金額。到員工設定補齊。</td></tr>
+        <tr><td>改了獎金或參數，金額沒變</td><td>要回到進度條第 6 步「薪資計算」按「重新計算」。</td></tr>
+        <tr><td>公司負擔的金額看起來是別家店的</td><td>主檔沒填逐人的公司負擔，系統改用參數設定的金額。點進度條第 1 步「員工設定」補齊。</td></tr>
       </tbody>
     </table></div>
   </section>
 </main>
 
-<footer class="g">麻的小辛辣、墨竹亭、央廚、鼎兆元總部適用 · 第 4 版 · 2026-11-17</footer>
+<footer class="g">麻的小辛辣、墨竹亭、央廚、鼎兆元總部適用 · 第 5 版 · 2026-12-17</footer>
 
 </body></html>
