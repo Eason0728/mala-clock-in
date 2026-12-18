@@ -1373,6 +1373,7 @@ function pvRestore(d){   // 還原成先算之前的畫面（按重算之前、�
 function pvVoid(h){
   if(!h||h.ended||(h.voidFor&&h.voidFor===h.id)) return; h.voidFor=h.id; h.recv=true;
   if(PV&&PV.h===h){ const d=PV; PV=null; pvRestore(d); pvNote('fail','Google 沒有確認成功，先算的數字已經清掉，畫面回到按重新計算之前。請再按一次「重新計算」。'); pvBarRender(); }   // 字串 4（同失敗）
+  h.dropFor='';   // 先算顯示中切走時已送過一次 drop（那時 Google 還在途，平台等於沒做事）；平台現在明確要求作廢＝要再送一次，不能被「同一筆不重複送」擋掉
   pvDropSend(h);
 }
 /** 切門市、切月份、關頁、回上一頁：先算的數字不殘留 */
@@ -1387,7 +1388,7 @@ function pvAbandon(pv){
   if(PV&&PV.h===pv){ const d=PV; PV=null; pvRestore(d); }
   if(pv.recv) pvDropSend(pv); pv.recv=false;
 }
-// 比對先算與 Google 的結果：只看金額與數量（逐人的 run 欄＋逐項 qty／rate／amount，同 mini compare 的欄位），加鎖定相關的提醒清單；不同回 {n,names,flags}、相同回 null
+// 比對先算與 Google 的結果：只看金額與數量（逐人的 run 欄＋逐項 qty／rate／amount，同 mini compare 的欄位）、ot_info 全欄，加鎖定相關的提醒清單；不同回 {n,names,flags}、相同回 null
 const PV_RUN_F=['is_full_time','ratio','total_hours','base_hours','surplus_hours','ot_paid_hours','support_hours','gross','deduction','net'];
 function pvNorm(v){ if(v===undefined||v===null||v==='') return null; if(typeof v==='boolean') return v?'true':'false'; if(typeof v==='number') return v; const t=String(v).trim(); return /^-?(\d+\.?\d*|\.\d+)$/.test(t)?Number(t):t; }
 function pvCanon(v){ if(Array.isArray(v)) return '['+v.map(pvCanon).join(',')+']'; if(v&&typeof v==='object') return '{'+Object.keys(v).sort().filter(k=>v[k]!==undefined).map(k=>JSON.stringify(k)+':'+pvCanon(v[k])).join(',')+'}'; return JSON.stringify(v===undefined?null:v); }
@@ -1395,6 +1396,9 @@ function pvSig(r){
   const it=x=>({k:String(x&&x.item_key),q:pvNorm(x&&x.qty),r:pvNorm(x&&x.rate),a:pvNorm(x&&x.amount)});
   const o={}; PV_RUN_F.forEach(k=>{ o[k]=pvNorm(r&&r[k]); });
   o.earn=((r&&r.earn)||[]).map(it); o.ded=((r&&r.ded)||[]).map(it);
+  // ot_info（跨店請款加成、超時／不足欄、免打卡、加班上限）：整份比。沒有／null／空物件／只有 null 值＝同一種「沒有」；數字字串與數字同；欄位順序不影響（pvCanon 排序）
+  const nd=v=>{ if(Array.isArray(v)){ const a=v.map(nd); return a.length?a:null; } if(v&&typeof v==='object'){ const q={}; Object.keys(v).forEach(k=>{ const x=nd(v[k]); if(x!==null) q[k]=x; }); return Object.keys(q).length?q:null; } return pvNorm(v); };
+  o.ot=nd(r&&r.ot_info);
   return pvCanon(o);
 }
 function pvDiff(a,b){

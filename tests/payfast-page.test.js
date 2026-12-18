@@ -56,6 +56,18 @@ const res = (ps, extra) => Object.assign({ ok: true, ym: '2026-11', store: 'A', 
   ok(dd && dd.n === 1 && dd.names[0] === '甲' && dedA.deduction === dedB.deduction && dedA.net === dedB.net, 'A13 扣項總額相同、只有扣項明細不同 → 抓到', dd);
   const dedK = JSON.parse(JSON.stringify(dedA)); dedK.ded[0].item_key = 'pension';   // 同金額、換了項目
   ok(ctx.pvDiff(res([dedA]), res([dedK])) && ctx.pvDiff(res([dedA]), res([dedK])).n === 1, 'A14 同金額、扣項換了項目名稱（item_key）→ 抓到');
+  // 2026-12-18 資深審查 N2：ot_info 要納入比對（影響跨店請款加成金額、超時／不足欄、「免打卡」）；沒有與空物件視為相同、欄位順序不影響
+  const oiA = JSON.parse(JSON.stringify(A)); oiA[0].ot_info = { xclaim: { B: 120 }, over_cap: false, leave_offset_h: 2 };
+  const oiSame = JSON.parse(JSON.stringify(oiA)); oiSame[0].ot_info = { leave_offset_h: '2', over_cap: false, xclaim: { B: '120' } };   // 順序不同、數字寫成字串
+  ok(ctx.pvDiff(res(oiA), res(oiSame)) === null, 'A15 ot_info 相同（欄位順序不同、數字字串）、其他欄相同 → 一致（null）');
+  const oiDiff = JSON.parse(JSON.stringify(oiA)); oiDiff[0].ot_info.xclaim.B = 130;
+  const dOi = ctx.pvDiff(res(oiA), res(oiDiff));
+  ok(dOi && dOi.n === 1 && dOi.names[0] === '甲', 'A16 只有 ot_info 不同（跨店請款加成）、其他欄全同 → 判定不一致、點名甲', dOi);
+  const oiFlag = JSON.parse(JSON.stringify(oiA)); oiFlag[0].ot_info.dir_exempt = true;   // 免打卡
+  ok(ctx.pvDiff(res(oiA), res(oiFlag)) && ctx.pvDiff(res(oiA), res(oiFlag)).n === 1, 'A17 ot_info 多一個 dir_exempt → 判定不一致');
+  const oiNone = JSON.parse(JSON.stringify(A)), oiEmpty = JSON.parse(JSON.stringify(A)), oiNull = JSON.parse(JSON.stringify(A)); oiEmpty[0].ot_info = {}; oiNull[0].ot_info = null; oiNull[1].ot_info = { over_cap: null };
+  ok(ctx.pvDiff(res(oiNone), res(oiEmpty)) === null && ctx.pvDiff(res(oiNone), res(oiNull)) === null && ctx.pvDiff(res(oiEmpty), res(oiNull)) === null, 'A18 沒有 ot_info、空物件、null、只有 null 值的物件 → 互相視為相同（不誤報）');
+  ok(ctx.pvDiff(res(oiNone), res(oiA)) && ctx.pvDiff(res(oiA), res(oiNone)), 'A19 一邊沒有 ot_info、一邊有實質內容 → 不一致（兩個方向都抓到）');
   ok(ctx.pvNorm('') === null && ctx.pvNorm(undefined) === null && ctx.pvNorm(true) === 'true' && ctx.pvNorm('12') === 12 && ctx.pvNorm('甲') === '甲', 'A11 pvNorm：空＝null、布林、數字字串、文字');
 }
 
@@ -241,6 +253,29 @@ const T0 = '2026-12-17T01:00:00.000Z';
   run('D16 沒顯示過先算就收到 void：只送 drop、不提示', (ctx, A, log) => {
     const h = A.pvStart('A|2026-11'); h.id = 'c23'; A.pvVoid(h);
     ok(log.drops.length === 1 && A.NOTE === null && ctx.RESULTS[0].net === 1000, 'D16');
+  });
+  run('D17 先算顯示中切走（已送過 drop）、之後 Google 失敗、平台送 void：要再送一次 drop（資深審查 N1，否則管理系統一直擋存檔）', (ctx, A, log) => {
+    const h = A.pvStart('A|2026-11'); h.id = 'c30'; h.recv = true; const before = ctx.RESULTS; A.pvOnPreview(h, res(GOOG), T0);
+    A.pvCancel(true);
+    ok(log.drops.length === 1 && A.PV === null, 'D17 切走：送了第 1 次 drop（那時平台還在等 Google、這次等於沒做事）');
+    A.pvVoid(h);
+    ok(log.drops.length === 2 && log.drops[1].m.id === 'c30' && log.drops[1].m.type === 'dzy-payroll-preview-drop', 'D17 切走之後收到 void：再送第 2 次 drop', log.drops.length);
+    A.pvVoid(h); A.pvEnd(h, null, { ok: false }, false);
+    ok(log.drops.length === 2 && ctx.RESULTS === before && A.NOTE === null, 'D17 void 重複到、失敗回應到：不再多送、不跳提示（畫面本來就是切走後的）', { n: log.drops.length, note: A.NOTE });
+  });
+  run('D18 沒切走的 void 照舊只送一次（D13 的反面對照：清 dropFor 不能讓一般情況多送）', (ctx, A, log) => {
+    const h = A.pvStart('A|2026-11'); h.id = 'c31'; h.recv = true; A.pvOnPreview(h, res(GOOG), T0);
+    A.pvVoid(h); A.pvVoid(h); A.pvEnd(h, A.pvTake(h), { ok: false }, false);
+    ok(log.drops.length === 1, 'D18 void、void、失敗：drop 只有 1 次', log.drops.length);
+  });
+  run('D19 pvOnPreview 的店月檢查本身（回應沒帶 ym／store，不靠後面的回應比對擋）：切月份、切單位後都要丟掉', (ctx, A) => {
+    const bare = { ok: true, results: GOOG };   // 沒有 ym、沒有 store：後面兩道回應比對都不會擋
+    const h = A.pvStart('A|2026-11'); ctx._ym = '2026-10'; A.pvOnPreview(h, bare, T0);
+    ok(A.PV === null && ctx.RESULTS[0].net === 1000, 'D19 切月份後（回應沒帶 ym）：丟掉');
+    const m = mkPage(); const h2 = m.A.pvStart('A|2026-11'); m.ctx.STORE = 'B'; m.A.pvOnPreview(h2, bare, T0);
+    ok(m.A.PV === null && m.ctx.RESULTS[0].net === 1000, 'D19 切單位後（回應沒帶 store）：丟掉');
+    const m3 = mkPage(); const h3 = m3.A.pvStart('A|2026-11'); m3.A.pvOnPreview(h3, bare, T0);
+    ok(m3.A.PV && m3.ctx.RESULTS[0].net === 1111, 'D19 對照：沒切走、回應沒帶 ym／store → 收下（確認上面兩個「丟掉」是店月檢查擋的）');
   });
   run('D12 pvBlocks：讀取不擋、寫入／匯出／沒聽過的動作都擋', (ctx, A) => {
     const reads = ['payroll_month', 'payroll_master_get', 'payroll_trend', 'payroll_group', 'payroll_status', 'payroll_dzy_staff', 'payroll_punch'];

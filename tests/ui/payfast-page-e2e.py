@@ -19,6 +19,7 @@
 #   S5  先算比 Google 晚到：丟掉　S5b 不是這個店月的／不是這一次請求的／缺資料時間的：丟掉
 #   S6  先算中切月份：先算的數字還原、不殘留；Google 晚回來不套用到新月份
 #   S7  先算中切單位：同 S6
+#   S7b 先算中切月份／切單位之後，原本那趟 Google 失敗：管理系統要放開擋（再送一次 drop），存檔、鎖定不會一直被擋（資深審查 N1，2026-12-18）
 #   S8  連按兩次重新計算：只送一次（先算前、先算中各試）
 #   S9  先算中所有會寫入、匯出、鎖定、列印的按鈕：一個請求都不送、不下載、不列印、講原因；列印樣式整頁不印
 #   S10 重新整理、離開再按上一頁：先算的數字不殘留、重新計算照常
@@ -398,6 +399,35 @@ def s7(c, chk):
     chk('S7 Google 晚回來（示範一店的）：不套用到示範二店，畫面是示範二店的資料', mark(OTHER_B) in c.total() and mark(GOOG) not in c.total() and not c.bar_vis(), c.total())
     chk('S7 沒有被管理系統一直擋', c.pg.evaluate("PLAT.tr.holding()") is False, c.msgs())
 
+def s7b(c, chk):
+    """資深審查 N1：先算顯示中切走（頁面已送過一次 drop，那時平台還在等 Google＝沒做事）→ 之後 Google 失敗、平台送 void → 頁面要再送一次 drop，否則平台一直擋"""
+    FAIL = {'ok': False, 'error': 'boom', 'message': '薪資系統暫時連不上（假的），請稍後再試'}
+    def drops(): return [m for m in c.msgs() if m['t'] == 'drop']
+    def can_save(tag):
+        c.tab('bonus'); n1 = len(c.pg.evaluate("PLAT.calls")); c.jsclick('[onclick^="saveBonus("]'); c.pg.wait_for_timeout(500)
+        acts = [x['action'] for x in c.pg.evaluate("PLAT.calls")[n1:]]
+        chk('S7b %s：存檔請求送到平台、平台沒擋' % tag, 'payroll_bonus_set' in acts and 'payroll_bonus_set' not in c.pg.evaluate("PLAT.blocked") and 'preview_pending' not in c.toasts(), (acts, c.pg.evaluate("PLAT.blocked"), c.toasts()))
+        c.tab('run')
+    # a 切月份
+    c.open()
+    chk('S7ba 前提：先算中', start_preview(c, chk, PREV_DIFF))
+    c.set_ym('2026-10', wait=False)
+    chk('S7ba 切月份：先送了第 1 次 drop、平台還在等 Google 所以仍擋著（這是正常的、等 Google 結果）', len(drops()) == 1 and c.pg.evaluate("PLAT.tr.holding()") is True, c.msgs())
+    c.give(FAIL); c.wait_idle()
+    chk('S7ba 切走後 Google 失敗：頁面再送第 2 次 drop、平台不再擋', len(drops()) == 2 and c.pg.evaluate("PLAT.tr.holding()") is False, (c.msgs(), c.pg.evaluate("PLAT.tr.holding()")))
+    chk('S7ba 畫面是 2026-10 的資料、沒有先算狀態', mark(OCT) in c.total() and not c.in_preview() and not c.bar_vis(), c.total())
+    can_save('S7ba 切月份後')
+    # b 切單位
+    c.open()
+    c.pg.evaluate("PLAT.msgs.length=0; PLAT.blocked.length=0")
+    chk('S7bb 前提：先算中', start_preview(c, chk, PREV_DIFF))
+    c.pick_store('B', wait=False)
+    chk('S7bb 切單位：先送了第 1 次 drop、平台仍擋著', len(drops()) == 1 and c.pg.evaluate("PLAT.tr.holding()") is True, c.msgs())
+    c.give(FAIL); c.wait_idle()
+    chk('S7bb 切走後 Google 失敗：頁面再送第 2 次 drop、平台不再擋', len(drops()) == 2 and c.pg.evaluate("PLAT.tr.holding()") is False, (c.msgs(), c.pg.evaluate("PLAT.tr.holding()")))
+    chk('S7bb 畫面是示範二店的資料、沒有先算狀態', mark(OTHER_B) in c.total() and not c.in_preview() and not c.bar_vis(), c.total())
+    can_save('S7bb 切單位後')
+
 def s8(c, chk):
     c.open()
     r = c.fr.evaluate("(()=>{const b=document.getElementById('calcBtn');b.click();b.click();b.click();return 1})()")
@@ -629,7 +659,7 @@ def s14(c, chk):
         c.fr.evaluate("pvNoteClear(); pvBarRender()")
 
 SC = [('S1 先算＝Google', s1), ('S2 先算≠Google', s2), ('S3 Google 失敗', s3), ('S4 Google 逾時', s4), ('S5 先算晚到', s5), ('S5b 先算不合格', s5b),
-      ('S6 先算中切月份', s6), ('S7 先算中切單位', s7), ('S8 連按', s8), ('S9 按鈕全擋', s9), ('S10 重整與上一頁', s10), ('S11 不進儲存空間', s11), ('S12 系統忙碌重送', s12), ('S13 先算作廢', s13), ('S14 明細不同總額相同', s14)]
+      ('S6 先算中切月份', s6), ('S7 先算中切單位', s7), ('S7b 切走後 Google 失敗', s7b), ('S8 連按', s8), ('S9 按鈕全擋', s9), ('S10 重整與上一頁', s10), ('S11 不進儲存空間', s11), ('S12 系統忙碌重送', s12), ('S13 先算作廢', s13), ('S14 明細不同總額相同', s14)]
 
 # S0：開關關著
 def s0(c, chk):
