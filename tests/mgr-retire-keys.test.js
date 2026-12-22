@@ -13,17 +13,17 @@ const NOW = Date.parse('2026-12-01T09:00:00+08:00');
 function make() {
   const headers = ['name', 'key', 'active', 'allow_acting', 'emp_id'];
   const mgr = [
-    ['鍾仕新', 'OLDKEY1', true, '', 'MZTGF04'],
+    ['衛小明', 'OLDKEY1', true, '', 'MZTGF04'],
     ['營運系統代管', 'ACTKEY', 'TRUE', 'TRUE', ''],
     ['已停用主管', 'OLDKEY2', 'FALSE', '', ''],
     ['門市營運系統', 'OLDKEY3', 'TRUE', 'false', ''],
     ['', '', '', '', ''],
   ];
   const approved = [
-    { entered_at: '2026-11-30T21:00:00+08:00', manager_name: '鍾仕新' },
-    { entered_at: '2026-11-29T21:00:00+08:00', manager_name: '鍾仕新' },
-    { entered_at: '2026-11-01T21:00:00+08:00', manager_name: '鍾仕新' },   // 超過 14 天
-    { entered_at: '2026-11-30T21:00:00+08:00', manager_name: '鍾仕新（DZY008）' },
+    { entered_at: '2026-11-30T21:00:00+08:00', manager_name: '衛小明' },
+    { entered_at: '2026-11-29T21:00:00+08:00', manager_name: '衛小明' },
+    { entered_at: '2026-11-01T21:00:00+08:00', manager_name: '衛小明' },   // 超過 14 天
+    { entered_at: '2026-11-30T21:00:00+08:00', manager_name: '衛小明（DZY008）' },
   ];
   const writes = [];
   let flushed = 0, locked = 0;
@@ -55,7 +55,7 @@ ok('已掛進 LIFF_HANDLERS', () => { assert.strictEqual(typeof make().call, 'fu
 ok('沒帶或帶錯管理金鑰 → unauthorized，不寫入', () => {
   const t = make();
   assert.strictEqual(t.call({}).error, 'unauthorized');
-  assert.strictEqual(t.call({ admin_key: 'x', apply: true, names: ['鍾仕新'] }).error, 'unauthorized');
+  assert.strictEqual(t.call({ admin_key: 'x', apply: true, names: ['衛小明'] }).error, 'unauthorized');
   assert.strictEqual(t.writes.length, 0);
 });
 ok('預設只列名單：active 且非 allow_acting 的列，帶近 14 天核定筆數；不寫入、不拿鎖', () => {
@@ -63,7 +63,7 @@ ok('預設只列名單：active 且非 allow_acting 的列，帶近 14 天核定
   const r = t.call({ admin_key: 'ADM' });
   assert.strictEqual(r.ok, true); assert.strictEqual(r.apply, false);
   assert.deepStrictEqual(r.candidates, [
-    { row: 2, name: '鍾仕新', emp_id: 'MZTGF04', recent_approved: 2 },
+    { row: 2, name: '衛小明', emp_id: 'MZTGF04', recent_approved: 2 },
     { row: 5, name: '門市營運系統', emp_id: '', recent_approved: 0 },
   ]);
   assert.strictEqual(r.acting_rows_kept, 1);
@@ -77,8 +77,8 @@ ok('apply 沒點名 → names_required，不寫入', () => {
 });
 ok('apply 只換點名的列的 key，active 不動；代管列與已停用列不動；回 not_found', () => {
   const t = make();
-  const r = t.call({ admin_key: 'ADM', apply: true, names: ['鍾仕新', '營運系統代管', '查無此人'] });
-  assert.deepStrictEqual(r.rotated, ['鍾仕新']);
+  const r = t.call({ admin_key: 'ADM', apply: true, names: ['衛小明', '營運系統代管', '查無此人'] });
+  assert.deepStrictEqual(r.rotated, ['衛小明']);
   assert.deepStrictEqual(r.not_found, ['營運系統代管', '查無此人']);
   assert.deepStrictEqual(t.writes, [{ r: 2, c: 2, v: 'retired-' + 'x'.repeat(40) }]);
   assert.strictEqual(t.mgr[0][2], true);          // active 原樣
@@ -89,14 +89,14 @@ ok('apply 只換點名的列的 key，active 不動；代管列與已停用列�
 });
 ok('回傳不含任何金鑰（新舊都不回）', () => {
   const t = make();
-  const s = JSON.stringify(t.call({ admin_key: 'ADM' })) + JSON.stringify(t.call({ admin_key: 'ADM', apply: true, names: ['鍾仕新'] }));
+  const s = JSON.stringify(t.call({ admin_key: 'ADM' })) + JSON.stringify(t.call({ admin_key: 'ADM', apply: true, names: ['衛小明'] }));
   ['OLDKEY1', 'ACTKEY', 'OLDKEY2', 'OLDKEY3', 'retired-', '"key"'].forEach(k => assert.ok(s.indexOf(k) < 0, k));
 });
 ok('換過的列再跑一次只列名單時仍在名單（key 已是亂碼），再 apply 會再換一次也無害', () => {
   const t = make();
-  t.call({ admin_key: 'ADM', apply: true, names: ['鍾仕新'] });
+  t.call({ admin_key: 'ADM', apply: true, names: ['衛小明'] });
   const r = t.call({ admin_key: 'ADM' });
-  assert.strictEqual(r.candidates[0].name, '鍾仕新');
+  assert.strictEqual(r.candidates[0].name, '衛小明');
 });
 
 console.log(`\n✅ mgr_retire_keys 全部通過 (${n}/${n})`);

@@ -436,8 +436,8 @@ def main():
             p.context.close()
 
             # ── 7. 防呆：兩家合計超過 8 小時，加班要開在被支援那家 ──
-            two_stores = [{'code': 'hq', 'name': HQ['name'], 'emp_id': 'HQ-02', 'emp_name': '張淳', 'support': False},
-                          {'code': 'mztjs', 'name': JS['name'], 'emp_id': 'MZTJS16', 'emp_name': '張淳', 'support': True}]
+            two_stores = [{'code': 'hq', 'name': HQ['name'], 'emp_id': 'HQ-02', 'emp_name': '錢甲', 'support': False},
+                          {'code': 'mztjs', 'name': JS['name'], 'emp_id': 'MZTJS16', 'emp_name': '錢甲', 'support': True}]
             days = {'hq': [('08:00', '14:45')], 'mztjs': [('15:00', '17:00')]}
             f = Fake(stores=two_stores, days=days)
             p = open_req(br, f, 'ot')
