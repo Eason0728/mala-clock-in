@@ -422,7 +422,7 @@ def h_bonus_set(data, body):
 
 def h_trend(data, body):
     """趨勢的假資料（金額全部虛構，欄位照 handlePayrollTrend）。2026-11 起的月份多帶 xsup；選到的那個月當成月中草稿。
-    往前第 5 個月故意沒資料（看灰柱）。"""
+    往前第 5 個月故意沒資料（看灰柱）。store=MZTRG 是「本店一直沒薪資、但有別店來支援」的店。"""
     ym = str(body.get('ym', ''))
     y, m = int(ym[:4]), int(ym[5:7])
     count = int(body.get('months') or 12)
@@ -430,6 +430,7 @@ def h_trend(data, body):
     stores = _xsup_stores(data)
     others = [c for c in ('CF', 'MZTJS', 'MZTGF', 'HQ', 'SSLGF') if c != home]
     nm = lambda c: (stores.get(c) or {}).get('name', c)
+    noload = 'MZTRG'
     months = []
     for i in range(count - 1, -1, -1):
         yy, mm = y, m - i
@@ -437,6 +438,16 @@ def h_trend(data, body):
             mm += 12
             yy -= 1
         key = f'{yy}-{mm:02d}'
+        if home == noload:   # 沒薪資：舊月份只有 has:false；2026-11 起有別店來支援就帶 xsup（total 當 0）
+            row = {'ym': key, 'has': False}
+            if key >= XSUP_FROM:
+                amt = 41250.5 if i == 0 else 1850
+                row['xsup'] = {'in': amt, 'out': 0, 'adjusted': amt, 'est': True, 'out_src': '', 'out_dst': [],
+                               'in_src': [{'store': 'HQ', 'name': nm('HQ'), 'amount': amt, 'src': 'draft' if i == 0 else 'snapshot'}],
+                               'nodata': [{'store': noload, 'name': nm(noload), 'why': 'none', 'billed': 0}],
+                               'nocode': [], 'cross': []}
+            months.append(row)
+            continue
         if i == 5:
             months.append({'ym': key, 'has': False})
             continue
@@ -454,11 +465,12 @@ def h_trend(data, body):
                 x = {'in': 6237.5, 'out': 2900, 'est': True, 'out_src': 'draft',
                      'in_src': [{'store': others[0], 'name': nm(others[0]), 'amount': 4312.5, 'src': 'draft'},
                                 {'store': others[1], 'name': nm(others[1]), 'amount': 1925, 'src': 'snapshot'}],
-                     'out_dst': [{'store': others[2], 'name': nm(others[2]), 'amount': 2900}],
-                     'nodata': [{'store': others[3], 'name': nm(others[3]), 'why': 'none'},
-                                {'store': others[2], 'name': nm(others[2]), 'why': 'stale'}],
+                     'out_dst': [{'store': noload, 'name': nm(noload), 'amount': 2900}],
+                     'nodata': [{'store': noload, 'name': nm(noload), 'why': 'none', 'billed': 2900},
+                                {'store': others[3], 'name': nm(others[3]), 'why': 'recalc', 'billed': 0},
+                                {'store': others[2], 'name': nm(others[2]), 'why': 'stale', 'billed': 0}],
                      'nocode': [{'store': others[1], 'name': nm(others[1]), 'rows': 2, 'amount': 750}],
-                     'cross': [{'store': others[2], 'name': nm(others[2]), 'to': home, 'amount': 1200}]}
+                     'cross': [{'store': others[2], 'name': nm(others[2]), 'to': home, 'to_name': nm(home), 'amount': 1200}]}
             else:
                 x = {'in': 3150, 'out': 8437.5, 'est': False, 'out_src': 'snapshot',
                      'in_src': [{'store': others[0], 'name': nm(others[0]), 'amount': 3150, 'src': 'snapshot'}],
@@ -686,7 +698,7 @@ def h_dzy_staff(data, body):
 XSUP_FROM = '2026-11'
 MOCK_XSUP_STORES = {
     'SSLGF': ('麻的小辛辣 新竹光復店', 'sxl'), 'CF': ('中央廚房', '*'), 'HQ': ('鼎兆元總部', '*'),
-    'MZTJS': ('墨竹亭 金山店', 'mzt'), 'MZTGF': ('墨竹亭 光復店', 'mzt'),
+    'MZTJS': ('墨竹亭 金山店', 'mzt'), 'MZTGF': ('墨竹亭 光復店', 'mzt'), 'MZTRG': ('墨竹亭 瑞光店', 'mzt'),
 }
 MOCK_ALIAS = {'小辛辣光復': 'SSLGF', '墨竹亭金山': 'MZTJS', '墨金': 'MZTJS', '墨竹亭光復': 'MZTGF', '墨復': 'MZTGF',
               '墨竹亭六張犁': 'MZTLZL', '央廚': 'CF'}

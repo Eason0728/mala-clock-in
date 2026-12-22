@@ -115,9 +115,10 @@ console.log('\n══ 5) 缺資料／沒填門市／跨品牌 ══');
     cross: [{ store: 'BBB', name: '乙店', to: 'AAA', amount: 900 }, { store: 'CCC', name: '丙店', to: 'DDD', amount: 100 }],
   })]);
   const t = text(r.card);
-  ok(t.includes('乙店：還沒算過薪資'), '沒算過薪資');
+  ok(t.includes('這些店還沒有可用的薪資資料：') && t.includes('乙店：還沒算過薪資，它來支援本店的金額還沒算進來'), '沒算過薪資');
+  ok(!t.includes('已扣') && !t.includes('相關的支援金額沒算進去'), '舊後端沒有 billed：不寫「已扣」', t);
   ok(t.includes('丙店：已鎖定但沒有成本快照'), '沒有快照');
-  ok(t.includes('本店：草稿是舊算法，要重新計算'), '舊算法草稿（本店）');
+  ok(t.includes('本店：草稿是舊算法，要重新計算，本店向別店請款的金額還沒扣') && !t.includes('本店：草稿是舊算法，要重新計算，它'), '舊算法草稿（本店）：講的是本店這個方向', t);
   ok(t.includes('丁店派出 2 筆，共 360.5 元') && t.includes('兩邊都沒算進去'), '沒填門市');
   ok(t.includes('乙店 支援 本店，900 元') && t.includes('丙店 支援 丁店，100 元'), '跨品牌：代碼換成門市名', t);
   ok(!/AAA|BBB|CCC|DDD/.test(t), '畫面不出現門市代碼', t);
@@ -198,6 +199,51 @@ console.log('\n══ 8) 負數、小數 ══');
 {
   ok(render([row('2026-11', 1234567, { in: 0.5 })]).stats.includes('NT$ <span class="dx-long">1,234,567.5</span>'), '百萬以上帶 .5 的主數字縮字，不超出卡片');
   ok(!render([base('2026-10', 123456789)]).stats.includes('dx-long'), '舊月份主數字照舊');
+}
+
+console.log('\n══ 8b) 缺資料分兩個方向、recalc、to_name ══');
+{
+  const r = render([row('2026-12', 100000, { out: 51000, out_dst: [{ store: 'BBB', name: '乙店', amount: 51000 }],
+    nodata: [{ store: 'BBB', name: '乙店', why: 'none', billed: 51000 }, { store: 'CCC', name: '丙店', why: 'recalc', billed: 0 }, { store: 'DDD', name: '丁店', why: 'stale', billed: 1200.5 }],
+    cross: [{ store: 'AAA', name: '甲店', to: 'ZZ', to_name: '戊店', amount: 60 }] })]);
+  const t = text(r.card);
+  ok(t.includes('乙店：還沒算過薪資，它來支援本店的金額還沒算進來；本店請款 51,000 已扣，會算在它那邊'), 'billed>0 寫明已扣', t);
+  const ccc = [...r.card.matchAll(/<li>([^<]*)<\/li>/g)].map(m => m[1]).find(x => x.startsWith('丙店'));
+  eq(ccc, '丙店：假日名單改過，薪資要重新計算，它來支援本店的金額還沒算進來', 'recalc 白話、billed 0 不寫已扣');
+  ok(t.includes('本店請款 1,200.5 已扣'), 'billed 小數');
+  ok(t.includes('本店 支援 戊店，60 元'), 'to_name 優先', t);
+  eq(four(r.card).map(x => x[1]), ['100,000', '0', '51,000', '49,000'], '四行照算');
+}
+
+console.log('\n══ 8c) 本店沒薪資但有別店來支援（has:false＋xsup） ══');
+const only = (ym, amt, more = {}) => ({ ym, has: false, xsup: X(0, Object.assign({ in: amt, adjusted: amt, est: true, out_src: '',
+  in_src: [src('BBB', '乙店', amt, 'draft')], nodata: [{ store: 'AAA', name: '甲店', why: 'none', billed: 0 }] }, more)) });
+{
+  const r = render([base('2026-10', 100000), row('2026-11', 110000, {}), only('2026-12', 51000.5)]);
+  eq(bigNum(r.stats), '51,000.5', '主磚用這個月的 adjusted');
+  ok(r.stats.includes('2026-12　只含別店來支援，本店還沒算薪資') && !/對上月|不與上月|不比較/.test(r.stats), '主磚標明、不比百分比', r.stats);
+  ok(/2026-11　正職 3　計時 2/.test(r.stats) && r.stats.includes('2026-11　當月合計') && r.stats.includes('2026-11　平均工時') && r.stats.includes('2026-11　加班費'), '其他磚沿用有薪資的月份並標月份', r.stats);
+  eq(four(r.card).map(x => x[1]), ['尚無薪資', '51,000.5', '0', '51,000.5'], '算式卡');
+  ok(/2026-12 人事總成本怎麼算的/.test(r.card) && r.card.includes('本店未算薪資') && !/>草稿<|>已鎖定</.test(r.card), '卡片不冒充草稿／鎖定');
+  const t = text(r.card);
+  ok(t.includes('暫估：乙店還沒鎖定') && !t.includes('本店、') && t.includes('合計只含別店來支援'), '暫估只列別店', t);
+  eq(bars(r.chart), ['dc-final', 'dc-final', 'dc-open'], '圖上畫斜線柱');
+  ok(r.chart.includes('>51,000.5</text>') && sane(r.chart + r.stats + r.card + r.tbl), '柱上數字、沒有 NaN／undefined');
+  eq(tblRows(r.tbl)[0], ['2026-12', '尚無薪資', '51,000.5', '0', '51,000.5', '本店未算薪資 暫估 缺資料', '—', '—', '—', '—', '—', '—', '—'], '表格列');
+  ok(tblRows(r.tbl).every(c => c.length === tblHead(r.tbl).length), '欄數一致');
+  ok(!r.ot.includes('dc-') && r.ot === render([base('2026-10', 100000), base('2026-11', 110000), { ym: '2026-12', has: false }]).ot, '加班費占比圖不變');
+
+  const none = render([{ ym: '2026-10', has: false }, only('2026-11', 2400), only('2026-12', 51000)]);
+  eq(bigNum(none.stats), '51,000', '完全沒薪資的店：主磚照顯示');
+  eq([...none.stats.matchAll(/<div class="v">—<\/div>/g)].length, 4, '其他四磚顯示 —');
+  ok(!/%（對上月）/.test(none.stats) && none.card.includes('尚無薪資'), '兩個都是只有來支援的月份也不比');
+  eq(bars(none.chart), ['dc-none', 'dc-open', 'dc-open'], '沒支援的月份仍是灰柱');
+  ok(none.tbl.includes('<td colspan="12"'), '沒支援的月份照舊「尚未結算」');
+
+  const gap = render([row('2026-11', 100000, {}), only('2026-12', 2400), row('2027-01', 120000, {})]);
+  ok(gap.stats.includes('上月本店還沒算薪資，不比較') && !/%（對上月）/.test(gap.stats), '相鄰月是只有來支援的列就不比', gap.stats);
+  const older = render([row('2026-11', 100000, {}), only('2026-12', 2400), { ym: '2027-01', has: false }]);
+  eq(bigNum(older.stats), '2,400', '最新一個有內容的月份');
 }
 
 console.log('\n══ 9) 加班費占比圖不變、文字有跳脫 ══');
