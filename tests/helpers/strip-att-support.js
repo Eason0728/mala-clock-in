@@ -5,6 +5,7 @@
 const BEGIN = '/* 出勤紀錄表「支援 ○○店 4H」', END = '/** 管理者：某店某月出勤紀錄（逐日、整月）。';
 const CALL = '  const supMiss = payAttSupport_(st, ym, built.employees);\n', RET = ', support_partial: supMiss || undefined };';
 module.exports = function stripAttSupport(src) {
+  src = require('./strip-attach-owner')(src);   // 附件收緊（2026-12-22）：每條 strip 鏈的根先把它拿掉
   const s = String(src);
   const n = [BEGIN, CALL, RET].filter((x) => s.includes(x)).length;
   if (!n) return s;

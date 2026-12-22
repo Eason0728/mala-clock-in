@@ -9,6 +9,7 @@ const FIN = "  /* 核定之後又核准的單、還沒重新核定不能鎖定�
 const HOOK = "PAYROLL_HANDLERS.redo_lock_bypass_set = handlePayRedoBypassSet_;   // 緊急關閉「核定之後又核准的單」鎖月擋（2026-12-10；光復指令碼屬性滿 50 個，同 trip_cover_set 掛在包裝之後、自己驗金鑰與範圍）\n";
 const cnt = (s, x) => s.split(x).length - 1;
 module.exports = function stripRedoLock(src) {
+  src = require('./strip-attach-owner')(src);   // 附件收緊（2026-12-22）：每條 strip 鏈的根先把它拿掉
   let s = String(src);
   const n = [cnt(s, SEC_BEGIN), cnt(s, SEC_END), cnt(s, FIN), cnt(s, HOOK)];
   if (n.every((x) => x === 0)) return s;

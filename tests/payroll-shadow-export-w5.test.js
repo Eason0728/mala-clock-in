@@ -203,7 +203,7 @@ console.log('══ 1) 舊版請求與改版前（' + BASE.slice(0, 7) + '）逐
   chk('  handlePayrollShadowExport 本體只多一行 w5 分流，其餘一個字沒動', [hs.filter((l) => ho.indexOf(l) < 0).map((l) => l.trim().slice(0, 50)), ho.filter((l) => hs.indexOf(l) < 0)],
     [["if (ver === 'w5') return payShadowExportW3_(ym, curYm, 'w5');   // w5＝".slice(0, 50)], []]);
   chk('  Payroll.gs 與改版前相比，被刪掉／改掉的行只有 3 行（白名單登記、w3／w4 共用匯出的版本挑選與回應版本），逐一列',
-    OLD.P.split('\n').filter((l) => GS.split('\n').indexOf(l) < 0).map((l) => l.trim().slice(0, 70)),
+    OLD.P.split('\n').filter((l) => require('./helpers/strip-attach-owner')(GS).split('\n').indexOf(l) < 0).map((l) => l.trim().slice(0, 70)),
     ['const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_, w4: PAY_SHADOW_W4_ };'.slice(0, 70),
      "const wl = ver === 'w4' ? PAY_SHADOW_W4_ : PAY_SHADOW_W3_;", "return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: ver === 'w4' ? 'w4' : 'w3', ym: ym,".slice(0, 70)]);
   chk('  helpers/strip-shadow-w5 把本版拿回改版前逐位元組相同（別支舊基準比對測試靠它）；改版前本來就沒有 w5＝原樣', [require('./helpers/strip-shadow-w5')(GS) === OLD.P, require('./helpers/strip-shadow-w5')(OLD.P) === OLD.P], [true, true]);
