@@ -270,8 +270,86 @@ console.log('\n══ 9) 加班費占比圖不變、文字有跳脫 ══');
   ok(r.card.includes('支援 另一家店'), '查不到的代碼不直接顯示');
 }
 
+console.log('\n══ 9b) 缺月：不是真正的前一個月就不比 ══');
+{
+  const gone = ym => ({ ym, has: false });
+  const gap = render([row('2026-11', 10000, {}), gone('2026-12'), row('2027-01', 12000, {})]);
+  ok(!/對上月|▲|▼/.test(gap.stats), '12 月沒資料：1 月不跟 11 月比', gap.stats);
+  const year = render([row('2026-12', 10000, {}), row('2027-01', 12000, {})]);
+  ok(year.stats.includes('▲ 20%（對上月）'), '跨年 12→1 照比', year.stats);
+  const old = render([base('2026-08', 100), gone('2026-09'), base('2026-10', 120)]);
+  ok(!/對上月/.test(old.stats), '舊月份中間缺月也不比', old.stats);
+  const mid = render([row('2026-10', 100, {}), gone('2026-11'), row('2026-12', 120, {}, { status: 'draft', as_of: '2026-12-21' })]);
+  ok(mid.stats.includes('月中，不與整月比較'), '月中提示照舊', mid.stats);
+}
+
+console.log('\n══ 9c) 切店／換月讀取失敗：不可把上一個店月畫回來 ══');
+const IDS = ['dashStats', 'dashXsup', 'dashCost', 'dashOt', 'dashOtNote', 'dashTbl', 'dashTblNote', 'dashRange', 'dashCostHint'];
+const DEFAULT_HINT = '資料取自各月已計算的薪資結果，不需另外輸入。';
+function app() {
+  const els = {}, pend = [];
+  const ctx = { console, STORE: 'AAA', STORE_LIST: STORES, MONTH: '2026-12', RESULTS: [], VCACHE: {}, VGEN: 0,
+    $: id => els[id] || (els[id] = { innerHTML: '', textContent: '', className: '' }),
+    post: (a, b) => new Promise(res => pend.push({ store: ctx.STORE, res })) };
+  vm.createContext(ctx);
+  vm.runInContext("const ym=()=>MONTH, vKey=n=>n+'|'+STORE+'|'+ym(), vGet=n=>VCACHE[vKey(n)], vSet=(n,d)=>{VCACHE[vKey(n)]=d};\n"
+    + helpers + '\n' + cut('let DASH=[]', '/* ═════ 打卡紀錄'), ctx);
+  const all = () => IDS.filter(id => id !== 'dashCostHint').map(id => ctx.$(id).innerHTML + ctx.$(id).textContent).join('');
+  return { ctx, pend, all, load: force => vm.runInContext(`loadDash(${!!force})`, ctx),
+    toggle: () => { vm.runInContext('setOtMode(1)', ctx); vm.runInContext('setOtMode(0)', ctx); },
+    to: (store, month) => { ctx.STORE = store; if (month) ctx.MONTH = month; } };
+}
+const trend = total => ({ ok: true, months: [row('2026-11', total, {}), row('2026-12', total + 1, {})] });
+const A = 777000, B = 333000, shows = (h, v) => h.includes((v + 1).toLocaleString('zh-TW'));
+const loadedA = async () => { const a = app(), p = a.load(); a.pend[0].res(trend(A)); await p; return a; };
+const done = (async () => {
+  {
+    const a = await loadedA();
+    ok(shows(a.all(), A), '甲店讀成功');
+    a.to('BBB'); const p = a.load();
+    ok(!/777|人事總成本怎麼算的|對上月/.test(a.all()) && a.ctx.$('dashCost').innerHTML.includes('載入中'), '切店開始讀取：磚、卡、表、圖、小字全清', a.all().slice(0, 200));
+    eq(['dashStats', 'dashXsup', 'dashOt', 'dashOtNote', 'dashTbl', 'dashTblNote', 'dashRange'].map(id => a.ctx.$(id).innerHTML + a.ctx.$(id).textContent), ['', '', '', '', '', '', ''], '每一塊都是空的');
+    eq(a.ctx.$('dashCostHint').textContent, DEFAULT_HINT, '說明回到預設');
+    a.pend[1].res({ ok: false, error: 'boom' }); await p;
+    a.toggle();
+    ok(!/777/.test(a.all()) && a.ctx.$('dashCost').innerHTML.includes('讀取失敗'), '讀取失敗後切占比模式：不畫回甲店', a.all().slice(0, 200));
+  }
+  {
+    const a = await loadedA();
+    a.to('AAA', '2026-11'); const p = a.load();
+    ok(!/777/.test(a.all()), '同店換結束月份：讀取中不留原月份');
+    a.pend[1].res({ ok: false, error: 'boom' }); await p; a.toggle();
+    ok(!/777/.test(a.all()) && a.ctx.$('dashCost').innerHTML.includes('讀取失敗'), '同店換月失敗：不畫回', a.all().slice(0, 200));
+    a.to('AAA', '2026-12'); a.load();
+    ok(shows(a.all(), A) && a.pend.length === 2, '切回讀過的月份：用快取畫回、不重讀');
+  }
+  {
+    const a = await loadedA();
+    let p = a.load(true);
+    ok(shows(a.ctx.$('dashStats').innerHTML, A), '同店同月重新整理中：原數字留著');
+    a.pend[1].res(trend(A + 5)); await p;
+    ok(shows(a.ctx.$('dashStats').innerHTML, A + 5), '重新整理成功換新數字');
+    p = a.load(true); a.pend[2].res({ ok: false, error: 'boom' }); await p; a.toggle();
+    ok(!/777/.test(a.all()) && a.ctx.$('dashCost').innerHTML.includes('讀取失敗'), '重新整理失敗：舊數字不畫回', a.all().slice(0, 200));
+  }
+  {
+    const a = await loadedA();
+    a.to('BBB'); const pB = a.load();
+    a.to('AAA'); a.load();
+    a.pend[1].res(trend(B)); await pB; a.toggle();
+    ok(shows(a.all(), A) && !/333/.test(a.all()), '過期回應（乙店晚到）不蓋掉甲店');
+    a.to('BBB'); const p2 = a.load(); a.to('AAA'); a.load(); a.pend[2].res({ ok: false, error: 'late' }); await p2;
+    ok(shows(a.all(), A) && !a.ctx.$('dashCost').innerHTML.includes('讀取失敗'), '過期的失敗回應也不清掉甲店');
+    a.to('CCC'); a.toggle();
+    ok(a.ctx.$('dashStats').innerHTML.includes((A + 1).toLocaleString('zh-TW')) && vm.runInContext('DASH.key', a.ctx) === 'AAA|2026-12', '資料記得屬於哪個店月');
+    for (const id of IDS) a.ctx.$(id).innerHTML = '';
+    a.toggle();
+    ok(!/777/.test(a.all()), '店別不符時重新渲染不畫', a.all().slice(0, 200));
+  }
+})();
+
 console.log('\n══ 10) 讀取中／失敗不留上一家店的算式卡 ══');
-(async () => {
+done.then(async () => {
   const els = {}, el = id => els[id] || (els[id] = { innerHTML: id === 'dashXsup' ? '上一家店' : '' });
   let seen;
   const ctx = { console, STORE: 'AAA', ym: () => '2026-12', $: el, VCACHE: {}, VGEN: 0, DASH: [], RESULTS: [],
@@ -283,4 +361,4 @@ console.log('\n══ 10) 讀取中／失敗不留上一家店的算式卡 ═�
   ok(seen === '' && el('dashXsup').innerHTML === '', '讀取中與讀取失敗都清掉', [seen, el('dashXsup').innerHTML]);
   console.log(`\n${fail ? '❌' : '✅'} dash-xsup-front：通過 ${pass}，失敗 ${fail}`);
   if (fail) process.exit(1);
-})();
+}).catch(e => { console.error(e); process.exit(1); });
