@@ -519,6 +519,70 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
 /* 新外觀的按鈕：滑過去（或手機點完留著的 :hover）不再變成舊外觀的橘紅 #c92f0a，改深一階的藍；灰框、完成（綠）、深色鈕照原樣 */
 @media(hover:hover){html.embed.ui-new .btn:not(.ghost):not(.done):not(.dark):not([aria-disabled="true"]):hover{background:#0058b0}}
 @media(hover:none){html.embed.ui-new .btn:not(.ghost):not(.done):not(.dark):hover{background:var(--red)}}
+/* ═════ 第 6 批小修（2026-12-23）：只換畫面 ═════ */
+/* 6 獎金登記：「加一筆」四個欄位排一排、右邊「加入」；工具列寫本月幾筆、共多少 */
+.bn-tool{display:flex;justify-content:flex-end;color:var(--muted);font-size:calc(14px * var(--fz));font-weight:700;margin:0 0 12px;min-height:calc(22px * var(--fz))}
+.bn-addbox{border:1px solid var(--line);border-radius:12px;padding:14px 16px 16px;margin-bottom:16px;background:#fff}
+.bn-addh{font-weight:900;font-size:calc(15px * var(--fz));margin-bottom:10px}
+.bn-add{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,1.5fr) minmax(0,.8fr) auto;gap:10px;align-items:end}
+.bn-add .fld{min-width:0}
+.bn-add select,.bn-add input{min-width:0;width:100%;box-sizing:border-box;height:calc(40px * var(--fz));font-size:calc(14px * var(--fz));padding:0 11px}
+.bn-add .btn{box-sizing:border-box;height:calc(40px * var(--fz));padding:0 24px;font-size:calc(15px * var(--fz));white-space:nowrap}
+@media(max-width:900px){.bn-add{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.bn-add .btn{grid-column:1/-1}}
+@media(max-width:480px){.bn-add{grid-template-columns:minmax(0,1fr)}.bn-addbox{padding:12px}}
+/* 7 門市設定：列上只留門市、狀態、順序、品牌、打卡來源；其他收進「更多設定」 */
+#storeTbl tbody.st-grp>tr>td{padding:8px 10px}
+#storeTbl .st-nm input{min-width:calc(150px * var(--fz))}
+#storeTbl .st-so input{min-width:0;width:calc(64px * var(--fz))}
+#storeTbl .st-br select{min-width:calc(120px * var(--fz))}
+#storeTbl .st-sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;white-space:nowrap}
+#storeTbl tr.st-off td.st-nm input,#storeTbl tr.st-off td.st-so input,#storeTbl tr.st-off td.st-br select{color:var(--muted);background:#f6f6f7}
+#storeTbl tr.st-off .st-sw span{color:var(--muted)}
+.st-src-on{background:#eef3fb;color:#2f5f9e}
+.st-src-off{background:#f0f0f3;color:#55555b}
+#storeTbl .st-more{padding:4px 12px;font-size:calc(12px * var(--fz))}
+#storeTbl tr.st-det[hidden]{display:none!important}
+#storeTbl tr.st-det>td{background:#fafafa;padding:12px 14px}
+.st-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px 14px;text-align:left}
+.st-grid .fld{min-width:0}
+.st-ssrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.st-mask{flex:1 1 auto;min-width:0;color:var(--muted);font-size:calc(13px * var(--fz));overflow-wrap:anywhere}
+.st-ss input{flex:1 1 180px}
+.st-ss.masked input{display:none}
+.st-ss:not(.masked) .st-mask{display:none}
+.st-ssbtn{padding:4px 12px;font-size:calc(12px * var(--fz));white-space:nowrap}
+@media(max-width:700px){
+  #storeTbl thead{display:none}
+  #storeTbl,#storeTbl tbody.st-grp,#storeTbl tbody.st-grp>tr.st-det{display:block;width:100%}
+  #storeTbl tbody.st-grp{border:1px solid var(--line);border-radius:12px;margin-bottom:10px;overflow:hidden}
+  #storeTbl tbody.st-grp>tr.st-main{display:grid;width:100%;box-sizing:border-box;grid-template-columns:auto auto minmax(0,1fr);align-items:center;gap:8px 12px;padding:10px}
+  #storeTbl tr.st-main>td{display:block;border:0;padding:0!important;white-space:normal;min-width:0}
+  #storeTbl tr.st-main>td.st-nm{grid-column:1/-1}
+  #storeTbl tr.st-main>td.st-rm{justify-self:end}
+  #storeTbl .st-nm input,#storeTbl .st-br select{min-width:0}
+  #storeTbl .st-so input{width:calc(52px * var(--fz));padding-left:4px;padding-right:4px;text-align:center}
+  #storeTbl .st-br select{padding-left:6px;padding-right:2px}
+  #storeTbl tr.st-det>td{display:block;border:0}
+}
+@media(max-width:420px){   /* 手機窄：名稱一整行；啟用＋順序一行；品牌一整行；打卡來源＋更多設定一行；移除靠右一行 */
+  #storeTbl tbody.st-grp>tr.st-main{grid-template-columns:minmax(0,1fr) auto}
+  #storeTbl tr.st-main>td.st-br,#storeTbl tr.st-main>td.st-rm{grid-column:1/-1}
+  #storeTbl tr.st-main>td.st-so{justify-self:end}
+  #storeTbl tr.st-main>td.st-mo{margin-left:0;justify-self:end}
+}
+/* 8 出勤紀錄表：兩顆匯出鈕只留 Excel 一顆藍色，PDF 改白底（.btn.ghost） */
+/* 9 操作紀錄：篩選列的欄位與按鈕同高、月份空白時寫「全部月份」、操作人欄靠左 */
+#p-oplog .row .fld select,#p-oplog .row .fld input,#p-oplog .row>.btn{box-sizing:border-box;height:calc(38px * var(--fz));padding-top:0;padding-bottom:0}
+#p-oplog .row>.btn{padding-left:calc(16px * var(--fz));padding-right:calc(16px * var(--fz))}
+.ol-ym{position:relative}
+.ol-ymtxt{display:none;position:absolute;left:1px;top:1px;bottom:1px;right:calc(26px * var(--fz));padding:0 calc(10px * var(--fz));align-items:center;background:#fff;border-radius:7px;color:var(--ink);font-size:inherit;pointer-events:none}
+.ol-ym.empty .ol-ymtxt{display:flex}
+#olWho{width:calc(150px * var(--fz))}   /* 沒指定寬度時比旁邊的下拉寬一截，把匯出鈕擠到下一行 */
+#olTbl th,#olTbl td{text-align:left}   /* 操作人欄靠左；門市、動作、原因也一起靠左（文字欄，跟時間欄同一邊）；月份欄也靠左 */
+/* 10 儀表板沒有門市可看：只留一句「先選門市」，不排三張空卡 */
+.dash-pick{display:none;color:var(--muted);font-weight:700}
+#p-dash.no-store>.dash-pick{display:block}
+#p-dash.no-store>:not(.dash-pick){display:none}
 /* 列印：上面 steps-on 的 6px 內距優先度比列印規則高，要在這裡歸零，薪資單印出來才跟改版前一樣寬 */
 @media print{html.steps-on main{padding:0}}
 </style>
@@ -583,6 +647,7 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
 <main>
 
 <section class="panel on" id="p-dash">
+  <div class="card dash-pick" id="dashPick" role="status">先選門市</div>
   <div class="stats" id="dashStats"></div>
   <div id="dashXsup"></div>
   <div class="card">
@@ -619,16 +684,20 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
   <div class="card">
     <h2>獎金登記</h2>
     <p class="hint">三種獎金各自登記，會自動併入當月薪資的加項，薪資單與同仁端都看得到；人事成本分類也會分開列。</p>
-    <div class="row" style="margin-bottom:12px">
-      <select id="bnWho" style="min-width:calc(150px * var(--fz));font-size:calc(15px * var(--fz));padding:9px 11px"></select>
-      <select id="bnType" style="min-width:calc(130px * var(--fz));font-size:calc(15px * var(--fz));padding:9px 11px">
-        <option value="sales">門市業績獎金</option>
-        <option value="perf">個人績效獎金</option>
-        <option value="project">介紹／專案獎金</option>
-      </select>
-      <input type="text" id="bnLabel" placeholder="顯示名稱（薪資單上）" style="min-width:calc(190px * var(--fz))">
-      <input type="number" id="bnAmt" placeholder="金額" style="width:calc(110px * var(--fz))">
-      <button class="btn" style="font-size:calc(16px * var(--fz));padding:10px 22px" onclick="addBonus()">＋ 新增獎金</button>
+    <div class="bn-tool" id="bnTool" aria-live="polite"></div>
+    <div class="bn-addbox">
+      <div class="bn-addh">加一筆</div>
+      <div class="bn-add">
+        <div class="fld"><label for="bnWho">同仁</label><select id="bnWho"></select></div>
+        <div class="fld"><label for="bnType">項目</label><select id="bnType">
+          <option value="sales">門市業績獎金</option>
+          <option value="perf">個人績效獎金</option>
+          <option value="project">介紹／專案獎金</option>
+        </select></div>
+        <div class="fld"><label for="bnLabel">顯示名稱（薪資單上）</label><input type="text" id="bnLabel" placeholder="留空＝用預設名稱"></div>
+        <div class="fld"><label for="bnAmt">金額</label><input type="number" id="bnAmt" placeholder="0"></div>
+        <button class="btn" onclick="addBonus()">加入</button>
+      </div>
     </div>
     <div id="bonusList"></div>
     <div class="row" style="margin-top:14px">
@@ -696,7 +765,7 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
       <div class="fld"><label for="axWho">同仁</label><select id="axWho" onchange="renderAttExp()" style="min-width:calc(160px * var(--fz))"><option value="">全部</option></select></div>
       <button class="btn ghost" onclick="loadAttExp(true)">重新載入</button>
       <button class="btn" id="axXlsx" onclick="exportAttExcel()">匯出出勤 Excel</button>
-      <button class="btn dark" id="axPdf" onclick="exportAttPDF()">匯出出勤 PDF</button>
+      <button class="btn ghost" id="axPdf" onclick="exportAttPDF()">匯出出勤 PDF</button>
     </div>
     <div class="hint" id="axStat" style="margin:0"></div>
   </div>
@@ -708,10 +777,10 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
     <h2>操作紀錄</h2>
     <p class="hint" data-short="定案、解鎖、假別設定等操作的紀錄，新到舊，最多 1000 筆（唯讀）。">薪資定案、解鎖（含原因）、假別設定、假日同步等操作的紀錄，新到舊，最多 1000 筆（唯讀）。從管理系統操作的，操作人是「姓名（帳號）（管理系統）」；系統自動執行的標 auto。</p>
     <div class="row" style="margin-bottom:12px;align-items:flex-end">
-      <div class="fld"><label for="olYm">月份</label><input type="month" id="olYm" onchange="loadOplog(true)" style="min-width:calc(150px * var(--fz))"></div>
+      <div class="fld"><label for="olYm">月份</label><div class="ol-ym empty" id="olYmBox"><input type="month" id="olYm" onchange="olYmUi();loadOplog(true)" oninput="olYmUi()" style="min-width:calc(150px * var(--fz))"><span class="ol-ymtxt" aria-hidden="true">全部月份</span></div></div>
       <div class="fld"><label for="olStore">門市</label><select id="olStore" onchange="renderOplog()" style="min-width:calc(150px * var(--fz))"><option value="">全部門市</option></select></div>
       <div class="fld"><label for="olAct">動作</label><select id="olAct" onchange="renderOplog()" style="min-width:calc(150px * var(--fz))"><option value="">全部</option></select></div>
-      <div class="fld"><label for="olWho">操作人</label><input id="olWho" oninput="renderOplog()" placeholder="姓名或帳號" style="min-width:calc(150px * var(--fz))"></div>
+      <div class="fld"><label for="olWho">操作人</label><input type="text" id="olWho" oninput="renderOplog()" placeholder="姓名或帳號" style="min-width:calc(150px * var(--fz))"></div>
       <button class="btn ghost" onclick="loadOplog(true)">重新載入</button>
       <button class="btn" id="olXlsx" onclick="exportOplogExcel()">匯出 Excel</button>
     </div>
@@ -3036,22 +3105,53 @@ async function saveLeaveEvents(btn){
 const SF=[['code','門市代碼'],['name','門市名稱'],['clock_ss_id','打卡試算表 ID'],['dzy_node','dzy 節點'],['emp_prefix','編號前綴'],['sort','順序'],
   // 跨店支援同組（2026-11-05）：sxl／mzt／*（央廚、總部跟誰都同組）。空白＝自己一組，不會自動帶入任何店。
   ['support_group','支援同組']];
+/* 門市設定表（2026-12-23 第 6 批）：一眼只看「門市名稱、啟用、順序、品牌、打卡來源有沒有設」；代碼、打卡試算表 ID、dzy 節點、編號前綴、支援同組收在每列的「更多設定」裡。
+   只改畫面：每個欄位都還是同一個 <input>，onchange 照舊直接寫進 STORE_LIST[i][欄位]，收起來的欄位沒動過就不會被改，存檔送出的整張表（STORE_LIST）跟改版前逐欄相同。
+   打卡試算表 ID 預設不露出（只顯示「已設定・結尾 xxxx」），按「顯示／修改」才看得到輸入框，值不變。 */
+const ST_OPEN=new WeakSet();   // 展開中的門市（以物件記，重畫、移除別列都不會錯位）；新加的列一律展開（要填代碼）
+function ssMask(v){ v=String(v==null?'':v).trim(); return !v?'未設定（留空＝用本系統所在的試算表）':(v.length>8?'已設定・結尾 '+v.slice(-4):'已設定'); }
+function stToggle(btn,i){
+  const det=btn.closest('tr').nextElementSibling, s=STORE_LIST[i]; if(!det||!s) return;
+  const open=det.hidden; det.hidden=!open; btn.setAttribute('aria-expanded',open?'true':'false'); btn.textContent=open?'收起':'更多設定';
+  if(open) ST_OPEN.add(s); else ST_OPEN.delete(s);
+}
+function stSsShow(btn){
+  const w=btn.closest('.st-ss'); if(!w) return; const inp=w.querySelector('input'), m=w.querySelector('.st-mask');
+  const show=w.classList.contains('masked'); w.classList.toggle('masked',!show);
+  btn.textContent=show?'隱藏':'顯示／修改'; if(!show&&inp&&m) m.textContent=ssMask(inp.value);
+  if(show&&inp) inp.focus();
+}
+function stSsSync(inp,i){   // 打卡試算表 ID 改完：遮住時的字與列上的「打卡來源」小標籤跟著換（只換畫面）
+  const w=inp.closest('.st-ss'), m=w&&w.querySelector('.st-mask'); if(m) m.textContent=ssMask(inp.value);
+  const tr=inp.closest('tr'), chip=tr&&tr.previousElementSibling&&tr.previousElementSibling.querySelector('.st-src');
+  if(chip){ const on=!!String(inp.value||'').trim(); chip.textContent=on?'已設定':'未設定'; chip.className='tag st-src '+(on?'st-src-on':'st-src-off'); }
+}
 function renderStores(){
   const t=$('storeTbl'); if(!t) return;
-  let h='<thead><tr>'+SF.map(f=>`<th style="text-align:left">${f[1]}</th>`).join('')+'<th style="text-align:left">品牌圖示</th><th>啟用</th><th></th></tr></thead><tbody>';
+  const more=SF.filter(f=>f[0]!=='name'&&f[0]!=='sort');   // SF 的欄位一個不少：名稱、順序在列上，其餘收進「更多設定」
+  let h='<thead><tr><th style="text-align:left">門市</th><th style="text-align:left">狀態</th><th>順序</th><th style="text-align:left">品牌</th><th style="text-align:left">打卡來源</th><th></th><th></th></tr></thead>';
   STORE_LIST.forEach((s,i)=>{
-    h+='<tr>'+SF.map(([k])=>`<td style="text-align:left"><input type="${k==='sort'?'number':'text'}" value="${esc(s[k]??'')}"
-        style="min-width:${k==='clock_ss_id'?'260':'110'}px"
-        onchange="STORE_LIST[${i}]['${k}']=this.value"></td>`).join('')
-      +`<td style="text-align:left"><select onchange="STORE_LIST[${i}].brand=this.value;applyBrand()">
+    const on=String(s.active).toLowerCase()!=='false', open=ST_OPEN.has(s)||!String(s.code||'').trim(), ss=!!String(s.clock_ss_id||'').trim();
+    h+=`<tbody class="st-grp"><tr class="st-main${on?'':' st-off'}">
+      <td class="st-nm" style="text-align:left"><input type="text" value="${esc(s.name??'')}" aria-label="門市名稱" onchange="STORE_LIST[${i}]['name']=this.value"></td>
+      <td class="st-on" style="text-align:left"><label class="st-sw"><input type="checkbox" ${on?'checked':''} style="width:18px;height:18px;min-width:0"
+        onchange="STORE_LIST[${i}].active=this.checked?'true':'false';this.nextElementSibling.textContent=this.checked?'啟用中':'已停用';this.closest('tr').classList.toggle('st-off',!this.checked)"><span>${on?'啟用中':'已停用'}</span></label></td>
+      <td class="st-so"><input type="number" value="${esc(s.sort??'')}" aria-label="順序" onchange="STORE_LIST[${i}]['sort']=this.value"></td>
+      <td class="st-br" style="text-align:left"><select aria-label="品牌" onchange="STORE_LIST[${i}].brand=this.value;applyBrand()">
           <option value="sxl" ${String(s.brand||'sxl')!=='mzt'?'selected':''}>麻的小辛辣</option>
-          <option value="mzt" ${String(s.brand)==='mzt'?'selected':''}>墨竹亭</option></select></td>`
-      +`<td style="text-align:center"><input type="checkbox" ${String(s.active).toLowerCase()!=='false'?'checked':''}
-        style="width:18px;height:18px" onchange="STORE_LIST[${i}].active=this.checked?'true':'false'"></td>
-       <td><button class="btn ghost" style="padding:4px 10px;font-size:calc(12px * var(--fz))"
-        onclick="STORE_LIST.splice(${i},1);renderStores()">移除</button></td></tr>`;
+          <option value="mzt" ${String(s.brand)==='mzt'?'selected':''}>墨竹亭</option></select></td>
+      <td class="st-sc" style="text-align:left"><span class="tag st-src ${ss?'st-src-on':'st-src-off'}">${ss?'已設定':'未設定'}</span></td>
+      <td class="st-mo"><button type="button" class="btn ghost st-more" aria-expanded="${open?'true':'false'}" onclick="stToggle(this,${i})">${open?'收起':'更多設定'}</button></td>
+      <td class="st-rm"><button type="button" class="btn ghost" style="padding:4px 10px;font-size:calc(12px * var(--fz))"
+        onclick="STORE_LIST.splice(${i},1);renderStores()">移除</button></td></tr>
+      <tr class="st-det"${open?'':' hidden'}><td colspan="7"><div class="st-grid">`
+      +more.map(([k,lb])=>k==='clock_ss_id'
+        ?`<div class="fld st-ss masked"><label>${lb}</label><div class="st-ssrow"><span class="st-mask">${esc(ssMask(s[k]))}</span><input type="text" value="${esc(s[k]??'')}" aria-label="${lb}"
+            onchange="STORE_LIST[${i}]['${k}']=this.value;stSsSync(this,${i})"><button type="button" class="btn ghost st-ssbtn" onclick="stSsShow(this)">顯示／修改</button></div></div>`
+        :`<div class="fld"><label>${lb}</label><input type="text" value="${esc(s[k]??'')}" aria-label="${lb}" onchange="STORE_LIST[${i}]['${k}']=this.value"></div>`).join('')
+      +'</div></td></tr></tbody>';
   });
-  t.innerHTML=h+'</tbody>';
+  t.innerHTML=h;
   // 提醒：非第一家門市若沒填打卡試算表 ID，切過去會讀不到資料
   const bad=STORE_LIST.filter((x,i)=>i>0&&String(x.code||'').trim()&&!String(x.clock_ss_id||'').trim());
   let warn=$('storeWarn');
@@ -3239,6 +3339,7 @@ function renderStoreSel(){
   sel.style.display=STORE_LIST.length>1?'':'none';
   applyBrand();
   const lbl=sel.previousElementSibling; if(lbl) lbl.style.display=STORE_LIST.length>1?'':'none';
+  if(typeof dashPickUi==='function') dashPickUi();
 }
 async function switchStore(code){
   // 切門市和切月份一樣會把 ATT 整份換掉，未存的變更救不回來——先問一次（2026-09-03 補；
@@ -3316,10 +3417,17 @@ function addBonus(){
   $('bnLabel').value='';$('bnAmt').value='';
   renderBonus();toast('已加入，記得按「儲存獎金」');
 }
+/* 獎金登記工具列「本月 N 筆・共 X 元」與表尾合計（2026-12-23）：只拿畫面上的 BONUS 現算，算法同原本的「本月獎金合計」（逐筆 n(amount) 相加）；金額欄改完（onchange）也重算，不另送請求 */
+function bonusSummary(){
+  const c=BONUS.length, total=BONUS.reduce((a,b)=>a+n(b.amount),0);
+  const t=$('bnTool'); if(t) t.textContent='本月 '+c+' 筆・共 '+nf(total)+' 元';
+  const x=$('bnTotal'); if(x) x.textContent=nf(total);
+}
 function renderBonus(){
   if(typeof topUiSoon==='function') topUiSoon();   // 進度條「獎金計算」那格
   const box=$('bonusList'); if(!box) return;
   bonusWhoOptions();
+  bonusSummary();
   const nameOf=id=>(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id;
   if(!BONUS.length){box.innerHTML='<div style="color:var(--muted);font-size:calc(13px * var(--fz));padding:6px 2px">本月尚無獎金登記。</div>';return}
   let h='';
@@ -3335,14 +3443,14 @@ function renderBonus(){
         <tbody>${rows.map(({b,i})=>`<tr>
           <td style="text-align:left"><b>${esc(nameOf(b.emp_id))}</b></td>
           <td style="text-align:left"><input type="text" value="${esc(b.label||'')}" onchange="BONUS[${i}].label=this.value"></td>
-          <td><input type="number" value="${esc(n(b.amount))}" onchange="BONUS[${i}].amount=n(this.value)"></td>
+          <td><input type="number" value="${esc(n(b.amount))}" onchange="BONUS[${i}].amount=n(this.value);bonusSummary()"></td>
           <td style="text-align:left"><input type="text" value="${esc(b.memo||'')}" onchange="BONUS[${i}].memo=this.value"></td>
           <td><button class="btn ghost" style="padding:4px 10px;font-size:calc(12px * var(--fz))"
             onclick="BONUS.splice(${i},1);renderBonus()">移除</button></td></tr>`).join('')}</tbody></table></div>
     </div>`;
   });
   const total=BONUS.reduce((a,b)=>a+n(b.amount),0);
-  h+=`<div class="row" style="justify-content:flex-end;font-weight:900;font-size:calc(16px * var(--fz))">本月獎金合計 ${nf(total)}</div>`;
+  h+=`<div class="row" style="justify-content:flex-end;font-weight:900;font-size:calc(16px * var(--fz))"><span>本月獎金合計 <span id="bnTotal">${nf(total)}</span></span></div>`;
   box.innerHTML=h;
   const rev=n($('bnRev').value),tgt=n($('bnTgt').value);
   if($('bnRate')) $('bnRate').value = (rev&&tgt)?(Math.round(rev/tgt*1000)/10+' %'):'—';
@@ -3368,7 +3476,10 @@ async function saveBonus(btn){
 
 /* ═════ 儀表板：人事成本趨勢 ═════ */
 let DASH=[], OT_LOCAL=0;
+/* 儀表板還沒有門市可看（STORE 是空的）：三張空卡收起來，只留一句「先選門市」（2026-12-23）；只換畫面，不影響下面的載入與請求 */
+function dashPickUi(){ const p=$('p-dash'); if(p&&p.classList) p.classList.toggle('no-store',!STORE); }
 async function loadDash(force){
+  if(typeof dashPickUi==='function') dashPickUi();
   const box=$('dashCost'); if(!box) return;
   /* DASH.key＝這份趨勢屬於哪個店月。換店、換月、讀取失敗：磚、卡、表、小字全部清掉，不可把上一份畫回來 */
   const blank=()=>{ DASH=[];
@@ -5435,6 +5546,7 @@ const OPLOG_ACT={hol_emp_set:'選舉假名單',lock:'薪資定案',unlock:'解�
 const oplogActName=a=>OPLOG_ACT[a]||a;
 const oplogReason=v=>String(v==null?'':v).replace(/\s*\[leave:[^\]]*\]/g,'');   // 自動同步寫給後端認的標記不顯示（2026-12-02）
 let OPLOG={key:'',data:null};
+function olYmUi(){ const b=$('olYmBox'), i=$('olYm'); if(b&&i) b.classList.toggle('empty',!i.value); }   // 月份空白時蓋一層「全部月份」（只換畫面，$('olYm').value 照舊是空字串）
 function oplogFiltered(){
   const d=OPLOG.data; if(!d) return [];
   const st=$('olStore').value, act=$('olAct').value, who=$('olWho').value.trim().toLowerCase();
@@ -5465,8 +5577,8 @@ function renderOplog(){
   const d=OPLOG.data; if(!d) return;
   const list=oplogFiltered();
   $('olStat').textContent='共 '+list.length+' 筆'+(list.length!==d.items.length?'（全部 '+d.items.length+' 筆）':'')+(d.truncated?'；只顯示最新 '+d.items.length+' 筆，更早的請選月份縮小範圍':'');
-  $('olTbl').innerHTML='<thead><tr><th>時間</th><th>月份</th><th>門市</th><th>動作</th><th>操作人</th><th>原因／內容</th></tr></thead><tbody>'+
-    (list.length?list.map(x=>`<tr><td>${esc(x.ts.replace('T',' ').slice(0,16))}</td><td>${esc(x.ym||'—')}</td><td>${esc(oplogStoreName(x.store))}</td><td>${esc(oplogActName(x.action))}</td><td>${esc(x.operator)}</td><td>${esc(oplogReason(x.reason))}</td></tr>`).join(''):'<tr><td colspan="6" class="mute">沒有符合的紀錄</td></tr>')+'</tbody>';
+  $('olTbl').innerHTML='<thead><tr><th>時間</th><th>月份</th><th>門市</th><th>動作</th><th class="ol-who">操作人</th><th>原因／內容</th></tr></thead><tbody>'+
+    (list.length?list.map(x=>`<tr><td>${esc(x.ts.replace('T',' ').slice(0,16))}</td><td>${esc(x.ym||'—')}</td><td>${esc(oplogStoreName(x.store))}</td><td>${esc(oplogActName(x.action))}</td><td class="ol-who">${esc(x.operator)}</td><td>${esc(oplogReason(x.reason))}</td></tr>`).join(''):'<tr><td colspan="6" class="mute">沒有符合的紀錄</td></tr>')+'</tbody>';
 }
 /* Excel 儲存格：開頭是 = + - @ 的文字補一個單引號，避免被當公式執行（原因欄是人打的字） */
 const oplogCell=v=>{ const t=String(v==null?'':v); return /^[=+\-@]/.test(t)?"'"+t:t; };
