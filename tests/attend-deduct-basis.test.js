@@ -40,7 +40,7 @@ chk('leave：只算病假日（9/15、9/16）', c.deduct_days, 2);
 chk('leave：忘刷次數照算（給門檻用）', c.forget_punch, 2);
 chk('leave：遲到分鐘照算（給門檻用）', c.late_min, 3);
 
-// 只有忘刷一天（陳建樺 2026-09 案例）→ 0
+// 只有忘刷一天（馮小明 2026-09 案例）→ 0
 CLOCK.approved = [ap('2026-09-11', '第一段下班無打卡')]; CLOCK.leave = [];
 c = call('payCollect', '2026-09', 6, 'CF', [])['E01'];
 chk('leave：只有忘刷 1 天 → 缺勤 0', c.deduct_days, 0);
@@ -61,7 +61,7 @@ chk('11 月起以天計：同一天漏 3 張只算 1 天，不歸零', call('pay
 chk('11 月起以天計：忘刷 3 天 → 歸零', call('payAttendVoid', { forget_punch: 3, forget_day: 3 }, cfgBase, '2026-11'), '忘刷3天');
 chk('10 月以前照設定（以張計）', call('payAttendVoid', { forget_punch: 3, forget_day: 1 }, cfgBase, '2026-10'), '忘刷3次');
 
-// 手動列（按過「儲存工時」）的舊快照 deduct_days 不可蓋掉新口徑（陳建樺 2026-09：手動列 1、應為 0）
+// 手動列（按過「儲存工時」）的舊快照 deduct_days 不可蓋掉新口徑（馮小明 2026-09：手動列 1、應為 0）
 vm.runInContext("paySavedInputs=function(){return {E01:{hours:169,deduct_days:1,meal_on:true,work_days:16}, E99:{hours:100,deduct_days:2}};}; payHolidayRow=function(){return null;};", sb);
 CLOCK.approved = [ap('2026-09-11', '第一段下班無打卡')]; CLOCK.leave = [];
 BASIS = 'leave';

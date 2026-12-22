@@ -23,7 +23,7 @@ const D = '2026-11-12';
 const J = (x) => JSON.parse(JSON.stringify(x));
 const GF = (d) => R('mztgf', '墨竹亭光復', d), JS = (d) => R('mztjs', '墨竹亭金山', d);
 
-ok('只有金山有卡、目前選光復 → 換到金山（鍾仕新 11/12 情境）', () => {
+ok('只有金山有卡、目前選光復 → 換到金山（衛小明 11/12 情境）', () => {
   const r = J(fe.storeByDay([GF(day()), JS(day(P('09:50'), P('16:03', 'out'), P('18:27'), P('20:54', 'out')))], 'mztgf', D, ['15:45', '16:00']));
   assert.strictEqual(r.pick, 'mztjs'); assert.deepStrictEqual(r.expect, ['mztjs']); assert.strictEqual(r.must, false);
 });

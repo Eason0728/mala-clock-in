@@ -17,7 +17,7 @@ vm.createContext(ctx);
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log('✓ ' + name); };
 const P = (by) => ({ worked: true, pending: false, failed: false, by, names: Object.keys(by) });
 
-ok('張淳 11/17：總部（原單位）6.75＋金山 2 → 0.75 小時算金山，總部不用開', () => {
+ok('錢甲 11/17：總部（原單位）6.75＋金山 2 → 0.75 小時算金山，總部不用開', () => {
   const x = ctx.reqFt8Split_(6.75, {}, P({ mztjs: { work: 2, ot: 0, fs: 540 } }), false);
   assert.strictEqual(x.comb, 8.75); assert.strictEqual(x.abs, 'mztjs'); assert.strictEqual(x.atSup, 0.75); assert.strictEqual(x.here, 0);
 });
