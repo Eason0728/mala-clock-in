@@ -74,7 +74,7 @@ const J = (x) => JSON.parse(JSON.stringify(x));
     const X3 = { stores: [{ code: 'A', name: 'A店', acct: 'a', days: [{ date: D, periods: '08:00-12:00', hours: 4 }] }, { code: 'B', name: 'B店', acct: 'b', days: [{ date: D, periods: '13:00-17:00', hours: 4 }] }] };
     chk('支援兩家一樣長：後上班那家', J(S.call('payOtCrossNeed_', { day_h: { [D]: 2 }, day_periods: { [D]: '18:00-20:00' } }, X3))[D].map((x) => [x.code, x.need]), [['B', 2]]);
   }
-  // 跨店請款加班加成（2026-11-18）：張淳 總部 6.75＋金山 2 → 金山吸收 0.75（1.34 段）；補休抵掉的不算
+  // 跨店請款加班加成（2026-11-18）：錢甲 總部 6.75＋金山 2 → 金山吸收 0.75（1.34 段）；補休抵掉的不算
   {
     const cr = { [D]: [{ code: 'MZTJS', name: '金山', acct: 'JS1', home: false, need: 0.75 }] };
     chk('請款加成：金山 0.75H 1.34 段', J(S.call('payOtCrossPremium_', { ot_left: { [D]: { w43: 0.75, w53: 0 } } }, cr)), [{ code: 'MZTJS', name: '金山', h43: 0.75, h53: 0 }]);

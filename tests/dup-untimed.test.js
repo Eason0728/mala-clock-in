@@ -25,7 +25,7 @@ const TRIP = (h, o) => R(Object.assign({ kind: 'trip', leave_type: '出差', hou
 const LV = (t, h, o) => R(Object.assign({ leave_type: t, hours: h }, o || {}));
 
 console.log('══ 規則內：放行 ══');
-eq(core([acct([TRIP(7), LV('補休', 1)])]), [], '出差 7＋補休 1（都沒時段、合計 8）→ 放行（呂杰 11/16 那兩張的形狀）');
+eq(core([acct([TRIP(7), LV('補休', 1)])]), [], '出差 7＋補休 1（都沒時段、合計 8）→ 放行（趙乙 11/16 那兩張的形狀）');
 eq(core([acct([LV('特休假', 4), LV('事假', 4)])]), [], '特休 4＋事假 4 → 放行');
 eq(core([acct([TRIP(3.5), LV('病假', 2.25)])]), [], '出差 3.5＋病假 2.25（合計 5.75）→ 放行');
 console.log('\n══ 規則內：照擋 ══');

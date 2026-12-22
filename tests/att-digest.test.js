@@ -448,7 +448,7 @@ console.log('══ att_digest_data ══');
   ]),
   approved: new FakeSheet(['date', 'emp_id', 'name', 'periods', 'approved_hours', 'status_text', 'manager_name', 'entered_at', 'dup_ignore', 'mirror_src'], [
     ['2026-11-03', 'E02', 'Bob', '09:00-18:00', 8, '正常', '主管', '2026-11-06T10:00:00+08:00', '', ''],
-    ['2026-11-04', 'HQ-01', '吳佳宜', '08:30-17:30', 8, '正常', '主管', '2026-11-06T10:00:00+08:00', '', 'CF'],
+    ['2026-11-04', 'HQ-01', '孫小明', '08:30-17:30', 8, '正常', '主管', '2026-11-06T10:00:00+08:00', '', 'CF'],
   ]) } });
   const r = c.digest(base);
   chk('鏡像列不出現在 days', r.days.map(x => x.emp_id), ['E02']);
