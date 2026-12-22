@@ -421,22 +421,53 @@ def h_bonus_set(data, body):
 
 
 def h_trend(data, body):
+    """趨勢的假資料（金額全部虛構，欄位照 handlePayrollTrend）。2026-11 起的月份多帶 xsup；選到的那個月當成月中草稿。
+    往前第 5 個月故意沒資料（看灰柱）。"""
     ym = str(body.get('ym', ''))
     y, m = int(ym[:4]), int(ym[5:7])
+    count = int(body.get('months') or 12)
+    home = str(body.get('store') or 'SSLGF').upper()
+    stores = _xsup_stores(data)
+    others = [c for c in ('CF', 'MZTJS', 'MZTGF', 'HQ', 'SSLGF') if c != home]
+    nm = lambda c: (stores.get(c) or {}).get('name', c)
     months = []
-    for i in range(int(body.get('months') or 12)):
-        mm = m - i
-        yy = y
+    for i in range(count - 1, -1, -1):
+        yy, mm = y, m - i
         while mm <= 0:
             mm += 12
             yy -= 1
-            
-        months.append({'ym': f'{yy}-{mm:02d}', 'gross': 0, 'net': 0, 'headcount': 0})
-    cur = _results(data, ym)
-    if months:
-        months[0].update({'gross': sum(r['gross'] for r in cur),
-                          'net': sum(r['net'] for r in cur), 'headcount': len(cur)})
-    return {'ok': True, 'months': list(reversed(months))}
+        key = f'{yy}-{mm:02d}'
+        if i == 5:
+            months.append({'ym': key, 'has': False})
+            continue
+        mid = i == 0
+        total = 268000 if mid else 412000 + (mm * 7919) % 46000
+        salary = total - 41000
+        row = {'ym': key, 'has': True, 'salary_cost': salary, 'company': 41000, 'ins_self': 9000, 'total_cost': total,
+               'overtime': 12000, 'overtime_support': 1500, 'overtime_local': 10500, 'support_hours': 22.5, 'bonus': 3000,
+               'people': 14, 'ft': 5, 'pt': 9, 'hours': 1620, 'ot_ratio': round(12000 / salary * 100, 1),
+               'ot_ratio_local': round(10500 / salary * 100, 1), 'avg_hours': 115.71, 'avg_net': 26500,
+               'status': 'draft' if mid else 'final'}
+        if key >= XSUP_FROM:
+            if mid:
+                row['as_of'] = key + '-21'
+                x = {'in': 6237.5, 'out': 2900, 'est': True, 'out_src': 'draft',
+                     'in_src': [{'store': others[0], 'name': nm(others[0]), 'amount': 4312.5, 'src': 'draft'},
+                                {'store': others[1], 'name': nm(others[1]), 'amount': 1925, 'src': 'snapshot'}],
+                     'out_dst': [{'store': others[2], 'name': nm(others[2]), 'amount': 2900}],
+                     'nodata': [{'store': others[3], 'name': nm(others[3]), 'why': 'none'},
+                                {'store': others[2], 'name': nm(others[2]), 'why': 'stale'}],
+                     'nocode': [{'store': others[1], 'name': nm(others[1]), 'rows': 2, 'amount': 750}],
+                     'cross': [{'store': others[2], 'name': nm(others[2]), 'to': home, 'amount': 1200}]}
+            else:
+                x = {'in': 3150, 'out': 8437.5, 'est': False, 'out_src': 'snapshot',
+                     'in_src': [{'store': others[0], 'name': nm(others[0]), 'amount': 3150, 'src': 'snapshot'}],
+                     'out_dst': [{'store': others[1], 'name': nm(others[1]), 'amount': 8437.5}],
+                     'nodata': [], 'nocode': [], 'cross': []}
+            x['adjusted'] = round(total + x['in'] - x['out'], 2)
+            row['xsup'] = x
+        months.append(row)
+    return {'ok': True, 'store': home, 'months': months}
 
 
 def h_group(data, body):
