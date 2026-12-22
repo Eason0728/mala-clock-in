@@ -610,7 +610,7 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
 <section class="panel" id="p-group">
   <div class="card">
     <h2>集團總覽 <span id="groupYm" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
-    <p class="hint" data-short="各門市當月人事成本並列與合計。">各門市當月人事成本並列與合計。口徑與人事成本分類一致：薪資費用＝應收−(請假扣款＋不足倒扣)，加上公司負擔＝人事總成本。</p>
+    <p class="hint" data-short="各門市當月人事成本並列與合計；本店付出未含跨店支援。">各門市當月人事成本並列與合計。薪資費用＝應收−(請假扣款＋不足倒扣)，算法與人事成本分類一致。本店付出＝薪資費用＋公司負擔，未含跨店支援；2026 年 11 月起，含支援加減的數字請看儀表板。</p>
     <div id="groupBody"></div>
   </div>
 </section>
@@ -3286,7 +3286,7 @@ function renderGroup(r){
   const rows=r.rows||[], sm=r.sum||{};
   box.innerHTML=`<div class="scroll"><table>
     <thead><tr><th style="text-align:left">門市</th><th>人數</th><th>總工時</th><th>加班費</th><th>獎金</th>
-      <th>薪資費用</th><th>公司負擔</th><th>人事總成本</th><th>實付</th><th style="text-align:left">狀態</th></tr></thead>
+      <th>薪資費用</th><th>公司負擔</th><th>本店付出<span style="display:block;font-weight:400;font-size:calc(11px * var(--fz));white-space:nowrap">未含跨店支援</span></th><th>實付</th><th style="text-align:left">狀態</th></tr></thead>
     <tbody>${rows.map(x=>`<tr>
       <td style="text-align:left"><b>${esc(x.name)}</b> <span style="color:var(--muted);font-size:calc(11.5px * var(--fz))">${esc(x.store)}</span></td>`
       +(x.has?`<td>${x.people}</td><td>${x.hours}</td><td>${nf(x.overtime)}</td><td>${nf(x.bonus)}</td>
