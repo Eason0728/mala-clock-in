@@ -3370,8 +3370,13 @@ async function saveBonus(btn){
 let DASH=[], OT_LOCAL=0;
 async function loadDash(force){
   const box=$('dashCost'); if(!box) return;
+  /* DASH.key＝這份趨勢屬於哪個店月。換店、換月、讀取失敗：磚、卡、表、小字全部清掉，不可把上一份畫回來 */
+  const blank=()=>{ DASH=[];
+    ['dashStats','dashXsup','dashOt','dashOtNote','dashTbl','dashTblNote','dashRange'].forEach(id=>{ const e=$(id); if(e){ e.innerHTML=''; e.textContent=''; } });
+    const h=$('dashCostHint'); if(h) h.textContent='資料取自各月已計算的薪資結果，不需另外輸入。'; };
   const c=vGet('dash');
   if(c&&!force){ DASH=c; renderDash(); if(typeof renderStats==='function'&&RESULTS.length) renderStats(); return; }   // renderStats：薪資計算摘要的「上月 人均」用這份趨勢（2026-12-16）
+  if(DASH.key!==STORE+'|'+ym()){ blank(); box.innerHTML='<div style="color:var(--muted);padding:14px 2px">載入中…</div>'; }   // 要在下一行「同一份已在讀」之前
   const ik='inf:'+vKey('dash'), inf=VCACHE[ik];
   if(inf&&inf.g===VGEN) return;   // 同一個店月、同一版快取已經在讀（切換時跟月資料同時發、月資料回來又叫一次）：不重發，那一支回來會畫（2026-12-07）
   box.innerHTML='<div style="color:var(--muted);padding:14px 2px">載入中…</div>';
@@ -3381,8 +3386,8 @@ async function loadDash(force){
   if(VCACHE[ik]===mark) delete VCACHE[ik];
   if(k0!==STORE+'|'+ym()) return;   // 已切到別的店月：那邊自己會載入
   if(g0!==VGEN) return loadDash(true);   // 等回應時清過快取（名單送出、重算）：這份可能是舊的，重抓
-  if(!r.ok){box.innerHTML='<div class="bad" style="padding:14px 2px">讀取失敗：'+esc(r.error||'')+'</div>';return}
-  DASH=r.months||[];vSet('dash',DASH);renderDash();
+  if(!r.ok){blank();box.innerHTML='<div class="bad" style="padding:14px 2px">讀取失敗：'+esc(r.error||'')+'</div>';return}   // 同店重抓失敗也清：舊數字可能已經過時
+  DASH=r.months||[];DASH.key=k0;vSet('dash',DASH);renderDash();
   if(typeof renderStats==='function'&&RESULTS.length) renderStats();   // 同上：趨勢到了，薪資計算摘要才有「上月」可寫
   if(typeof snapTake==='function') snapTake(['dash']);   // 先顯示上次結果用的複本（切換順暢包 E）
 }
@@ -3430,9 +3435,11 @@ function dashKnownName(code){
     for(const k of ['in_src','out_dst','nodata','nocode','cross']) for(const r of x[k]||[]) if(r.store===code&&r.name&&r.name!==code) return r.name; }
   return '';
 }
-/** 對上月的漲跌：兩種算法、月中半個月的數字都不比 */
+const dashPrevYm=s=>{ const y=+String(s).slice(0,4), m=+String(s).slice(5,7); return m===1?(y-1)+'-12':y+'-'+String(m-1).padStart(2,'0'); };
+/** 對上月的漲跌：兩種算法、月中半個月的數字都不比；中間缺月的也不是「上月」 */
 function dashDiff(last,prev){
   if(!last||!last.has) return '';
+  if(prev&&prev.ym!==dashPrevYm(last.ym)) prev=null;
   if(prev&&!prev.has) return '上月本店還沒算薪資，不比較';
   if(prev&&!!dashX(last)!==!!dashX(prev)) return '11 月起算法不同，不與上月比較';
   if(last.as_of) return '月中，不與整月比較';
@@ -3530,7 +3537,7 @@ function setOtMode(local){
   renderDash();
 }
 function renderDash(){
-  if(!DASH.length) return;
+  if(!DASH.length||(DASH.key!==undefined&&DASH.key!==STORE+'|'+ym())) return;   // 不是畫面上這個店月的資料：不畫
   const has=DASH.filter(d=>d.has);
   const last=has[has.length-1];   // 人數、加班費、獎金、平均實付：本店最近一個有薪資的月份
   const shown=DASH.filter(dashShown);
@@ -3557,6 +3564,7 @@ function renderDash(){
   const sc=$('dashCost').querySelector&&$('dashCost').querySelector('.scroll'); if(sc) sc.scrollLeft=sc.scrollWidth;   // 窄螢幕：先看到最新月
   const otKey=OT_LOCAL?'ot_ratio_local':'ot_ratio';
   $('dashOt').innerHTML=bars(DASH,otKey,'var(--gold)',v=>v+'%');
+  if($('dashOtNote')&&!last) $('dashOtNote').innerHTML='';   // 沒有薪資月份：不可留著上一家店的加班費
   if($('dashOtNote')&&last){
     const sup=n(last.overtime_support), loc=n(last.overtime_local);
     $('dashOtNote').innerHTML=OT_LOCAL
