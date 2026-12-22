@@ -66,3 +66,6 @@ Payroll.gs 行號以 feat/payshadow-w5 為準。`source` 欄在 :8065／:8066 �
 
 清單只能擋「key 對應的文字來源」。會計若直接進試算表手改某個 source＝auto 列的 item_label 或 memo（不經系統），key 在清單內時那段手改文字仍會被匯出；
 下次重新計算會被覆蓋回固定文字。這屬於資料被繞過系統修改，不在這個清單的防線內。
+
+`cross_store` 項目的 item_label 是「支援－<門市>」（apps-script/Payroll.gs :3516），那段 `<門市>` 是支援列門市欄的手填文字，存檔時原樣保留（paySupportStrip_ :4515 只整理欄位、不改 store 的字）；
+它不是固定的店代碼——代碼要靠 paySupportCode_（:4485-4491）用別名表 PAY_SUPPORT_NAME_ALIAS（:4445）或門市表另外對。所以同一家店只要寫法不同（簡稱、含空白、錯字），匯出的鍵就不同，下游不能把這段字當成穩定的店代碼來比對或彙總。
