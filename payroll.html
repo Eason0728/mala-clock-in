@@ -3557,6 +3557,7 @@ function renderDash(){
   const sc=$('dashCost').querySelector&&$('dashCost').querySelector('.scroll'); if(sc) sc.scrollLeft=sc.scrollWidth;   // 窄螢幕：先看到最新月
   const otKey=OT_LOCAL?'ot_ratio_local':'ot_ratio';
   $('dashOt').innerHTML=bars(DASH,otKey,'var(--gold)',v=>v+'%');
+  if($('dashOtNote')&&!last) $('dashOtNote').innerHTML='';   // 沒有薪資月份：不可留著上一家店的加班費
   if($('dashOtNote')&&last){
     const sup=n(last.overtime_support), loc=n(last.overtime_local);
     $('dashOtNote').innerHTML=OT_LOCAL

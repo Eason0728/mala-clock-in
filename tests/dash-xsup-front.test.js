@@ -23,12 +23,13 @@ const SRC = helpers + '\n' + cut('function bars(data,', '/* ═════ 打�
 const STORES = [{ code: 'AAA', name: '甲店' }, { code: 'BBB', name: '乙店' }, { code: 'CCC', name: '丙店' }, { code: 'DDD', name: '丁店' }];
 function render(months, opt = {}) {
   const els = {};
+  if (opt.staleNote) els.dashOtNote = { innerHTML: opt.staleNote, textContent: '', className: '' };   // 切店前留在畫面上的字
   const ctx = { console, DASH: months, OT_LOCAL: opt.local ? 1 : 0, STORE: 'AAA', STORE_LIST: opt.stores || STORES,
     $: id => els[id] || (els[id] = { innerHTML: '', textContent: '', className: '' }) };
   vm.createContext(ctx);
   vm.runInContext(SRC + '\nrenderDash();', ctx);
   return { ctx, stats: ctx.$('dashStats').innerHTML, card: ctx.$('dashXsup').innerHTML, chart: ctx.$('dashCost').innerHTML,
-    ot: ctx.$('dashOt').innerHTML, tbl: ctx.$('dashTbl').innerHTML, hint: ctx.$('dashCostHint').textContent,
+    otNote: ctx.$('dashOtNote').innerHTML, ot: ctx.$('dashOt').innerHTML, tbl: ctx.$('dashTbl').innerHTML, hint: ctx.$('dashCostHint').textContent,
     note: ctx.$('dashTblNote').textContent };
 }
 
@@ -244,6 +245,16 @@ const only = (ym, amt, more = {}) => ({ ym, has: false, xsup: X(0, Object.assign
   ok(gap.stats.includes('上月本店還沒算薪資，不比較') && !/%（對上月）/.test(gap.stats), '相鄰月是只有來支援的列就不比', gap.stats);
   const older = render([row('2026-11', 100000, {}), only('2026-12', 2400), { ym: '2027-01', has: false }]);
   eq(bigNum(older.stats), '2,400', '最新一個有內容的月份');
+}
+
+console.log('\n══ 8d) 切到沒有薪資月份的店：加班費占比下方不可殘留上一家店的數字 ══');
+{
+  const stale = '目前顯示<b>含支援</b>：2026-12 加班費 12,345，其中支援墊高的部分約 678';
+  eq(render([only('2026-11', 2400), only('2026-12', 51000)], { staleNote: stale }).otNote, '', '只有別店來支援的店：清空');
+  eq(render([{ ym: '2026-11', has: false }, { ym: '2026-12', has: false }], { staleNote: stale }).otNote, '', '完全沒資料的店：清空');
+  eq(render([only('2026-12', 51000)], { staleNote: stale, local: true }).otNote, '', '切在「扣除支援」時也清空');
+  const has = render([base('2026-10', 100000)], { staleNote: stale }).otNote;
+  ok(has.includes('2026-10 加班費 50') && !has.includes('12,345'), '有薪資的店照舊寫自己的數字', has);
 }
 
 console.log('\n══ 9) 加班費占比圖不變、文字有跳脫 ══');
