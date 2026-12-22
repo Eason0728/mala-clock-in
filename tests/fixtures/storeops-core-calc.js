@@ -525,7 +525,7 @@ function dropFrags(r, frags) {
 function corePass(o, pin, tieOn) {
   const plan = o.plan && o.plan.work && Array.isArray(o.plan.segs) ? o.plan.segs : [];
   const S = merge(plan.map((x) => span(toMin(x.start), toMin(x.end))));
-  // 沒有班表（這家店沒排他，例：到別店支援；或班表時段是空的）＋有已核准加班單（2026-11-18 Eason，張淳 11/17 金山）：照打卡算，加班單只標示哪段是加班、不截斷時段。
+  // 沒有班表（這家店沒排他，例：到別店支援；或班表時段是空的）＋有已核准加班單（2026-11-18 Eason，錢甲 11/17 金山）：照打卡算，加班單只標示哪段是加班、不截斷時段。
   // 排休（plan.work === false：休息日／例假整天算加班）不算這種，照舊只算加班單那段
   const noSched = !S.length && !(o.plan && o.plan.work === false);
   const reqs = Array.isArray(o.reqs) ? o.reqs : [];
@@ -599,7 +599,7 @@ function corePass(o, pin, tieOn) {
   let W = merge(raw.filter((x) => x.in != null && x.out != null).map((x) => span(x.in, x.out)));
   if (!W.length) {
     if (!S.length || zeroOnly) return [null, []];                     // 沒打卡也沒班：沒得算；只有同一分鐘的上下班卡＝有打卡但 0 分鐘，不照班表填（卡沒有缺，打卡端不會要忘打卡單）
-    // 沒打卡、有已核准整天的假單／出差單（沒填時段，時數合計蓋滿班表或滿 8 小時）＝整天請假：不照班表填時段（2026-11-15 游家輝事假 8 小時被要求補 4 張忘打卡單）
+    // 沒打卡、有已核准整天的假單／出差單（沒填時段，時數合計蓋滿班表或滿 8 小時）＝整天請假：不照班表填時段（2026-11-15 韓小明事假 8 小時被要求補 4 張忘打卡單）
     const noTime = reqs.filter((r) => (r.kind === 'leave' || r.kind === 'trip') && !r.start).reduce((a, r) => a + (Number(r.hours) || 0), 0);
     if (noTime > 0 && (noTime >= total(minus(S, BRKcut)) / 60 - 0.01 || noTime >= 8)) return [null, []];      // 班表時數要扣不打卡休息帶（央廚 09–17＝7 小時，事假 7 小時就是整天）
     W = S.map((x) => x.slice());                                 // 沒打卡但有班：照班表（打卡端回要忘打卡單）
@@ -624,7 +624,7 @@ function corePass(o, pin, tieOn) {
   const SL = S.map((s) => { const a = LV.some((x) => x[0] <= s[0] && x[1] > s[0]) ? pushIn(s[0], s[1]) : s[0]; const y = [a, s[1]]; y.moved = a !== s[0]; return y; }).filter((x) => x[1] > x[0]);
   const SE = S.map((s) => (LV.some((x) => x[0] < s[1] && x[1] >= s[1]) ? [s[0], pullOut(s[1], s[0])] : s.slice())).filter((x) => x[1] > x[0]);
   // 1b. 班別設定的休息（break_min）：同一段班中間出去休息有打卡 → 從出去那張卡起扣滿休息分鐘；休超過的照實扣到回來那張卡（2026-11-17 Eason「照班別休息分鐘扣，超過的照實扣」）。
-  //     原本兩張卡各往內取整到 15 分，休 23 分會被扣成 45 分（陳盈如 11/2 E班 09:00–17:30 休 30：13:25 出、13:48 回 → 7.75 小時，主管手動核 13:25–13:55＝8 小時）。
+  //     原本兩張卡各往內取整到 15 分，休 23 分會被扣成 45 分（湯小明 11/2 E班 09:00–17:30 休 30：13:25 出、13:48 回 → 7.75 小時，主管手動核 13:25–13:55＝8 小時）。
   //     做法：出去、回來那兩張卡先接成一段（不取整），最後再把休息挖掉。每段班只認第一個空檔；空檔要整個在那段班裡。
   //     2026-11-20 Eason 第 3 題 B：二段班（當天班表兩段以上）、中途離開比照遲到開著時（GAP_LATE_SCOPE，見 1c）→ 休息只扣滿班別休息分鐘，
   //     超過的部分核定蓋過、記遲到（例：排休 30、17:00 出 17:50 回 → 休息 17:00–17:30，17:30–17:50 的 20 分記遲到）。單段班、沒開時照 11/17（超過的照實扣、不記遲到）。
@@ -820,7 +820,7 @@ function corePass(o, pin, tieOn) {
 
   // 5. 給主管看的說明
   const FREE = merge(A.concat(freeExtra));
-  // 不打卡休息帶（央廚 12–13、總部 14–15）：中間沒打下班卡照樣是休息，不算多出來的時段（2026-11-16 Eason：吳佳宜 08:25–17:42 被要求補 12:15–12:45 加班單）
+  // 不打卡休息帶（央廚 12–13、總部 14–15）：中間沒打下班卡照樣是休息，不算多出來的時段（2026-11-16 Eason：孫小明 08:25–17:42 被要求補 12:15–12:45 加班單）
   const WnoBrk = minus(Wraw, BRK.concat(LV));      // 請假時段裡的打卡照假單算，不算「多出來要加班單」
   if (otOnly) notes.push('這天沒有班表：照打卡算，已核准加班單 ' + OT.map(([a, b]) => toHm(a) + '–' + toHm(b)).join('、') + ' 是其中的加班時段（跨店同一天合計超過 8 小時的部分照加班歸屬由這家吸收）');
   for (const x of (otOnly ? [] : minus(WnoBrk, FREE.length ? FREE : WnoBrk))) if (x[1] - x[0] > TOL) notes.push(toHm(x[0]) + '–' + toHm(x[1]) + ' 超過當天 8 小時、沒有加班單，不算');
