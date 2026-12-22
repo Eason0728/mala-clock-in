@@ -10534,6 +10534,120 @@ function payCompanyTotal(cfg, auto) {
   return l + h + p + payNum(cfg.co_owner) + payNum(cfg.co_group);
 }
 
+/* ═══════════ DASHXSUP BEGIN：儀表板趨勢的跨店支援調整（2026-12-22 主管定案） ═══════════
+ * 2026-11 起：本店人事成本 ＝ 原 total_cost ＋ 別店同仁來本店支援的請款金額 － 本店同仁去別店支援的請款金額。
+ * 只給 handlePayrollTrend 用，全部唯讀；total_cost 等既有欄位不動。2026-10 以前不呼叫（回應逐位元組不變）。
+ * 一本帳：payDashXsupLedger_ 先整理「某月、派出店 → 被支援店代碼 → 金額（整數分）」，來支援與去支援都從它取，兩邊必然同一個數字。
+ *   派出店那個月的 run 全部 final＝鎖定，讀鎖定快照 detail_json（sup_code，沒有才加逐筆 sup；同 pnlXsupCost_）；否則讀草稿 run.ot_info.xsup。逐店二選一，不會兩邊都加。
+ * 不計入、但一定列出來：
+ *   why（整家店這個月都不計）：no_snapshot＝鎖定了但沒有快照、或快照沒有請款明細（不拿草稿頂替）；
+ *                              stale＝草稿是舊算法留下的（paySupFlatStale_ 同一個判斷，或有支援時數卻沒有請款逐筆），要重新計算；
+ *   nocode（逐筆）：沒有門市代碼、或代碼不在門市表；快照逐筆被截斷時用 sup_total − sup_code 合計抓出來；
+ *   cross （逐筆）：兩店支援群組不同（跨品牌由打卡店直接發薪，已在那家店的薪資裡；判斷同 payMergeSupport_ 的 isCross，任一邊沒設群組不判）。
+ * 只到門市層級，不回同仁姓名、工號。 */
+var PAY_DASH_XSUP_FROM = '2026-11';
+function payDashXsupCent_(v) { return Math.round(payNum(v) * 100); }
+/** 對照表（一次請求只建一次，逐月、逐店迴圈都從這裡查）：snapIdx＝payCostSnapIndex_()，呼叫端已讀好。 */
+function payDashXsupCtx_(snapIdx) {
+  const ctx = { snap: snapIdx || {}, runBy: {}, emp: {}, stores: payRead('store'), storeBy: {} };
+  ctx.storeBy = payXsupStoreBy_(ctx.stores);
+  payRead('run').forEach(function (r) {
+    const ym = String(r.ym), s = payStore(r.store);
+    if (ym < PAY_DASH_XSUP_FROM) return;
+    const by = ctx.runBy[ym] = ctx.runBy[ym] || {};
+    (by[s] = by[s] || []).push(r);
+  });
+  payRead('master').forEach(function (m) { ctx.emp[payStore(m.store) + '|' + String(m.emp_id)] = m; });   // 同店同工號取最後一列（同 paySupFlatStale_）
+  return ctx;
+}
+/** 一位同仁的草稿請款是不是舊算法算的：同 paySupFlatStale_，差別只在主檔列由對照表給（m），不逐人掃整張主檔。兩支判斷相同由 tests/dash-xsup-cost.test.js 守。 */
+function payDashXsupStale_(ym, xs, m) {
+  const cr = pnlSupClaimRate_(ym, {}, m || {}, null);
+  if (cr == null || !Array.isArray(xs) || !xs.length) return false;
+  return xs.some(function (x) {
+    return !x || payNum(x.rate) !== cr || !!x.fixed || payNum(x.fixedAmt) !== 0 || payNum(x.otAdd) !== 0 || payNum(x.otH) !== 0 || payNum(x.gapH) !== 0;
+  });
+}
+/** 某月的帳：[{ store, src:'snapshot'|'draft', why, to:{代碼:分}, nocode:{rows,cent}, cross:{代碼:分}, point:{代碼:true} }]，照門市代碼排。point 只在 why 有值時填（列有沒有指向某店）。 */
+function payDashXsupLedger_(ctx, ym) {
+  const by = ctx.runBy[ym] || {};
+  const groupOf = function (c) { const g = (ctx.storeBy[c] || {}).support_group; return String(g == null ? '' : g).trim(); };
+  return Object.keys(by).sort().map(function (s) {
+    const rs = by[s], from = payXsupCode_(s), fin = rs.every(function (r) { return String(r.status) === 'final'; });
+    const L = { store: from, src: fin ? 'snapshot' : 'draft', why: '', to: {}, nocode: { rows: 0, cent: 0 }, cross: {}, point: {} };
+    const add = function (code, cent, n) {
+      const c = payXsupCode_(code);
+      if (c === from) return;   // 派出店＝被支援店：不是支援
+      if (!c || !ctx.storeBy[c]) { L.nocode.rows += n; L.nocode.cent += cent; return; }
+      const a = groupOf(from), b = groupOf(c), box = (a && b && !paySameGroup_(a, b)) ? L.cross : L.to;
+      box[c] = (box[c] || 0) + cent;
+    };
+    let rows = [], stale = false;   // 草稿列的請款逐筆（鎖定沒快照時只拿來看指向哪幾家店，不拿金額）
+    const readRuns = function () {
+      rs.forEach(function (r) {
+        let oi = r.ot_info; if (typeof oi === 'string') { try { oi = JSON.parse(oi || '{}'); } catch (e) { oi = {}; } }
+        const xs = (oi || {}).xsup;
+        if (Array.isArray(xs) ? payDashXsupStale_(ym, xs, ctx.emp[s + '|' + String(r.emp_id)]) : payNum(r.support_hours) > 0) stale = true;
+        if (Array.isArray(xs)) rows = rows.concat(xs.filter(Boolean));
+      });
+    };
+    if (fin) {
+      let d = null; const sn = ctx.snap[ym + '|' + s];
+      if (sn) { try { d = JSON.parse(sn.detail_json || 'null'); } catch (e) { d = null; } }
+      const sup = (d && Array.isArray(d.sup)) ? d.sup.filter(Boolean) : null, sc = d && d.sup_code && typeof d.sup_code === 'object' ? d.sup_code : null;
+      if (sc) {
+        const seen = {}; let sum = 0;   // seen：看得到的逐筆筆數；sup_code 是截斷前的彙總，金額一律用它
+        (sup || []).forEach(function (x) { const c = payXsupCode_(x.code); seen[c] = (seen[c] || 0) + 1; });
+        Object.keys(sc).forEach(function (k) { const cent = payDashXsupCent_(sc[k]); sum += cent; add(k, cent, seen[payXsupCode_(k)] || 1); });
+        // 沒有門市代碼的列不進 sup_code：總額減掉彙總就是它們的金額，逐筆被截斷也抓得到（筆數只剩看得到的，至少 1）
+        const blank = d.sup_total == null
+          ? (sup || []).reduce(function (t, x) { return t + (payXsupCode_(x.code) ? 0 : payDashXsupCent_(x.amount)); }, 0) : payDashXsupCent_(d.sup_total) - sum;
+        if (blank || seen['']) add('', blank, seen[''] || 1);
+      } else if (sup) sup.forEach(function (x) { add(x.code, payDashXsupCent_(x.amount), 1); });
+      else L.why = 'no_snapshot';
+      if (L.why) readRuns();
+    } else {
+      readRuns();
+      if (stale) L.why = 'stale'; else rows.forEach(function (x) { add(x.code, payDashXsupCent_(x.amount), 1); });
+    }
+    if (L.why) rows.forEach(function (x) { L.point[payXsupCode_(x.code)] = true; });
+    return L;
+  });
+}
+/** 趨勢某一列的 xsup 欄位：st＝本店，total＝這一列的 total_cost。金額取兩位。 */
+function payDashXsupView_(ctx, ym, st, total) {
+  const stK = payXsupCode_(st), led = payDashXsupLedger_(ctx, ym), yuan = function (c) { return payR2(c / 100); };
+  const row = function (c) { return ctx.storeBy[c] || {}; };
+  const nm = function (c) { return { store: c, name: String(row(c).name || c) }; };
+  const near = function (c) { const g = String(row(stK).support_group == null ? '' : row(stK).support_group).trim(); return !!g && paySameGroup_(g, row(c).support_group); };   // 同支援群組（寫法同 pnlXsupCost_）
+  const o = { in: 0, out: 0, adjusted: 0, est: false, in_src: [], out_dst: [], out_src: '', nodata: [], nocode: [], cross: [] }, seen = {};
+  let inC = 0, outC = 0;
+  led.forEach(function (L) {
+    const mine = L.store === stK;
+    seen[L.store] = true;
+    if (mine && L.src === 'draft') o.est = true;
+    if (L.why) { if (mine || near(L.store) || L.point[stK]) o.nodata.push(Object.assign(nm(L.store), { why: L.why })); return; }
+    if (mine) {
+      o.out_src = L.src;
+      Object.keys(L.to).sort().forEach(function (c) { if (!L.to[c]) return; outC += L.to[c]; o.out_dst.push(Object.assign(nm(c), { amount: yuan(L.to[c]) })); });
+    } else if (L.to[stK]) {
+      inC += L.to[stK]; o.in_src.push(Object.assign(nm(L.store), { amount: yuan(L.to[stK]), src: L.src }));
+      if (L.src === 'draft') o.est = true;
+    }
+    if (L.nocode.rows) o.nocode.push(Object.assign(nm(L.store), { rows: L.nocode.rows, amount: yuan(L.nocode.cent) }));   // 別店的也列：不知道去哪家，可能就是本店
+    Object.keys(L.cross).sort().forEach(function (c) { if (mine || c === stK) o.cross.push(Object.assign(nm(L.store), { to: c, amount: yuan(L.cross[c]) })); });
+  });
+  // 同支援群組、啟用中、這個月連草稿都沒有的店（同 pnlXsupCost_ 的 pending）
+  ctx.stores.forEach(function (r) {
+    const c = payXsupCode_(r.code);
+    if (!c || c === stK || seen[c] || String(r.active).toLowerCase() === 'false' || !near(c)) return;
+    seen[c] = true; o.nodata.push(Object.assign(nm(c), { why: 'none' }));
+  });
+  o.in = yuan(inC); o.out = yuan(outC); o.adjusted = payR2(payNum(total) + (inC - outC) / 100);
+  return o;
+}
+/* ═══════════ DASHXSUP END ═══════════ */
+
 function handlePayrollTrend(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   const st = payStore(body.store);
@@ -10551,6 +10665,7 @@ function handlePayrollTrend(body) {
   const items = payRead('item').filter(function (i) { return payStore(i.store) === st; });
   const insMap = (payMasterInsMap())[st] || {};   // 迴圈外先建表
   const snapIdx = payCostSnapIndex_();   // 已鎖定月份的成本快照（迴圈外先讀一次）
+  let XSC = null;   // DASHXSUP：跨店支援對照表（第一個 2026-11 以後的月份才建，整次請求只建一次；都是舊月份＝不多讀任何表）
   const runByYm = {}, itemByYm = {};
   runs.forEach(function (r) { (runByYm[String(r.ym)] = runByYm[String(r.ym)] || []).push(r); });
   items.forEach(function (i) { (itemByYm[String(i.ym)] = itemByYm[String(i.ym)] || []).push(i); });
@@ -10614,6 +10729,12 @@ function handlePayrollTrend(body) {
              status: String(rs[0].status || 'draft') };
     // cost_src：snapshot＝讀鎖定快照；live＝已鎖定但沒有快照（畫面標「即時值」）。草稿月份不帶（回應形狀不變）。
     if (fin) rowT.cost_src = sn ? 'snapshot' : 'live';
+    if (ym >= PAY_DASH_XSUP_FROM) {   // DASHXSUP：調整後人事成本（只加新欄位）
+      const ao = fin ? '' : payDateStr(rs[0].as_of);   // 月中試算：這份草稿實際算到哪一天
+      if (ao) rowT.as_of = ao;
+      XSC = XSC || payDashXsupCtx_(snapIdx);
+      rowT.xsup = payDashXsupView_(XSC, ym, st, rowT.total_cost);
+    }
     return rowT;
   });
   return { ok: true, store: st, months: out };

@@ -811,7 +811,7 @@ console.log('\n══ k) Codex 第四次：明細寫入失敗不可讓新指紋�
   chk('  k5 重算後：集團總覽實付 35200、趨勢 11 月 has:true', [grp2.rows.find((x) => x.store === 'SSLGF').has, grp2.sum.net, tr2.months.find((x) => x.ym === '2026-11').has], [true, 35200, true]);
   let base = null; try { base = execFileSync('git', ['show', BASE_REF + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
   const gt = (gs) => { const v = world({ only: ['a', 'g'], gs }); v.calc(); return JSON.stringify([v.F('handlePayrollGroup')({ admin_key: 'x', ym: '2026-11' }), v.F('handlePayrollTrend')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', months: 3 })]); };
-  chk('  k6 沒有名單：集團總覽、趨勢回應跟 45ccbec 逐字相同', !!base && gt(undefined) === gt(base), true);
+  chk('  k6 沒有名單：集團總覽、趨勢回應跟 45ccbec 逐字相同', !!base && gt(require('./helpers/strip-dash-xsup')(GS_NOW)) === gt(base), true);   // 趨勢 2026-11 起多的 xsup／as_of（2026-12-22）先拿掉，由 dash-xsup-cost.test.js 守
 }
 
 console.log(`\n${fail ? '❌' : '✅'} ${pass} 過、${fail} 失敗`);
