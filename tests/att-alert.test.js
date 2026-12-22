@@ -387,7 +387,7 @@ console.log('══ 帶出 ══');
   c.onEvent(msgEv(GROUP, '甲', 'U1x'));
   chk('逾時（丟例外）→ unknown＋進 outbox（webhook 路徑不打通知匣）', [c.status().every(s => s.endsWith('unknown')), c.net.inbox.length, JSON.parse(c.props.ATT_OUTBOX).map(x => x.key)], [true, 0, ['unknown:2026-12-10']]);
   c.run('attAlertGuard');
-  chk('保底觸發器送出 outbox、成功就移除', [c.inboxKeys(), c.props.ATT_OUTBOX], [['att-alert:unknown:2026-12-10'], undefined]);
+  chk('保底觸發器送出 outbox、成功就移除', [c.inboxKeys(), c.props.ATT_OUTBOX], [['att-alert:unknown-2026-12-10'], undefined]);
   c.net.throwReply = false;
   c.onEvent(msgEv(GROUP, '乙', 'U2x'));
   chk('unknown 不自動重發', [c.net.replies.length, c.status().every(s => s.endsWith('unknown'))], [1, true]);
@@ -453,7 +453,7 @@ console.log('══ 帶出 ══');
   c.advance(9); c.run('attAlertGuard');
   chk('inflight 9 分鐘：不動、不通知', [c.status().every(s => s.endsWith('inflight')), c.net.inbox.length], [true, 0]);
   c.advance(2); c.run('attAlertGuard');
-  chk('inflight 11 分鐘：視為 unknown、送通知匣、不重發', [c.status().every(s => s.endsWith('unknown')), c.inboxKeys(), c.net.replies.length], [true, ['att-alert:unknown:2026-12-10'], 1]);
+  chk('inflight 11 分鐘：視為 unknown、送通知匣、不重發', [c.status().every(s => s.endsWith('unknown')), c.inboxKeys(), c.net.replies.length], [true, ['att-alert:unknown-2026-12-10'], 1]);
   c.onEvent(msgEv(GROUP, '丙', 'S3x'));
   chk('unknown 之後再講話也不重發', c.net.replies.length, 1);
 }
@@ -488,7 +488,7 @@ const at = (c, hm) => c.setNow(Date.parse(`2026-12-10T${hm}:00+08:00`));
   at(c, '09:29'); c.run('attAlertGuard');
   chk('09:29 不動', [c.queue(), runOf(c, '2026-12-10')], [null, undefined]);
   at(c, '09:30'); c.run('attAlertGuard');
-  chk('09:30 寫 guard 列、設 guarded、送通知匣', [c.queue().map(r => [r.section, r.status, r.line]), runOf(c, '2026-12-10'), c.inboxKeys()], [[['guard', 'pending', '今天考勤資料查不到，請到考勤管理查看']], 'guarded', ['att-alert:guard:2026-12-10']]);
+  chk('09:30 寫 guard 列、設 guarded、送通知匣', [c.queue().map(r => [r.section, r.status, r.line]), runOf(c, '2026-12-10'), c.inboxKeys()], [[['guard', 'pending', '今天考勤資料查不到，請到考勤管理查看']], 'guarded', ['att-alert:guard-2026-12-10']]);
   at(c, '09:35'); c.run('attAlertGuard');
   chk('之後每 5 分鐘不重複寫', [c.queue().length, c.net.inbox.length], [1, 1]);
   c.onEvent(msgEv(GROUP, '早安', 'G1'));
@@ -541,7 +541,7 @@ console.log('══ 通知匣 ══');
   const c = make({ props: { NOTIFY_INBOX_TOKEN: 'tok-fake', NOTIFY_INBOX_URL: 'https://inbox.example.test/exec' } });
   chk('ok===true && added===true → true', inbox(c, '標題', '內文', 'guard:2026-12-10'), true);
   const p = c.net.inbox[0];
-  chk('payload：action／from／level／key', [p.action, p.token, p.from, p.level, p.key, p.title, p.text], ['add', 'tok-fake', 'att-alert', 'normal', 'att-alert:guard:2026-12-10', '標題', '內文']);
+  chk('payload：action／from／level／key', [p.action, p.token, p.from, p.level, p.key, p.title, p.text], ['add', 'tok-fake', 'att-alert', 'normal', 'att-alert:guard-2026-12-10', '標題', '內文']);
   c.net.inboxResp = { ok: true, added: false };
   chk('added 不是 true（例如 POST 被轉成 GET 的 health 回應）→ false', inbox(c, 't', 'x', 'unknown:2026-12-10'), false);
   c.net.inboxResp = { ok: true };
@@ -550,7 +550,14 @@ console.log('══ 通知匣 ══');
   chk('網路例外不外拋、回 false', inbox(c, 't', 'x', 'unknown:2026-12-10'), false);
   c.net.throwInbox = false; c.net.inboxResp = { ok: true, added: true };
   inbox(c, 't', 'x', 'Un Known!:2026-12-10');
-  chk('key 每段只留小寫英數與連字號', c.net.inbox[c.net.inbox.length - 1].key, 'att-alert:unknown:2026-12-10');
+  chk('key 每段只留小寫英數與連字號', c.net.inbox[c.net.inbox.length - 1].key, 'att-alert:unknown-2026-12-10');
+  // 接收端 notify-inbox 的 normalizeAdd（mala-gas 的 notify-inbox/core.js 約 :26）只認一個冒號；兩個冒號會被丟掉改成 misc:hash，同日同標題的事件被併成一則
+  const INBOX_KEY_RE = /^[a-z0-9-]+:[a-z0-9-]+$/;
+  const keyOf = (ev) => { inbox(c, 't', 'x', ev); return c.net.inbox[c.net.inbox.length - 1].key; };
+  chk('key 符合接收端 /^[a-z0-9-]+:[a-z0-9-]+$/（各事件）', ['guard:2026-12-10', 'unknown:2026-12-10', 'bound:2026-12-10', 'left:2026-12-10', 'state-bad:2026-12-10', 'Un Known!:2026-12-10'].map(ev => INBOX_KEY_RE.test(keyOf(ev))), [true, true, true, true, true, true]);
+  chk('不同事件、不同日期 key 不同', [keyOf('guard:2026-12-10') !== keyOf('unknown:2026-12-10'), keyOf('guard:2026-12-10') !== keyOf('guard:2026-12-11')], [true, true]);
+  chk('同事件同日期 key 相同', keyOf('guard:2026-12-10') === keyOf('guard:2026-12-10'), true);
+  chk('事件名清不出字元時退回 event，仍符合格式', [keyOf('!!!'), INBOX_KEY_RE.test(keyOf('!!!'))], ['att-alert:event', true]);
 }
 
 // ═══════════════ 10 Code.gs 分派與 LineHub webhook 掛勾 ═══════════════
@@ -713,7 +720,7 @@ const INBOX_PROPS = { ATT_GROUP_ID: GROUP, NOTIFY_INBOX_TOKEN: 'tok-fake', NOTIF
   c.props.ATT_EVT_old = String(T0 - 2 * 86400000); c.props['ATT_RUN_2026-09-01'] = 'received';
   c.advance(11);   // 09:11：未到 09:30，但 inflight 已超過 10 分鐘
   c.run('attAlertGuard');
-  chk('09:11（未到 09:30）：逾時 inflight 照樣轉 unknown、清屬性、送 outbox，但不寫 guard', [c.status().every(s => s.endsWith('unknown')), c.props.ATT_EVT_old, c.props['ATT_RUN_2026-09-01'], c.inboxKeys(), runOf(c, '2026-12-10')], [true, undefined, undefined, ['att-alert:unknown:2026-12-10'], 'received']);
+  chk('09:11（未到 09:30）：逾時 inflight 照樣轉 unknown、清屬性、送 outbox，但不寫 guard', [c.status().every(s => s.endsWith('unknown')), c.props.ATT_EVT_old, c.props['ATT_RUN_2026-09-01'], c.inboxKeys(), runOf(c, '2026-12-10')], [true, undefined, undefined, ['att-alert:unknown-2026-12-10'], 'received']);
 }
 {
   // B9 guard 固定 batch_id；已存在只補 ATT_RUN
@@ -754,7 +761,7 @@ const INBOX_PROPS = { ATT_GROUP_ID: GROUP, NOTIFY_INBOX_TOKEN: 'tok-fake', NOTIF
   c.onEvent(msgEv(GROUP, '早安', 'LV1'));
   chk('解除綁定後群組說話不帶出', c.net.replies.length, 0);
   c.run('attAlertGuard');
-  chk('保底觸發器把 leave 通知送出', c.inboxKeys().includes('att-alert:left:2026-12-10'), true);
+  chk('保底觸發器把 leave 通知送出', c.inboxKeys().includes('att-alert:left-2026-12-10'), true);
 }
 
 {
