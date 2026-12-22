@@ -1,6 +1,7 @@
 /* 儀表板趨勢的跨店支援調整（2026-12-22 主管定案；handlePayrollTrend 的 row.xsup）
  *   2026-11 起：本店人事成本 ＝ 原 total_cost ＋ 別店同仁來本店支援的請款金額 － 本店同仁去別店支援的請款金額。
  * §1 手算對照（只有來、只有去、兩者都有、鎖定與草稿混合、跨品牌、無門市代碼、2026-10 以前不變、過期草稿、鎖定沒快照、逐筆截斷、互相支援、同店不重複加）
+ *     本店沒有有效薪資但有別店來支援（has:false 帶 xsup）、選舉假過期（recalc）、nodata.billed
  * §2 過期判斷跟 paySupFlatStale_ 相同（隨機）
  * §3 隨機多店：集團守恆、逐對同數、鎖定月份跟 pnlXsupCost_ 同數
  * §4 整張讀表次數不隨月份數、店數增加；detail_json 每店每月最多解析一次
@@ -52,7 +53,7 @@ function world(months, opt) {
 }
 function load(D, src) {
   const s = V.load({ data: D, payrollSrc: src || NEW, today: '2026-12-22', now: '2026-12-22T12:00:00+08:00' });
-  vm.runInContext(`checkAdmin = function () { return true; }; __SNAP = 0;
+  vm.runInContext(`checkAdmin = function () { return true; }; __SNAP = 0; payHolEmpRows_ = function () { return __DATA.hol_emp || []; };
     payCostSnapRows_ = function () { __SNAP++; return (__DATA.cost_snapshot || []).map(function (r) { return Object.assign({}, r); }); };`, s);
   s.trend = (st, ym, n) => J(s.call('handlePayrollTrend', { store: st, ym: ym || '2026-11', months: n || 1 }));
   s.row = (st, ym) => s.trend(st, ym || '2026-11', 1).months[0];
@@ -62,7 +63,7 @@ const M = '2026-11';
 const mk = (o, opt) => load(world({ [M]: o }, opt));
 const src = (st, amount, s) => ({ store: st, name: NAME[st], amount, src: s });
 const dst = (st, amount) => ({ store: st, name: NAME[st], amount });
-const nod = (st, why) => ({ store: st, name: NAME[st], why });
+const nod = (st, why, billed) => ({ store: st, name: NAME[st], why, billed: billed || 0 });
 const nums = (r) => [r.total_cost, r.xsup.in, r.xsup.out, r.xsup.adjusted];
 
 console.log('══ 1) 手算對照 ══');
@@ -95,7 +96,7 @@ console.log('══ 1) 手算對照 ══');
 }
 { // 跨品牌：乙 → 丁（grpB）4H＝1,000
   const s = mk({ AAA: { lock: 1 }, BBB: { sup: [X('BBB', 'DDD', 4), X('BBB', 'AAA', 2)] }, CCC: { lock: 1 }, HQ: { lock: 1 }, DDD: { lock: 1 } });
-  const w = [{ store: 'BBB', name: '乙店', to: 'DDD', amount: 1000 }];
+  const w = [{ store: 'BBB', name: '乙店', to: 'DDD', to_name: '丁店', amount: 1000 }];
   chk('跨品牌：派出店不扣、列出來', [nums(s.row('BBB')), s.row('BBB').xsup.cross], [[40000, 0, 500, 39500], w]);
   chk('跨品牌：打卡店不加、列出來', [nums(s.row('DDD')), s.row('DDD').xsup.cross], [[40000, 0, 0, 40000], w]);
   chk('跟這筆無關的店不列', s.row('AAA').xsup.cross, []);
@@ -128,7 +129,7 @@ console.log('══ 1) 手算對照 ══');
 }
 { // 過期草稿
   const s = mk({ AAA: { lock: 1, sup: [X('AAA', 'BBB', 4)] }, BBB: { sup: [X('BBB', 'AAA', 10), X('BBB', 'CCC', 2, { rate: 200, amount: 400 })] }, CCC: { lock: 1 }, HQ: { lock: 1 }, DDD: { lock: 1 } });
-  chk('過期草稿：整家店兩邊都不計、列 stale', [nums(s.row('AAA')), s.row('AAA').xsup.nodata], [[40000, 0, 1000, 39000], [nod('BBB', 'stale')]]);
+  chk('過期草稿：整家店兩邊都不計、列 stale', [nums(s.row('AAA')), s.row('AAA').xsup.nodata], [[40000, 0, 1000, 39000], [nod('BBB', 'stale', 1000)]]);
   chk('本店自己過期：out＝0、nodata 含本店、別店來的照加', [nums(s.row('BBB')), s.row('BBB').xsup.out_src, s.row('BBB').xsup.nodata, s.row('BBB').xsup.est], [[40000, 1000, 0, 41000], '', [nod('BBB', 'stale')], true]);
   chk('別品牌、沒有列指向它 → 不列', s.row('DDD').xsup.nodata, []);
   const s2 = mk({ BBB: { sup: [X('BBB', 'DDD', 1, { fixed: true })] }, DDD: { lock: 1 } });
@@ -149,7 +150,37 @@ console.log('══ 1) 手算對照 ══');
   chk('派出店＝被支援店忽略；代碼去空白轉大寫', [s.row('BBB').xsup.out, s.row('BBB').xsup.nocode, s.row('AAA').xsup.in], [500, [], 500]);
   chk('本店這個月沒有 run：照舊 has:false，不加欄位', s.row('CCC'), { ym: M, has: false });
 }
+{ // 本店這個月沒有 run、但有別店來支援：總部 → 丙 8H×300＝2,400、乙 → 丙 2H＝500
+  const s = mk({ HQ: { lock: 1, sup: [X('HQ', 'CCC', 8)] }, BBB: { sup: [X('BBB', 'CCC', 2)] }, AAA: { lock: 1 } });
+  const c = s.row('CCC'), h = s.row('HQ');
+  chk('沒有 run 的店：has:false 照舊、多帶 xsup（total 當 0、合計＝來支援 2,900、暫估、nodata 含本店）', c, { ym: M, has: false,
+    xsup: { in: 2900, out: 0, adjusted: 2900, est: true, in_src: [src('BBB', 500, 'draft'), src('HQ', 2400, 'snapshot')], out_dst: [], out_src: '', nodata: [nod('CCC', 'none')], nocode: [], cross: [] } });
+  chk('派出店那頁：丙列 none，billed＝已扣掉、向丙請款的 2,400', [h.xsup.out, h.xsup.nodata], [2400, [nod('CCC', 'none', 2400), nod('DDD', 'none')]]);
+  chk('沒有向它請款的店看丙：billed 0', s.row('AAA').xsup.nodata, [nod('CCC', 'none')]);
+  chk('來源都鎖定，本店沒有 run → 還是暫估', mk({ HQ: { lock: 1, sup: [X('HQ', 'CCC', 8)] } }).row('CCC').xsup.est, true);
+  const s2 = mk({ HQ: { lock: 1, sup: [X('HQ', '', 8)] }, BBB: { sup: [X('BBB', 'DDD', 2)] } });
+  chk('沒有人來支援（只有沒代碼、跨品牌的列）→ 只有 {ym, has:false}', [S(s2.row('CCC')), S(s2.row('DDD'))], [S({ ym: M, has: false }), S({ ym: M, has: false })]);
+}
+const ELEC = (st, ids) => (ids || ['E-' + st]).map((id) => ({ ym: M, date: '2026-11-28', store: st, emp_id: id }));
+{ // 選舉假名單改過的草稿：乙 → 甲 10H＝2,500（乙過期）；甲 → 乙 4H＝1,000；總部 → 乙 3H＝900
+  const o = { AAA: { lock: 1, sup: [X('AAA', 'BBB', 4)] }, BBB: { sup: [X('BBB', 'AAA', 10), X('BBB', '', 1), X('BBB', 'DDD', 1)] }, CCC: { lock: 1 }, HQ: { lock: 1, sup: [X('HQ', 'BBB', 3)] }, DDD: { lock: 1 } };
+  const s = mk(o, { patch: (D) => { D.hol_emp = ELEC('BBB'); } });
+  chk('派出店選舉假過期：兩邊都不計（沒代碼、跨品牌的也不列）、列 recalc、billed＝本店向它請款 1,000', [nums(s.row('AAA')), s.row('AAA').xsup.nodata, s.row('AAA').xsup.nocode, s.row('AAA').xsup.cross],
+    [[40000, 0, 1000, 39000], [nod('BBB', 'recalc', 1000)], [], []]);
+  chk('過期的本店：has:false 帶 xsup，只有別店來的 1,900、out＝0、nodata 含本店 recalc', s.row('BBB'), { ym: M, has: false,
+    xsup: { in: 1900, out: 0, adjusted: 1900, est: true, in_src: [src('AAA', 1000, 'snapshot'), src('HQ', 900, 'snapshot')], out_dst: [], out_src: '', nodata: [nod('BBB', 'recalc')], nocode: [], cross: [] } });
+  chk('別品牌、草稿有列指向它 → 列 recalc', s.row('DDD').xsup.nodata, [nod('BBB', 'recalc')]);
+  const same = mk(o, { patch: (D) => { D.hol_emp = ELEC('BBB'); D.run.forEach((r) => { if (r.store === 'BBB') r.elec_fp = '2026-11-28|E-BBB'; }); } });
+  chk('名單跟草稿算的時候一樣 → 不算過期，照計', [same.row('AAA').xsup.in, same.row('BBB').has, same.row('BBB').xsup.out], [2500, true, 2500]);
+  const both = mk({ AAA: { lock: 1 }, BBB: { sup: [X('BBB', 'AAA', 1, { rate: 200 })] } }, { patch: (D) => { D.hol_emp = ELEC('BBB'); } });
+  chk('舊算法＋選舉假都過期 → 列 recalc（那頁本來就是 has:false）', both.row('AAA').xsup.nodata.filter((x) => x.store === 'BBB'), [nod('BBB', 'recalc')]);
+  const lk = mk(Object.assign({}, o, { BBB: { lock: 1, sup: [X('BBB', 'AAA', 10)] } }), { patch: (D) => { D.hol_emp = ELEC('BBB'); } });
+  chk('已鎖定不看名單，照快照', [lk.row('AAA').xsup.in, lk.row('BBB').has], [2500, true]);
+  const alone = mk({ BBB: { sup: [X('BBB', 'AAA', 1)] } }, { patch: (D) => { D.hol_emp = ELEC('BBB'); } });
+  chk('過期的本店、沒有人來支援 → 只有 {ym, has:false}', S(alone.row('BBB')), S({ ym: M, has: false }));
+}
 { // 舊月份逐位元組不變
+  /* HQ 11 月起沒有 run、也沒人去支援；CCC 12 月選舉假過期不成立（只有 11 月名單）→ 都走 has:false 的既有路 */
   const all = { AAA: { lock: 1 }, BBB: { sup: [X('BBB', 'AAA', 10)], run: { as_of: '2026-10-09' } }, CCC: { lock: 1, sup: [X('CCC', 'AAA', 3)] } };
   const D = world({ '2026-08': all, '2026-09': all, '2026-10': all, '2026-11': all, '2026-12': all });
   const n = load(J(D)), o = load(J(D), OLD);
@@ -157,6 +188,7 @@ console.log('══ 1) 手算對照 ══');
     const A = n.trend(st, '2026-12', 6), B = o.trend(st, '2026-12', 6);
     chk(st + '：2026-10 以前的列跟改版前逐位元組相同', S(A.months.slice(0, 4)) === S(B.months.slice(0, 4)), true);
     const drop = J(A); drop.months.forEach((r) => { delete r.xsup; delete r.as_of; });
+    if (st === 'HQ') chk('HQ：沒有 run、沒人來支援 → 整份回應連新欄位都沒有', S(A) === S(B), true);
     chk(st + '：11 月起拿掉新欄位後整份回應逐位元組相同', S(drop) === S(B), true);
   });
   chk('查 2026-10 結尾：整份回應逐位元組相同', S(n.trend('BBB', '2026-10', 12)) === S(o.trend('BBB', '2026-10', 12)), true);
@@ -187,23 +219,55 @@ console.log('══ 2) 過期判斷跟 paySupFlatStale_ 相同 ══');
   chk('隨機 6,000 組判斷全部相同（過期 ' + seen.t + '、沒過期 ' + seen.f + '）', [diff, seen.t > 1000, seen.f > 1000], [0, true, true]);
 }
 
+{ // 選舉假過期：帳本的判斷＝payRunElecStale_＋payElecFpNow_（該店自己那頁用的那一條）
+  let diff = 0; const seen = { t: 0, f: 0 }, G2 = ['AAA', 'SSLGF', 'HQ'];
+  for (let i = 0; i < 1500; i++) {
+    const hol = Array.from({ length: Math.floor(rnd() * 5) }, () => ({ ym: pick([M, M, '2026-12', ' 2026-11 ']), date: pick(['2026-11-28', '2026-11-28', '2026-11-29', '2026-11-31', '2026-12-05', '']), store: pick(['AAA', ' AAA ', '', 'SSLGF', 'HQ', null]), emp_id: pick(['E1', 'E2', ' E1 ', '']) }));
+    const run = []; G2.forEach((st) => { const fp = pick(['', undefined, '2026-11-28|E1', '2026-11-28|E1,E2']); ['E1', 'E2'].slice(0, 1 + Math.floor(rnd() * 2)).forEach((id) => run.push({ ym: pick([M, M, '2026-12']), store: st, emp_id: id, status: pick(['draft', 'draft', 'final']), elec_fp: fp })); });
+    const s = i % 50 ? null : 1; if (s) { mk.sb = load({ store: J(STORES), master: [], run: [], cost_snapshot: [], hol_emp: [] }); }
+    mk.sb.__DATA.hol_emp = hol; mk.sb.__DATA.run = run;
+    const ctx = mk.sb.call('payDashXsupCtx_', {});
+    [M, '2026-12'].forEach((ym) => G2.forEach((st) => {
+      const rs = (ctx.runBy[ym] || {})[st]; if (!rs) return;
+      const a = mk.sb.call('payRunElecStale_', run, ym, st, mk.sb.call('payElecFpNow_', ym, st)), b = mk.sb.call('payDashXsupRecalc_', ctx, ym, st, rs);
+      if (a) seen.t++; else seen.f++;
+      if (a !== b) diff++;
+    }));
+  }
+  chk('選舉假過期判斷隨機比對全部相同（過期 ' + seen.t + '、沒過期 ' + seen.f + '）', [diff, seen.t > 500, seen.f > 500], [0, true, true]);
+}
+
 console.log('══ 3) 隨機多店 ══');
 {
-  const bad = { sum: 0, pair: 0, pnl: 0, est: 0 }, n = { pairs: 0, est: 0, lockAll: 0 }, G = ['AAA', 'BBB', 'CCC', 'HQ', 'DDD'];
+  const bad = { sum: 0, pair: 0, pnl: 0, est: 0, shape: 0, billed: 0 }, n = { pairs: 0, est: 0, lockAll: 0, none: 0, recalc: 0, only: 0, billed: 0, sets: 0 }, G = ['AAA', 'BBB', 'CCC', 'HQ', 'DDD'];
   const c = (v) => Math.round(v * 100);
   for (let it = 0; it < 400; it++) {
-    const allLock = rnd() < 0.4, mo = {};
+    /* 每家店的狀態：鎖定／草稿／沒有 run／選舉假過期。allLock＝全部鎖定（跟 pnlXsupCost_ 整個 in 比） */
+    const allLock = rnd() < 0.3, mo = {}, state = {}, hol = [];
     G.forEach((st) => {
       const to = G.filter((x) => x !== st && (x === 'HQ' || st === 'HQ' || (x !== 'DDD' && st !== 'DDD')));   // 同單位（含總部）
-      mo[st] = { lock: allLock || rnd() < 0.5, gross: 30000 + Math.floor(rnd() * 50000), sup: Array.from({ length: Math.floor(rnd() * 5) }, () => X(st, pick(to), Math.round(rnd() * 5000) / 100)) };
+      state[st] = allLock ? 'lock' : pick(['lock', 'lock', 'draft', 'draft', 'none', 'recalc']);
+      if (state[st] === 'none') { n.none++; return; }
+      if (state[st] === 'recalc') { n.recalc++; hol.push(...ELEC(st)); }
+      mo[st] = { lock: state[st] === 'lock', gross: 30000 + Math.floor(rnd() * 50000), sup: Array.from({ length: Math.floor(rnd() * 5) }, () => X(st, pick(to), Math.round(rnd() * 5000) / 100)) };
     });
-    const s = mk(mo), R = {}; G.forEach((st) => { R[st] = s.row(st); });
+    if (!Object.keys(mo).length) continue;   // 五家都沒有 run
+    n.sets++;
+    const s = mk(mo, { patch: (D) => { D.hol_emp = hol; } }), R = {};
+    const NONE = { in: 0, out: 0, adjusted: 0, est: true, in_src: [], out_dst: [], nodata: [] };   // 沒有人來支援的 has:false 列沒有 xsup＝全部當 0
+    G.forEach((st) => {
+      const r = s.row(st), valid = state[st] === 'lock' || state[st] === 'draft';
+      if (r.has !== valid || (!valid && r.xsup && !(r.xsup.in > 0 && r.xsup.out === 0 && r.xsup.adjusted === r.xsup.in && r.xsup.est && r.xsup.nodata.some((x) => x.store === st && x.why === state[st])))) bad.shape++;
+      if (!valid && r.xsup) n.only++;
+      R[st] = { total_cost: valid ? r.total_cost : 0, xsup: r.xsup || NONE };
+    });
     if (G.reduce((t, g) => t + c(R[g].xsup.adjusted), 0) !== G.reduce((t, g) => t + c(R[g].total_cost), 0)) bad.sum++;
     G.forEach((g) => {
       const x0 = R[g].xsup;
       x0.out_dst.forEach((d) => { n.pairs++; const h = R[d.store].xsup.in_src.filter((x) => x.store === g); if (h.length !== 1 || h[0].amount !== d.amount || h[0].src !== x0.out_src) bad.pair++; });
       x0.in_src.forEach((x) => { if (!R[x.store].xsup.out_dst.some((d) => d.store === g && d.amount === x.amount)) bad.pair++; });
-      if (x0.est !== (!mo[g].lock || x0.in_src.some((x) => x.src === 'draft'))) bad.est++;
+      x0.nodata.forEach((d) => { if (d.billed) n.billed++; const h = x0.out_dst.filter((x) => x.store === d.store)[0]; if (d.billed !== (h ? h.amount : 0)) bad.billed++; });
+      if (x0.est !== (state[g] !== 'lock' || x0.in_src.some((x) => x.src === 'draft'))) bad.est++;
       if (x0.est) n.est++;
       const pnl = s.call('pnlXsupCost_', M, g).amount;
       if (x0.in_src.filter((x) => x.src === 'snapshot').reduce((t, x) => t + c(x.amount), 0) !== c(pnl)) bad.pnl++;
@@ -211,9 +275,11 @@ console.log('══ 3) 隨機多店 ══');
     });
     if (allLock) n.lockAll++;
   }
-  chk('集團 adjusted 合計＝total_cost 合計（400 組）', bad.sum, 0);
+  chk('集團 adjusted 合計＝total_cost 合計（' + n.sets + ' 組，含沒有 run ' + n.none + ' 店次、選舉假過期 ' + n.recalc + ' 店次）', [bad.sum, n.none > 100, n.recalc > 100], [0, true, true]);
+  chk('沒有有效薪資的店：has:false、有人來支援才帶 xsup（' + n.only + ' 列）', [bad.shape, n.only > 100], [0, true]);
+  chk('nodata.billed＝本店扣掉、向那家請款的金額（' + n.billed + ' 筆不是 0）', [bad.billed, n.billed > 50], [0, true]);
   chk('每一筆在一家加、在另一家扣，金額相同（' + n.pairs + ' 對）', [bad.pair, n.pairs > 2000], [0, true]);
-  chk('鎖定來源的 in ＝ pnlXsupCost_ 的 amount（全鎖 ' + n.lockAll + ' 組，整個 in 相同）', [bad.pnl, n.lockAll > 100], [0, true]);
+  chk('鎖定來源的 in ＝ pnlXsupCost_ 的 amount（全鎖 ' + n.lockAll + ' 組，整個 in 相同）', [bad.pnl, n.lockAll > 80], [0, true]);
   chk('est 判斷（暫估 ' + n.est + ' 列）', bad.est, 0);
 }
 
@@ -226,12 +292,12 @@ console.log('══ 4) 讀表次數 ══');
     for (let i = 0; i < nMonth; i++) yms.push((2026 + Math.floor((10 + i) / 12)) + '-' + ('0' + ((10 + i) % 12 + 1)).slice(-2));   // 2026-11 起
     yms.forEach((ym) => { mo[ym] = {}; stores.forEach((x, i) => { mo[ym][x.code] = { lock: i % 2, sup: [X('x', 'S' + ((i + 1) % nStore), 2)] }; }); });
     const D = world(mo, { stores }), reads = {}, parsed = { n: 0 };
+    D.hol_emp = stores.map((x) => ({ ym: M, date: '2026-11-28', store: x.code, emp_id: 'nobody' })); D.run.forEach((r) => { r.elec_fp = r.ym === M ? '2026-11-28|nobody' : ''; });
     const raw = V.load({ payrollSrc: gs || NEW });
     vm.runInContext(`checkAdmin = function () { return true; }; spreadsheetId = function () { return 'x'; }; payRead = (${realRead});`, raw);   // helper 把 payRead 換成假的，這裡換回真的那支
     const names = vm.runInContext('PAY_SHEET_NAME', raw), kinds = {}; Object.keys(names).forEach((k) => { kinds[names[k]] = k; });
     raw.SpreadsheetApp.openById = () => ({ getSheetByName: (nm) => {
       const k = kinds[nm], rows = D[k];
-      if (!rows && k === 'hol_emp') return null;
       const cols = Object.keys((rows || []).reduce((o, r) => Object.assign(o, r), {}));
       return { getDataRange: () => ({ getValues: () => { reads[k] = (reads[k] || 0) + 1; return [cols].concat((rows || []).map((r) => cols.map((c) => (r[c] === undefined ? '' : r[c])))); } }) };
     } });
@@ -242,7 +308,7 @@ console.log('══ 4) 讀表次數 ══');
   };
   const a = run(2, 1), b = run(12, 1), c = run(12, 12);
   chk('（前提）12 店 12 月每一列都有來有去', c.r.months.every((m) => m.has && m.xsup.in > 0 && m.xsup.out > 0), true);
-  chk('run／master／store／快照各只讀一次', [a, b, c].map((x) => [x.reads.run, x.reads.master, x.reads.store, x.reads.cost_snapshot]), [[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]]);
+  chk('run／master／store／快照／選舉假名單各只讀一次', [a, b, c].map((x) => [x.reads.run, x.reads.master, x.reads.store, x.reads.cost_snapshot, x.reads.hol_emp]), [[1, 1, 1, 1, 1], [1, 1, 1, 1, 1], [1, 1, 1, 1, 1]]);
   chk('整張讀表次數：2 店 1 月＝12 店 1 月＝12 店 12 月', [S(b.reads) === S(a.reads), S(c.reads) === S(a.reads)], [true, true]);
   chk('快照 detail_json 每店每月只解析一次', [a, b, c].map((x) => [x.parse, x.locked]), [[1, 1], [6, 6], [72, 72]]);
   const o = run(12, 12, OLD);
@@ -291,7 +357,7 @@ console.log('══ 5) 真的算薪、鎖月 ══');
   const has = (w) => w.DB.run.some((r) => r.store === 'BBB' && (JSON.parse(r.ot_info).xsup || []).some((x) => x.code === 'DDD'));
   const n2 = flow(NEW, true), x2 = J(n2.s.call('handlePayrollTrend', { store: 'BBB', ym: M, months: 1 })).months[0].xsup;
   chk('跨品牌手填列：對照已同步＝不在 xsup；對照空的＝留在 xsup', [has(n), has(n2)], [false, true]);
-  chk('留在 xsup 的那筆（4H＝1,000）不扣、列 cross', [t.BBB.xsup.cross, x2.out, x2.cross], [[], 3062.5, [{ store: 'BBB', name: '乙店', to: 'DDD', amount: 1000 }]]);
+  chk('留在 xsup 的那筆（4H＝1,000）不扣、列 cross', [t.BBB.xsup.cross, x2.out, x2.cross], [[], 3062.5, [{ store: 'BBB', name: '乙店', to: 'DDD', to_name: '丁店', amount: 1000 }]]);
 }
 
 console.log('══ 6) 改動範圍 ══');
