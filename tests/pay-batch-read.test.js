@@ -30,6 +30,7 @@ const eq = (got, want, m) => {
 const ok = (c, m) => eq(!!c, true, m);
 
 const NEW_SRC = H.R('apps-script/Payroll.gs');
+const NEW_ALL = require('./helpers/strip-dash-xsup')(NEW_SRC);   // 2026-12-22 儀表板跨店支援調整（payroll_trend 2026-11 起多欄位、多讀一次門市表）先拿掉：只給「全部薪資動作跟舊基準逐字相同」那幾項（runAll）用，本功能由 dash-xsup-cost.test.js 守
 const BASE_REF = process.env.PAY_BR_BASE || '37f27c5', BASE_SHA1 = 'e97a0b39dd1d';
 const BASE_SRC = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', BASE_REF + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
 if (!process.env.PAY_BR_BASE && crypto.createHash('sha1').update(BASE_SRC).digest('hex').slice(0, 12) !== BASE_SHA1) throw new Error('基準內容不對');
@@ -266,7 +267,7 @@ function runAll(m) {
 }
 const FA = runAll(mkWorld(BASE_SRC));
 {
-  const FB = runAll(mkWorld(NEW_SRC));
+  const FB = runAll(mkWorld(NEW_ALL));
   eq(diffIdx(FB, FA, (x) => x.text + x.snap), [], '一 關：全部 ' + ALL.length + ' 個薪資動作 ×2 個月＋2 個觸發器（' + FA.length + ' 步）回應與格子逐字相同');
   eq(diffIdx(FB, FA, (x) => JSON.stringify(sheetsOnly(x.log)) + JSON.stringify(opens(x.log)) + gdr(x.log)), [], '一 關：同上，找分頁、開試算表、讀格子次數相同');
 }
@@ -308,7 +309,7 @@ const C3 = run(m3);
   const fin = C3.findIndex((x) => x.label === '12/1 鎖定 11 月');
   console.log('  （參考）12/1 鎖定 11 月：一張一張讀 ' + gA[fin] + ' 次 → ' + gC[fin] + ' 次；這次一次讀回 ' + (C3[fin].log.filter((l) => /^fetchAll:/.test(l)).join(',') || '無'));
   // 全部動作＋觸發器在 on 也一樣（沒包的動作本來就照舊讀）
-  const FC = runAll(mkWorld(NEW_SRC, { PAY_BATCH_READ: 'on' }, (w) => fakeApi(w)));
+  const FC = runAll(mkWorld(NEW_ALL, { PAY_BATCH_READ: 'on' }, (w) => fakeApi(w)));
   const FA2 = runAll(mkWorld(BASE_SRC, {}, (w) => fakeApi(w)));   // 假 API 會放一個 ScriptApp（觸發器設定動作看得到），基準也裝一樣的才公平
   eq(diffIdx(FC, FA2, (x) => x.text + x.snap), [], '三 on：全部薪資動作 ×2 個月＋2 個觸發器回應與格子逐字相同（基準同樣裝假 API）');
 }
@@ -725,7 +726,7 @@ const leakOf = (o) => { const s = JSON.stringify(o); return LEAK.filter((x) => s
     } };
   };
   [[{}, '沒設'], [{ PAY_BATCH_READ: 'off', PAY_TIMING: 'resp' }, 'off＋PAY_TIMING'], [{ PAY_BATCH_READ: 'Yes' }, '填錯值']].forEach(([props, tag]) => {
-    const P = runAll(mkWorld(PREV_SRC, props, trace)), N = runAll(mkWorld(NEW_SRC, props, trace));
+    const P = runAll(mkWorld(PREV_SRC, props, trace)), N = runAll(mkWorld(NEW_ALL, props, trace));
     const propLog = (x) => JSON.stringify(x.log.filter((l) => /^prop\.|^cache\./.test(l)));
     eq(diffIdx(N, P, (x) => x.text + x.snap), [], '九 關（' + tag + '）：全部 ' + P.length + ' 步回應與格子跟 27810c3 逐字相同');
     eq(diffIdx(N, P, (x) => JSON.stringify(x.log)), [], '九 關（' + tag + '）：找分頁、開試算表、讀格子、指令碼屬性與快取的每一次讀寫，順序與次數都跟 27810c3 相同');

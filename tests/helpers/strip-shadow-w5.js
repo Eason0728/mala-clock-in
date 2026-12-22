@@ -30,7 +30,7 @@ const PAIRS = [
  ]
 ];
 module.exports = function stripShadowW5(src) {
-  let s = String(src);
+  let s = require('./strip-dash-xsup')(String(src));   // 2026-12-22 儀表板跨店支援調整（feat/dash-xsup-cost）疊在 w5 上面，先拿掉；原始碼本來就沒有＝原樣
   if (!/PAY_SHADOW_W5_/.test(s)) return s;   // 本來就沒有
   PAIRS.forEach(function (p, i) {
     const n = s.split(p[0]).length - 1;

@@ -27,7 +27,9 @@ console.log('\n══ (a) 說明原文一個字都沒少 ══');
 {
   const newHints = [...H.matchAll(/<p class="hint"[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1]);
   const newNotes = [...H.matchAll(/<div class="note warn"[^>]*>([\s\S]*?)<\/div>/g)].map((m) => m[1]);
-  const lostH = FIX.hints.filter((h) => newHints.indexOf(h) < 0);
+  /* 刻意改寫的說明（只列規格要求改的那幾句）：2026-12-22 趨勢圖加了斜線／灰色圖例，原句「灰色柱＝該月尚未結算」不準，改由圖例說明。 */
+  const REWORDED = { '資料取自各月已計算的薪資結果，不需另外輸入。灰色柱＝該月尚未結算。': '資料取自各月已計算的薪資結果，不需另外輸入。' };
+  const lostH = FIX.hints.map((h) => REWORDED[h] || h).filter((h) => newHints.indexOf(h) < 0);
   ok(FIX.hints.length >= 24, '抄下來的原文有 ' + FIX.hints.length + ' 段 p.hint');
   eq(lostH.map((h) => h.slice(0, 30)), [], '改版前每一段 p.hint 原文（含 <b> 標記）在改版後都還在');
   const lostN = FIX.notes_warn.filter((h) => newNotes.indexOf(h) < 0);

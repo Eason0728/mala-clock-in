@@ -84,8 +84,9 @@ console.log('\n══ 3) 跟改之前（' + BASE + '）比 ══');
   const O = { C: old('apps-script/Code.gs'), P: old('apps-script/Payroll.gs'), H: old('payroll.html') };
   if (!O.C || !O.P || !O.H) { console.log('⊘ 略過：讀不到 ' + BASE + '（設 KZ_COST_BASE）'); }
   else {
+    const NP = require('./helpers/strip-dash-xsup')(NOW.P);   // 趨勢 2026-11 起多的 xsup／as_of（2026-12-22）先拿掉再比，由 dash-xsup-cost.test.js 守
     for (const [nm, ded] of [['沒有扣款', []], ['事假、遲到、勞保、宿舍', NOKZ]]) {
-      chk('沒有曠職扣款（' + nm + '）：儀表板趨勢逐字相同', backend(NOW.C, NOW.P, ded).trend, backend(O.C, O.P, ded).trend);
+      chk('沒有曠職扣款（' + nm + '）：儀表板趨勢逐字相同', backend(NOW.C, NP, ded).trend, backend(O.C, O.P, ded).trend);
       chk('沒有曠職扣款（' + nm + '）：集團總覽逐字相同', backend(NOW.C, NOW.P, ded).group, backend(O.C, O.P, ded).group);
       chk('沒有曠職扣款（' + nm + '）：成本分類頁逐列相同', front(NOW.H, ded).rows, front(O.H, ded).rows);
     }
