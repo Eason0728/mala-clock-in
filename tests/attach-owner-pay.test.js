@@ -98,5 +98,22 @@ ok('開關沒設／填非法值＝與舊版逐欄相同（回應、讀表紀錄�
   });
   assert.ok(cases.length * 5 >= 100);
 });
+ok('B-01／B-03（薪資入口）：讀 OWNER 開關丟例外 → busy；OWNER=1 說明欄讀不到 → busy（不退回舊規則）；log 讀不到 → 照給＋記 OWNER_ERR', () => {
+  const BUSY = { ok: false, error: 'busy', message: '暫時讀不到附件設定，請再試一次' };
+  let { s, w, F } = ready(NEWLH, NEWPAY, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }), { ATTACH_OWNER_ON: 'log' });
+  w.sb.__w.o.getPropThrows = { ATTACH_OWNER_ON: true };
+  eq(s.get({ store: 'SSLGF', attach_id: F }), BUSY);
+  w.sb.__w.o.getPropThrows = {}; w.props.ATTACH_OWNER_ON = '1';
+  eq(s.get({ store: 'SSLGF', attach_id: F }), { ok: false, error: 'not_found' });   // 說明欄讀得到：偽造單照擋
+  w.files[F].descThrows = true;
+  eq(s.get({ store: 'SSLGF', attach_id: F }), BUSY);
+  w.props.ATTACH_OWNER_ON = 'log';
+  assert.strictEqual(s.get({ store: 'SSLGF', attach_id: F }).ok, true);
+  const note = JSON.parse(w.props.ATT_NOTE); assert.ok(note.OWNER_ERR && !note.OWNER_PAY);
+  // 開關全關：說明欄讀不到也與舊版相同
+  const A = ready(NEWLH, NEWPAY, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] })), B = ready(OLDLH, OLDPAY, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }));
+  A.w.files[A.F].descThrows = true; B.w.files[B.F].descThrows = true;
+  eq(A.s.get({ store: 'SSLGF', attach_id: A.F }), B.s.get({ store: 'SSLGF', attach_id: B.F }));
+});
 console.log('\n' + n + ' 項通過' + (bad ? '、' + bad + ' 項失敗' : ''));
 if (bad) process.exitCode = 1;

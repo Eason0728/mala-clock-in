@@ -1,7 +1,7 @@
 // 光復附件「是誰傳的」收緊（2026-12-22，包 B）：上傳寫標記、讀檔入口只收營運系統那把鑰匙、只有「申請人＝上傳者」的單算數。
 // 三個開關預設全關：ATTACH_OWNER_ON／ATTACH_GET_OPS_ONLY 沒設＝讀檔回應與舊版（ATTACH_BASE，預設 31457a0）逐欄相同；
 // 上傳預設就會寫標記（ATTACH_OWNER_MARK=off 才不寫）——這是唯一預設就生效的行為變化。
-// 手算案例對照 _brain_out/attach-tighten-1222/design.md 第 7 節（案例 1–14；15 是營運系統 duty.js 包 A）。人名、工號、店代碼一律虛構。
+// 手算案例見設計文件第 7 節（案例 1–14；15 是營運系統 duty.js 包 A）。人名、工號、店代碼一律虛構。
 'use strict';
 const assert = require('assert');
 const { world, defaultSheets, uidOf, R, gitShow, PNG } = require('./helpers/attach-world');
@@ -349,6 +349,54 @@ ok('reqAttHubCodeOfSs_：光復＝\'\'、有 ss_id 的店回店代碼、對不�
 ok('開關讀值：reqAttOwnerMode_／reqAttOpsMode_ 只認 1、log', () => {
   const w = scene(NEW); const f = (k, v) => { setMode(w, k, v); return w.run(k === 'ATTACH_OWNER_ON' ? 'reqAttOwnerMode_' : 'reqAttOpsMode_')(); };
   ['ATTACH_OWNER_ON', 'ATTACH_GET_OPS_ONLY'].forEach((k) => { assert.strictEqual(f(k, undefined), 'off'); assert.strictEqual(f(k, '1'), 'on'); assert.strictEqual(f(k, 'log'), 'log'); assert.strictEqual(f(k, 'on'), 'off'); });
+});
+// ══ 8. 審查補修（B-01／B-02／B-03）：任何失敗都不可比舊版更寬、也不可弄丟既有附件 ══
+const mark = (w, a) => 'dzyatt1 ' + JSON.stringify({ a, u: w.run('reqAttUidH_')(uidOf('V')), t: 1 });
+ok('B-01 上傳：讀「寫不寫標記」的開關丟例外 → 回 busy、不建檔（沒有留下沒標記又沒丟垃圾桶的檔）', () => {
+  const w = scene(NEW, { w: { getPropThrows: { ATTACH_OWNER_MARK: true } } });
+  eq(w.put({ id_token: 'TOK_V', data_url: PNG }), { ok: false, error: 'busy', message: '附件沒有上傳成功，請再試一次' });
+  assert.ok(!w.log.some((x) => x[0] === 'createFile'), '不該建檔'); eq(Object.keys(w.files), []);
+});
+ok('B-01 讀檔（店家入口）：讀 OPS_ONLY 開關丟例外、讀 OWNER 開關丟例外 → 都回 busy、不丟例外、不給檔', () => {
+  ['ATTACH_GET_OPS_ONLY', 'ATTACH_OWNER_ON'].forEach((k) => {
+    const { w, F } = ready(NEW, (F) => ({ SS_GF: [reqRow('R001', 'G09', F)] }), { shown: null });
+    w.props.ATTACH_OWNER_ON = 'log'; w.sb.__w.o.getPropThrows = {}; w.sb.__w.o.getPropThrows[k] = true;
+    eq(getAs(w, OPSK, F), { ok: false, error: 'busy', message: '暫時讀不到附件設定，請再試一次' }, k);
+  });
+});
+ok('B-02 Status：資料夾暫時取不到 → 回「沒掃完」、不建新資料夾、不改 REQ_ATTACH_FOLDER、不寫任何屬性', () => {
+  const w = auditWorld(); w.sb.__w.o.getFolderThrows = true; w.log.length = 0;
+  const r = w.run('reqAttachStatus')();
+  eq(J(r.files), { total: 0, marked: 0, backfilled: 0, complete: false });
+  assert.ok(!w.log.some((x) => x[0] === 'createFolder' || x[0] === 'setProp' || x[0] === 'delProp')); assert.strictEqual(w.props.REQ_ATTACH_FOLDER, 'FOLDER');
+});
+ok('B-02 Undo：資料夾取不到 → complete:false、不建資料夾、不改屬性；沒設資料夾屬性也一樣（不補建）', () => {
+  const w = auditWorld(); w.sb.__w.o.getFolderThrows = true; w.log.length = 0;
+  eq(J(w.run('reqAttachOwnerBackfillUndo')()), { cleared: 0, scanned: 0, complete: false });
+  assert.ok(!w.log.some((x) => x[0] === 'createFolder' || x[0] === 'setProp')); assert.strictEqual(w.props.REQ_ATTACH_FOLDER, 'FOLDER');
+  const w2 = auditWorld(); delete w2.props.REQ_ATTACH_FOLDER; w2.log.length = 0;
+  assert.strictEqual(w2.run('reqAttachStatus')().files.complete, false); assert.strictEqual(w2.run('reqAttachOwnerBackfillUndo')().complete, false);
+  assert.ok(!w2.log.some((x) => x[0] === 'createFolder' || x[0] === 'setProp')); assert.ok(!('REQ_ATTACH_FOLDER' in w2.props));
+});
+ok('B-02 上傳路徑維持舊行為：資料夾取不到時 lineHubAttachFolder_ 仍補建（與舊版同）', () => {
+  const w = scene(NEW, { w: { getFolderThrows: true } }); w.props.REQ_ATTACH_FOLDER = 'GONE';
+  w.run('lineHubAttachFolder_')(); assert.ok(w.log.some((x) => x[0] === 'createFolder'));
+});
+ok('B-03 OWNER=1：說明欄讀不到（有標記但這次讀失敗）→ busy，不退回舊規則給檔；說明欄讀得到時照常擋', () => {
+  const { w, F } = ready(NEW, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }), { shown: null });   // X 偽造單引用 V 的檔
+  setMode(w, 'ATTACH_OWNER_ON', '1');
+  eq(getAs(w, OPSK, F), { ok: false, error: 'not_found' });
+  w.files[F].descThrows = true;
+  eq(getAs(w, OPSK, F), { ok: false, error: 'busy', message: '暫時讀不到附件設定，請再試一次' });
+  assert.ok(!w.log.some((x) => x[0] === 'setProp'));
+});
+ok('B-03 log：說明欄讀不到 → 照舊給檔、另記 OWNER_ERR（不記 OWNER）；開關全關時讀不到說明欄＝與舊版相同、不碰說明欄', () => {
+  const { w, F } = ready(NEW, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }), { shown: null });
+  setMode(w, 'ATTACH_OWNER_ON', 'log'); w.files[F].descThrows = true;
+  assert.strictEqual(getAs(w, OPSK, F).ok, true); const n2 = JSON.parse(w.props.ATT_NOTE); assert.ok(n2.OWNER_ERR && !n2.OWNER);
+  const A = ready(NEW, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }), { shown: null }), B = ready(OLD, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }), { shown: null });
+  A.w.files[A.F].descThrows = true; B.w.files[B.F].descThrows = true;
+  eq(getAs(A.w, OPSK, A.F), getAs(B.w, OPSK, B.F));
 });
 console.log('\n' + n + ' 項通過' + (bad ? '、' + bad + ' 項失敗' : ''));
 if (bad) process.exitCode = 1;

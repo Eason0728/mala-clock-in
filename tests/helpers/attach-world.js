@@ -53,11 +53,11 @@ function world(lhSrc, o) {
     files[id] = f; return f;
   };
   const folder = {
-    createFile: () => { if (o.createThrows) throw new Error('drive down'); const f = mkFile('NEWFILE' + (++seq) + 'abcdefghij', ''); log.push(['createFile', f.id]); return f.api; },
+    getId: () => 'NEWFOLDER',    createFile: () => { if (o.createThrows) throw new Error('drive down'); const f = mkFile('NEWFILE' + (++seq) + 'abcdefghij', ''); log.push(['createFile', f.id]); return f.api; },
     getFiles: () => { const ids = Object.keys(files).filter((k) => files[k].inFolder); let i = 0; return { hasNext: () => i < ids.length, next: () => files[ids[i++]].api }; },
   };
   const propApi = {
-    getProperty: (k) => { log.push(['getProp', k]); return Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null; },
+    getProperty: (k) => { log.push(['getProp', k]); if (o.getPropThrows && o.getPropThrows[k]) throw new Error('props down'); return Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null; },
     setProperty: (k, v) => { log.push(['setProp', k, v]); props[k] = String(v); },
     deleteProperty: (k) => { log.push(['delProp', k]); delete props[k]; },
     getProperties: () => Object.assign({}, props),
@@ -67,7 +67,7 @@ function world(lhSrc, o) {
     Logger: { log: (s) => logger.push(String(s)) },
     PropertiesService: { getScriptProperties: () => propApi },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {}, removeAll: () => {} }) },
-    DriveApp: { getFolderById: () => folder, createFolder: () => folder, getFileById: (id) => { if (!files[id]) throw new Error('no such file'); return files[id].api; } },
+    DriveApp: { getFolderById: () => { if (o.getFolderThrows) throw new Error('drive hiccup'); return folder; }, createFolder: () => { log.push(['createFolder']); return folder; }, getFileById: (id) => { if (!files[id]) throw new Error('no such file'); return files[id].api; } },
     Utilities: {
       base64Decode: (s) => Array.from(Buffer.from(s, 'base64')), base64Encode: () => 'AQI=', newBlob: (b, m, n) => ({ b, m, n }),
       formatDate: (d, tz, f) => { const t = new Date(d.getTime() + 8 * 3600000), z = (v) => ('0' + v).slice(-2); const ymd = t.getUTCFullYear() + z(t.getUTCMonth() + 1) + z(t.getUTCDate()); return f === 'yyyyMMdd' ? ymd : ymd + '-' + z(t.getUTCHours()) + z(t.getUTCMinutes()) + z(t.getUTCSeconds()); },
