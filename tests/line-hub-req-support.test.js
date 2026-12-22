@@ -24,14 +24,14 @@ const J = (x) => JSON.parse(JSON.stringify(x));
 const sup = (r) => J(r.stores.map((s) => [s.code, s.support]));
 
 ok('原單位（src_store 空白）＝false、支援帳號（src_store 有值）＝true；沒有 src_store 欄的舊名冊＝false', () => {
-  const sb = make({ hq: [R('HQ-02', '張淳', '')], mztjs: [R('MZTJS16', '張淳', 'hq')] });
+  const sb = make({ hq: [R('HQ-02', '錢甲', '')], mztjs: [R('MZTJS16', '錢甲', 'hq')] });
   assert.deepStrictEqual(sup(sb.handleLineHubReqInit_({ id_token: 't', lite: true })), [['hq', false], ['mztjs', true]]);
   const old = make({ hq: [{ emp_id: 'E1', name: '甲', active: 'true', line_user_id: 'U1' }], mztjs: [] });
   assert.deepStrictEqual(sup(old.handleLineHubReqInit_({ id_token: 't', lite: true })), [['hq', false]]);
 });
 ok('5 分鐘快取命中（第二次不再讀名冊）：support 一樣對', () => {
   let reads = 0;
-  const sb = make({ hq: [R('HQ-02', '張淳', '')], mztjs: [R('MZTJS16', '張淳', ' hq ')] });
+  const sb = make({ hq: [R('HQ-02', '錢甲', '')], mztjs: [R('MZTJS16', '錢甲', ' hq ')] });
   const rd = sb.lineHubRoster_; sb.lineHubRoster_ = (st) => { reads++; return rd(st); };
   const a = sb.handleLineHubReqInit_({ id_token: 't', lite: true }), r1 = reads;
   const b = sb.handleLineHubReqInit_({ id_token: 't', lite: true });
@@ -39,9 +39,9 @@ ok('5 分鐘快取命中（第二次不再讀名冊）：support 一樣對', () 
   assert.deepStrictEqual(sup(b), [['hq', false], ['mztjs', true]]); assert.deepStrictEqual(J(a.stores), J(b.stores));
 });
 ok('其他欄位照舊（code、name、emp_id、emp_name 沒動，只多 support）', () => {
-  const sb = make({ hq: [R('HQ-02', '張淳', '')], mztjs: [R('MZTJS16', '張淳', 'hq')] });
+  const sb = make({ hq: [R('HQ-02', '錢甲', '')], mztjs: [R('MZTJS16', '錢甲', 'hq')] });
   const r = sb.handleLineHubReqInit_({ id_token: 't', lite: true });
-  assert.deepStrictEqual(J(r.stores[1]), { code: 'mztjs', name: '金山', emp_id: 'MZTJS16', emp_name: '張淳', support: true });
+  assert.deepStrictEqual(J(r.stores[1]), { code: 'mztjs', name: '金山', emp_id: 'MZTJS16', emp_name: '錢甲', support: true });
   assert.deepStrictEqual(J(Object.keys(r).sort()), ['comp', 'leave_types', 'lite', 'ok', 'punch_store', 'quota', 'stores']);
 });
 console.log('\n' + n + ' 過、0 失敗');

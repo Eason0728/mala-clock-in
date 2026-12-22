@@ -52,7 +52,7 @@ function attDigestDaysBetween_(a, b) {
 function attDigestCmp_(a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
 
 /** 總部從央廚抄來的鏡像列（Mirror.gs 抄 events／approved／leave，mirror_src 有值）是別家店的卡的複本，不算本店的（2026-11-18 Eason 同意）：
- *  不排除的話，吳佳宜（央廚 HQ-01）會被總部再回一份 hq:HQ-01，mini 當成另一個人。同 Cap10.gs／Requests.gs reqPeerMine_。 */
+ *  不排除的話，孫小明（央廚 HQ-01）會被總部再回一份 hq:HQ-01，mini 當成另一個人。同 Cap10.gs／Requests.gs reqPeerMine_。 */
 function attDigestOwnRow_(r) { return !String((r && r.mirror_src) || '').trim(); }
 
 var ATT_DIGEST_CAP_SRC = 'system_cap';   // 同 Cap10.gs CAP_SRC

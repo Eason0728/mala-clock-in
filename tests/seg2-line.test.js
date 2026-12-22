@@ -113,11 +113,11 @@ const D = (...spans) => ({ date: '2026-11-17', punches: [], missing: { options: 
 const R = (code, name, day) => ({ code, name, day });
 const HQ = { code: 'hq', name: '鼎兆元 總部' }, JS = { code: 'mztjs', name: '墨竹亭 新竹金山' }, GF = { code: 'mztgf', name: '墨竹亭 新竹光復' }, SSL = { code: '', name: '小辛辣 新竹光復' }, CF = { code: 'cf', name: '鼎兆元 中央廚房' };
 const stores = (...a) => a.map(([c, sup]) => (sup === undefined ? { code: c } : { code: c, support: sup }));
-ok('張淳 11/17：總部（原單位）6.75＋金山（支援）2＝8.75 → 該開在金山', () => {
+ok('錢甲 11/17：總部（原單位）6.75＋金山（支援）2＝8.75 → 該開在金山', () => {
   const r = J(T.otAbsorb([R('hq', HQ.name, D(sp('08:00', '14:45'))), R('mztjs', JS.name, D(sp('15:00', '17:00')))], stores(['hq', false], ['mztjs', true]), null));
   assert.strictEqual(r.code, 'mztjs'); assert.strictEqual(r.total, 8.75); assert.strictEqual(r.over, 0.75); assert.strictEqual(r.home.code, 'hq');
 });
-ok('合計剛好 8 小時（張淳 11/16：5＋3）→ 不提示', () => {
+ok('合計剛好 8 小時（錢甲 11/16：5＋3）→ 不提示', () => {
   assert.strictEqual(T.otAbsorb([R('hq', HQ.name, D(sp('08:00', '13:00'))), R('mztjs', JS.name, D(sp('14:00', '17:00')))], stores(['hq', false], ['mztjs', true]), null), null);
 });
 ok('只有一家有打卡、或原單位沒打卡 → 不提示', () => {
