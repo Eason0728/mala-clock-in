@@ -83,7 +83,7 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
 
 <nav class="tabs" aria-label="本頁目錄">
   <div class="tabrow">
-    <a href="#before">開始前</a><a href="#look">畫面怎麼看</a><a href="#switch">切換門市或月份</a><a href="#s1">1 員工設定</a><a href="#s2">2 參數設定</a><a href="#s3">3 打卡紀錄</a><a href="#s4">4 出勤資料</a><a href="#s5">5 獎金計算</a><a href="#s6">6 薪資計算</a><a href="#s7">7 薪資單</a><a href="#s8">8 匯出</a><a href="#lock">鎖定擋住時</a><a href="#rules">計算規則</a><a href="#fix">常見狀況</a>
+    <a href="#before">開始前</a><a href="#look">畫面怎麼看</a><a href="#switch">切換門市或月份</a><a href="#s1">1 員工設定</a><a href="#s2">2 參數設定</a><a href="#s3">3 打卡紀錄</a><a href="#s4">4 出勤資料</a><a href="#s5">5 獎金計算</a><a href="#s6">6 薪資計算</a><a href="#s7">7 薪資單</a><a href="#s8">8 匯出</a><a href="#dash">儀表板</a><a href="#lock">鎖定擋住時</a><a href="#rules">計算規則</a><a href="#fix">常見狀況</a>
   </div>
 </nav>
 
@@ -209,6 +209,30 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
     </div></article>
   </section>
 
+  <section id="dash">
+    <h2>儀表板的人事總成本</h2>
+    <p class="sub">頁頂右邊小連結「儀表板」。2026 年 11 月起，人事總成本會把跨店支援加減進去。</p>
+    <div class="formula">　本店付出（薪資費用＋公司負擔）<br>＋ 別店來支援（別店同仁來本店，算本店的錢）<br>－ 向別店請款（本店同仁去別店，算那家的錢）<br>＝ 合計（人事總成本）</div>
+    <ul style="margin-top:12px">
+      <li>最上面的大數字是合計。下面「人事總成本怎麼算的」列出這四行，和是哪幾家店、各多少錢。</li>
+      <li>2026 年 10 月以前只有本店付出。兩種算法不能直接比，所以 11 月不顯示「對上月」的漲跌。月中的數字、本店還沒算薪資的月份，也不比。</li>
+      <li>趨勢圖：實心柱＝已鎖定；斜線柱＝金額還會變；灰色短柱＝沒有薪資資料。</li>
+      <li>本店還沒算薪資、但有別店來支援：合計只有別店來支援的金額，不是整月成本。人數、加班費、獎金、平均實付沿用上一個有薪資的月份，前面會標月份。</li>
+      <li>要看別的月份的支援明細，把頁頂的月份切到那個月。</li>
+    </ul>
+    <div class="tw" style="margin-top:12px"><table>
+      <thead><tr><th>畫面上的字</th><th>意思</th></tr></thead>
+      <tbody>
+        <tr><td><span class="tag y">暫估</span></td><td>本店或來支援的店還沒鎖定，或本店還沒有薪資。金額可能會變。</td></tr>
+        <tr><td><span class="tag y">月中試算：算到 某月某日</span></td><td>草稿只算到那一天，不是整月。</td></tr>
+        <tr><td>這些店還沒有可用的薪資資料</td><td>那家店來支援本店的金額還沒算進來。原因會寫在店名後面：還沒算過薪資、已鎖定但沒有成本快照、草稿是舊算法要重新計算、假日名單改過要重新計算。寫「本店請款 N 已扣」的，本店已經減掉，這筆之後會加在那家店。寫的是「本店」時，代表本店向別店請款的金額還沒扣。</td></tr>
+        <tr><td>支援紀錄沒填門市</td><td>不知道是支援哪家店，兩邊都沒算進去。畫面列出派出的店、筆數和金額。</td></tr>
+        <tr><td>跨品牌支援</td><td>打卡那家店已經直接發薪，含在它的薪資裡，這裡不再加減。</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tip"><b>跟集團總覽、人事成本分類的數字不一樣是正常的</b>：那兩頁不加減跨店支援，看的是本店付出。人事成本分類把跨店支援請款另外列在最下方。要對那兩頁，請看儀表板的「本店付出」那一行。</div>
+  </section>
+
   <section id="lock">
     <h2>鎖定被擋住時怎麼辦</h2>
     <p class="sub">系統會依序檢查下面這幾件事，畫面會列出是哪些同仁或哪一天。</p>
@@ -327,6 +351,7 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
         <p style="margin-top:6px">向支援門市請款（在薪資計算頁的「人事成本分類」最下方），不影響本店薪資費用：</p>
         <div class="formula">請款 = 支援時數 × 每小時費率　　同仁原單位是總部 = 300；門市、央廚 = 250（不分正職計時、不分加班）</div>
         <p style="color:var(--muted);font-size:15px">2026-11 起不能自填請款金額，一律照上面算。</p>
+        <p style="color:var(--muted);font-size:15px">2026-11 起，<a href="#dash">儀表板的人事總成本</a>會把請款金額加減進去。</p>
       </div>
 
       <div>
@@ -355,6 +380,6 @@ footer{border-top:1px solid var(--line);padding-block:18px 36px;font-size:13.5px
   </section>
 </main>
 
-<footer class="g">麻的小辛辣、墨竹亭、央廚、鼎兆元總部適用 · 第 5 版 · 2026-12-17</footer>
+<footer class="g">麻的小辛辣、墨竹亭、央廚、鼎兆元總部適用 · 第 6 版 · 2026-12-22</footer>
 
 </body></html>
