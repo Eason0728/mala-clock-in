@@ -396,7 +396,35 @@ ok('B-03 log：說明欄讀不到 → 照舊給檔、另記 OWNER_ERR（不記 O
   assert.strictEqual(getAs(w, OPSK, F).ok, true); const n2 = JSON.parse(w.props.ATT_NOTE); assert.ok(n2.OWNER_ERR && !n2.OWNER);
   const A = ready(NEW, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }), { shown: null }), B = ready(OLD, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }), { shown: null });
   A.w.files[A.F].descThrows = true; B.w.files[B.F].descThrows = true;
+  A.w.counters.descReads = 0;
   eq(getAs(A.w, OPSK, A.F), getAs(B.w, OPSK, B.F));
+  assert.strictEqual(A.w.counters.descReads, 0, 'B-R2-02：開關全關時完全不讀說明欄（待審路徑）');
+});
+ok('B-R2-02 off 完全不讀說明欄：待審、指定日期兩條路徑讀取次數都是 0；log 模式同樣情境會讀（對照，證明計數器有效）', () => {
+  const rows = (F) => ({ SS_GF: [reqRow('R001', 'G09', F, 'pending'), reqRow('R002', 'G09', F, 'approved')] });
+  const { w, F } = ready(NEW, rows, { shown: null });
+  w.counters.descReads = 0;
+  assert.strictEqual(getAs(w, OPSK, F).ok, true); assert.strictEqual(getAs(w, OPSK, F, '', '2026-12-20').ok, true);
+  assert.strictEqual(w.counters.descReads, 0, 'off 不可讀說明欄');
+  setMode(w, 'ATTACH_OWNER_ON', 'log'); w.counters.descReads = 0;
+  assert.strictEqual(getAs(w, OPSK, F).ok, true); assert.ok(w.counters.descReads > 0, 'log 模式會讀說明欄（對照）');
+});
+ok('B-R2-01 故障差分（刻意差異 3e）：開關全關、讀 OPS_ONLY／OWNER 開關丟例外 → 回 busy（基準此時會給檔，刻意改為 busy；Codex r2 B-R2-01）；不給任何基準不會給的檔', () => {
+  const BUSY = { ok: false, error: 'busy', message: '暫時讀不到附件設定，請再試一次' };
+  const rows = (F) => ({ SS_GF: [reqRow('R001', 'G09', F, 'pending'), reqRow('R002', 'G09', F, 'approved')] });
+  const paths = { 主管待審: (w, F) => getAs(w, OPSK, F), 主管指定日期: (w, F) => getAs(w, OPSK, F, '', '2026-12-20') };
+  ['ATTACH_GET_OPS_ONLY', 'ATTACH_OWNER_ON'].forEach((k) => Object.keys(paths).forEach((pn) => {
+    const A = ready(NEW, rows, { shown: null }), B = ready(OLD, rows, { shown: null });
+    assert.ok(!('ATTACH_GET_OPS_ONLY' in A.w.props) && !('ATTACH_OWNER_ON' in A.w.props), '前提：開關全關');
+    A.w.sb.__w.o.getPropThrows = {}; A.w.sb.__w.o.getPropThrows[k] = true;
+    const base = paths[pn](B.w, B.F), got = paths[pn](A.w, A.F);
+    assert.strictEqual(base.ok, true, k + '／' + pn + '：基準此時會給檔');
+    eq(got, BUSY, k + '／' + pn + '：刻意差異 3e，改回 busy');
+    assert.ok(!(got.ok && !base.ok), '不給基準不會給的檔');
+  }));
+  // 對照：開關讀得到（全關）→ 兩條路徑與基準逐欄相同
+  const A = ready(NEW, rows, { shown: null }), B = ready(OLD, rows, { shown: null });
+  Object.keys(paths).forEach((pn) => eq(paths[pn](A.w, A.F), paths[pn](B.w, B.F), pn));
 });
 console.log('\n' + n + ' 項通過' + (bad ? '、' + bad + ' 項失敗' : ''));
 if (bad) process.exitCode = 1;

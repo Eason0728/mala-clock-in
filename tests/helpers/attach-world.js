@@ -37,7 +37,7 @@ function defaultSheets() {
 }
 function world(lhSrc, o) {
   o = o || {};
-  const log = [], logger = [], props = Object.assign({ REQ_ATTACH_FOLDER: 'FOLDER' }, o.props || {});
+  const log = [], logger = [], counters = { descReads: 0 }, props = Object.assign({ REQ_ATTACH_FOLDER: 'FOLDER' }, o.props || {});
   const files = {}; let seq = 0;
   const sheets = o.sheets || defaultSheets();
   const mkFile = (id, desc, inFolder) => {
@@ -46,7 +46,7 @@ function world(lhSrc, o) {
       getId: () => id,
       getParents: () => { let d = !f.inFolder; return { hasNext: () => !d, next: () => { d = true; return { getId: () => 'FOLDER' }; } }; },
       getBlob: () => ({ getContentType: () => 'image/jpeg', getBytes: () => [1, 2] }),
-      getDescription: () => { if (f.descThrows) throw new Error('boom'); return f.desc; },
+      getDescription: () => { counters.descReads++; if (f.descThrows) throw new Error('boom'); return f.desc; },
       setDescription: (d) => { log.push(['setDescription', id, d]); if (o.setDescThrows || f.setThrows) throw new Error('cannot set'); f.desc = d; },
       setTrashed: (v) => { log.push(['setTrashed', id, v]); if (o.trashThrows) throw new Error('cannot trash'); f.trashed = v; },
     };
@@ -89,7 +89,7 @@ function world(lhSrc, o) {
   sb.verifyLineIdToken_ = (t) => (o.tokens || { TOK_V: uidOf('V'), TOK_X: uidOf('X'), TOK_G: uidOf('G11') })[t] || null;
   sb.lineHubCallStore_ = (st, payload) => { log.push(['store', String(st.code), payload.action, payload.mgr_key, payload.date || '']); return o.store ? o.store(st, payload) : null; };
   const call = (fn, a) => JSON.parse(JSON.stringify(vm.runInContext(fn, sb)(a)));
-  return { sb, log, logger, props, files, sheets, mkFile, call, put: (b) => call('handleLineHubAttachPut_', b), get: (b) => call('handleLineHubAttachGet_', b),
+  return { sb, log, logger, counters, props, files, sheets, mkFile, call, put: (b) => call('handleLineHubAttachPut_', b), get: (b) => call('handleLineHubAttachGet_', b),
     run: (src) => vm.runInContext(src, sb), ssOf };
 }
 const PNG = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';

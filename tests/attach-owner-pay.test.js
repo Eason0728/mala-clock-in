@@ -14,8 +14,8 @@ const reqRow = (id, emp, att, status) => ({ id, emp_id: emp, attach_id: att, sta
 // 薪資店代號 → 打卡試算表：SSLGF＝光復本表；MZTHQ、SSLHQ 兩個代號都對到同一份總部打卡表；MZTCF＝央廚；MZTNO＝沒連打卡
 const CLOCK = { SSLGF: 'SS_GF', MZTHQ: 'SS_HQ', SSLHQ: 'SS_HQ', MZTCF: 'SS_CF' };
 
-function setup(lhSrc, paySrc) {
-  const w = world(lhSrc), sb = w.sb, rd = (id, sh) => (w.sheets[id] && w.sheets[id][sh]) || [];
+function setup(lhSrc, paySrc, wo) {
+  const w = world(lhSrc, wo), sb = w.sb, rd = (id, sh) => (w.sheets[id] && w.sheets[id][sh]) || [];
   sb.checkAdmin = (b) => b && b.admin_key === 'ADM';
   sb.payStore = (s) => String(s || 'SSLGF');
   sb.payHasClock = (st) => !!CLOCK[st];
@@ -24,8 +24,8 @@ function setup(lhSrc, paySrc) {
   vm.runInContext(paySrc, sb);
   return { w, get: (b) => JSON.parse(JSON.stringify(sb.handlePayrollAttachGet(Object.assign({ admin_key: 'ADM' }, b)))) };
 }
-function ready(lhSrc, paySrc, rowsBy, props) {
-  const s = setup(lhSrc, paySrc), w = s.w;
+function ready(lhSrc, paySrc, rowsBy, props, wo) {
+  const s = setup(lhSrc, paySrc, wo), w = s.w;
   const r = w.put({ id_token: 'TOK_V', data_url: PNG }); assert.strictEqual(r.ok, true);
   const rows = rowsBy(r.attach_id); Object.keys(rows).forEach((ss) => { w.sheets[ss].requests = rows[ss]; });
   Object.keys(props || {}).forEach((k) => { w.props[k] = props[k]; });
@@ -113,7 +113,42 @@ ok('B-01／B-03（薪資入口）：讀 OWNER 開關丟例外 → busy；OWNER=1
   // 開關全關：說明欄讀不到也與舊版相同
   const A = ready(NEWLH, NEWPAY, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] })), B = ready(OLDLH, OLDPAY, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }));
   A.w.files[A.F].descThrows = true; B.w.files[B.F].descThrows = true;
+  A.w.counters.descReads = 0;
   eq(A.s.get({ store: 'SSLGF', attach_id: A.F }), B.s.get({ store: 'SSLGF', attach_id: B.F }));
+  assert.strictEqual(A.w.counters.descReads, 0, 'B-R2-02：開關全關時薪資入口完全不讀說明欄');
+  // 對照：log 模式同樣情境會讀（證明計數器有效）
+  const C = ready(NEWLH, NEWPAY, (F) => ({ SS_GF: [reqRow('R002', 'G03', F)] }), { ATTACH_OWNER_ON: 'log' });
+  C.w.counters.descReads = 0; assert.strictEqual(C.s.get({ store: 'SSLGF', attach_id: C.F }).ok, true); assert.ok(C.w.counters.descReads > 0);
+});
+ok('B-R2-02 薪資入口 off：成功給檔的情境說明欄讀取次數也是 0', () => {
+  const { s, w, F } = ready(NEWLH, NEWPAY, (F) => ({ SS_GF: [reqRow('R001', 'G09', F)] }));
+  w.counters.descReads = 0; assert.strictEqual(s.get({ store: 'SSLGF', attach_id: F }).ok, true); assert.strictEqual(w.counters.descReads, 0);
+});
+ok('B-R2-01 故障差分（刻意差異 3e）：開關全關時讀 OPS_ONLY／OWNER 丟例外 → 基準此時會給檔，刻意改為 busy（Codex r2 B-R2-01）；薪資入口不讀 OPS_ONLY 所以照給；沒有任何一條路徑給出基準不會給的檔', () => {
+  const BUSY = { ok: false, error: 'busy', message: '暫時讀不到附件設定，請再試一次' };
+  const store = (h) => (st, p) => {
+    const rows = h.w.sheets[st.code === '' ? 'SS_GF' : st.ss_id].requests, pub = (r) => ({ id: r.id, emp_id: r.emp_id, attach_id: r.attach_id, status: r.status, date: r.date });
+    if (p.action === 'mgr_req_pending') return { ok: true, items: rows.filter((r) => r.status === 'pending').map(pub) };
+    const by = {}; rows.filter((r) => r.status === 'approved' && r.date === p.date).forEach((r) => { (by[r.emp_id] = by[r.emp_id] || []).push(pub(r)); });
+    return { ok: true, date: p.date, by_emp: by };
+  };
+  const rows = (F) => ({ SS_GF: [reqRow('R001', 'G09', F, 'pending'), reqRow('R002', 'G09', F, 'approved')] });
+  const build = (lh, py) => { const h = {}, r = ready(lh, py, rows, {}, { store: store(h) }); h.w = r.w; return r; };
+  const mgr = (r, date) => r.w.get(Object.assign({ store: '', mgr_key: 'OPS', attach_id: r.F }, date ? { date } : {}));
+  const paths = {
+    主管待審: (r) => mgr(r), 主管指定日期: (r) => mgr(r, '2026-12-20'), 薪資: (r) => r.s.get({ store: 'SSLGF', attach_id: r.F }),
+  };
+  // 期望：[讀 OPS_ONLY 丟例外, 讀 OWNER 丟例外]
+  const expectBusy = { 主管待審: [true, true], 主管指定日期: [true, true], 薪資: [false, true] };
+  ['ATTACH_GET_OPS_ONLY', 'ATTACH_OWNER_ON'].forEach((k, ki) => Object.keys(paths).forEach((pn) => {
+    const A = build(NEWLH, NEWPAY), B = build(OLDLH, OLDPAY);
+    assert.ok(!('ATTACH_GET_OPS_ONLY' in A.w.props) && !('ATTACH_OWNER_ON' in A.w.props), '前提：開關全關');
+    A.w.sb.__w.o.getPropThrows = {}; A.w.sb.__w.o.getPropThrows[k] = true;
+    const base = paths[pn](B), got = paths[pn](A);
+    assert.strictEqual(base.ok, true, k + '／' + pn + '：基準此時會給檔');
+    if (expectBusy[pn][ki]) eq(got, BUSY, k + '／' + pn + '：刻意差異 3e，改回 busy'); else eq(got, base, k + '／' + pn + '：不讀這個開關，與基準相同');
+    assert.ok(!(got.ok && !base.ok), '不給基準不會給的檔');
+  }));
 });
 console.log('\n' + n + ' 項通過' + (bad ? '、' + bad + ' 項失敗' : ''));
 if (bad) process.exitCode = 1;
