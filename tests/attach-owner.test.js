@@ -320,13 +320,17 @@ ok('補標記 go：只補沒標記又沒說明的舊檔；最早那張單的（�
   assert.strictEqual(w.files.O1OOOOOOOOOO1.desc, ''); assert.ok(w.files.A1AAAAAAAAAA1.desc.indexOf('dzyatt1 ') === 0, '上傳當下的標記不動');
   assert.strictEqual(w.files.O2OOOOOOOOOO2.desc, '人工備註');
 });
-ok('補標記 go：補完之後再開 on，舊檔偽造單被擋、本人單照給', () => {
+ok('補標記 go 之後再開 on：舊檔被別人拿去送的單被擋、本人的單照給', () => {
   const w = auditWorld(); w.run('reqAttachOwnerBackfillGo')(); setMode(w, 'ATTACH_OWNER_ON', '1');
-  w.sheets.SS_GF.requests.forEach((r) => { if (r.id === 'R004') r.status = 'pending'; if (r.id === 'R005') r.status = 'pending'; });
-  const w2 = w; w2.sb.lineHubCallStore_ = (st, p) => ({ ok: true, items: w.sheets.SS_GF.requests.filter((r) => r.status === 'pending').map((r) => ({ id: r.id, emp_id: r.emp_id, attach_id: r.attach_id })) });
-  assert.strictEqual(getAs(w, OPSK, 'O1OOOOOOOOOO1').ok, false, 'O1 沒有 pending 單（本來就看不到）');
-  w.sheets.SS_GF.requests.forEach((r) => { if (r.id === 'R003') r.status = 'pending'; });
-  assert.strictEqual(getAs(w, OPSK, 'O1OOOOOOOOOO1').ok, true);
+  // O2（V 的 R004 與 X 的 R005 共用的舊檔）補記時最早那張是 R004＝V；O2 說明欄在這個場景是空的，所以也被補記
+  w.sheets.SS_GF.requests.forEach((r) => { r.status = r.id === 'R005' ? 'pending' : r.status; });
+  eq(getAs(w, OPSK, 'O2OOOOOOOOOO2'), { ok: false, error: 'not_found' });   // 待審清單只有 X 的 R005
+  w.sheets.SS_GF.requests.forEach((r) => { r.status = r.id === 'R004' ? 'pending' : r.status === 'pending' && r.id === 'R005' ? 'approved' : r.status; });
+  assert.strictEqual(getAs(w, OPSK, 'O2OOOOOOOOOO2').ok, true);                // 待審清單只有 V 的 R004
+});
+ok('reqAttachNoteClear：只刪 ATT_NOTE', () => {
+  const w = scene(NEW, { props: { ATT_NOTE: '{}', ATTACH_OWNER_ON: 'log' } }); w.run('reqAttachNoteClear')();
+  assert.ok(!('ATT_NOTE' in w.props)); assert.strictEqual(w.props.ATTACH_OWNER_ON, 'log');
 });
 ok('reqAttachStatus：印開關、計數、屬性總數、檔數、每家店 managers 數字；沒有鑰匙與姓名', () => {
   const w = auditWorld(); setMode(w, 'ATTACH_OWNER_ON', 'log'); w.props.ATT_NOTE = JSON.stringify({ OWNER: { 20261222: 3 } });
@@ -342,7 +346,7 @@ ok('reqAttHubCodeOfSs_：光復＝\'\'、有 ss_id 的店回店代碼、對不�
   const w = scene(NEW), f = w.run('reqAttHubCodeOfSs_');
   assert.strictEqual(f(w.ssOf('SS_GF')), ''); assert.strictEqual(f(w.ssOf('SS_CF')), 'cf'); assert.strictEqual(f(w.ssOf('SS_HQ')), 'hq'); assert.strictEqual(f({ getId: () => 'SS_XX' }), null); assert.strictEqual(f(null), null);
 });
-ok('標記時間：reqAttOwnerMode_／reqAttOpsMode_ 只認 1、log', () => {
+ok('開關讀值：reqAttOwnerMode_／reqAttOpsMode_ 只認 1、log', () => {
   const w = scene(NEW); const f = (k, v) => { setMode(w, k, v); return w.run(k === 'ATTACH_OWNER_ON' ? 'reqAttOwnerMode_' : 'reqAttOpsMode_')(); };
   ['ATTACH_OWNER_ON', 'ATTACH_GET_OPS_ONLY'].forEach((k) => { assert.strictEqual(f(k, undefined), 'off'); assert.strictEqual(f(k, '1'), 'on'); assert.strictEqual(f(k, 'log'), 'log'); assert.strictEqual(f(k, 'on'), 'off'); });
 });

@@ -2492,6 +2492,8 @@ function reqAttachOwnerBackfillUndo() {
   Logger.log('補記標記已清 ' + n + '（掃了 ' + scanned + ' 個檔）' + (left ? '；還沒掃完，請再執行一次' : '；全部跑完'));
   return { cleared: n, scanned: scanned, complete: !left };
 }
+/** 清掉 log 模式的計數（屬性 ATT_NOTE）：觀察完、或要重新數時執行；順便讓屬性總數少 1。 */
+function reqAttachNoteClear() { PropertiesService.getScriptProperties().deleteProperty('ATT_NOTE'); Logger.log('計數已清（ATT_NOTE）'); }
 /** 一次性授權（Eason 在光復編輯器執行）：讓附件存得進雲端硬碟。只建／讀資料夾，不動其他檔案。 */
 function reqAuthorizeDrive() {
   var f = lineHubAttachFolder_();
