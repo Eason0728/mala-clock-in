@@ -2414,7 +2414,7 @@ function renderRun(){
     }
     const roleCell=r.is_full_time?(n(m.mgr_allow)>0?'<b>店長</b>':'正職')
       :(`時薪 <b>${nf(eff)}</b>`+(wageNote?`<span style="color:var(--muted);font-size:calc(11.5px * var(--fz))"> (${wageNote})</span>`:'')+attNote);
-    /* 特休折算要人工確認（PAY-1 第 3 輪 2）：後端只在「沒有年度標記的舊折算紀錄參與判斷」時帶 annual_check，文字由後端給；沒有就不顯示 */
+    /* 特休折算要人工確認（PAY-1 第 3 輪 2／第 4 輪）：後端只在「沒有年度標記的舊折算紀錄參與判斷」「到職日改過、年度起算日對不上」「讀不到已發紀錄」時帶 annual_check，文字由後端給（多則用；接）；沒有就不顯示 */
     const anNote=r.annual_check?`<span style="color:#b4762a;font-size:calc(11.5px * var(--fz))"> ⚠ ${esc(r.annual_check)}</span>`:'';
     const isMan=MANUAL_H.indexOf(String(r.emp_id))>=0;
     sh+=Number(r.total_hours)||0; sup+=Number(r.support_hours)||0; otp+=Number(r.ot_paid_hours)||0;
