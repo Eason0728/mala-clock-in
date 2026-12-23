@@ -148,6 +148,86 @@ console.log('\n══ #2 第 2 輪：不可重發（風險 A 舊版離職結算�
   eq('C-3 對照：12 月那筆系統格式寫的是上一年度（2026-05-15）→ 1 月照發 9,100', payoutOf(s, '2027-01', 'N9'), [56, 9100]);
 }
 
+console.log('\n══ #2 第 3 輪：之後月份的已鎖紀錄也算已發；舊紀錄的分界改用兩種假設的中點；會計看得到的提醒 ══');
+{
+  const RUNR = (ym, id, ratio) => Object.assign(RUN(ym, id), ratio == null ? {} : { ratio });
+  const chk = (s, ym, id) => { const r = s.post('handlePayrollCalc', { ym, store: ST, dry_run: true }); const row = (r.results || []).find((x) => x.emp_id === id); return row ? (row.annual_check || '') : null; };
+  /* 1：到職 2024-03-28。2027-03 週年結算上一年度（滿 2 年 10 天）80H 並鎖定；離職日先填 2027-07-31、鎖 7 月（滿 3 年 14 天＝112H）；
+        之後離職日改早到 2027-05-31 → 5 月不可再發 112H（原本合計 304H＞兩年度 192H，多發 112×162.5＝18,200）。 */
+  const D = (hire, setYm) => {
+    const s = env([E('D1', { hire_date: hire, leave_date: '' })], { months: ['2027-02', '2027-03', '2027-04', '2027-05', '2027-06', '2027-07'], today: '2027-09-05',
+      input: [setYm, '2027-05', '2027-07'].map((m) => inRow(m, 'D1', 176)) });
+    const lock = (ym) => { const c = s.post('handlePayrollCalc', { ym, store: ST }); const f = s.post('handlePayrollFinalize', { ym, store: ST, lock: true, operator: 'QA' }); return c.ok && f.ok; };
+    const ok3 = lock(setYm);
+    s.__DATA.master[0].leave_date = '2027-07-31';
+    const ok7 = lock('2027-07');
+    s.__DATA.master[0].leave_date = '2027-05-31';
+    const items = s.__DATA.item.filter((x) => x.item_key === 'annual_payout').map((x) => [x.ym, Number(x.qty), x.memo]);
+    return { ok: ok3 && ok7, items, may: payoutOf(s, '2027-05', 'D1'), a: info(s, '2027-05', 'D1'), note: chk(s, '2027-05', 'D1') };
+  };
+  let d = D('2024-03-28', '2027-03');
+  eq('D-1 已鎖：3 月 80H（上一年度）、7 月 112H（新年度，系統格式）', [d.ok, d.items], [true, [['2027-03', 80, '特休年度起算日 2026-03-28'], ['2027-07', 112, '特休年度起算日 2027-03-28']]]);
+  eq('D-2 離職日改早到 5/31：5 月不再發、標出 7 月已付、沒有提醒（系統格式紀錄）', [d.may, d.a.payout_paid_ym, d.note], [[0, 0], '2027-07', '']);
+  d = D('2024-03-01', '2027-02');
+  eq('D-3 1 號到職（2024-03-01，2 月週年結算 80H）同一套操作：5 月也不再發（原本一樣會重發 112H）', [d.items.map((x) => [x[0], x[1]]), d.may, d.a.payout_paid_ym], [[['2027-02', 80], ['2027-07', 112]], [0, 0], '2027-07']);
+  // 沒有年度標記的舊紀錄在之後的月份：落在這個年度內（到 2027-11）才算；2027-12 起是下一個年度的事，不算
+  const late = (ym, id) => env([E(id, { hire_date: '2025-11-15', leave_date: '2026-12-31' })], { run: [RUNR(ym, id, 1)], item: [PAYOUT(ym, id, 56, 9100)] });
+  let s = late('2027-11', 'D4');
+  eq('D-4 舊紀錄（空白 memo）鎖在 2027-11（這個年度最後一個月）→ 12 月不發、出提醒', [payoutOf(s, '2026-12', 'D4'), /2027-11 有沒有年度標記的舊折算紀錄/.test(chk(s, '2026-12', 'D4'))], [[0, 0], true]);
+  s = late('2027-12', 'D5');
+  eq('D-5 舊紀錄鎖在 2027-12（下一個年度）→ 不算，12 月照發 9,100、沒有提醒', [payoutOf(s, '2026-12', 'D5'), chk(s, '2026-12', 'D5')], [[56, 9100], '']);
+
+  /* 2：上一年度週年結算月（＝新年度起算月 11 月）沒有年度標記的那筆，比例 1：
+        L＝上一年度現在算的剩餘、G＝新年度到 11 月底剩的、F＝上一年度整年額度；
+        時數 ≤ min(L＋G／2, F) → 上一年度的週年結算（照發新年度），＞ → 當時月底離職一起結（不發）。 */
+  const old11 = (id, qty, leave, hire, leaveDate) => env([E(id, { hire_date: hire || '2025-11-15', leave_date: leaveDate || '2026-12-31' })], { leave: leave || [], run: [RUNR('2026-11', id, 1)], item: [PAYOUT('2026-11', id, qty, Math.round(qty * 162.5))] });
+  s = old11('E1', 24, [lv('E1', '2026-06-20', 0.25)]);
+  eq('E-1 鎖後補登上一年度 0.25H（L 23.8、G 56、分界 51.8）：24H＝週年結算 → 12 月照發 9,100＋提醒「24H 比剩餘 23.8H 多」', [payoutOf(s, '2026-12', 'E1'), /2026-11 的舊結算紀錄 24H 比上一年度現在算的剩餘 23.8H 多/.test(chk(s, '2026-12', 'E1'))], [[56, 9100], true]);
+  s = old11('E2', 24, [lv('E2', '2026-06-20', 8)]);
+  eq('E-2 鎖後補登上一年度 8H（L 16、分界 44）→ 照發 9,100＋提醒', [payoutOf(s, '2026-12', 'E2'), /24H 比上一年度現在算的剩餘 16H 多/.test(chk(s, '2026-12', 'E2'))], [[56, 9100], true]);
+  s = old11('E3', 24);
+  eq('E-3 24H＝上一年度剩的（沒動過請假）→ 照發 9,100、沒有提醒', [payoutOf(s, '2026-12', 'E3'), chk(s, '2026-12', 'E3')], [[56, 9100], '']);
+  s = old11('E4', 80);
+  eq('E-4 80H（＝24＋56，當時 11/30 離職一起結）→ 不發、出提醒「這次不發」', [payoutOf(s, '2026-12', 'E4'), /這次不發，請人工確認是否已發/.test(chk(s, '2026-12', 'E4'))], [[0, 0], true]);
+  s = old11('E5', 23.8, [lv('E5', '2026-06-20', 0.25)]);
+  eq('E-5 舊紀錄 23.8H、上一年度補登 0.25H（L 23.8）→ 照發、沒有提醒', [payoutOf(s, '2026-12', 'E5'), chk(s, '2026-12', 'E5')], [[56, 9100], '']);
+  // 滿 5 年起兩個年度都是 15 天（120H）：到職 2020-11-15，上一年度 120H 在 2026-03 休完，當時 11/30 離職結了新年度 120H（＝上一年度整年額度）
+  const lv15 = Array.from({ length: 15 }, (x, i) => lv('E6', '2026-03-' + String(i + 2).padStart(2, '0'), 8));
+  s = old11('E6', 120, lv15, '2020-11-15');
+  eq('E-6 兩年度都 120H、上一年度休完（L 0、G 120、分界 60）：120H＝離職結算 → 不發（若拿上一年度整年額度 120H 當分界會重發 19,500）', [info(s, '2026-12', 'E6').quota_h, payoutOf(s, '2026-12', 'E6')], [120, [0, 0]]);
+  // 殘餘：鎖後才補登大量上一年度請假（超過 G／2）→ 被當成離職結算而少發，但提醒會出來
+  const lv15b = Array.from({ length: 8 }, (x, i) => lv('E7', '2026-03-' + String(i + 2).padStart(2, '0'), 8));
+  s = old11('E7', 120, lv15b, '2020-11-15');
+  eq('E-7 殘餘：上一年度週年結算 120H 鎖後補登 64H（L 56、分界 116）→ 判成離職結算、不發，但出提醒', [payoutOf(s, '2026-12', 'E7'), /這次不發，請人工確認是否已發/.test(chk(s, '2026-12', 'E7'))], [[0, 0], true]);
+  // 當時 11/30 離職、新年度 11 月已休 56H（G 0）：24H＝L → 當成週年結算，但新年度現在也剩 0 → 發 0、沒有提醒
+  const lvF = ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-23', '2026-11-24'].map((x) => lv('E8', x, 8));
+  s = old11('E8', 24, lvF);
+  eq('E-8 G＝0（新年度在 11 月已休完）→ 不論判哪一種都發 0', [payoutOf(s, '2026-12', 'E8'), chk(s, '2026-12', 'E8')], [[0, 0], '']);
+
+  // 週年結算不可能超過上一年度整年額度（24H）：上一年度休 10H（L 14、G 56、L＋G／2＝42），舊紀錄 30H＞24H → 一定連新年度一起結了 → 不發
+  s = old11('E9', 30, [lv('E9', '2026-06-20', 8), lv('E9', '2026-06-21', 2)]);
+  eq('E-9 30H＞上一年度整年額度 24H（分界取 min(42, 24)）→ 不發、出提醒', [payoutOf(s, '2026-12', 'E9'), /這次不發/.test(chk(s, '2026-12', 'E9'))], [[0, 0], true]);
+  s = old11('E10', 24, [lv('E10', '2026-06-20', 8), lv('E10', '2026-06-21', 2)]);
+  eq('E-10 對照：24H（＝上一年度整年額度，鎖後補登 10H）→ 當成週年結算、照發 9,100＋提醒', [payoutOf(s, '2026-12', 'E10'), /24H 比上一年度現在算的剩餘 14H 多/.test(chk(s, '2026-12', 'E10'))], [[56, 9100], true]);
+
+  /* 3：手動明細（source manual）照抄系統格式也不算年度標記 */
+  const man = (ym, id, qty, memo) => Object.assign(PAYOUT(ym, id, qty, Math.round(qty * 162.5), memo), { source: 'manual' });
+  s = env([E('F1', { hire_date: '2025-11-15', leave_date: '2027-01-31' })], { run: [RUNR('2026-12', 'F1', 1)], item: [man('2026-12', 'F1', 56, '特休年度起算日 2026-05-15')], input: [inRow('2027-01', 'F1', 176)] });
+  eq('F-1 12 月手動列照抄系統格式寫舊年度 → 當成沒有標記、新年度內已發 → 1 月不發＋提醒（原本重發 9,100）', [payoutOf(s, '2027-01', 'F1'), /2026-12 有沒有年度標記的舊折算紀錄/.test(chk(s, '2027-01', 'F1'))], [[0, 0], true]);
+  s = env([E('F2', { hire_date: '2025-11-15', leave_date: '2027-01-31' })], { run: [RUNR('2026-12', 'F2', 1)], item: [PAYOUT('2026-12', 'F2', 56, 9100, '特休年度起算日 2026-05-15')], input: [inRow('2027-01', 'F2', 176)] });
+  eq('F-2 對照：系統寫的（source auto）同一個 memo → 照年度標記認（上一年度）→ 1 月照發 9,100（直接改試算表才會這樣，系統分不出來）', payoutOf(s, '2027-01', 'F2'), [56, 9100]);
+
+  /* 提醒只給會計：不寫進 run 表、同仁薪資單的特休資料不帶 */
+  s = old11('G1', 80);
+  const c = s.post('handlePayrollCalc', { ym: '2026-12', store: ST });
+  const row = (c.results || []).find((x) => x.emp_id === 'G1');
+  const runRow = s.__DATA.run.find((r) => r.ym === '2026-12' && r.emp_id === 'G1');
+  const my = J(s.call('payMyPayslipFor_', { emp_id: 'G1', name: '代號G1' }, ST, '2026-12'));
+  eq('G-1 計算結果有 annual_check；run 表沒有；同仁薪資單的 annual 沒有 payout_check', [!!(row && row.annual_check), !!runRow && !('annual_check' in runRow) && !/annual_check|payout_check/.test(JSON.stringify(runRow)), !!(my && my.annual) && !('payout_check' in my.annual)], [true, true, true]);
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'payroll.html'), 'utf8');
+  eq('G-2 薪資計算頁顯示 annual_check（過 esc、橘字同全勤提醒；手機短標「特休折算待確認」）', [/r\.annual_check\?`<span style="color:#b4762a;font-size:calc\(11\.5px \* var\(--fz\)\)"> ⚠ \$\{esc\(r\.annual_check\)\}<\/span>`/.test(html), /\$\{anNote\}<\/small><\/td>/.test(html), /mwt\.push\(\['特休折算待確認',r\.annual_check\]\)/.test(html)], [true, true, true]);
+}
+
 console.log('\n══ #3 只有跨店支援的手動列不蓋掉請假表的特休 ══');
 {
   const supOnly = { ym: '2026-12', emp_id: 'C1', store: ST, hours: 0, extra_ot: 0, deduct_days: 0, support: '[]', hours_manual: '0', annual_h: 0 };
