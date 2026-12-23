@@ -207,7 +207,7 @@ console.log('══ 1) 舊版請求與改版前（' + BASE.slice(0, 7) + '）逐
     ['const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_, w4: PAY_SHADOW_W4_ };'.slice(0, 70),
      "const wl = ver === 'w4' ? PAY_SHADOW_W4_ : PAY_SHADOW_W3_;", "return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: ver === 'w4' ? 'w4' : 'w3', ym: ym,".slice(0, 70)]);
   chk('  helpers/strip-shadow-w5 把本版拿回改版前逐位元組相同（別支舊基準比對測試靠它）；改版前本來就沒有 w5＝原樣', [require('./helpers/strip-shadow-w5')(GS) === OLD.P, require('./helpers/strip-shadow-w5')(OLD.P) === OLD.P], [true, true]);
-  chk('  Code.gs、DutyFeed.gs 與改版前逐字相同', [C === OLD.C, DF === OLD.DF], [true, true]);
+  chk('  Code.gs、DutyFeed.gs 與改版前逐字相同', [require('./helpers/strip-fx1223-clk1')(C) === OLD.C, DF === OLD.DF], [true, true]);   // 2026-12-23 CLK-1（B1、F4）動了 Code.gs：先換回舊寫法再比
 }
 
 console.log('══ 2) 誰能呼叫（w5 與 w4 一樣）══');

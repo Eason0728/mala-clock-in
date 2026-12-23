@@ -208,8 +208,10 @@ try {
   ['Code.gs', 'Requests.gs'].forEach((f) => fs.writeFileSync(path.join(base, 'apps-script', f), execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/' + f])));
 } catch (e) { base = null; show('X0', '跳過：拿不到改版前的版本 ' + BASE, String(e.message).split('\n')[0]); }
 /** 整段流程（核定 → 之後補卡 → 05:00 重算；helpers/late-lead-flow.js）在 root 那一版跑；list 不給＝亂數流程語料 */
-const flowRun = (root, list) => {
-  const env = Object.assign({}, process.env, { GS_ROOT: root });
+// 2026-12-23：B1（短空檔接成一串再比）改版前沒有，跟改版前逐筆對照的流程一律把這一版的 B1 關掉（GS_B1_OFF=1）；b1On＝true 只給 Y2b／Y2nb（B1 開著時這一版自己的不變式）
+const flowRun = (root, list, b1On) => {
+  const env = Object.assign({}, process.env, { GS_ROOT: root }, b1On ? {} : { GS_B1_OFF: '1' });
+  if (b1On) delete env.GS_B1_OFF;
   let tmp = null;
   if (list) { tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'late-flow-')), 'in.json'); fs.writeFileSync(tmp, JSON.stringify(list)); env.LATE_FLOW_IN = tmp; } else delete env.LATE_FLOW_IN;
   try { return JSON.parse(execFileSync(process.execPath, [path.join(__dirname, 'helpers', 'late-lead-flow.js')], { env, encoding: 'utf8', maxBuffer: 512 << 20 })); }
@@ -515,8 +517,10 @@ if (base) {
 console.log('\n════ 八、亂數對照：改版前（' + BASE + '）vs 這一版 ════');
 {
   if (base) {
-    const run = (root) => JSON.parse(execFileSync(process.execPath, [path.join(__dirname, 'helpers', 'late-lead-corpus.js')], { env: Object.assign({}, process.env, { GS_ROOT: root }), encoding: 'utf8', maxBuffer: 256 << 20 }));
-    const a = run(base), b = run(ROOT);
+    // 2026-12-23 B1（同一段核定時段兩段打卡、短空檔接成一串再比，Code.gs shortGapChain_）：改版前（f21cc25）沒有那條，逐筆對照時這一版把 B1 關掉（GS_B1_OFF=1），
+    //   比的仍是「上午整段沒到改算遲到」本身；B1 開著時這一版自己的不變式另外看 X6b、X7b（B1 跟改版前的差異由 tests/fx1223-clk1-diff.test.js 守）
+    const run = (root, b1On) => JSON.parse(execFileSync(process.execPath, [path.join(__dirname, 'helpers', 'late-lead-corpus.js')], { env: Object.assign({}, process.env, { GS_ROOT: root }, b1On ? {} : { GS_B1_OFF: '1' }), encoding: 'utf8', maxBuffer: 256 << 20 }));
+    const a = run(base), b = run(ROOT), bOn = run(ROOT, true);
     const J = JSON.stringify;
     let msgN = 0, nt = 0, t = 0, diffNT = [], mainDiff = [], rec01 = [], recOld = [], recOldBad = [], recOldFilter = 0, idem = [], inv = [], trigOk = 0;
     const FILTER = /該段無打卡|打卡未入帳|第|忘刷卡|上班中/;      // recheckPendingApprovalStatuses 會重算的原狀態
@@ -551,6 +555,17 @@ console.log('\n════ 八、亂數對照：改版前（' + BASE + '）vs �
     show('X3m', '（第九、十輪）照主線、兩邊都擋、訊息照新規則（擋的規則是主線的子集、要的忘打卡單比主線少）的組數', msgN);
     check('X6', '觸發的情境：夜裡重算這一版自己寫的狀態 → 不變', idem.slice(0, 5), []);
     check('X7', '觸發的情境：遲到分鐘＝前導段＋其餘段的遲到、沒有多一筆遲到、沒有「第一段」', inv.slice(0, 5), []);
+    {      // B1 開著（正式的樣子）：這一版自己的不變式一樣成立
+      const idemOn = [], invOn = [];
+      bOn.forEach((y, i) => {
+        if (!y.trig) return;
+        if (y.rec[3] !== y.st) idemOn.push(i);
+        const v = y.inv;
+        if (v.newLate !== v.leadMin + v.restLate || v.lateNotes !== Math.max(1, v.restLateNotes) || v.hasFirst) invOn.push(i);
+      });
+      check('X6b', '（B1 開著）觸發的情境：夜裡重算這一版自己寫的狀態 → 不變', idemOn.slice(0, 5), []);
+      check('X7b', '（B1 開著）觸發的情境：遲到分鐘＝前導段＋其餘段的遲到、沒有多一筆遲到、沒有「第一段」', invOn.slice(0, 5), []);
+    }
     check('X8', '舊版會寫的狀態（換版前用舊程式核定的列）拿給新版夜裡重算：全部情境跟改版前的重算逐字相同（含休息中打卡被併成一塊那類）', recOld.slice(0, 5), []);
     const recOldAfter = []; a.forEach((x, i) => { if (x.rec[2] !== b[i].rec[4]) recOldAfter.push(i); });
     check('X8b', '（換版時間設錯的安全網）舊版會寫的狀態、核定時間卻在換版後：照第三輪那套也跟改版前的重算逐字相同', recOldAfter.slice(0, 5), []);
@@ -593,6 +608,15 @@ if (base) {
   check('Y1', '（第十輪）核定當下不套新規則的：核定回應＝主線（只差訊息的除外）；夜裡重算後的狀態、改了幾筆＝主線流程（夜間不換算法）', y1.slice(0, 5).map((i) => [i, a[i].st, b[i].st]), []);
   check('Y2', '（第十輪）核定當下套新規則的：夜裡＝新規則對當下打卡與單據的結果（不換成主線；沒進重算名單的維持原狀）', y2.slice(0, 5).map((i) => [i, b[i].ap.st, b[i].st, b[i].nightNew]), []);
   check('Y2n', '（第十輪 N1）中間沒有卡或單的變動：第二晚＝第一晚；新規則的列核定後沒變動：第一晚＝核定寫入', [n1.slice(0, 5).map((i) => [i, b[i].st, b[i].st2]), n1b.slice(0, 5).map((i) => [i, b[i].ap.st, b[i].st])], [[], []]);
+  {      // 2026-12-23：B1 開著（正式的樣子）同一批流程，這一版自己的不變式 Y2、Y2n 一樣成立（F4：夜間重算跟核定時同一套）
+    const bOn = flowRun(ROOT, corpusOf('after'), true), y2b = [], n1on = [];
+    bOn.forEach((y, i) => {
+      if (y.ap.ok && y.trig && !(FILTER.test(y.ap.st) ? y.st === y.nightNew : y.st === y.ap.st)) y2b.push(i);
+      if (y.ap.ok && (y.st2 !== y.st || (y.trig && !(y.sc.after || []).length && !y.sc.voidAfter && !y.sc.addReqAfter && y.st !== y.ap.st))) n1on.push(i);
+    });
+    check('Y2b', '（B1 開著）核定當下套新規則的：夜裡＝新規則對當下打卡與單據的結果', y2b.slice(0, 5).map((i) => [i, bOn[i].ap.st, bOn[i].st, bOn[i].nightNew]), []);
+    check('Y2nb', '（B1 開著）中間沒有卡或單的變動：第二晚＝第一晚；新規則的列核定後沒變動：第一晚＝核定寫入', n1on.slice(0, 5), []);
+  }
   // 換版當下：主線（舊程式）核定、日期在生效日以後的列，拿給這一版夜裡重算。
   // 已知例外（未修，回報大腦：靠換版時間解）：核定時還在上班（「上班中」）而且「主管填了遲到」或「第一張卡剛好是休息開始那一分鐘」——舊程式寫的狀態跟新規則一字不差，又沒有單可看。
   const okRows = a.filter((x) => x.ap.ok);
