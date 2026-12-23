@@ -328,7 +328,8 @@ function loadBase() {
       const r4 = s.post('handlePayrollFinalize', { ym, store: 'MZTMC', lock: false, reason: '測試' });
       return JSON.stringify([r1, r2, r3, r4, s.__DATA.run, s.__DATA.audit, s.__DATA.item]);
     };
-    eq(run(undefined) === run(OLD), true, `${ym}：計算、鎖定、重送鎖定、解鎖的回應與寫進 run／audit／item 的內容，跟改版前逐位元組相同`);
+    const NOW_CMP = require('./helpers/strip-fx1223-pay1')(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8'));   // 2026-12-23 薪資 PAY-1（特休折算備註、x.5 進位）先拿掉再跟基準比：由 tests/fx1223-pay1.test.js 守
+    eq(run(NOW_CMP) === run(OLD), true, `${ym}：計算、鎖定、重送鎖定、解鎖的回應與寫進 run／audit／item 的內容，跟改版前逐位元組相同`);
   }
   const strip = require('./helpers/strip-redo-lock'), NOW = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
   // 2026-12-11 合進 main 90d02c7（#318 健保眷屬人數，＝光復服務中 gf@379 的 薪資.js 0d2be8cb）：拿掉本功能三處要＝那一版，不再是 f66c407
