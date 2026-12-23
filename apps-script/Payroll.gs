@@ -2228,9 +2228,12 @@ function payAnnualPayoutMemo_(psList) {
   const L = (psList || []).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(String(x)); });
   return L.length ? '特休年度起算日 ' + L.join('、') : '';
 }
-/** 反解 memo 裡的特休年度起算日；舊紀錄（memo 空白、沒有日期）回 []。 */
+/** 反解 memo 裡的特休年度起算日：只認 payAnnualPayoutMemo_ 寫的固定格式（整段剛好是「特休年度起算日 日期（、日期…）」）。
+ *  memo 空白、人工文字（就算含日期，例「2026-12-31 補發」）一律回 []＝沒有年度標記（PAY-1 第 2 輪風險 B）。 */
+var PAY_ANNUAL_MEMO_RE_ = /^特休年度起算日 (\d{4}-\d{2}-\d{2}(、\d{4}-\d{2}-\d{2})*)$/;
 function payAnnualPayoutTags_(memo) {
-  return String(memo == null ? '' : memo).match(/\d{4}-\d{2}-\d{2}/g) || [];
+  const m = String(memo == null ? '' : memo).trim().match(PAY_ANNUAL_MEMO_RE_);
+  return m ? m[1].split('、') : [];
 }
 
 /** 這個人可以開始請特休的日子（到職滿六個月那天，payAnnualFirstPs_；到職日讀薪資主檔，同計薪）。1113 紅燈 d3。
@@ -8923,37 +8926,45 @@ function payAnnualInfo(ym, store) {
   /* 已付紀錄依「特休年度」認（2026-12-23 全系統驗證 PAY-1 #2，主管照推薦）：
      原本只比月份——非 1 號到職的人，上一個特休年度（含滿半年那期）的週年結算月＝新年度的起算月，
      那筆上一年度的折算被當成新年度已發過，之後離職結算漏發（例：到職 2025-11-15，11 月結半年 24H 已鎖，12 月離職的 56H 發 0）。
-     ① 新紀錄：item 的 memo 寫「特休年度起算日 YYYY-MM-DD（、…）」（payAnnualPayoutMemo_）→ 只認寫到這個年度起算日的那筆。
-     ② 舊紀錄（memo 沒有日期）：照舊看月份落在 [年度起算月, 這個月)；但如果那個月剛好是上一年度的週年結算月
-        （起算日不是 1 號、而且之前有上一年度），那筆先當成上一年度的結算——除非時數比上一年度整年額度還多
-        （＝當時是離職結算、把新年度一起算進去了），才算新年度已發。
+     ① 新紀錄：memo 整段剛好是系統寫的「特休年度起算日 YYYY-MM-DD（、…）」（payAnnualPayoutTags_ 只認這個格式）→ 只認寫到這個年度起算日的那筆。
+        人工輸入的 memo（例「2026-12-31 補發」，有日期也一樣）一律當成沒有年度標記，走 ②（第 2 輪風險 B：原本會被當成別的年度、之後重發整筆）。
+     ② 沒有年度標記的舊紀錄：照舊看月份落在 [年度起算月, 這個月)＝已發（跟 origin/main 相同）；
+        只有一種例外——那個月剛好是上一年度的週年結算月（起算日不是 1 號、而且之前有上一年度），而且看得出那筆「只是上一年度的週年結算」：
+          · 那個月的鎖定列在職比例是 1（0＜比例＜1＝那個月當時就是離職月 → 離職結算，算新年度已發）；
+          · 時數沒超過上一年度「現在算得出來」的剩餘時數（取一位，同改版前的寫法）——超過＝當時把新年度一起結了（第 2 輪風險 A）。
+        兩個都成立才當成上一年度的結算、不算新年度已發；其餘一律算已發（寧可不重發）。
      1 號到職：上一年度的結算月在起算月之前，本來就不在範圍內，行為不變。 */
-  function paidBefore(e, qp, ratio, firstPs) {
+  function paidBefore(e, qp, ratio, firstPs, usedFn, ft) {
     if (!paidIdx) {
       paidIdx = {};
       try {
         const fin = {};
-        payRead('run').forEach(function (r) { if (String(r.status) === 'final') fin[String(r.ym) + '|' + payStore(r.store) + '|' + String(r.emp_id)] = true; });
+        payRead('run').forEach(function (r) { if (String(r.status) === 'final') fin[String(r.ym) + '|' + payStore(r.store) + '|' + String(r.emp_id)] = r; });
         payRead('item').forEach(function (i) {
           if (String(i.item_key) !== 'annual_payout' || !(payNum(i.amount) > 0)) return;
-          if (!fin[String(i.ym) + '|' + payStore(i.store) + '|' + String(i.emp_id)]) return;
-          (paidIdx[String(i.emp_id)] = paidIdx[String(i.emp_id)] || []).push({ ym: String(i.ym), tags: payAnnualPayoutTags_(i.memo), qty: payNum(i.qty) });
+          const run = fin[String(i.ym) + '|' + payStore(i.store) + '|' + String(i.emp_id)];
+          if (!run) return;
+          const rr = (run.ratio === '' || run.ratio == null) ? null : payNum(run.ratio);
+          (paidIdx[String(i.emp_id)] = paidIdx[String(i.emp_id)] || []).push({ ym: String(i.ym), tags: payAnnualPayoutTags_(i.memo), qty: payNum(i.qty),
+            partial: rr !== null && rr > 0 && rr < 1 - 1e-9 });   // 那個月在職比例不足一個月＝當時是離職月
         });
       } catch (err) { paidIdx = {}; }
     }
     const fromYm = qp.ps.slice(0, 7);
     // 上一年度的週年結算月＝起算日前一天所在的月份；起算日不是 1 號時就是起算月本身
     const prevSettleYm = (firstPs && qp.ps !== firstPs && qp.ps.slice(8, 10) !== '01') ? payDayBefore(qp.ps).slice(0, 7) : '';
-    let prevCapH = null;   // 上一年度整年額度（時），用到才算
+    let prevLeftH = null;   // 上一年度現在算得出來的剩餘時數（取一位），用到才算
     return (paidIdx[String(e.emp_id)] || []).filter(function (x) {
       if (!(x.ym >= fromYm && x.ym < String(ym))) return false;
       if (x.tags.length) return x.tags.indexOf(qp.ps) >= 0;
       if (prevSettleYm && x.ym === prevSettleYm) {
-        if (prevCapH === null) {
+        if (x.partial) return true;   // 當時是離職月：離職結算，新年度也結了
+        if (prevLeftH === null) {
           const pq = payAnnualQuota(e.hire_date, payDayBefore(fromYm + '-01').slice(0, 7));
-          prevCapH = pq && pq.days > 0 ? pq.days * 8 * ratio : 0;
+          const r0 = ft ? 1 : (payNum(payPtAnnualRatio(runRows, e.emp_id, x.ym)) || ratio);
+          prevLeftH = pq && pq.days > 0 ? payR1(Math.max(0, pq.days * 8 * r0 - usedFn(pq))) : 0;
         }
-        return x.qty > prevCapH + 0.05;
+        return x.qty > prevLeftH + 0.05;   // 比上一年度剩的還多＝新年度一起結了
       }
       return true;
     }).map(function (x) { return x.ym; }).sort().pop() || '';
@@ -9024,7 +9035,7 @@ function payAnnualInfo(ym, store) {
        畫面的 used_h／left_h 一律一位（顯示規則不變）；payCalcOne 用 payout_h（有就用它，沒有才用 left_h）。
        payout_ps＝這個月折算涵蓋的特休年度起算日，payCalcOne 寫進 annual_payout 的 memo，之後 paidBefore 依年度認已付。 */
     const hr = payHalfUpOn_(ym) ? payR2 : payR1;
-    const paidYm = (leavingNow && q.ps) ? paidBefore(e, q, ratio, firstPs) : '';   // d1：這個特休年度的折算已在更早的鎖定月份發過
+    const paidYm = (leavingNow && q.ps) ? paidBefore(e, q, ratio, firstPs, usedIn, ft) : '';   // d1：這個特休年度的折算已在更早的鎖定月份發過
     if (settleNow && (!leavingNow || settle.ps !== q.ps)) {
       const withNew = leavingNow && !paidYm;
       o.payout_h = hr(Math.max(0, settle.days * 8 * ratio - usedIn(settle)) + (withNew ? Math.max(0, quotaH - used) : 0));
