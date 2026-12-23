@@ -21,11 +21,23 @@ def sh(cmd, cwd=None, env=None):
 
 APV = "function apvNotifyHandle_(b) { return { ok: false, error: 'off' }; }\n"
 HANDLER = "  line_hub_apv_notify: function (b) { return typeof apvNotifyHandle_ === 'function' ? apvNotifyHandle_(b) : { ok: false, error: 'off' }; },\n"
+BIND = "function apvBindTry_(ev, scope) { return false; }\n"
+ATT_OLD = "function attAlertDeliver_(ev) { return 1; }\n"
+ATT_NEW = "function attAlertDeliver_(ev) { return 2; }\n"
+HOOK = ("      // 簽核通知綁定\n      if (typeof apvBindTry_ === 'function' && apvBindTry_(ev, 'dm')) return;\n")
 LH_OLD = ("var X = 1;\nvar LINE_HUB_HANDLERS = {\n  a: function () { return 1; },\n"
-          "  line_hub_dzy_remind_put: function (b) { return 2; },\n};\nvar LIVE_ONLY_FEATURE = 'bind-home';\n")
-LH_NEW_REPO = LH_OLD.replace("return 2; },\n};", "return 2; },\n" + HANDLER + "};")
+          "  line_hub_dzy_remind_put: function (b) { return 2; },   // 註解\n};\n"
+          "function wh(ev) {\n      var text = String(ev.message.text || '').trim();\n      if (text === '打卡' || LINE_HUB_TEXT_COMMANDS[text]) { x(); }\n}\n"
+          "var LIVE_ONLY_FEATURE = 'bind-home';\n")
+LH_NEW_REPO = LH_OLD.replace("return 2; },   // 註解\n};", "return 2; },   // 註解\n" + HANDLER + "};").replace("trim();\n      if (text", "trim();\n" + HOOK + "      if (text")
+LH_NEW_FULL = LH_NEW_REPO   # 線上（含獨有功能）插完兩處後的樣子
 LH_LIVE_OLD = LH_OLD   # 線上已含另一個分支的內容（LIVE_ONLY_FEATURE），repo 主線沒有
 LH_REPO = LH_NEW_REPO.replace("var LIVE_ONLY_FEATURE = 'bind-home';\n", '')
+LH_REPO_OLD = LH_OLD.replace("var LIVE_ONLY_FEATURE = 'bind-home';\n", '')
+
+
+import hashlib
+FP = hashlib.sha1((APV + BIND + ATT_NEW).encode() + HANDLER.encode() + HOOK.encode()).hexdigest()[:12]   # 來源指紋（與 apv_common.resolve_source 同算法）
 
 
 class World:
@@ -38,13 +50,18 @@ class World:
         self.repo.mkdir(); self.git(self.repo, 'init', '-q', '-b', 'main')
         (self.repo / 'apps-script').mkdir(); (self.repo / 'tools').mkdir()
         (self.repo / 'tools' / 'stores.json').write_text(json.dumps([{'code': '', 'api': 'https://script.google.com/macros/s/DEPGF/exec'}]))
+        (self.repo / 'apps-script' / 'AttAlert.gs').write_text(ATT_OLD)
+        (self.repo / 'apps-script' / 'LineHub.gs').write_text(LH_REPO_OLD)
+        self.git(self.repo, 'add', '-A'); self.git(self.repo, 'commit', '-q', '-m', 'base')
         (self.repo / 'apps-script' / 'ApvNotify.gs').write_text(APV)
+        (self.repo / 'apps-script' / 'ApvBind.gs').write_text(BIND)
+        (self.repo / 'apps-script' / 'AttAlert.gs').write_text(ATT_NEW)
         (self.repo / 'apps-script' / 'LineHub.gs').write_text(LH_REPO)
         self.git(self.repo, 'add', '-A'); self.git(self.repo, 'commit', '-q', '-m', 'x')
         self.git(self.repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
         self.ref = self.git(self.repo, 'rev-parse', 'HEAD').stdout.strip()
         # 假 mala-gas：服務中檔案
-        self.files = {'程式碼.js': 'code\n', 'LineHub.js': LH_LIVE_OLD, 'appsscript.json': '{}\n'}
+        self.files = {'程式碼.js': 'code\n', 'LineHub.js': LH_LIVE_OLD, 'AttAlert.js': ATT_OLD, 'appsscript.json': '{}\n'}
         (self.gas / 'mala-clock-in').mkdir(parents=True)
         self.git(self.gas, 'init', '-q', '-b', 'main')
         for k, v in self.files.items(): (self.gas / 'mala-clock-in' / k).write_text(v)
@@ -83,7 +100,7 @@ try:
     # 1 只檢查：全綠、結束碼 0、什麼都沒寫
     w = World(base); before_tree = w.tree(); gh = w.gas_head()
     r = w.run('deploy_apv.py', '--ref', w.ref)
-    check('只檢查：結束碼 0、說明只換光復、LineHub 只多一行', r.returncode == 0 and '只多 1 行' in r.stdout.replace('在 LINE_HUB_HANDLERS 末項後多 1 行', '只多 1 行') and '其他八店' in r.stdout, r.stdout[-800:] + r.stderr[-300:])
+    check('只檢查：結束碼 0、說明只換光復、LineHub 只多兩處', r.returncode == 0 and '只在兩處多' in r.stdout and '其他八店' in r.stdout, r.stdout[-800:] + r.stderr[-300:])
     check('只檢查：沒有 push／version／redeploy', not any(l.split()[0] in ('push', 'version', 'redeploy') for l in w.cl().get('log', []) if l.split()), str(w.cl().get('log')))
     check('只檢查：mala-gas、狀態資料夾、鎖都沒變', w.tree() == before_tree and w.gas_head() == gh and not w.out.exists())
     check('只檢查：暫存資料夾都刪了', not any((w.root / 'tmp').iterdir()))
@@ -111,10 +128,10 @@ try:
     check('--go 沒帶 --expect-apv → 2、沒動', r.returncode == 2 and len(w.cl()['versions']) == 1)
     r = w.run('deploy_apv.py', '--ref', w.ref, '--expect-apv', '0' * 12)
     check('--expect-apv 對不上 → 2', r.returncode == 2 and '≠' in r.stdout)
-    w.git(w.repo, 'update-ref', '-d', 'refs/remotes/origin/main')
+    w.git(w.repo, 'update-ref', 'refs/remotes/origin/main', w.ref + '^')   # 主線還在合併前那一版
     r = w.run('deploy_apv.py', '--ref', w.ref)
     check('ref 還沒合併進 origin/main → 只檢查結束碼 6、說明未合併', r.returncode == 6 and '還沒合併' in r.stdout, r.stdout[-300:])
-    r = w.run('deploy_apv.py', '--ref', w.ref, '--go', '--expect-apv', __import__('hashlib').sha1(APV.encode()).hexdigest()[:12])
+    r = w.run('deploy_apv.py', '--ref', w.ref, '--go', '--expect-apv', FP)
     check('未合併時 --go 被擋、沒動', r.returncode == 6 and len(w.cl()['versions']) == 1)
     w.git(w.repo, 'update-ref', 'refs/remotes/origin/main', w.ref)
 
@@ -139,13 +156,13 @@ try:
     check('服務中 LineHub.js 找不到錨點 → 3、不敢自動插', r.returncode == 3 and '錨點' in r.stdout)
 
     # 6 --go 整套
-    w = World(base); sha = __import__('hashlib').sha1(APV.encode()).hexdigest()[:12]
+    w = World(base); sha = FP
     r = w.run('deploy_apv.py', '--ref', w.ref, '--go', '--expect-apv', sha)
     cl = w.cl(); head = cl['head']
     check('--go：結束碼 0、服務中 @11', r.returncode == 0 and cl['deployments']['DEPGF'] == '11', r.stdout[-700:] + r.stderr[-300:])
-    check('--go：新增 ApvNotify.js、LineHub.js 只多那一行、其他檔逐字不動', head.get('ApvNotify.js') == APV and head['LineHub.js'] == LH_LIVE_OLD.replace("return 2; },\n};", "return 2; },\n" + HANDLER + "};") and head['程式碼.js'] == w.files['程式碼.js'] and head['appsscript.json'] == w.files['appsscript.json'])
+    check('--go：新增 ApvNotify.js／ApvBind.js、AttAlert.js 整檔換、LineHub.js 只多兩處、其他檔逐字不動', head.get('ApvNotify.js') == APV and head.get('ApvBind.js') == BIND and head['AttAlert.js'] == ATT_NEW and head['LineHub.js'] == LH_NEW_FULL and head['程式碼.js'] == w.files['程式碼.js'] and head['appsscript.json'] == w.files['appsscript.json'])
     check('--go：線上獨有的內容（未合併功能）還在', 'LIVE_ONLY_FEATURE' in head['LineHub.js'])
-    check('--go：mala-gas 已同步並本機 commit（未 push）', (w.gas / 'mala-clock-in' / 'ApvNotify.js').read_text() == APV and w.git(w.gas, 'status', '--porcelain').stdout.strip() == '' and w.gas_head() != gh)
+    check('--go：mala-gas 已同步並本機 commit（未 push）', (w.gas / 'mala-clock-in' / 'ApvNotify.js').read_text() == APV and (w.gas / 'mala-clock-in' / 'ApvBind.js').read_text() == BIND and (w.gas / 'mala-clock-in' / 'AttAlert.js').read_text() == ATT_NEW and w.git(w.gas, 'status', '--porcelain').stdout.strip() == '' and w.gas_head() != gh)
     check('--go：鎖已釋放、runs 紀錄 verified', not w.out.joinpath('.lock').exists() and not (w.pb / 'clock-to-mini' / 'apv-notify').exists() and json.loads((w.out / 'runs' / 'gf.json').read_text())['state'] == 'verified')
     r2 = w.run('deploy_apv.py', '--ref', w.ref)
     check('再跑只檢查：已經是新版，不用部署（0）', r2.returncode == 0 and '不用部署' in r2.stdout, r2.stdout[-300:])
@@ -155,8 +172,8 @@ try:
     check('退回預設只看：列出要做的步驟、沒動', r.returncode == 0 and '只看' in r.stdout and w.cl()['deployments']['DEPGF'] == '11', r.stdout[-400:])
     r = w.run('rollback_apv.py', '--go')
     cl = w.cl()
-    check('退回 --go：服務中回 @10、HEAD 沒有 ApvNotify.js、LineHub.js 回舊內容', r.returncode == 0 and cl['deployments']['DEPGF'] == '10' and 'ApvNotify.js' not in cl['head'] and cl['head']['LineHub.js'] == LH_LIVE_OLD, r.stdout[-500:])
-    check('退回：mala-gas 也回去並 commit', not (w.gas / 'mala-clock-in' / 'ApvNotify.js').exists() and (w.gas / 'mala-clock-in' / 'LineHub.js').read_text() == LH_LIVE_OLD and w.git(w.gas, 'status', '--porcelain').stdout.strip() == '')
+    check('退回 --go：服務中回 @10、HEAD 沒有 ApvNotify.js／ApvBind.js、AttAlert.js 與 LineHub.js 回舊內容', r.returncode == 0 and cl['deployments']['DEPGF'] == '10' and 'ApvNotify.js' not in cl['head'] and 'ApvBind.js' not in cl['head'] and cl['head']['LineHub.js'] == LH_LIVE_OLD and cl['head']['AttAlert.js'] == ATT_OLD, r.stdout[-500:])
+    check('退回：mala-gas 也回去並 commit', not (w.gas / 'mala-clock-in' / 'ApvNotify.js').exists() and not (w.gas / 'mala-clock-in' / 'ApvBind.js').exists() and (w.gas / 'mala-clock-in' / 'AttAlert.js').read_text() == ATT_OLD and (w.gas / 'mala-clock-in' / 'LineHub.js').read_text() == LH_LIVE_OLD and w.git(w.gas, 'status', '--porcelain').stdout.strip() == '')
     r = w.run('rollback_apv.py', '--go')
     check('退回第二次：不用退', r.returncode == 0 and '不用退' in r.stdout)
 
@@ -171,17 +188,29 @@ try:
     r = w.run('deploy_apv.py', '--ref', w.ref, '--go', '--expect-apv', sha, APV_PROBE='unknown_action')
     check('探針回 unknown_action（新動作沒生效）→ 5', r.returncode == 5 and 'unknown_action' in r.stdout)
 
+    # 8b AttAlert.js 不是 origin/main 的版本 → 擋
+    w = World(base); st_ = w.cl(); st_['head']['AttAlert.js'] = 'function other() {}\n'; st_['versions']['10']['AttAlert.js'] = 'function other() {}\n'; w.state.write_text(json.dumps(st_))
+    (w.gas / 'mala-clock-in' / 'AttAlert.js').write_text('function other() {}\n'); w.git(w.gas, 'commit', '-qam', 'other')
+    r = w.run('deploy_apv.py', '--ref', w.ref)
+    check('服務中 AttAlert.js 不是 origin/main 任何一版 → 3、不整檔覆蓋', r.returncode == 3 and 'AttAlert' in r.stdout, r.stdout[-300:])
+    w = World(base); r = w.run('deploy_apv.py', '--ref', w.ref)
+    check('只檢查：印出 AttAlert 整檔換與 LineHub 兩處、其餘不動、只換光復', r.returncode == 0 and 'AttAlert.js' in r.stdout and '兩處' in r.stdout and 'ApvBind.js' in r.stdout, r.stdout[-900:])
+
     # 9 單元：時段
     sys.path.insert(0, str(PKG)); os.environ['APV_TEST'] = '1'
     import apv_common as L, datetime
     T = lambda h, m: datetime.datetime(2026, 12, 24, h, m)
     check('time_gate：01:00 ok、03:14 ok、03:15 hard、14:00 ok、16:30 out、19:45 hard、22:00 out',
           [L.time_gate(T(*x))[0] for x in ((1, 0), (3, 14), (3, 15), (14, 0), (16, 30), (19, 45), (22, 0))] == ['ok', 'ok', 'hard', 'ok', 'out', 'hard', 'out'])
-    withc = LH_OLD.replace("return 2; },\n};", "return 2; },   // 註解 (2026-11-06)\n};")
-    nb, how = L.insert_handler(withc.encode(), HANDLER)
-    check('insert_handler：錨點行逗號後有 // 註解也能插、其餘逐字不動', how == 'inserted' and nb.decode().replace(HANDLER, '') == withc)
-    check('insert_handler：已有那行 → already；沒有 → 只多一行', L.insert_handler(LH_REPO.encode(), HANDLER)[1] == 'already' and
-          L.insert_handler(LH_OLD.encode(), HANDLER)[0].decode().replace(HANDLER, '') == LH_OLD)
+    nb, how = L.insert_handler(LH_OLD.replace("   // 註解", "").encode(), HANDLER)
+    check('insert_handler：錨點行逗號後面沒註解也能插', how == 'inserted' and nb.decode().replace(HANDLER, '') == LH_OLD.replace("   // 註解", ""))
+    nb, how = L.patch_linehub(LH_OLD.encode(), HANDLER, HOOK)
+    check('patch_linehub：錨點行逗號後有 // 註解也能插、兩處插入、其餘逐字不動', how == 'inserted' and nb.decode() == LH_NEW_FULL and nb.decode().replace(HANDLER, '').replace(HOOK, '') == LH_OLD)
+    check('patch_linehub：兩處都已經有 → already；只有一處有 → 停', L.patch_linehub(LH_NEW_FULL.encode(), HANDLER, HOOK)[1] == 'already'
+          and L.patch_linehub(LH_OLD.replace("return 2; },   // 註解\n};", "return 2; },   // 註解\n" + HANDLER + "};").encode(), HANDLER, HOOK)[0] is None)
+    check('patch_linehub：私訊錨點行不見／下一行不是「打卡」判斷 → 不敢插', L.patch_linehub(LH_OLD.replace("var text = String(ev.message.text || '').trim();", "var t2 = 1;").encode(), HANDLER, HOOK)[0] is None
+          and L.patch_linehub(LH_OLD.replace("if (text === '打卡'", "if (text === 'x'").encode(), HANDLER, HOOK)[0] is None)
+    check('extract_hook：從 ref 的 LineHub.gs 取出夾在兩行之間的攔截（含 apvBindTry_）；沒有就 None', L.extract_hook(LH_REPO.encode()) == HOOK and L.extract_hook(LH_REPO_OLD.encode()) is None)
 finally:
     shutil.rmtree(base, ignore_errors=True)
 

@@ -3,8 +3,11 @@
  *
  * 只部署在光復後端（LineHub.gs 只在光復；機器人權杖 LINE_HUB_BOT_TOKEN、九店名冊設定 LINE_HUB_STORES_CONFIG 也只在光復）。
  * 管理系統（Mac mini）用 svc 金鑰（＝指令碼屬性 STAFF_SVC_KEY）送 {action:'line_hub_apv_notify', v:1, svc_key, items:[…]}：
- *   items[i]＝{ op:'<32 位小寫 hex>', keys:[1–20 個字串，各 ≤80 字], to:[1–6 個 {store, emp_id}], text:'【表單簽核】…' }，最多 10 筆。
- * 這裡只做三件事：查名冊找到這個人的 LINE userId（跨店，依 to 的順序，第一個在職且已綁 LINE 的列）、push 一則私訊、回結果代碼。
+ *   items[i]＝{ op:'<32 位小寫 hex>', emp_no:'DZY901', keys:[1–20 個字串，各 ≤80 字], to:[0–6 個 {store, emp_id}], text:'【表單簽核】…' }，最多 10 筆。
+ *   emp_no（DZY 編號）每筆都帶；to 可以是空陣列（這個人完全沒有打卡對照），但 to 空且沒有 emp_no 是 bad_input。
+ *   （2026-12-23 修訂，主管改回「行政群綁定」：規格 A.2 原本沒有 emp_no；欄位名 emp_no 由大腦交辦包指定，也接受 emp 作別名。）
+ * 這裡只做三件事：找到這個人的 LINE userId（①名冊：跨店，依 to 的順序，第一個在職且已綁 LINE 的列；②名冊沒有才查 ApvBind.gs 的
+ *   apv_line_bind 表裡這個 emp_no 的 active 列；都沒有＝no_line）、push 一則私訊、回結果代碼。
  *
  * 安全規則（spec A.2）：
  *   ‧驗證沿用 svcAuth_（SvcStaff.gs）：unauthorized／bad_version。
@@ -23,7 +26,8 @@
  *
  * 不新增任何試算表分頁、不改任何既有分頁欄位；AttAlert.gs、webhook、綁定流程都不動。
  * 回退：刪光復指令碼屬性 APV_NOTIFY_ON 即停（立刻生效）；或移除 LineHub.gs LINE_HUB_HANDLERS 那一行＋本檔。
- * 依賴（都在光復專案）：SvcStaff.gs svcAuth_／svcFail_、LineHub.gs lineHubStores_／lineHubSS_／lineHubSheetRows_／lineHubActive_。
+ * 依賴（都在光復專案）：SvcStaff.gs svcAuth_／svcFail_、LineHub.gs lineHubStores_／lineHubSS_／lineHubSheetRows_／lineHubActive_、
+ *   ApvBind.gs apvBindLookup_（沒有那個檔＝不查綁定表）。查綁定表只讀、不建分頁，也不看 APV_BIND_ON（關掉綁定指令後，已綁的人仍收得到）。
  */
 
 var APV_NOTIFY_STORES = ['gf', 'mztjs', 'mztgf', 'mztlzl', 'mztmc', 'mztrg', 'mztwx', 'hq', 'cf'];
@@ -59,6 +63,13 @@ function apvNotifyTextOk_(text) {
   return true;
 }
 
+/** 這筆的 DZY 編號：沒帶回 ''；帶了但格式不對回 null。 */
+function apvNotifyEmp_(it) {
+  var v = it.emp_no !== undefined ? it.emp_no : it.emp;
+  if (v === undefined || v === null || v === '') return '';
+  return (typeof v === 'string' && /^DZY\d{3,5}$/.test(v)) ? v : null;
+}
+
 /** 整批格式檢查。通過回 null，否則回原因（只給呼叫端自己看，不回給對方細節）。 */
 function apvNotifyValidate_(b) {
   if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > APV_NOTIFY_ITEMS_MAX) return 'items';
@@ -70,7 +81,10 @@ function apvNotifyValidate_(b) {
     for (var k = 0; k < it.keys.length; k++) {
       if (typeof it.keys[k] !== 'string' || !it.keys[k] || it.keys[k].length > APV_NOTIFY_KEY_LEN) return 'key';
     }
-    if (!Array.isArray(it.to) || it.to.length < 1 || it.to.length > APV_NOTIFY_TO_MAX) return 'to';
+    if (!Array.isArray(it.to) || it.to.length > APV_NOTIFY_TO_MAX) return 'to';
+    var emp = apvNotifyEmp_(it);
+    if (emp === null) return 'emp_no';
+    if (it.to.length === 0 && !emp) return 'to';
     for (var t = 0; t < it.to.length; t++) {
       var d = it.to[t];
       if (!d || typeof d !== 'object' || typeof d.store !== 'string' || APV_NOTIFY_STORES.indexOf(d.store) === -1) return 'store';
@@ -127,6 +141,16 @@ function apvNotifyResolve_(memo, to) {
   return { uid: '', unreadable: unreadable };
 }
 
+/** 名冊找不到時查綁定表（ApvBind.gs）。回 {uid} 或 {uid:'', unreadable:bool}；同一個 emp_no 同一次呼叫只查一次。 */
+function apvNotifyBindResolve_(memo, emp) {
+  if (!emp || typeof apvBindLookup_ !== 'function') return { uid: '', unreadable: false };
+  var k = 'bind:' + emp;
+  if (!Object.prototype.hasOwnProperty.call(memo, k)) {
+    try { memo[k] = { uid: apvBindLookup_(emp), unreadable: false }; } catch (e) { memo[k] = { uid: '', unreadable: true }; }
+  }
+  return memo[k];
+}
+
 /** 送一則並對照結果代碼；回 {result, http?}。例外一律 push_error（不帶例外文字，免得夾帶 userId）。 */
 function apvNotifyPushOne_(token, uid, it) {
   var res;
@@ -164,6 +188,11 @@ function apvNotifyHandle_(b) {
     try {
       if (cache.get('apvn:' + it.op)) { out.result = 'dup'; return; }
       var who = apvNotifyResolve_(memo, it.to);
+      if (!who.uid) {   // 名冊（打卡綁定）沒有 → 查行政群／私訊綁定表
+        var emp = apvNotifyEmp_(it), bd = apvNotifyBindResolve_(memo, emp);
+        if (bd.uid) who = { uid: bd.uid, unreadable: false };
+        else if (bd.unreadable) who.unreadable = true;
+      }
       if (!who.uid) { out.result = who.unreadable ? 'unreadable' : 'no_line'; return; }
       var used = parseInt(props.getProperty(countKey) || '0', 10) || 0;
       if (used >= cap) { out.result = 'cap'; return; }

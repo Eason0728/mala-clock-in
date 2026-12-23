@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""表單簽核 LINE 私訊（打卡端）：光復打卡 Apps Script 新增 ApvNotify.js、LineHub.js 只多一行。其他八店完全不動。
+"""表單簽核 LINE 私訊＋行政群／私訊綁定（打卡端）：光復打卡 Apps Script 新增 ApvNotify.js、ApvBind.js，整檔換 AttAlert.js，LineHub.js 只多兩處。其他八店完全不動。
 
-  deploy_apv.sh --ref <commit> [--expect-apv <sha1 前 12 碼>]            → 只檢查（預設；唯讀）：不寫雲端、不寫 mala-gas、不建鎖
-  deploy_apv.sh --ref <commit> --expect-apv <sha1 前 12 碼> --go          → 部署（要求 ref 已合併進 origin/main、--expect-apv 必填）
+  deploy_apv.sh --ref <commit> [--expect-apv <來源指紋前 12 碼>]          → 只檢查（預設；唯讀）：不寫雲端、不寫 mala-gas、不建鎖
+  deploy_apv.sh --ref <commit> --expect-apv <來源指紋前 12 碼> --go        → 部署（要求 ref 已合併進 origin/main、--expect-apv 必填）
   --window-ok "<主管原話>"  只把「不在允許時段、也不在硬擋時段」放行；硬擋、每月 1–5 號、別包的鎖、update-all 在跑都不放寬
 
 步驟：1 來源（ref＋ApvNotify.gs＋LineHub.gs 那一行）2 時段＋結算期 3 鎖＋update-all 4 mala-gas 乾淨 5 三方比對（雲端 HEAD／服務中／mala-gas）
       6 服務中檔案狀況（ApvNotify.js 不存在、LineHub.js 沒有那一行）＋算出新 LineHub.js（只多一行）7 node --check
       8 [--go] push → version → redeploy → 拉回新版逐檔比對 → 複製回 mala-gas 並 commit（不 push）→ 探針（錯金鑰打新動作要回 unauthorized）。
-不碰任何指令碼屬性：APV_NOTIFY_ON、APV_NOTIFY_MONTH_CAP 由主管在光復編輯器設；部署後開關仍是關的（沒設＝off）。
+不碰任何指令碼屬性：APV_NOTIFY_ON、APV_NOTIFY_MONTH_CAP、APV_BIND_ON 由主管在光復編輯器設；部署後開關都是關的（沒設＝新動作回 off、綁定指令不處理＝群組與私訊行為與現在相同）。
+AttAlert.js 整檔換的前提：服務中那份必須是 origin/main 上某一版 AttAlert.gs；LineHub.js 不整檔換（服務中有未合併功能）。
 LineHub.js 在 mini 快速通道引擎載入清單裡、ApvNotify.js 不在：部署後那邊的新動作一律回 off（沒有 ApvNotify.js），無害；
 要讓 mini 引擎副本與雲端 LineHub.js 一致可照常重啟快速通道（update-all.sh --restart clock-relay），不重啟也不影響功能。
 """
@@ -27,7 +28,7 @@ if a.window_ok is not None:
     if not a.window_ok:
         L.say(False, '--window-ok 要寫主管原話，空白不收'); sys.exit(2)
 if a.expect_apv is not None and not re.fullmatch(r'[0-9a-fA-F]{12,40}', a.expect_apv):
-    L.say(False, '--expect-apv 要是 ApvNotify.gs sha1 的前 12–40 碼（十六進位）'); sys.exit(2)
+    L.say(False, '--expect-apv 要是「來源指紋」的前 12–40 碼（十六進位，只檢查時會印）'); sys.exit(2)
 if a.go and not a.expect_apv:
     L.say(False, '--go 一定要帶 --expect-apv（先跑一次只檢查，核對印出的 sha1 再帶）'); sys.exit(2)
 
@@ -40,18 +41,19 @@ for m in msgs:
     L.say(ok, m)
 if not ok:
     sys.exit(2)
-apv, line = SRC['apv'], SRC['lh_line']
-okc, err = L.node_check(apv, 'ApvNotify.js')
-L.say(okc, 'ApvNotify.gs node --check ' + ('通過' if okc else '失敗：' + err))
-if not okc:
-    sys.exit(2)
+apv, bind, att, line, hook = SRC['apv'], SRC['bind'], SRC['att'], SRC['lh_line'], SRC['lh_hook']
+for nm, b in (('ApvNotify.js', apv), ('ApvBind.js', bind), ('AttAlert.js', att)):
+    okc, err = L.node_check(b, nm)
+    L.say(okc, nm + ' node --check ' + ('通過' if okc else '失敗：' + err))
+    if not okc:
+        sys.exit(2)
 if SRC['merged']:
     L.say(True, f"{SRC['full'][:12]} 已在 origin/main 裡")
 else:
     L.say(False, f"{SRC['full'][:12]} 還沒合併進 origin/main（草稿／審查中可以只檢查；--go 會被擋）")
     block.append('未合併')
 if not a.expect_apv:
-    L.note(f'下一步 --go 要帶：--expect-apv {L.sha1(apv)[:12]}')
+    L.note(f"下一步 --go 要帶：--expect-apv {SRC['fp'][:12]}")
 
 print('2. 時段', flush=True)
 lvl, tmsg = L.time_gate(window_ok=a.window_ok)
@@ -98,38 +100,43 @@ tmp, cdir = dirs
 
 print('6. 服務中檔案與要換的內容', flush=True)
 try:
-    cur_apv, cur_lh = H.get(L.NEW_FILE), H.get(L.LH)
-    if cur_lh is None:
-        L.say(False, '服務中沒有 LineHub.js：這不是光復專案？停'); sys.exit(3)
-    newlh, how = L.insert_handler(cur_lh, line)
+    cur = {f: H.get(f) for f in L.TOUCHED}
+    if cur[L.LH] is None or cur[L.ATT] is None:
+        L.say(False, '服務中沒有 LineHub.js 或 AttAlert.js：這不是光復專案？停'); sys.exit(3)
+    newlh, how = L.patch_linehub(cur[L.LH], line, hook)
     if newlh is None:
         L.say(False, how); sys.exit(3)
-    if how == 'already' and cur_apv == apv:
-        L.say(True, f'服務中 @{before} 已經有 ApvNotify.js（同一版）與 LineHub.js 那一行：不用部署'); sys.exit(0)
-    if cur_apv is not None and cur_apv != apv:
-        L.say(False, f'服務中已有 ApvNotify.js 但內容 {L.sha1(cur_apv)[:12]} ≠ 要上的 {L.sha1(apv)[:12]}：不是第一次部署，要人工看'); sys.exit(3)
-    if how == 'already':
-        L.say(False, '服務中 LineHub.js 已有那一行、但沒有 ApvNotify.js：狀態不對，要人工看'); sys.exit(3)
-    L.say(True, f'ApvNotify.js：服務中沒有 → 新增（{L.sha1(apv)[:12]}，{len(apv.splitlines())} 行）')
-    L.say(True, f'LineHub.js：{L.sha1(cur_lh)[:12]} → {L.sha1(newlh)[:12]}（只在 LINE_HUB_HANDLERS 末項後多 1 行；其餘 {len(cur_lh.splitlines())} 行逐字不動）')
-    # 資訊：與 ref 的 LineHub.gs 的差（線上多了 ref 沒有的內容，例如未合併的功能；這包不會動它們）
+    want_new = {L.NEW_FILE: apv, L.BIND_FILE: bind}
+    present = [f for f in L.NEW_FILES if cur[f] is not None]
+    if how == 'already' and cur[L.ATT] == att and all(cur[f] == want_new[f] for f in L.NEW_FILES):
+        L.say(True, f'服務中 @{before} 已經是新版（四個檔都對）：不用部署'); sys.exit(0)
+    if present or how == 'already':
+        L.say(False, f'服務中已有 {present or ["LineHub.js 的新增行"]} 但整套不是這一版：不是第一次部署，要人工看'); sys.exit(3)
+    aok, amsg = L.att_base_check(cur[L.ATT], att)
+    L.say(aok, amsg)
+    if not aok:
+        sys.exit(3)
+    L.say(True, f'ApvNotify.js、ApvBind.js：服務中沒有 → 新增（{L.sha1(apv)[:12]}、{L.sha1(bind)[:12]}）')
+    L.say(True, f'AttAlert.js：{L.sha1(cur[L.ATT])[:12]} → {L.sha1(att)[:12]}（整檔換）')
+    L.say(True, f'LineHub.js：{L.sha1(cur[L.LH])[:12]} → {L.sha1(newlh)[:12]}（只在兩處多 {len(line.splitlines()) + len(hook.splitlines())} 行；其餘 {len(cur[L.LH].splitlines())} 行逐字不動）')
     refl = (L.git_show(SRC['full'], 'apps-script/LineHub.gs') or b'').decode('utf-8').splitlines()
     nl = newlh.decode('utf-8').splitlines()
     only_live, only_ref = len(set(nl) - set(refl)), len(set(refl) - set(nl))
     L.note(f'參考：部署後的 LineHub.js 跟 ref 的 LineHub.gs 不同的行數：線上獨有 {only_live}、ref 獨有 {only_ref}'
            + ('（線上有別的分支已上線但未合併的內容；本包保留它們，不整檔覆蓋）' if only_live or only_ref else '（兩份相同）'))
-    L.say(True, '其餘 %d 檔不動：%s' % (len(H) - 1, '、'.join(sorted(f for f in H if f != L.LH))))
-    L.say(True, '只換光復一店；其他八店（mztjs mztgf mztlzl mztmc mztrg mztwx hq cf）沒有 LineHub.js、不會被碰')
+    L.say(True, '其餘 %d 檔不動：%s' % (len(H) - 2, '、'.join(sorted(f for f in H if f not in (L.ATT, L.LH)))))
+    L.say(True, '只換光復一店；其他八店（mztjs mztgf mztlzl mztmc mztrg mztwx hq cf）不會被碰')
 
     print('7. node --check', flush=True)
     okl, err = L.node_check(newlh, 'LineHub.js')
     L.say(okl, '新 LineHub.js node --check ' + ('通過' if okl else '失敗：' + err))
     if not okl:
         sys.exit(3)
+    NEWF = {L.NEW_FILE: apv, L.BIND_FILE: bind, L.ATT: att, L.LH: newlh}
 
     if not a.go:
         print('\n只檢查，沒有推、沒有寫任何東西（clasp pull 只拉到暫存資料夾，已刪）。'
-              + ('（擋：' + '、'.join(block) + '；--go 會被擋）' if block else '加 --go --expect-apv <碼> 才部署。'), flush=True)
+              + ('（擋：' + '、'.join(block) + '；--go 會被擋）' if block else '加 --go --expect-apv <指紋> 才部署。'), flush=True)
         sys.exit(6 if block else 0)
     if block:
         L.say(False, '有擋項（' + '、'.join(block) + '），不部署'); sys.exit(6)
@@ -137,12 +144,12 @@ try:
     lok, lmsg = L.acquire_lock()
     if not lok:
         L.say(False, lmsg); sys.exit(6)
-    state = {'ref': SRC['full'], 'before': before, 'apv_sha1': L.sha1(apv), 'new_lh_sha1': L.sha1(newlh), 'old_lh_sha1': L.sha1(cur_lh), 'state': 'start'}
+    state = {'ref': SRC['full'], 'before': before, 'fingerprint': SRC['fp'], 'new_sha1': {f: L.sha1(b) for f, b in NEWF.items()}, 'old_sha1': {f: L.sha1(cur[f]) for f in L.TOUCHED if cur[f] is not None}, 'state': 'start'}
     if a.window_ok:
         state['window_ok'] = {'reason': a.window_ok, 'gate': tmsg}
     try:
-        (tmp / L.NEW_FILE).write_bytes(apv)
-        (tmp / L.LH).write_bytes(newlh)
+        for f, b in NEWF.items():
+            (tmp / f).write_bytes(b)
         if L.serving(dep) != before:
             L.say(False, '服務中版本剛剛跳了：有人在部署，停'); sys.exit(4)
         state['state'] = 'pushing'; L.save_run(state)
@@ -150,7 +157,7 @@ try:
         if r.returncode:
             L.say(False, 'clasp push 失敗：雲端 HEAD 可能已部分更新 → 跑 rollback_apv.sh --go'); sys.exit(4)
         state['state'] = 'pushed'; L.save_run(state)
-        r = L.clasp(['version', '表單簽核LINE私訊 ApvNotify ' + SRC['full'][:7]], cdir)
+        r = L.clasp(['version', '表單簽核LINE私訊與綁定 ' + SRC['full'][:7]], cdir)
         m = re.search(r'(\d+)', r.stdout + r.stderr)
         if r.returncode or not m:
             L.say(False, 'clasp version 失敗：雲端 HEAD 已是新版、服務中還是舊版 → 跑 rollback_apv.sh --go 把 HEAD 退回'); sys.exit(4)
@@ -161,7 +168,7 @@ try:
         state['state'] = 'deployed'; L.save_run(state)
         g, gdir = L.pull(ver)
         G = L.files_of(g); L.rm(g, gdir)
-        want = dict(H); want[L.NEW_FILE] = apv; want[L.LH] = newlh
+        want = dict(H); want.update(NEWF)
         bad = [f for f in set(want) | set(G) if G.get(f) != want.get(f)]
         srv = None if bad else L.wait_serving(dep, ver)
         if bad or srv != ver:
@@ -172,16 +179,16 @@ try:
             L.say(False, f'@{ver} 拉回逐檔比對通過，但等了約 {L.SERVE_TOTAL_S} 秒服務中清單仍是 @{srv}。Google 清單可能延遲，請先唯讀再查一次'
                          f'（clasp list-deployments），不要直接退回；確認已是 @{ver} 就手動補收尾（mala-gas 寫入、commit、push、runs 紀錄）')
             sys.exit(5)
-        (L.GAS / L.GDIR / L.NEW_FILE).write_bytes(apv)
-        (L.GAS / L.GDIR / L.LH).write_bytes(newlh)
-        L.run(['git', '-C', str(L.GAS), 'add', L.GDIR + '/' + L.NEW_FILE, L.GDIR + '/' + L.LH])
-        cm = L.run(['git', '-C', str(L.GAS), 'commit', '-q', '-m', f"表單簽核LINE私訊：新增 ApvNotify.js、LineHub.js 多一行（mala-clock-in {SRC['full'][:7]}，光復 @{ver}，開關 APV_NOTIFY_ON 預設關）"])
+        for f, b in NEWF.items():
+            (L.GAS / L.GDIR / f).write_bytes(b)
+        L.run(['git', '-C', str(L.GAS), 'add'] + [L.GDIR + '/' + f for f in NEWF])
+        cm = L.run(['git', '-C', str(L.GAS), 'commit', '-q', '-m', f"表單簽核LINE私訊與綁定：新增 ApvNotify.js、ApvBind.js、換 AttAlert.js、LineHub.js 多兩處（mala-clock-in {SRC['full'][:7]}，光復 @{ver}，開關 APV_NOTIFY_ON、APV_BIND_ON 預設關）"])
         state['gas_commit'] = cm.returncode == 0
         p = L.probe(api)
         state['probe'] = p; state['state'] = 'verified' if p == 'unauthorized' else 'deployed-probe-unexpected'; L.save_run(state)
         L.say(p == 'unauthorized', f'光復 @{before} → @{ver} 上線（拉回逐檔比對通過；探針回 {p}，unauthorized＝新動作已生效）')
         L.note('mala-gas 已在本機 commit（' + ('成功' if cm.returncode == 0 else '失敗，請手動 commit') + '），接著：git -C ~/dev/mala-gas push')
-        L.note('開關仍是關的（APV_NOTIFY_ON 沒設）。要開由主管在光復編輯器設 APV_NOTIFY_ON=1 與 APV_NOTIFY_MONTH_CAP。')
+        L.note('開關仍是關的（APV_NOTIFY_ON、APV_BIND_ON 都沒設）。要開由主管在光復編輯器設。')
         if p != 'unauthorized':
             sys.exit(5)
     finally:

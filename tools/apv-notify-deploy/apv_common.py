@@ -1,10 +1,12 @@
-"""表單簽核 LINE 私訊（打卡端）上線包共用：光復打卡 Apps Script 只新增 ApvNotify.js、LineHub.js 只多一行（2026-12-23；只寫不執行）。
+"""表單簽核 LINE 私訊（打卡端）上線包共用：光復打卡 Apps Script 新增 ApvNotify.js／ApvBind.js、整檔換 AttAlert.js、LineHub.js 只多幾行（2026-12-23；只寫不執行）。
 
 做法與 line-bind-home／req-self-month-1215 同一套：預設只檢查（唯讀）、--go 才推；時段、鎖、三方比對、拉回比對、退回。
 差別（重要）：**不整檔換 LineHub.js**。2026-12-23 查：光復服務中的 LineHub.js 比 origin/main 的 LineHub.gs 多了
-「不到場加綁主店（line-bind-home，PR #244 未合併）」約 350 行。整檔換成主線版會把它退掉。所以這包只把
-`line_hub_apv_notify` 那一行插進「服務中」的 LineHub.js（錨點＝ line_hub_dzy_remind_put 那行的下一行），其餘一個位元組不動。
-那一行本身從 --ref 的 LineHub.gs 取出（必須剛好一行），不是寫死在這裡。
+「不到場加綁主店（line-bind-home，PR #244 未合併）」約 350 行。整檔換成主線版會把它退掉。所以這包只把兩處插進「服務中」的 LineHub.js，其餘一個位元組不動：
+  ①`line_hub_apv_notify` 那一行（錨點＝ line_hub_dzy_remind_put 那行的下一行）；
+  ②私訊綁定攔截（錨點＝ webhook 讀出 `var text = ...` 那行的下一行，插入 ref 裡夾在它與「打卡」判斷之間的那幾行）。
+這幾行都從 --ref 的 LineHub.gs 取出，不是寫死在這裡。
+AttAlert.js 是整檔換（服務中那份＝origin/main 某一版 AttAlert.gs，才准換；差異行數也設上限）；ApvNotify.js、ApvBind.js 是新增。
 
 狀態資料夾（.lock、runs）在 ~/加盟名單平台/_brain_out/apv-notify-deploy/（不在 repo 裡；別包掃 _brain_out/*/.lock 看得到本包的鎖）；
 鏡像鎖 ~/dzy-mini-playbook/docs/clock-to-mini/apv-notify/.lock。只檢查（預設）完全不建這些、不寫 mala-gas；
@@ -28,7 +30,15 @@ MIRROR_LOCK_DIR = PB / 'clock-to-mini' / MIRROR_NAME
 MIRROR_LOCK = MIRROR_LOCK_DIR / '.lock'
 RUNS = OUT / 'runs'
 NEW_FILE = 'ApvNotify.js'          # 新增的檔（＝apps-script/ApvNotify.gs）
-LH = 'LineHub.js'                  # 只插一行（＝apps-script/LineHub.gs 裡 line_hub_apv_notify 那一行）
+BIND_FILE = 'ApvBind.js'           # 新增的檔（＝apps-script/ApvBind.gs）
+ATT = 'AttAlert.js'                # 整檔換（＝apps-script/AttAlert.gs；服務中那份必須是 origin/main 某一版）
+LH = 'LineHub.js'                  # 只插兩處（見檔頭）
+NEW_FILES = (NEW_FILE, BIND_FILE)
+TOUCHED = (NEW_FILE, BIND_FILE, ATT, LH)
+ATT_MAX_DIFF = 60                  # AttAlert.js 新舊差異行數上限（超過＝跟預期差太多，停）
+TEXT_ANCHOR = "var text = String(ev.message.text || '').trim();"      # 私訊攔截插在這行後面
+TEXT_NEXT = "if (text === '打卡' || LINE_HUB_TEXT_COMMANDS[text]"        # 攔截後面接的原有那行
+HOOK_KEY = 'apvBindTry_('
 HANDLER_KEY = 'line_hub_apv_notify:'
 ANCHOR_KEY = 'line_hub_dzy_remind_put:'   # 插在這一行的下一行（LINE_HUB_HANDLERS 表的最後一項）
 PUSH_EXT = ('.js', '.gs', '.json', '.html')
@@ -178,18 +188,85 @@ def resolve_source(ref, expect_apv):
         return False, [f'找不到 commit {ref}（先 git -C {REPO} fetch origin）'], None
     full = r.stdout.strip()
     apv = git_show(full, 'apps-script/ApvNotify.gs')
+    bind = git_show(full, 'apps-script/ApvBind.gs')
+    att = git_show(full, 'apps-script/AttAlert.gs')
     lh = git_show(full, 'apps-script/LineHub.gs')
-    if apv is None or lh is None:
-        return False, [f'{full[:12]} 讀不到 apps-script/ApvNotify.gs 或 LineHub.gs'], None
+    if apv is None or bind is None or att is None or lh is None:
+        return False, [f'{full[:12]} 讀不到 apps-script/ApvNotify.gs、ApvBind.gs、AttAlert.gs 或 LineHub.gs'], None
     lines = lh.decode('utf-8').splitlines(keepends=True)
     hits = [l for l in lines if l.lstrip().startswith(HANDLER_KEY)]
     if len(hits) != 1 or not hits[0].endswith('\n'):
         return False, [f'{full[:12]} 的 LineHub.gs 裡「{HANDLER_KEY}」要剛好一行（現在 {len(hits)} 行）'], None
-    if expect_apv and not sha1(apv).startswith(expect_apv.lower()):
-        return False, [f'{full[:12]} 的 ApvNotify.gs sha1 {sha1(apv)[:12]} ≠ --expect-apv {expect_apv}：來源不是你核對過的那一版'], None
-    msgs.append(f'來源 {full[:12]}：ApvNotify.gs sha1 {sha1(apv)[:12]}（{len(apv)} 位元組）；LineHub.gs 的處理那一行 {len(hits[0])} 字元、sha1 {sha1(hits[0].encode())[:12]}')
+    hook = extract_hook(lh)
+    if hook is None:
+        return False, [f'{full[:12]} 的 LineHub.gs 找不到私訊攔截（「{TEXT_ANCHOR}」後面到「{TEXT_NEXT}」前面，要有 {HOOK_KEY}）'], None
+    combo = sha1(apv + bind + att + b''.join([hits[0].encode(), hook.encode()]))   # 四個來源合起來的指紋：--expect-apv 比對它的前綴
+    if expect_apv and not combo.startswith(expect_apv.lower()):
+        return False, [f'{full[:12]} 的來源指紋 {combo[:12]} ≠ --expect-apv {expect_apv}：來源不是你核對過的那一版'], None
+    msgs.append(f'來源 {full[:12]}：ApvNotify.gs {sha1(apv)[:12]}（{len(apv.splitlines())} 行）、ApvBind.gs {sha1(bind)[:12]}（{len(bind.splitlines())} 行）、'
+                f'AttAlert.gs {sha1(att)[:12]}；LineHub.gs 處理那一行 sha1 {sha1(hits[0].encode())[:12]}、私訊攔截 {len(hook.splitlines())} 行 sha1 {sha1(hook.encode())[:12]}；來源指紋 {combo[:12]}')
     merged = run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', full, 'origin/main']).returncode == 0
-    return True, msgs, {'full': full, 'apv': apv, 'lh_line': hits[0], 'merged': merged}
+    return True, msgs, {'full': full, 'apv': apv, 'bind': bind, 'att': att, 'lh_line': hits[0], 'lh_hook': hook, 'merged': merged, 'fp': combo}
+
+
+def extract_hook(lh_bytes):
+    """ref 的 LineHub.gs 裡，夾在 TEXT_ANCHOR 那行與 TEXT_NEXT 那行之間的行（含換行）；要唯一、要含 apvBindTry_。找不到回 None。"""
+    lines = lh_bytes.decode('utf-8').splitlines(keepends=True)
+    a = [i for i, l in enumerate(lines) if l.strip() == TEXT_ANCHOR]
+    if len(a) != 1:
+        return None
+    j = next((k for k in range(a[0] + 1, min(a[0] + 12, len(lines))) if lines[k].lstrip().startswith(TEXT_NEXT)), None)
+    if j is None or j == a[0] + 1:
+        return None
+    block = ''.join(lines[a[0] + 1:j])
+    return block if HOOK_KEY in block else None
+
+
+def insert_hook(serving_lh, hook):
+    """把 hook（若干行）插進服務中 LineHub.js：TEXT_ANCHOR 那行（要唯一）的下一行，且下一行必須是 TEXT_NEXT。回 (新內容 bytes 或 None, 說明)。"""
+    txt = serving_lh.decode('utf-8')
+    if HOOK_KEY in txt:
+        return serving_lh, 'already'
+    lines = txt.splitlines(keepends=True)
+    a = [i for i, l in enumerate(lines) if l.strip() == TEXT_ANCHOR]
+    if len(a) != 1:
+        return None, f'服務中的 LineHub.js 找不到唯一的私訊錨點行「{TEXT_ANCHOR}」（找到 {len(a)} 行）'
+    i = a[0]
+    if i + 1 >= len(lines) or not lines[i + 1].lstrip().startswith(TEXT_NEXT):
+        return None, '私訊錨點行的下一行不是預期的「打卡」判斷（結構跟預期不同，不敢自動插）'
+    return (''.join(lines[:i + 1]) + hook + ''.join(lines[i + 1:])).encode('utf-8'), 'inserted'
+
+
+def patch_linehub(serving_lh, line, hook):
+    """兩處都插。回 (新內容或 None, 說明)。兩處都已經有＝'already'；只有一處有＝停（狀態不對）。"""
+    n1, h1 = insert_handler(serving_lh, line)
+    if n1 is None:
+        return None, h1
+    n2, h2 = insert_hook(n1, hook)
+    if n2 is None:
+        return None, h2
+    if (h1 == 'already') != (h2 == 'already'):
+        return None, '服務中的 LineHub.js 只有其中一處（處理行／私訊攔截）已經在：狀態不對，要人工看'
+    return n2, ('already' if h1 == 'already' else 'inserted')
+
+
+def att_base_check(serving_att, new_att):
+    """AttAlert.js 整檔換的前提：服務中那份必須是 origin/main 某一版 AttAlert.gs（不是別的分支的版本），且新舊差異行數 ≤ ATT_MAX_DIFF。
+    回 (ok, 說明)。"""
+    import difflib
+    r = run(['git', '-C', str(REPO), 'log', '--format=%H', 'origin/main', '--', 'apps-script/AttAlert.gs'])
+    match = None
+    for h in r.stdout.split():
+        b = git_show(h, 'apps-script/AttAlert.gs')
+        if b is not None and b == serving_att:
+            match = h; break
+    if match is None:
+        return False, '服務中的 AttAlert.js 不是 origin/main 上任何一版 AttAlert.gs（可能是別的分支的版本或線上手改過）：不整檔覆蓋，要人工看'
+    d = [l for l in difflib.unified_diff(serving_att.decode().splitlines(), new_att.decode().splitlines(), lineterm='', n=0) if l[:1] in '+-' and l[:3] not in ('+++', '---')]
+    add, rem = sum(1 for l in d if l[0] == '+'), sum(1 for l in d if l[0] == '-')
+    if len(d) > ATT_MAX_DIFF:
+        return False, f'AttAlert.js 新舊差 {len(d)} 行（上限 {ATT_MAX_DIFF}）：跟預期差太多'
+    return True, f'服務中 AttAlert.js＝origin/main 的 {match[:9]} 版；新版 +{add} −{rem} 行'
 
 
 def insert_handler(serving_lh, line):

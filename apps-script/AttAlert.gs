@@ -874,12 +874,18 @@ function attAlertOnEvent_(ev) {
   if (ev.type !== 'message') return false;
   if (!bound) return attAlertTryBind_(ev, gid);
   if (gid !== bound) return false;
+  // 簽核通知綁定指令（ApvBind.gs，2026-12-23；開關 APV_BIND_ON 沒開＝回 false、這裡什麼都沒變）：指令那一則的 replyToken 給綁定回覆用，
+  // 所以不往下帶出考勤提醒（寄放的原封不動，下一則群組訊息才帶）。
+  if (typeof apvBindTry_ === 'function' && apvBindTry_(ev, 'group')) return true;
   attAlertDeliver_(ev);
   return true;
 }
 function attAlertDeliver_(ev) {
   var p = attAlertProps_();
-  if (!p.getProperty('ATT_HAS_PENDING')) return;   // 沒有寄放內容：完全不讀試算表
+  if (!p.getProperty('ATT_HAS_PENDING')) {   // 沒有寄放內容：完全不讀試算表
+    if (typeof apvBindDeliverNoticesOnly_ === 'function') apvBindDeliverNoticesOnly_(ev);   // 簽核通知的私訊綁定公告（ApvBind.gs；開關沒開＝立刻回）
+    return;
+  }
   var evId = String(ev.webhookEventId || '');
   if (evId) {
     var ev0 = attAlertStateRead_(p, ATT_ALERT_ST_EVT);
@@ -909,15 +915,20 @@ function attAlertDeliver_(ev) {
 
   var verdict = 'pending';   // pending＝沒送出去、等下一句；delivered；unknown
   var hidden = [];
+  var notes = [];            // 簽核通知的私訊綁定公告（ApvBind.gs）：領走的，reply 沒成功要放回
+  var notesOk = false;
   try {
     var info = {};
     var msgs = attAlertCompose_(claimed, info);
+    // 公告排在考勤提醒之後、總數不超過 5 則；開關沒開（預設）＝ notes 永遠是空陣列，下面每個分支與原本逐字相同
+    if (Array.isArray(msgs) && typeof apvBindTakeNotices_ === 'function') notes = apvBindTakeNotices_(ATT_ALERT_MAX_MESSAGES - msgs.length);
     if (!Array.isArray(msgs) || !msgs.length) {
       if (Array.isArray(msgs)) verdict = 'superseded';   // 組出來是空的：這些列沒東西可講，改 superseded、不回話（旗標已清）
       else console.error('att-alert 日期錯誤，保留 pending');
+      if (notes.length) { var nc = attAlertReply_(ev.replyToken, notes); notesOk = nc >= 200 && nc < 300; }   // 沒考勤提醒可講但有公告：只帶公告
     } else {
-      var code = attAlertReply_(ev.replyToken, msgs);
-      if (code >= 200 && code < 300) { verdict = 'delivered'; hidden = attAlertHiddenIds_(claimed, msgs, info); }
+      var code = attAlertReply_(ev.replyToken, notes.length ? msgs.concat(notes) : msgs);
+      if (code >= 200 && code < 300) { verdict = 'delivered'; hidden = attAlertHiddenIds_(claimed, msgs, info); notesOk = true; }
       else if (code >= 400 && code < 500) verdict = 'pending';   // 明確失敗（replyToken 失效等）
       else if (code === 0) verdict = 'pending';                   // 根本沒送
       else verdict = 'unknown';
@@ -926,6 +937,7 @@ function attAlertDeliver_(ev) {
     console.error('att-alert 帶出例外，結果不明：' + e);
     verdict = 'unknown';
   }
+  if (notes.length && !notesOk) apvBindRestoreNotices_(notes);
   attAlertFinish_(claimed, eid, verdict, hidden);
   if (verdict === 'unknown') attAlertNotify_('考勤提醒帶出結果不明', '考勤異常提醒送出時逾時或出錯，不知道群組有沒有收到，不會自動重發，請到考勤管理確認。', 'unknown:' + claimed[0].run_date);
 }
