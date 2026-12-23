@@ -1,0 +1,90 @@
+{
+ "contract": "apv-notify-greet-v1",
+ "note": "表單簽核 LINE 私訊 v1.2：打卡端（mala-clock-in ApvNotify.gs）與管理系統（dzy-minikit）共用的「招呼語開頭」規則與範例。兩個 repo 各放一份，必須逐字相同（各自的測試比 sha256）。全部是假資料。不改 apv-notify-contract-v1.json（v 仍是 1，text 規則只放寬成超集合）。",
+ "rule": {
+  "oldHead": "【表單簽核】",
+  "greetFormat": "text 的第一行是招呼語、第二行以 head2 開頭",
+  "head2": "【待辦提醒】",
+  "greetMin": 1,
+  "greetMax": 40,
+  "greetLengthUnit": "JavaScript String.length（UTF-16 code unit）",
+  "greetForbidden": [
+   "換行以外也不准任何控制字元（U+0000–001F、007F–009F，含 tab、\\r）與零寬／方向控制字元（U+200B–200F、2028–202E、2060–2064、FEFF）",
+   "「【」「】」",
+   "http、://（不分大小寫）",
+   "整行只有空白"
+  ],
+  "greetFormatRequiresUrl": true,
+  "urlPrefix": "https://dzy.mozhuting.com/",
+  "textMax": 1000,
+  "unchanged": "舊開頭（【表單簽核】）規則逐字不變：不要求網址、其餘檢查同前；網址白名單、每月上限、6 小時去重、開關、綁定全部不變"
+ },
+ "accept": [
+  {
+   "name": "舊開頭照舊（逐字沿用 v1.1 範例）",
+   "text": "【表單簽核】有 1 張單輪到你簽\n・個人代墊｜某某店｜$1,250\n請到管理系統「表單簽核 → 待我簽」：\nhttps://dzy.mozhuting.com/#/approvals/sign"
+  },
+  {
+   "name": "舊開頭加招呼語（過渡格式，舊規則就過）",
+   "text": "【表單簽核】董事長您好，目前有以下事項等您處理：\n待辦：出勤申請 1 件\nhttps://dzy.mozhuting.com/#/todo"
+  },
+  {
+   "name": "招呼語在第一行",
+   "text": "執行長您好，目前有以下事項等您處理：\n【待辦提醒】表單簽核 2 張、出勤申請 3 件\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo"
+  },
+  {
+   "name": "招呼語剛好 40 字",
+   "text": "甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲\n【待辦提醒】表單簽核 2 張、出勤申請 3 件\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo"
+  },
+  {
+   "name": "招呼語 1 字",
+   "text": "您\n【待辦提醒】表單簽核 2 張、出勤申請 3 件\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo"
+  },
+  {
+   "name": "招呼語含標點與英數、第二行之後多段",
+   "text": "Chair 您好！(今日 12/24)\n【待辦提醒】出勤申請 1 件\n一、出勤申請（1 件）\n・加班｜範例單位｜12/23\nhttps://dzy.mozhuting.com/#/todo"
+  }
+ ],
+ "reject": [
+  {
+   "name": "招呼語 41 字",
+   "text": "甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲\n【待辦提醒】表單簽核 2 張、出勤申請 3 件\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo",
+   "why": "first line too long"
+  },
+  {
+   "name": "招呼語含網址",
+   "text": "請看 http://example.com 您好\n【待辦提醒】表單簽核 2 張、出勤申請 3 件\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo",
+   "why": "first line has http"
+  },
+  {
+   "name": "招呼語含「【」",
+   "text": "【公告】您好\n【待辦提醒】表單簽核 2 張、出勤申請 3 件\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo",
+   "why": "first line has bracket"
+  },
+  {
+   "name": "招呼語含 tab 控制字元",
+   "text": "您好\t請看\n【待辦提醒】表單簽核 2 張、出勤申請 3 件\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo",
+   "why": "control char in first line"
+  },
+  {
+   "name": "第二行不是【待辦提醒】",
+   "text": "執行長您好\n【表單簽核】表單簽核 2 張\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo",
+   "why": "second line prefix"
+  },
+  {
+   "name": "只有一行",
+   "text": "執行長您好 https://dzy.mozhuting.com/#/todo",
+   "why": "no second line"
+  },
+  {
+   "name": "沒有限定網址",
+   "text": "執行長您好\n【待辦提醒】表單簽核 2 張、出勤申請 3 件\n請到管理系統查看",
+   "why": "greet format needs url"
+  },
+  {
+   "name": "招呼語行是空白",
+   "text": "   \n【待辦提醒】表單簽核 2 張、出勤申請 3 件\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo",
+   "why": "blank first line"
+  }
+ ]
+}

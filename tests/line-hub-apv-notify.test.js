@@ -419,4 +419,99 @@ ok('契約：整批錯碼（off／unauthorized／bad_version／no_token／bad_in
   assert.deepStrictEqual(Array.from(seen).sort(), CONTRACT.item_results.slice().sort());
 });
 
+// ═══ v1.2 招呼語開頭（2026-12-23；董事長、執行長私訊第一行是招呼語；規則範例檔與 dzy-minikit 同名檔逐字相同）═══
+const GF = __dirname + '/fixtures/apv-notify-greet-v1.json';
+const GREET = JSON.parse(fs.readFileSync(GF, 'utf8'));
+const U1 = 'https://dzy.mozhuting.com/#/todo';
+const GT = (greet, tail) => greet + '\n【待辦提醒】表單簽核 1 張\n請到管理系統查看：\n' + (tail === undefined ? U1 : tail);
+const badText = (t) => { const m = make(); const r = m.call(req([item({ text: t })])); return { r, m }; };
+
+ok('招呼語規則檔 sha256 釘住（逐字等於 dzy-minikit 那一份）；契約 v1 檔沒動', () => {
+  assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(GF)).digest('hex'), '8d6fda6d181ee8fc4871dc66c9d72376aba414c77d2443c16f4fcec32a4c6c67');
+  assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(CF)).digest('hex'), '4da11d6b6354cc741b471c75620ddebfd11f90e371d7a6fd2eed55d2ac125e3a');
+  assert.strictEqual(GREET.contract, 'apv-notify-greet-v1'); assert.strictEqual(GREET.accept.length, 6); assert.ok(GREET.reject.length >= 6);
+});
+
+ok('招呼語規則檔的數字與程式常數一致（oldHead、head2、greetMax、textMax、urlPrefix）', () => {
+  const { sb } = make(), R = GREET.rule;
+  assert.strictEqual(R.oldHead, sb.APV_NOTIFY_TEXT_HEAD); assert.strictEqual(R.head2, sb.APV_NOTIFY_TEXT_HEAD2);
+  assert.strictEqual(R.greetMax, sb.APV_NOTIFY_GREET_MAX); assert.strictEqual(R.textMax, sb.APV_NOTIFY_TEXT_MAX);
+  assert.strictEqual(R.urlPrefix, sb.APV_NOTIFY_URL_PREFIX); assert.strictEqual(R.oldHead, CONTRACT.limits.textPrefix);
+});
+
+ok('招呼語範例檔：每個接受例照原樣送進 handler → sent、push 一次、送出的字與請求逐字相同', () => {
+  GREET.accept.forEach((c) => {
+    const m = make(); const r = m.call(req([item({ text: c.text })]));
+    assert.deepStrictEqual(r, { ok: true, results: [{ op: OP1, result: 'sent', http: 200 }] }, c.name);
+    assert.strictEqual(m.fetches.length, 1, c.name); assert.strictEqual(m.fetches[0].body.messages[0].text, c.text, c.name);
+  });
+});
+
+ok('招呼語範例檔：每個拒絕例 → bad_input、UrlFetch 0 次、名冊一本都沒開', () => {
+  GREET.reject.forEach((c) => {
+    const { r, m } = badText(c.text);
+    assert.deepStrictEqual(r, { ok: false, error: 'bad_input' }, c.name);
+    assert.strictEqual(m.fetches.length, 0, c.name); assert.strictEqual(m.opened.length, 0, c.name);
+  });
+});
+
+ok('招呼語長度：40 字過、41 字 bad_input；1 字過；全空白（含全形空白）bad_input', () => {
+  assert.strictEqual(make().call(req([item({ text: GT('乙'.repeat(40)) })])).ok, true);
+  assert.strictEqual(badText(GT('乙'.repeat(41))).r.error, 'bad_input');
+  assert.strictEqual(make().call(req([item({ text: GT('乙') })])).ok, true);
+  assert.strictEqual(badText(GT(' ')).r.error, 'bad_input'); assert.strictEqual(badText(GT('\u3000\u3000')).r.error, 'bad_input');
+  assert.strictEqual(badText('\n【待辦提醒】x\n' + U1).r.error, 'bad_input');             // 第一行是空的
+});
+
+ok('招呼語含換行以外的控制字元／零寬字元（tab、\\r、NUL、DEL、U+0085、零寬空白、行分隔、BOM、RLO）→ bad_input；一般標點與全形空白可以', () => {
+  ['\t', '\r', '\u0000', '\u007f', '\u0085', '\u200b', '\u2028', '\ufeff', '\u202e', '\u2060'].forEach((c) => {
+    const { r, m } = badText(GT('董事長' + c + '您好')); assert.strictEqual(r.error, 'bad_input', JSON.stringify(c)); assert.strictEqual(m.fetches.length, 0);
+  });
+  assert.strictEqual(badText('董事長您好\r\n【待辦提醒】x\n' + U1).r.error, 'bad_input');      // CRLF
+  assert.strictEqual(make().call(req([item({ text: GT('董事長\u3000您好！(12/24)、Hi') })])).ok, true);
+});
+
+ok('招呼語含「【」「】」或 http／://（大小寫混寫、全形冒號以外）→ bad_input', () => {
+  ['【', '】', 'http', 'HTTP', 'hTtPs://x', '://', 'a://b'].forEach((c) => assert.strictEqual(badText(GT('您好' + c)).r.error, 'bad_input', c));
+});
+
+ok('第二行規則：不是【待辦提醒】開頭（含前面多空白、多空行、改成【表單簽核】、只有一行）→ bad_input', () => {
+  ['您好\n 【待辦提醒】x\n' + U1, '您好\n\n【待辦提醒】x\n' + U1, '您好\n【表單簽核】x\n' + U1, '您好\n待辦提醒 x\n' + U1, '您好 【待辦提醒】x ' + U1, '您好\n' + U1].forEach((t) =>
+    assert.strictEqual(badText(t).r.error, 'bad_input', JSON.stringify(t)));
+});
+
+ok('招呼語格式一定要有限定網址：沒有網址、只有別的網址、一個合格＋一個不合格、合格網址用大小寫混寫 → bad_input；舊開頭不要求網址（照舊）', () => {
+  assert.strictEqual(badText(GT('您好', '請到管理系統查看')).r.error, 'bad_input');
+  assert.strictEqual(badText(GT('您好', 'https://example.com/x')).r.error, 'bad_input');
+  assert.strictEqual(badText(GT('您好', U1 + ' http://example.com/x')).r.error, 'bad_input');
+  assert.strictEqual(badText(GT('您好', U1 + '　HTTPS://evil.example/x')).r.error, 'bad_input');
+  assert.strictEqual(badText(GT('您好', 'http://dzy.mozhuting.com/x')).r.error, 'bad_input');
+  assert.strictEqual(make().call(req([item({ text: '【表單簽核】沒有網址也照舊可以送' })])).ok, true);
+});
+
+ok('招呼語格式也受 1000 字上限：剛好 1000 過、1001 bad_input', () => {
+  const head = '您好\n【待辦提醒】', tail = '\n' + U1;
+  const t1000 = head + 'x'.repeat(1000 - head.length - tail.length) + tail, t1001 = head + 'x'.repeat(1001 - head.length - tail.length) + tail;
+  assert.strictEqual(t1000.length, 1000); assert.strictEqual(t1001.length, 1001);
+  assert.strictEqual(make().call(req([item({ text: t1000 })])).ok, true); assert.strictEqual(badText(t1001).r.error, 'bad_input');
+});
+
+ok('舊格式逐字照舊：【表單簽核】開頭的各種寫法與 v1.1 結果相同（含沒有網址、後面有別的網址仍擋）', () => {
+  assert.strictEqual(make().call(req()).ok, true);                                                   // TEXT 本身
+  assert.strictEqual(badText('【表單簽核】請看 http://example.com').r.error, 'bad_input');
+  assert.strictEqual(badText('有單 ' + U1).r.error, 'bad_input');                                    // 沒有任何合格開頭
+  assert.strictEqual(badText('【表單簽核】請看 HTTPS://evil.example').r.error, 'bad_input');
+  assert.strictEqual(badText('【表單簽核').r.error, 'bad_input');                                      // 少一個括號不算舊開頭
+  assert.strictEqual(make().call(req([item({ text: '【表單簽核】董事長您好，目前有以下事項等您處理：\n待辦：出勤申請 1 件\n' + U1 })])).ok, true);   // 過渡格式
+});
+
+ok('新格式走同一套後續檢查：6 小時內同 op 第二次 dup、本月上限 0 → cap、名冊沒綁 LINE → no_line、回應不帶 userId', () => {
+  const t = GREET.accept[2].text, m = make();
+  assert.strictEqual(m.call(req([item({ text: t })])).results[0].result, 'sent'); assert.strictEqual(m.call(req([item({ text: t })])).results[0].result, 'dup'); assert.strictEqual(m.fetches.length, 1);
+  assert.strictEqual(make({ props: { APV_NOTIFY_MONTH_CAP: '0' } }).call(req([item({ text: t })])).results[0].result, 'cap');
+  assert.strictEqual(make().call(req([item({ text: t, to: [{ store: 'gf', emp_id: 'E902' }] })])).results[0].result, 'no_line');
+  assert.strictEqual(make({ props: { APV_NOTIFY_ON: '0' } }).call(req([item({ text: t })])).error, 'off');
+  assert.ok(!JSON.stringify(m.call(req([item({ text: t })]))).includes(UID.gf));
+});
+
 console.log('\n共 ' + n + ' 項全過');
