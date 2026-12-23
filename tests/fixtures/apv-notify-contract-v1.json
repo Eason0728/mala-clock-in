@@ -1,0 +1,55 @@
+{
+  "contract": "apv-notify-v1",
+  "note": "表單簽核「輪到你簽」LINE 私訊通知：mini（dzy-minikit）與光復打卡後端（mala-clock-in）共用的契約範例。v1.1（2026-12-23 行政群綁定）：每筆多 emp_no（DZY 編號，必填）、to 可為空陣列（沒有打卡對照的人：打卡端用 emp_no 查行政群綁定表）。兩個 repo 各放一份，必須逐字相同（各自的測試比 sha256）。全部是假資料。規格：dzy docs/approvals/line-notify-spec.md 第 A.2、A.3 節。",
+  "action": "line_hub_apv_notify",
+  "version": 1,
+  "request_example": {
+    "action": "line_hub_apv_notify",
+    "v": 1,
+    "svc_key": "FAKE-SVC-KEY-0123456789",
+    "items": [
+      {
+        "op": "0123456789abcdef0123456789abcdef",
+        "keys": ["f:APV-261223-004#1#2#DZY901", "f:APV-261223-005#1#0#DZY901"],
+        "emp_no": "DZY901",
+        "to": [{ "store": "hq", "emp_id": "HQ-09" }, { "store": "gf", "emp_id": "SA-12" }],
+        "text": "【表單簽核】有 2 張單輪到你簽（目前共 5 張待簽）\n・個人代墊｜範例單位｜$1,250\n・單位請款｜範例單位｜$32,000\n請到管理系統「表單簽核 → 待我簽」：\nhttps://dzy.mozhuting.com/#/approvals/sign"
+      }
+    ]
+  },
+  "limits": {
+    "items": { "min": 1, "max": 10 },
+    "keys": { "min": 1, "max": 20, "maxLen": 80 },
+    "to": { "min": 0, "max": 6 },
+    "empNoPattern": "^DZY\\d{3,4}$",
+    "opPattern": "^[0-9a-f]{32}$",
+    "textMax": 1000,
+    "textPrefix": "【表單簽核】",
+    "urlPrefix": "https://dzy.mozhuting.com/"
+  },
+  "stores": ["gf", "mztjs", "mztgf", "mztlzl", "mztmc", "mztrg", "mztwx", "hq", "cf"],
+  "item_results": ["sent", "dup", "no_line", "push_rejected", "quota", "cap", "push_error", "unreadable"],
+  "item_result_meaning": {
+    "sent": "push 回 200，或 LINE 回 409（同一個重試鍵已收過）→ 平台記 sent",
+    "dup": "這個 op 6 小時內已送成功 → 平台記 sent",
+    "no_line": "to 裡每一列都在職但沒綁 LINE，或都不在職、查無，且行政群綁定表用 emp_no 也查不到 → 平台記 no_line（不重試；同一把鍵不補發）",
+    "push_rejected": "LINE 回 400／403 → 平台記 rejected（不重試）",
+    "quota": "LINE 回 429 → 平台重試",
+    "cap": "本月已達 APV_NOTIFY_MONTH_CAP → 平台記 capped（不重試）",
+    "push_error": "5xx、逾時、例外 → 平台重試",
+    "unreadable": "該人的店名冊這次讀不到 → 平台重試"
+  },
+  "response_example": {
+    "ok": true,
+    "results": [
+      { "op": "0123456789abcdef0123456789abcdef", "result": "sent", "http": 200 }
+    ]
+  },
+  "batch_errors": ["off", "unauthorized", "bad_version", "unknown_action", "no_token", "bad_input"],
+  "batch_error_example": { "ok": false, "error": "off" },
+  "platform_mark_hub_codes": {
+    "no_tries_retry_in_30_min": ["hub_off", "hub_unauthorized", "hub_bad_version", "hub_unknown_action", "hub_not_configured", "hub_no_token"],
+    "normal_retry": ["hub_timeout", "hub_network", "hub_bad_response", "hub_bad_input"]
+  },
+  "response_must_not_contain": ["userId", "user_id", "line_user_id", "name", "roster"]
+}
