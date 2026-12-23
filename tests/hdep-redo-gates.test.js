@@ -37,6 +37,7 @@ let MAIN_GS = null;
 try { MAIN_GS = cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { MAIN_GS = null; }
 if (!MAIN_GS) { console.log('✗ 讀不到 ' + BASE + ' 的 Payroll.gs（不跳過，跳過會假綠燈）'); console.log('\n❌ hdep-redo-gates：0 過、1 錯'); process.exit(1); }
 const NOW_GS = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
+const NOW_CMP = require('./helpers/strip-fx1223-pay1')(NOW_GS);   // 2026-12-23 薪資 PAY-1（特休折算備註、x.5 進位）先拿掉再跟 main 比：由 tests/fx1223-pay1.test.js 守
 eq([/payRedoLock_/.test(MAIN_GS), /payHchgList_/.test(MAIN_GS), /payRedoLock_/.test(NOW_GS), /payHchgList_/.test(NOW_GS)], [true, false, true, true], '對照基準 ' + BASE + ' 有 #329 鎖月擋、沒有 #332 健保確認；本版兩道都有');
 
 /* 場景沿用 tests/redo-lock.test.js（美村計薪：代號甲＝美村 01＋總部 HQ-16；12/2 跨店重疊、12/4 加班單沒算進核定） */
@@ -83,7 +84,7 @@ function scene(ym, o) {
 }
 function env(sc, opt) {
   opt = opt || {};
-  const s = load({ data: J(sc.data), clock: {}, today: opt.today || '2027-01-03', props: opt.props || {}, payrollSrc: opt.src });
+  const s = load({ data: J(sc.data), clock: {}, today: opt.today || '2027-01-03', props: opt.props || {}, payrollSrc: opt.src || NOW_CMP });
   s.__CK = J(sc.clock);
   vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)};
     payClockRead = function (store, sheet) {

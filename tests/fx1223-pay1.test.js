@@ -187,5 +187,15 @@ console.log('\n══ #8 遲到、早退按分鐘扣 x.5 元進位 ══');
   eq('8-7 遲到掃描（基數 × 1～60 分）：全部等於精確四捨五入', [wrong, ex], [0, null]);
 }
 
+console.log('\n══ 拿掉本修正後跟改版前逐位元組相同（別支「跟舊基準比」的測試靠 helpers/strip-fx1223-pay1）══');
+{
+  const fs = require('fs'), path = require('path'), cp = require('child_process');
+  const NOW = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
+  let base = null; try { base = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', '3e10a07:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
+  const strip = require('./helpers/strip-fx1223-pay1');
+  eq('S-1 Payroll.gs 拿掉本修正後跟 3e10a07 逐位元組相同', !!base && strip(NOW) === base, true);
+  eq('S-2 已經是舊寫法＝原樣回傳', !!base && strip(base) === base, true);
+}
+
 console.log('\n' + (fail ? '❌' : '✅') + ' PAY-1 特休折算＋x.5 元進位：' + pass + ' 過、' + fail + ' 失敗');
 process.exit(fail ? 1 : 0);
