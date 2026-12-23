@@ -35,8 +35,9 @@ function direct(sc, evList) {
   };
   const pb = pms.concat(sb.breakBlocksFor_(pms.slice().sort((a, b) => a.startMs - b.startMs), segs, bw));
   const sum = (g) => g.reduce((a, x) => a + x, 0);
-  const rule = pb.some((p) => { const g = gapsOf(p); return !!g && g.length > 0 && g.every((x) => x <= 15) && sum(g) <= 15; })
-    || pb.some((p) => { const g = gapsOf(p); return !!g && segs.filter((s) => s.inMs != null && s.outMs != null && Math.min(p.endMs, s.outMs) - Math.max(p.startMs, s.inMs) > 0).length >= 2 && g.length === 0; });
+  const inDay = (p) => { const d0 = Math.floor((p.startMs + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000; return p.startMs >= d0 + 6 * 3600000 && p.endMs <= d0 + 86400000; };      // 12/24 B02：跨午夜／06:00 前開始＝不接
+  const rule = pb.filter(inDay).some((p) => { const g = gapsOf(p); return !!g && g.length > 0 && g.every((x) => x <= 15) && sum(g) <= 15; })
+    || pb.filter(inDay).some((p) => { const g = gapsOf(p); return !!g && segs.filter((s) => s.inMs != null && s.outMs != null && Math.min(p.endMs, s.outMs) - Math.max(p.startMs, s.inMs) > 0).length >= 2 && g.length === 0; });
   const cumOnly = pb.some((p) => { const g = gapsOf(p); return !!g && g.length > 1 && g.every((x) => x <= 15) && sum(g) > 15; });
   if (typeof sb.shortGapChain_ === 'function') {
     const full = segs.filter((s) => s.inMs != null && s.outMs != null);

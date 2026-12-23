@@ -3408,6 +3408,10 @@ function gapLateSpan_(p, fullSegs, breakWindow) {
  *     兩個條件都成立才把這段核定時段的打卡整串接起來：①每一個空檔 15 分鐘以內（含 15 分）②這段核定時段裡空檔加起來 15 分鐘以內（含 15 分）。
  *     接起來時：上班卡用最早的、下班卡用最晚的；遲到＝最早上班卡比核定開始晚的分鐘、早退＝最晚下班卡比核定結束早的分鐘；
  *     中間空檔不記遲到（規則甲已取消），每一段都算用掉（不標「有多出的打卡段」）。
+ *   分鐘精度：打卡時間在核定、夜間重算之前就已截成「時:分」（dayPunchSegments／hmToMs，系統各處都以分鐘為準，這包不動），
+ *     所以兩個條件都是「以分鐘計、秒數捨去後 ≤15 分」：12:00:00 下班、12:15:59 上班＝15 分＝可接；10:07:40、11:08:40 那種＝7＋8＝15 分＝可接（12/24 外部審查 B01，主管不接受再改）。
+ *   核定時段跨過午夜、或在凌晨 06:00 以前開始 → 不接（12/24 外部審查 B02）：打卡段照上班卡的日期歸屬（dayPunchSegments），
+ *     隔天才打上班卡的那段（例 22:00–翌日 02:00 的 00:15 上班）會被歸到隔天，這裡拿不全，累計會少算；拿不全就不接，整段照改之前。
  *   任一條不成立、或有空檔碰到規定不打卡的休息帶（央廚 12–13、總部 14–15，那種日子照休息帶既有的比法）→ 整段照改之前
  *     （只拿重疊最多那段比、其他段標「有多出的打卡段」），跟改之前逐字相同；不做「接到剛好 15 分為止」的部分接法。
  *   段號、「第N段下班無打卡」的配對仍用重疊最多的那一段（matchedIdx 不變）。中途離開比照遲到（gapLate）開著時走 gapLateSpan_，這裡不管。
@@ -3419,8 +3423,11 @@ function gapLateSpan_(p, fullSegs, breakWindow) {
 // var（不是 const）：測試拿改動前的版本逐筆對照時設成 -1＝整條關掉（跟改之前逐字相同），見 tests/b1-short-gap.test.js；正式環境不要改
 var SHORT_GAP_JOIN_MS = 15 * 60000;      // ①單次空檔上限
 const SHORT_GAP_TOTAL_MS = 15 * 60000;   // ②同一段核定時段裡空檔累計上限（主管 12/24）
+const SHORT_GAP_DAY_FROM_MS = 6 * 3600000;   // 核定時段要在同一個台北日 06:00 以後開始、當天 24:00 以前結束（打卡段才拿得全，同 LONE_EARLY_OUT_HM）
 function shortGapChain_(p, fullSegs, bestIdx, breakWindow) {
   if (!(SHORT_GAP_JOIN_MS >= 0)) return null;
+  const d0 = Math.floor((p.startMs + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;      // 核定開始那天的台北 00:00
+  if (p.startMs < d0 + SHORT_GAP_DAY_FROM_MS || p.endMs > d0 + 86400000) return null;
   const hit = fullSegs.map(function (s, i) { return { s: s, i: i }; })
     .filter(function (x) { return Math.min(p.endMs, x.s.outMs) - Math.max(p.startMs, x.s.inMs) > 0; })
     .sort(function (a, b) { return a.s.inMs - b.s.inMs || a.s.outMs - b.s.outMs; });
@@ -4100,7 +4107,7 @@ function lateLeadSearchAt_(date, st0, periods, reqRows, empId, eventRows, apprAt
   const mine = (eventRows || []).filter(function (e) {
     if (String(e.emp_id) !== String(empId) || tsMs(e.ts) > t || String(e.status) !== 'ok') return false;      // 只有成功入帳的卡會進配對（pairShifts）
     const dd = tsDateStr(e.ts);
-    return dd === date || (dd === next && tsHm(e.ts) <= LONE_EARLY_OUT_HM);      // 這天的卡（含跨夜到隔天 06:00 的下班卡）
+    return dd === date || (dd === next && e.type === 'out' && tsHm(e.ts) <= LONE_EARLY_OUT_HM);      // 這天的卡（含跨夜到隔天 06:00 的下班卡；隔天凌晨的上班卡不算，12/24 外部審查）
   });
   if (!mine.length || mine.length > 8) return null;
   for (let k = 1; k <= Math.min(LATE_LEAD_DROP_MAX_, mine.length); k++) {
