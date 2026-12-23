@@ -10,7 +10,7 @@ vm.createContext(sb);
 vm.runInContext([constOf('LONE_CARD_NEAR_MS'), constOf('NO_PUNCH_NOTE'), constOf('NOT_RECORDED_NOTE'), constOf('TRIP_NOTE'), constOf('SEG_MISS_OUT'), constOf('SEG_MISS_IN'),
   constOf('MISSING_GROUP_PREFIX'), constOf('SEG_FORGOT_OUT'), constOf('SEG_FORGOT_IN'), constOf('SEG_NUM_ZH'), code.match(/^function segMissNote.*$/m)[0],
   'function gapExplainedByBreak(a,b,w){return !!w&&a<w.endMs&&b>w.startMs;}',
-  code.match(/^var SHORT_GAP_JOIN_MS = .*$/m)[0], pick(code, 'shortGapChain_'),      // 2026-12-23 B1：computeApprovalStatus 會叫 shortGapChain_
+  code.match(/^var SHORT_GAP_JOIN_MS = .*$/m)[0], code.match(/^const SHORT_GAP_TOTAL_MS = .*$/m)[0], pick(code, 'shortGapChain_'),      // 2026-12-23 B1：computeApprovalStatus 會叫 shortGapChain_
   pick(code, 'loneCardsForPeriods_'), pick(code, 'breakBlocksFor_'), pick(code, 'computeApprovalStatus'), pick(payroll, 'payMissingCards'),
   'var __c=computeApprovalStatus,__m=payMissingCards;'].join('\n'), sb);
 

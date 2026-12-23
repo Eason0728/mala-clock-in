@@ -5,9 +5,10 @@
  *   另外照營運系統預填（fixtures/storeops-core-calc.js corePeriods）的時段再核一次；最後的打卡直接叫 computeApprovalStatus 6 種參數組合。
  * 斷言（差異只能出現在 B1、F4 兩種情境）：
  *   D1 改之前 vs 改之後（B1 關）：只有 F4 那種日子不同——核定當下套新規則、有晚入帳的卡、核定回應一字不差，只差夜間重算的狀態，而且改之後＝新規則對當下打卡的結果。
- *   D2 改之後 B1 開 vs 關：不同的日子全部是 B1 那種日子（某段核定時段裡有兩段打卡、空檔 15 分內被接成一串）；擋不擋、擋的規則一樣；
+ *   D2 改之後 B1 開 vs 關：不同的日子全部是 B1 那種日子（某段核定時段裡有兩段以上打卡、每個空檔 15 分內而且合計 15 分內，被接成一串）；擋不擋、擋的規則一樣；
  *      遲到、早退分鐘、「有多出的打卡段」只會變少不會變多。
  *   D3 主線可核的新版一定可核：改之前核得過的，改之後一定核得過。
+ *   D6 程式判的 B1 日子＝照主管 12/24 白話規則自己算的（不叫程式）；D7 每個空檔都 ≤15 但合計 >15 的日子（不是 B1 日子時）跟 B1 關掉逐字相同。
  *   D4 卡片遲到＝打卡端遲到：照預填核定、主管沒填遲到時，改之後卡片（預填 late）跟打卡端狀態的遲到不一樣的日子，改之前也一定不一樣（不新增不一致）。
  * 種子 FX_SEEDS（逗號分隔，預設 20261223,1223,777）、每個種子幾位同仁 FX_EMPS（預設 14）。差異清單印在最後（PR 說明照抄）。名字、工號一律假的。 */
 'use strict';
@@ -34,7 +35,7 @@ function month(seed, nEmp) {
     for (let day = 1; day <= 30; day++) {
       if (rnd() < 0.15) continue;      // 休假
       const date = '2026-12-' + String(day).padStart(2, '0');
-      const kind = pick(['normal', 'normal', 'normal', 'short', 'short', 'fragS', 'fragE', 'mid', 'long', 'late', 'early', 'lead', 'lead', 'leadMiss', 'leadMiss', 'loneIn', 'loneOut', 'brkSeg', 'shortLate']);
+      const kind = pick(['normal', 'normal', 'normal', 'short', 'short', 'fragS', 'fragE', 'mid', 'long', 'late', 'early', 'lead', 'lead', 'leadMiss', 'leadMiss', 'loneIn', 'loneOut', 'brkSeg', 'shortLate', 'multi', 'multi']);
       let segs = [];
       const a0 = per[0][0], z0 = per[per.length - 1][1];
       const jit = () => ri(-8, 8);
@@ -44,6 +45,12 @@ function month(seed, nEmp) {
         segs = per.map(([a, b]) => [a + late + (late ? 0 : jit()), b + jit()]);
         const k = ri(0, segs.length - 1), [a, b] = segs[k], x = ri(a + 30, Math.max(a + 31, b - 30)), g = rnd() < 0.8 ? ri(1, 15) : ri(16, 20);
         if (x + g < b - 5) segs.splice(k, 1, [a, x], [x + g, b]);
+      } else if (kind === 'multi') {      // 同一段班出去好幾次（2–4 次、每次 4–12 分；合計常常超過 15）——主管 12/24 累計門檻
+        segs = per.map(([a, b]) => [a + jit(), b + jit()]);
+        const k = ri(0, segs.length - 1), [a, b] = segs[k], n = ri(2, 4), w = (b - a) / (n + 1), parts = [];
+        let s0 = a;
+        for (let j = 1; j <= n; j++) { const x = Math.round(a + j * w) + ri(-10, 10), g = ri(4, 12); parts.push([s0, x]); s0 = x + g; }
+        if (s0 < b - 5) { parts.push([s0, b]); segs.splice(k, 1, ...parts); }
       } else if (kind === 'fragS') { const t = a0 - ri(3, 20); segs = [[t, a0 + ri(1, 6)], [a0 + ri(8, 16), per[0][1] + jit()]].concat(per.slice(1).map(([a, b]) => [a + jit(), b + jit()])); }
       else if (kind === 'fragE') { segs = per.slice(0, -1).map(([a, b]) => [a + jit(), b + jit()]).concat([[per[per.length - 1][0] + jit(), z0 - ri(5, 16)], [z0 - ri(1, 4), z0 + ri(2, 15)]]); }
       else if (kind === 'mid' || kind === 'long') {
@@ -124,12 +131,19 @@ const J = JSON.stringify;
 const marks = (st) => String(st || '').split('、').reduce((o, x) => { let g; if ((g = /^遲到(\d+)分$/.exec(x))) o.l += Number(g[1]); else if ((g = /^早退(\d+)分$/.exec(x))) o.e += Number(g[1]); else if (x === '有多出的打卡段') o.x++; return o; }, { l: 0, e: 0, x: 0 });
 const sysLate = (st) => marks(st).l;
 const fields = (r) => ({ ap: r.flow.ap, trig: r.flow.trig, st: r.flow.st, st2: r.flow.st2, fixed: r.flow.fixed, nightNew: r.flow.nightNew, fresh: r.flow.fresh, freshOk: r.flow.freshOk, trigNow: r.flow.trigNow, cas: r.cas, thr: r.flow.throw });
-const cnt = { days: all.length, sched: 0, prefill: 0, b1hit: 0, late: 0, trigOk: 0, apOk: 0 };
+const cnt = { days: all.length, sched: 0, prefill: 0, b1hit: 0, cumOnly: 0, late: 0, trigOk: 0, apOk: 0 };
+const d6bad = [], d7bad = [], d8bad = [];
+let d8n = 0;
 const d1bad = [], d1f4 = [], d2bad = [], d2b1 = [], d3bad = [], d4new = [], d4base = [], d4now = [], ex = { b1: [], f4: [] };
 all.forEach((sc, i) => {
   const a = A[i], b = B[i], c = C[i];
   cnt[sc.src]++;
   if (b.b1) cnt.b1hit++;
+  if (b.cumOnly) cnt.cumOnly++;
+  if (b.b1 !== b.rule) d6bad.push(i);
+  if (b.cumOnly && !b.b1 && J(fields(b)) !== J(fields(c))) d7bad.push(i);
+  // D8：核定套「上午整段沒到改算遲到」（LATE_LEAD_FROM）的列：核定寫入跟改之前逐字相同；夜間重算只有 F4 那種日子可以不同（D1 管）
+  if (a.flow.trig === true || b.flow.trig === true) { d8n++; if (a.flow.trig !== b.flow.trig || J(a.flow.ap) !== J(b.flow.ap)) d8bad.push(i); }
   if ((sc.after || []).some((x) => sc.date + 'T' + x[0] + ':00' <= sc.approveAt)) cnt.late++;
   if (c.flow.ap && c.flow.ap.ok) { cnt.apOk++; if (c.flow.trig) cnt.trigOk++; }
   // D1：改之前 vs 改之後（B1 關）
@@ -160,7 +174,10 @@ all.forEach((sc, i) => {
 });
 fs.rmSync(base, { recursive: true, force: true });
 show('D0', '天數（照班表核／照預填核）、B1 那種日子、有晚入帳卡的日子、核得過的、其中核定套新規則的（種子 ' + seeds.join(',') + '，每種子 ' + nEmp + ' 位同仁×一個月）', cnt);
-check('D0b', '語料有涵蓋到（每個種子）：B1 那種日子至少 35、晚入帳卡至少 35、核定套新規則且核得過至少 8', [cnt.b1hit >= 35 * seeds.length, cnt.late >= 35 * seeds.length, cnt.trigOk >= 8 * seeds.length], [true, true, true]);
+check('D0b', '語料有涵蓋到（每個種子）：B1 那種日子至少 35、累計超過 15 那種至少 20、晚入帳卡至少 35、核定套新規則且核得過至少 8', [cnt.b1hit >= 35 * seeds.length, cnt.cumOnly >= 20 * seeds.length, cnt.late >= 35 * seeds.length, cnt.trigOk >= 8 * seeds.length], [true, true, true, true]);
+check('D6', '程式判的 B1 日子＝照主管 12/24 白話規則自己算的（每個空檔 ≤15、合計 ≤15、不碰休息帶）', d6bad.slice(0, 5).map((i) => [all[i].seed, all[i].emp, all[i].date, all[i].kind, all[i].src, B[i].b1, B[i].rule]), []);
+check('D8', '核定套「上午整段沒到改算遲到」的列（' + d8n + ' 天次）：會不會套、核定回應跟改之前逐字相同', d8bad.slice(0, 5).map((i) => [all[i].seed, all[i].emp, all[i].date, all[i].kind, all[i].src, A[i].flow.ap && A[i].flow.ap.st, B[i].flow.ap && B[i].flow.ap.st]), []);
+check('D7', '每個空檔都 ≤15 但合計 >15 的日子（沒有別段核定時段算 B1）：跟 B1 關掉逐字相同', d7bad.slice(0, 5).map((i) => [all[i].seed, all[i].emp, all[i].date, all[i].kind, all[i].src]), []);
 check('D1', '改之前 vs 改之後（B1 關）：不同的只有 F4 那種日子（核定套新規則、有晚入帳的卡、核定回應一樣、夜間＝新規則對當下打卡）',
   d1bad.slice(0, 5).map((i) => [all[i].seed, all[i].emp, all[i].date, all[i].src, A[i].flow.ap && A[i].flow.ap.st, A[i].flow.st, C[i].flow.st, C[i].flow.nightNew]), []);
 check('D2', 'B1 開 vs 關：不同的全部是 B1 那種日子、擋不擋一樣、遲到早退與「有多出的打卡段」只少不多',

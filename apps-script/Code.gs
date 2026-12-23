@@ -3400,36 +3400,42 @@ function gapLateSpan_(p, fullSegs, breakWindow) {
   });
   return { idx: hit.map(function (x) { return x.i; }), inMs: hit[0].s.inMs, outMs: maxOut, gapMs: gapMs };
 }
-/* 同一段核定時段裡兩段打卡、中間短空檔（2026-12-23 全系統驗證考勤 B1；主管 12/23「照推薦處理」：打卡端跟營運系統預填一致，短空檔併起來再比）。
+/* 同一段核定時段裡兩段打卡、中間短空檔（2026-12-23 全系統驗證考勤 B1；主管 12/23「照推薦處理」，12/24 定門檻）。
  *   起因：原本每段核定時段只拿重疊最多的那一段打卡比，中午出去 10 分鐘（09:00–12:00、12:10–17:00，核定 09–17）記成「遲到190分」，
  *   開頭在交班時短暫離開（08:45–09:02、09:14–17:00）記「遲到14分」、下班前出去一下（09:00–16:45、16:56–17:10）記「早退15分」——人其實在班表開始、結束時都在。
- *   規則（白話）：跟這段核定時段有重疊的完整打卡段（上班卡＋下班卡）照時間排，前一段下班卡到下一段上班卡的空檔 15 分鐘以內（含 15 分；
- *     ＝營運系統 core-calc.js 對齊邊界的 TOL）就接成同一串；重疊最多的那段所在的那一串，上班卡用這串最早的、下班卡用這串最晚的，
- *     遲到＝最早上班卡比核定開始晚的分鐘、早退＝最晚下班卡比核定結束早的分鐘；中間空檔不記遲到（規則甲已取消），這串每一段都算用掉（不標「有多出的打卡段」）。
- *   不接（照改之前：只拿重疊最多那段比、其他段標「有多出的打卡段」）：空檔超過 15 分；空檔碰到規定不打卡的休息帶（央廚 12–13、總部 14–15，那種日子照休息帶既有的比法）。
+ *   主管 12/24 原話：「班中間離開，單次 15 分鐘以內，而且同一段班累計離開也在 15 分鐘以內，才不記遲到早退；超過就照舊記遲到早退，並提醒主管有多出的打卡段。」
+ *   規則（白話）：跟這段核定時段有重疊的完整打卡段（上班卡＋下班卡）照時間排，算每個空檔（前一段下班卡到下一段上班卡；重疊的不算空檔）。
+ *     兩個條件都成立才把這段核定時段的打卡整串接起來：①每一個空檔 15 分鐘以內（含 15 分）②這段核定時段裡空檔加起來 15 分鐘以內（含 15 分）。
+ *     接起來時：上班卡用最早的、下班卡用最晚的；遲到＝最早上班卡比核定開始晚的分鐘、早退＝最晚下班卡比核定結束早的分鐘；
+ *     中間空檔不記遲到（規則甲已取消），每一段都算用掉（不標「有多出的打卡段」）。
+ *   任一條不成立、或有空檔碰到規定不打卡的休息帶（央廚 12–13、總部 14–15，那種日子照休息帶既有的比法）→ 整段照改之前
+ *     （只拿重疊最多那段比、其他段標「有多出的打卡段」），跟改之前逐字相同；不做「接到剛好 15 分為止」的部分接法。
  *   段號、「第N段下班無打卡」的配對仍用重疊最多的那一段（matchedIdx 不變）。中途離開比照遲到（gapLate）開著時走 gapLateSpan_，這裡不管。
  *   上午整段沒到改算遲到（lateLeadOf_）那種日子的其餘段照改之前（營運系統卡片照抄舊比法，見 computeApprovalStatus 呼叫處）。
- *   手算（核定 09:00–17:00、沒有休息帶）：08:45–09:02＋09:14–17:00＝正常｜09:00–16:45＋16:56–17:10＝正常｜09:00–12:00＋12:10–17:00＝正常｜
- *     09:00–12:00＋12:15–17:00（剛好 15 分）＝正常｜09:20–12:00＋12:05–16:50＝遲到20分、早退10分｜09:00–12:00＋12:16–17:00（16 分）＝照舊 遲到196分、有多出的打卡段。
- *   回 { idx:[fullSegs 的 index], inMs, outMs } 或 null（重疊最多那段沒有接到別段＝照改之前）。 */
+ *   手算（核定 09:00–17:00、沒有休息帶）：08:45–09:02＋09:14–17:00＝正常｜09:00–12:00＋12:10–17:00＝正常｜09:00–12:00＋12:15–17:00（剛好 15 分）＝正常｜
+ *     09:00–12:00＋12:16–17:00（16 分）＝照舊 遲到196分、有多出的打卡段｜09:20–12:00＋12:05–16:50＝遲到20分、早退10分｜
+ *     出去兩次各 7 分（累計 14）＝正常｜兩次各 8 分（累計 16）＝照舊｜五次各 15 分（累計 75）＝照舊 遲到315分、有多出的打卡段。
+ *   回 { idx:[fullSegs 的 index], inMs, outMs } 或 null（不接＝照改之前）。bestIdx 留著給呼叫端對照，接起來時一定在裡面。 */
 // var（不是 const）：測試拿改動前的版本逐筆對照時設成 -1＝整條關掉（跟改之前逐字相同），見 tests/b1-short-gap.test.js；正式環境不要改
-var SHORT_GAP_JOIN_MS = 15 * 60000;
+var SHORT_GAP_JOIN_MS = 15 * 60000;      // ①單次空檔上限
+const SHORT_GAP_TOTAL_MS = 15 * 60000;   // ②同一段核定時段裡空檔累計上限（主管 12/24）
 function shortGapChain_(p, fullSegs, bestIdx, breakWindow) {
   if (!(SHORT_GAP_JOIN_MS >= 0)) return null;
   const hit = fullSegs.map(function (s, i) { return { s: s, i: i }; })
     .filter(function (x) { return Math.min(p.endMs, x.s.outMs) - Math.max(p.startMs, x.s.inMs) > 0; })
     .sort(function (a, b) { return a.s.inMs - b.s.inMs || a.s.outMs - b.s.outMs; });
   if (hit.length < 2) return null;
-  const chains = [];
-  hit.forEach(function (x) {
-    const c = chains[chains.length - 1];
-    const gap = c ? x.s.inMs - c.outMs : null;
-    if (c && gap <= SHORT_GAP_JOIN_MS && !(gap > 0 && gapExplainedByBreak(c.outMs, x.s.inMs, breakWindow))) {
-      c.idx.push(x.i); if (x.s.outMs > c.outMs) c.outMs = x.s.outMs;
-    } else chains.push({ idx: [x.i], inMs: x.s.inMs, outMs: x.s.outMs });
-  });
-  const mine = chains.filter(function (c) { return c.idx.indexOf(bestIdx) !== -1; })[0];
-  return mine && mine.idx.length > 1 ? mine : null;
+  let outMs = hit[0].s.outMs, totalMs = 0;
+  for (let k = 1; k < hit.length; k++) {
+    const x = hit[k].s, gap = x.inMs - outMs;
+    if (gap > 0) {
+      if (gap > SHORT_GAP_JOIN_MS || gapExplainedByBreak(outMs, x.inMs, breakWindow)) return null;
+      totalMs += gap;
+    }
+    if (x.outMs > outMs) outMs = x.outMs;
+  }
+  if (totalMs > SHORT_GAP_TOTAL_MS) return null;
+  return { idx: hit.map(function (x) { return x.i; }), inMs: hit[0].s.inMs, outMs: outMs };
 }
 /* gapLate（2026-11-20 Eason 第 11 題 B「二段班中途離開又回來，比照遲到記」；呼叫端照日期決定，Requests.gs reqGapLateOn_）：
  *   一段核定時段蓋過兩段以上的完整打卡段（中間有下班卡、又打上班卡回來）→ 中間沒打卡的空檔照「遲到」記，
