@@ -276,6 +276,82 @@ try:
                 ok('7 手機 %s：門市列一張卡、欄位都在畫面內、不用左右捲' % lab, m['fit'] and m['inputsFit'], m)
                 pg.context.close()
 
+        # ═══ 3b 門市表重畫不丟狀態（2026-12-23 追加）：顯示試算表 ID、展開更多設定，移除／新增別列後仍在；離開分頁回來全部遮住 ═══
+        if not BEFORE:
+            def st_state(fr):   # 每列：{shown:輸入框是否可見, open:更多設定是否展開, id:輸入框裡的字}
+                return fr.evaluate("""()=>[...document.querySelectorAll('#storeTbl .st-grp')].map(g=>{ const w=g.querySelector('.st-ss'), i=w.querySelector('input'), d=g.querySelector('tr.st-det');
+                    return {shown:!w.classList.contains('masked')&&i.offsetParent!==null, open:!d.hidden, id:i.value, btn:w.querySelector('.st-ssbtn').textContent.trim(), nm:g.querySelector('.st-nm input').value}; })""")
+            def st_open_show(fr, i):
+                g = fr.locator('#storeTbl .st-grp').nth(i)
+                if g.locator('tr.st-det[hidden]').count(): g.locator('.st-more').click()
+                g.locator('.st-ssbtn').click()
+            def st_rm(fr, i): fr.locator('#storeTbl .st-grp').nth(i).locator('.st-rm button').click()
+            visible = "()=>document.getElementById('storeCard').innerText"
+            # (1) 第 2 家按顯示→移除第 1 家→原第 2 家（現在是第 1 列）仍顯示，沒有別家被打開
+            pg, fr, errs = open_page(1166, 'cfg'); st_open_show(fr, 1); st_rm(fr, 0); pg.wait_for_timeout(150)
+            S = st_state(fr)
+            ok('7b (1) 第 2 家按顯示→移除第 1 家：原第 2 家仍顯示、值沒變、只有它顯示', len(S) == 2 and S[0]['nm'] == '示範二店' and S[0]['shown'] and S[0]['id'] == SHEET1 and not S[1]['shown'], S)
+            ok('7b (1) 原第 3 家的 ID 沒被露出（遮住時畫面文字不含）', SHEET2 not in fr.evaluate(visible), '')
+            pg.context.close()
+            # (2) 第 1 家按顯示→移除第 1 家→沒有任何一家是顯示
+            pg, fr, errs = open_page(1166, 'cfg'); st_open_show(fr, 0); st_rm(fr, 0); pg.wait_for_timeout(150)
+            S = st_state(fr)
+            ok('7b (2) 第 1 家按顯示→移除第 1 家：剩下兩家全部遮住', len(S) == 2 and not any(x['shown'] for x in S) and all(x['btn'] == '顯示／修改' for x in S), S)
+            t = fr.evaluate(visible)
+            ok('7b (2) 畫面文字不含任何完整 ID', SHEET1 not in t and SHEET2 not in t and 'DEMO-SHEET' not in t, '')
+            pg.context.close()
+            # (3) 第 2 家按顯示並打字（不離開欄位）→ 用程式呼叫 addStoreRow（不經滑鼠、不會觸發 blur）新增一家 → 字還在，存檔 payload 含新值
+            pg, fr, errs = open_page(1166, 'cfg'); st_open_show(fr, 1)
+            inp = fr.locator('#storeTbl .st-grp').nth(1).locator('.st-ss input'); inp.click(); inp.fill('DEMO-SHEET-ID-FAKE-TYPED-9999')
+            fr.evaluate("addStoreRow()"); pg.wait_for_timeout(150)
+            S = st_state(fr)
+            ok('7b (3) 打字不離開欄位時新增一家：字還在輸入框、仍是顯示、新列在最後', len(S) == 4 and S[1]['shown'] and S[1]['id'] == 'DEMO-SHEET-ID-FAKE-TYPED-9999' and not S[0]['shown'] and not S[2]['shown'], S)
+            ok('7b (3) 「打卡來源」小標籤與資料一致（第 2 家已設定）', fr.evaluate("document.querySelectorAll('#storeTbl .st-src')[1].textContent.trim()") == '已設定')
+            edit(store_input(fr, 3, 'code'), 'DEMO4'); edit(store_input(fr, 3, 'name'), '示範四店')
+            calls = store_save(fr, pg)
+            sent = (calls[0]['body']['stores'] if calls else [])
+            ok('7b (3) 存檔 payload 含剛打的新值、其他店的 ID 不變', len(sent) == 4 and sent[1].get('clock_ss_id') == 'DEMO-SHEET-ID-FAKE-TYPED-9999' and sent[2].get('clock_ss_id') == SHEET2 and sent[0].get('clock_ss_id') == '', [x.get('clock_ss_id') for x in sent])
+            pg.context.close()
+            # (3b) 打字後直接移除別列（程式呼叫，不經 blur）：字也要留住
+            pg, fr, errs = open_page(1166, 'cfg'); st_open_show(fr, 2)
+            inp = fr.locator('#storeTbl .st-grp').nth(2).locator('.st-ss input'); inp.click(); inp.fill('DEMO-SHEET-ID-FAKE-TYPED-8888')
+            fr.evaluate("STORE_LIST.splice(0,1);renderStores()"); pg.wait_for_timeout(150)
+            S = st_state(fr)
+            ok('7b (3b) 打字不離開欄位時移除第 1 家：字還在、仍顯示（移到第 2 列）', len(S) == 2 and S[1]['shown'] and S[1]['id'] == 'DEMO-SHEET-ID-FAKE-TYPED-8888' and not S[0]['shown'], S)
+            calls = store_save(fr, pg); sent = (calls[0]['body']['stores'] if calls else [])
+            ok('7b (3b) 存檔 payload：剩兩家，第 2 家是新值', len(sent) == 2 and sent[1].get('clock_ss_id') == 'DEMO-SHEET-ID-FAKE-TYPED-8888' and sent[0].get('clock_ss_id') == SHEET1, [x.get('clock_ss_id') for x in sent])
+            pg.context.close()
+            # (4) 展開「更多設定」後移除別家店，展開狀態保留（沒展開的仍收著）
+            pg, fr, errs = open_page(1166, 'cfg'); fr.locator('#storeTbl .st-grp').nth(2).locator('.st-more').click(); st_rm(fr, 0); pg.wait_for_timeout(150)
+            S = st_state(fr)
+            ok('7b (4) 展開第 3 家後移除第 1 家：第 3 家（現第 2 列）仍展開、另一家仍收起', len(S) == 2 and S[1]['open'] and not S[0]['open'] and S[1]['nm'] == '示範三店', S)
+            fr.locator('#storeTbl .st-grp').nth(1).locator('.st-more').click(); fr.evaluate("addStoreRow()"); pg.wait_for_timeout(150)
+            S = st_state(fr)
+            ok('7b (4) 收起後新增一家：收起的仍收起、新列展開', len(S) == 3 and not S[1]['open'] and S[2]['open'], S)
+            pg.context.close()
+            # (5) 切到別的分頁再回來：全部遮住（含輸入框裡打了字沒離開的情況，字保留在資料裡）
+            pg, fr, errs = open_page(1166, 'cfg'); st_open_show(fr, 0); st_open_show(fr, 1)
+            fr.evaluate("document.querySelector('#nav button[data-p=\"bonus\"]').click()"); pg.wait_for_timeout(150)
+            fr.evaluate("document.querySelector('#nav button[data-p=\"cfg\"]').click()"); pg.wait_for_timeout(150)
+            S = st_state(fr)
+            ok('7b (5) 切到別的分頁再回來：全部遮住、按鈕字樣回「顯示／修改」、值沒變', len(S) == 3 and not any(x['shown'] for x in S) and all(x['btn'] == '顯示／修改' for x in S) and S[1]['id'] == SHEET1, S)
+            ok('7b (5) 回來後畫面文字不含完整 ID', 'DEMO-SHEET' not in fr.evaluate(visible), '')
+            ok('7b (5) 再按顯示仍可看到、且是原值', (st_open_show(fr, 1), st_state(fr)[1]['shown'] and st_state(fr)[1]['id'] == SHEET1)[1])
+            pg.context.close()
+            # (5b) 重讀門市資料（換新物件）：全部遮住
+            pg, fr, errs = open_page(1166, 'cfg'); st_open_show(fr, 1)
+            fr.evaluate("(async()=>{ const r=await post('payroll_store_get',{}); STORE_LIST=r.stores; renderStores(); })()"); pg.wait_for_timeout(500)
+            S = st_state(fr)
+            ok('7b (5b) 重新載入門市資料：全部遮住', len(S) == 3 and not any(x['shown'] for x in S), S)
+            pg.context.close()
+            # 截圖（假資料）：顯示中的第 2 家，新增別家店前後各一張；獨立開啟 1384、手機 390
+            if OUT:
+                for w, mode, lab in ((1384, 'solo', '1384'), (390, 'solo', '390')):
+                    pg, fr, errs = open_page(w, 'cfg', mode); st_open_show(fr, 1); fr.evaluate("document.getElementById('storeCard').scrollIntoView()"); pg.wait_for_timeout(150)
+                    shot(pg, '門市表_按顯示第2家_新增前_%s.png' % lab, '重畫保留狀態'); fr.evaluate("addStoreRow()"); pg.wait_for_timeout(200)
+                    fr.evaluate("document.getElementById('storeCard').scrollIntoView()"); shot(pg, '門市表_新增別家店後_第2家仍顯示_%s.png' % lab, '重畫保留狀態')
+                    pg.context.close()
+
         # ═══ 4 出勤紀錄表：兩種匯出各按一次 ═══
         for mode in ('embed', 'solo'):
             pg, fr, errs = open_page(1166 if mode == 'embed' else 1384, 'attexp', mode)
