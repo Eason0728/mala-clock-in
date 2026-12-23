@@ -1928,6 +1928,7 @@ var LINE_HUB_HANDLERS = {
   punch_timing_get: function (b) { return handlePunchTimingGet_(b); },     // 指揮台讀打卡秒數（唯讀、管理金鑰）
   line_hub_bulletin_put: function (b) { return handleLineHubBulletinPut_(b); },   // 佈告欄送來的未簽公告（2026-11-02）
   line_hub_dzy_remind_put: function (b) { return handleLineHubDzyRemindPut_(b); },   // 管理系統送來的「還沒開通」名單（2026-11-06）
+  line_hub_apv_notify: function (b) { return typeof apvNotifyHandle_ === 'function' ? apvNotifyHandle_(b) : { ok: false, error: 'off' }; },   // 管理系統表單簽核「輪到你簽」私訊（ApvNotify.gs，2026-12-23；沒有那個檔＝off）
 };
 
 /* ══ 打卡回覆帶出未簽公告（2026-11-02 Eason；規格在佈告欄 repo docs/punch-remind.md）══
