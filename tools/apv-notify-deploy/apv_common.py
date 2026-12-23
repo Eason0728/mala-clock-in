@@ -207,7 +207,7 @@ def insert_handler(serving_lh, line):
     end = next((j for j in range(i + 1, len(lines)) if lines[j].startswith('};')), None)
     if start is None or end is None or end != i + 1:
         return None, '錨點行不在 LINE_HUB_HANDLERS 表的最後一項（結構跟預期不同，不敢自動插）'
-    if not lines[i].rstrip().endswith(','):
+    if not re.search(r',\s*(//.*)?$', lines[i].rstrip()):   # 結尾要是逗號（後面可接 // 註解）
         return None, '錨點行結尾不是逗號'
     new = ''.join(lines[:i + 1]) + line + ''.join(lines[i + 1:])
     return new.encode('utf-8'), 'inserted'

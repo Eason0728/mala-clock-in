@@ -177,6 +177,9 @@ try:
     T = lambda h, m: datetime.datetime(2026, 12, 24, h, m)
     check('time_gate：01:00 ok、03:14 ok、03:15 hard、14:00 ok、16:30 out、19:45 hard、22:00 out',
           [L.time_gate(T(*x))[0] for x in ((1, 0), (3, 14), (3, 15), (14, 0), (16, 30), (19, 45), (22, 0))] == ['ok', 'ok', 'hard', 'ok', 'out', 'hard', 'out'])
+    withc = LH_OLD.replace("return 2; },\n};", "return 2; },   // 註解 (2026-11-06)\n};")
+    nb, how = L.insert_handler(withc.encode(), HANDLER)
+    check('insert_handler：錨點行逗號後有 // 註解也能插、其餘逐字不動', how == 'inserted' and nb.decode().replace(HANDLER, '') == withc)
     check('insert_handler：已有那行 → already；沒有 → 只多一行', L.insert_handler(LH_REPO.encode(), HANDLER)[1] == 'already' and
           L.insert_handler(LH_OLD.encode(), HANDLER)[0].decode().replace(HANDLER, '') == LH_OLD)
 finally:
