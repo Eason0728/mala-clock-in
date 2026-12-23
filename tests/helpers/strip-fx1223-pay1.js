@@ -82,7 +82,7 @@ const PAIRS = [
 "    // 離職當月：q 若已是新週年期，舊週年期剩下的也要一起結；q 就是到期那一期時，照 left_h 不重複算\n    const paidYm = (leavingNow && q.ps) ? paidBefore(e.emp_id, q.ps.slice(0, 7)) : '';   // d1：這個特休年度的折算已在更早的鎖定月份發過\n    if (settleNow && (!leavingNow || settle.ps !== q.ps)) out[String(e.emp_id)].payout_h = payR1(Math.max(0, settle.days * 8 * ratio - usedIn(settle)) + (leavingNow && !paidYm ? Math.max(0, quotaH - used) : 0));\n    else if (paidYm) out[String(e.emp_id)].payout_h = 0;\n    if (paidYm) out[String(e.emp_id)].payout_paid_ym = paidYm;\n    if (!ft) out[String(e.emp_id)].ratio = payR2(ratio);   // 計時：工時比例（畫面說明用）\n"
 ],
 [
-"  const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;\n  if (annual) { delete annual.payout_check; delete annual.payout_ps; }   // 給會計看的提醒（PAY-1 第 3 輪 2）與折算涵蓋的年度（內部用，第 4 輪）不給同仁：同仁端欄位跟改版前相同\n  /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。\n",
+"  const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;\n  if (annual) delete annual.payout_check;   // 給會計看的提醒（PAY-1 第 3 輪 2），不給同仁\n  /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。\n",
 "  const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;\n  /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。\n"
 ]
 ];

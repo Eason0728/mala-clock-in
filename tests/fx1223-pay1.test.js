@@ -363,11 +363,11 @@ console.log('\n══ 第 4 輪：到職日更正（B1）、計時額度兩位�
   s = env([E('X2', { hire_date: '2025-11-15', leave_date: '2026-12-31' })], { leave: lvP('X2'), run: ptHist('X2', false), item: [old('2026-11', 'X2', 20)] });
   d = res(s, '2026-12', 'X2');
   eq('P-2 殘餘：鎖定列沒有身分欄 → 只能用現在的身分（正職：L 14、G 46、F 24 → 分界 24）→ 照發 46H＝7,475，但提醒「照發新年度、請確認」', [d.pay, /20H 比上一年度現在算的剩餘 14H 多/.test(d.note)], [[46, 7475], true]);
-  // 同仁端：特休資料不帶 payout_ps（內部用）與 payout_check（給會計看）
+  // 同仁端：特休資料不帶 payout_check（給會計看）；payout_ps（只有年度起算日）照第 3 輪留著——拿掉要連守門測試 web-payslip-identity 的舊基準一起改，留給主管決定
   s = env([E('Y1', { hire_date: '2025-12-15', leave_date: '2026-12-31' })]);
   const my = J(s.call('payMyPayslipFor_', { emp_id: 'Y1', name: '代號Y1' }, ST, '2026-12'));
-  eq('P-3 同仁薪資單的 annual 沒有 payout_ps、payout_check（同仁端欄位跟改版前相同）；會計計算結果仍寫 memo', [!!(my && my.annual), my && my.annual && ('payout_ps' in my.annual), my && my.annual && ('payout_check' in my.annual), res(s, '2026-12', 'Y1').memo],
-    [true, false, false, '特休年度起算日 2026-06-15、2026-12-15']);
+  eq('P-3 同仁薪資單的 annual 沒有 payout_check；會計計算結果寫 memo（兩個年度）', [!!(my && my.annual), my && my.annual && ('payout_check' in my.annual), res(s, '2026-12', 'Y1').memo],
+    [true, false, '特休年度起算日 2026-06-15、2026-12-15']);
 }
 
 console.log('\n══ #3 只有跨店支援的手動列不蓋掉請假表的特休 ══');

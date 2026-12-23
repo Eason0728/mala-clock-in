@@ -11188,7 +11188,7 @@ function payMyPayslipFor_(me, meStore, ym) {
   });
   const run = mineRuns.filter(function (r) { return String(r.ym) === ym; })[0];
   const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;
-  if (annual) { delete annual.payout_check; delete annual.payout_ps; }   // 給會計看的提醒（PAY-1 第 3 輪 2）與折算涵蓋的年度（內部用，第 4 輪）不給同仁：同仁端欄位跟改版前相同
+  if (annual) delete annual.payout_check;   // 給會計看的提醒（PAY-1 第 3 輪 2），不給同仁
   /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。
      回空陣列，前端 payLeaveCard 的 `if (!list || !list.length) return ''` 就整張卡不畫。
      ⚠ 主檔查不到的人也當計時處理——bootstrap 建出來的預設身分就是計時，
