@@ -99,7 +99,7 @@ ok('群組：指令格式變體（空白有無、全形、大小寫、前後空�
     const c = make(); c.hook([gmsg(t)]);
     assert.deepStrictEqual(activeRows(c), ['DZY901:' + UA], JSON.stringify(t));
   });
-  ['綁定簽核通知 DZY', '綁定簽核通知 DZY12', '綁定簽核通知 901', '綁定簽核通知 DZY901 謝謝', '請綁定簽核通知 DZY901', '綁定簽核通知', '綁定考勤提醒 123456', '解除簽核通知 DZY901'].forEach((t) => {
+  ['綁定簽核通知 DZY', '綁定簽核通知 DZY12', '綁定簽核通知 DZY90123', '綁定簽核通知 901', '綁定簽核通知 DZY901 謝謝', '請綁定簽核通知 DZY901', '綁定簽核通知', '綁定考勤提醒 123456', '解除簽核通知 DZY901'].forEach((t) => {
     const c = make(); c.hook([gmsg(t)]);
     assert.strictEqual(c.bind(), null, JSON.stringify(t));
   });
@@ -335,15 +335,14 @@ ok('發送端只認 active 列；重綁後只發給新的人；APV_BIND_ON 關�
   assert.strictEqual(r.results[0].result, 'sent'); assert.strictEqual(c.net.pushes[0].to, UC);
 });
 
-ok('綁定表讀不到（表頭被改壞）→ unreadable（重試）；emp_no 格式不對 → bad_input；to 空又沒有 emp_no → bad_input；emp 別名可用', () => {
+ok('綁定表讀不到（表頭被改壞）→ unreadable（重試）；emp_no 格式不對 → bad_input；to 空又沒有 emp_no → bad_input', () => {
   const c = make(); c.hook([gmsg('綁定簽核通知 DZY902', UB)]);
   c.ss.getSheetByName('apv_line_bind').getRange(1, 1).setValue('壞掉');
   assert.strictEqual(c.notify([nitem({ emp_no: 'DZY902', to: [] })]).results[0].result, 'unreadable');
   const d = make();
-  ['dzy901', 'DZY1', 'DZY901x', 5, {}].forEach((v) => assert.deepStrictEqual(d.notify([nitem({ emp_no: v })]), { ok: false, error: 'bad_input' }, JSON.stringify(v)));
+  ['dzy901', 'DZY1', 'DZY901x', 'DZY90123', 5, {}].forEach((v) => assert.deepStrictEqual(d.notify([nitem({ emp_no: v })]), { ok: false, error: 'bad_input' }, JSON.stringify(v)));
   assert.deepStrictEqual(d.notify([nitem({ emp_no: undefined, to: [] })]), { ok: false, error: 'bad_input' });
-  const e = make(); const it = nitem({ to: [] }); it.emp = it.emp_no; delete it.emp_no; e.hook([gmsg('綁定簽核通知 DZY901', UB)]);
-  assert.strictEqual(e.notify([it]).results[0].result, 'sent');
+  assert.deepStrictEqual(d.notify([nitem({ emp_no: undefined })]), { ok: false, error: 'bad_input' }, 'emp_no 必填');
   assert.strictEqual(d.net.pushes.length, 0);
 });
 

@@ -10,7 +10,7 @@
 記在光復試算表新分頁 `apv_line_bind`（emp_no｜line_user_id｜bound_at｜active｜replaced_at；第一次綁定才建；一個 DZY 只有一列 active）。
 發私訊時：先查名冊（打卡綁定）→ 沒有再查這張表 → 都沒有 `no_line`。私訊綁定會在行政群「寄放」一行公告，下一次群裡有人說話時用 reply 帶出（不 push）。
 開關：光復指令碼屬性 `APV_BIND_ON`（恰好 `1` 才處理指令；沒設＝群組與私訊行為與現在完全相同）。
-請求欄位：平台每筆都要帶 `emp_no`（DZY 編號；`to` 可為空陣列）。
+請求欄位（契約 v1.1，`tests/fixtures/apv-notify-contract-v1.json` 與 dzy-minikit 同名檔逐字相同）：平台每筆都要帶 `emp_no`（`^DZY\d{3,4}$`，必填；`to` 可為空陣列）。
 
 ## 做什麼
 光復打卡後端多一個服務動作 `line_hub_apv_notify`：管理系統（Mac mini）送「要通知誰（店代碼＋打卡工號）＋訊息全文＋冪等鍵」，

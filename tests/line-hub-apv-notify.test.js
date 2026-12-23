@@ -1,7 +1,7 @@
 // 2026-12-23：表單簽核「輪到你簽」LINE 私訊（打卡端；ApvNotify.gs＋LineHub.gs 一行；規格 dzy repo docs/approvals/line-notify-spec.md A.2／C）
 // vm 載 SvcStaff.gs、LineHub.gs、ApvNotify.gs；假 UrlFetchApp／SpreadsheetApp／CacheService／PropertiesService。
 // 全部用虛構資料：假 userId 是 U-fake-…、假工號 E901…，不是任何真人。
-const assert = require('assert'); const fs = require('fs'); const vm = require('vm');
+const assert = require('assert'); const fs = require('fs'); const vm = require('vm'); const crypto = require('crypto');
 const dir = __dirname + '/../apps-script/';
 const SRC = ['SvcStaff.gs', 'LineHub.gs', 'ApvNotify.gs'].map(f => fs.readFileSync(dir + f, 'utf8')).join('\n');
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log('✓ ' + name); };
@@ -64,7 +64,7 @@ function make(opts) {
   const call = (b) => plain(sb.LINE_HUB_HANDLERS.line_hub_apv_notify(b));
   return { sb, props, store, fetches, opened, call };
 }
-const item = (over) => Object.assign({ op: OP1, keys: ['f:APV-261223-901#1#2#DZY901'], to: [{ store: 'gf', emp_id: 'E901' }], text: TEXT }, over || {});
+const item = (over) => Object.assign({ op: OP1, emp_no: 'DZY901', keys: ['f:APV-261223-901#1#2#DZY901'], to: [{ store: 'gf', emp_id: 'E901' }], text: TEXT }, over || {});
 const req = (items, over) => Object.assign({ action: 'line_hub_apv_notify', v: 1, svc_key: SVC, items: items === undefined ? [item()] : items }, over || {});
 const deepStrings = (o, acc) => { acc = acc || []; if (typeof o === 'string') acc.push(o); else if (o && typeof o === 'object') Object.values(o).forEach((v) => deepStrings(v, acc)); return acc; };
 
@@ -123,7 +123,8 @@ ok('格式錯 → bad_input、整批不發（包含同批裡本來合格的那�
     op不是32hex: req([item({ op: 'abc' })]), op大寫: req([item({ op: 'A'.repeat(32) })],),
     keys空: req([item({ keys: [] })]), keys21個: req([item({ keys: Array.from({ length: 21 }, (_, i) => 'k' + i) })]),
     key超80字: req([item({ keys: ['k'.repeat(81)] })]), key空字串: req([item({ keys: [''] })]), key不是字串: req([item({ keys: [5] })]),
-    to空: req([item({ to: [] })]), to7筆: req([item({ to: Array.from({ length: 7 }, () => ({ store: 'gf', emp_id: 'E901' })) })]),
+    emp_no沒帶: req([item({ emp_no: undefined })]), emp_no格式錯: req([item({ emp_no: 'dzy901' })]), emp_no五碼: req([item({ emp_no: 'DZY90100' })]), emp_no兩碼: req([item({ emp_no: 'DZY90' })]), emp_no不是字串: req([item({ emp_no: 901 })]),
+    to7筆: req([item({ to: Array.from({ length: 7 }, () => ({ store: 'gf', emp_id: 'E901' })) })]),
     未知店代碼: req([item({ to: [{ store: 'zzz', emp_id: 'E901' }] })]), 店代碼是空字串: req([item({ to: [{ store: '', emp_id: 'E901' }] })]),
     工號空: req([item({ to: [{ store: 'gf', emp_id: ' ' }] })]), 工號不是字串: req([item({ to: [{ store: 'gf', emp_id: 901 }] })]),
     text沒前綴: req([item({ text: '有 1 張單輪到你簽 https://dzy.mozhuting.com/' })]),
@@ -179,6 +180,11 @@ ok('名冊讀不到（openById 丟例外）→ unreadable；另一家有綁就�
   const m2 = make({ unreadable: { hq: true } });
   const r2 = m2.call(req([item({ to: [{ store: 'hq', emp_id: 'HQ-91' }, { store: 'gf', emp_id: 'E901' }] })]));
   assert.strictEqual(r2.results[0].result, 'sent'); assert.strictEqual(m2.fetches[0].body.to, UID.gf);
+});
+
+ok('to 可以是空陣列（沒有打卡對照的人）：沒有綁定表可查 → no_line、不 push', () => {
+  const m = make(); const r = m.call(req([item({ to: [] })]));
+  assert.deepStrictEqual(r.results, [{ op: OP1, result: 'no_line' }]); assert.strictEqual(m.fetches.length, 0); assert.deepStrictEqual(m.opened, []);
 });
 
 ok('對照查不到名冊列（工號不在名冊）→ no_line、不 push', () => {
@@ -361,6 +367,56 @@ ok('本檔沒有新增試算表寫入／分頁：ApvNotify.gs 不呼叫任何寫
   const src = fs.readFileSync(dir + 'ApvNotify.gs', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   ['insertSheet', 'appendRow', 'setValue', 'setValues', 'deleteSheet', 'LockService', 'sendEmail', 'MailApp'].forEach((w) => assert.ok(!src.includes(w), w));
   assert.ok(!/\.setProperty\(/.test(src.replace(/props\.setProperty\(countKey/, '')), '只有每月則數那一處寫指令碼屬性');
+});
+
+// ═══ 契約 v1.1（與 dzy-minikit 同名檔逐字相同）═══
+const CF = __dirname + '/fixtures/apv-notify-contract-v1.json';
+const CONTRACT = JSON.parse(fs.readFileSync(CF, 'utf8'));
+ok('契約檔 sha256 釘住（逐字等於 dzy-minikit 那一份）', () => {
+  assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(CF)).digest('hex'), '4da11d6b6354cc741b471c75620ddebfd11f90e371d7a6fd2eed55d2ac125e3a');
+});
+
+ok('契約：request_example 照原樣送進 handler → 回應形狀同 response_example（欄位、結果代碼、http）', () => {
+  const rq = plain(CONTRACT.request_example), op = rq.items[0].op;
+  const rs = rosters(); rs.hq = [{ emp_id: 'HQ-09', active: 'true', line_user_id: UID.hq }];
+  const m = make({ rosters: rs, props: { STAFF_SVC_KEY: rq.svc_key } });
+  const r = m.call(rq);
+  assert.deepStrictEqual(r, { ok: true, results: [{ op, result: 'sent', http: 200 }] });
+  assert.deepStrictEqual(Object.keys(r), Object.keys(CONTRACT.response_example)); assert.deepStrictEqual(r, plain(CONTRACT.response_example));
+  assert.strictEqual(m.fetches[0].body.messages[0].text, rq.items[0].text);
+  const j = JSON.stringify(r); CONTRACT.response_must_not_contain.forEach((w) => assert.ok(!new RegExp('"' + w + '"', 'i').test(j) && !j.includes(UID.hq), w));
+});
+
+ok('契約：limits 與程式一致（items／keys／to／emp_no／op／text／網址前綴／店代碼）', () => {
+  const L = CONTRACT.limits, ok1 = (x) => make().call(req(x)).ok === true, bad = (x) => make().call(req(x)).error === 'bad_input';
+  const mk = (i) => item({ op: i.toString(16).padStart(2, '0').repeat(16) });
+  assert.ok(ok1(Array.from({ length: L.items.max }, (_, i) => mk(i)))); assert.ok(bad(Array.from({ length: L.items.max + 1 }, (_, i) => mk(i)))); assert.ok(bad([]));
+  assert.ok(ok1([item({ keys: Array.from({ length: L.keys.max }, (_, i) => 'k' + i) })])); assert.ok(bad([item({ keys: Array.from({ length: L.keys.max + 1 }, (_, i) => 'k' + i) })])); assert.ok(bad([item({ keys: [] })]));
+  assert.ok(ok1([item({ keys: ['k'.repeat(L.keys.maxLen)] })])); assert.ok(bad([item({ keys: ['k'.repeat(L.keys.maxLen + 1)] })]));
+  assert.ok(ok1([item({ to: [] })])); assert.ok(ok1([item({ to: Array.from({ length: L.to.max }, () => ({ store: 'gf', emp_id: 'E901' })) })])); assert.ok(bad([item({ to: Array.from({ length: L.to.max + 1 }, () => ({ store: 'gf', emp_id: 'E901' })) })]));
+  const rx = new RegExp(L.empNoPattern);
+  ['DZY901', 'DZY0901', 'DZY001'].forEach((v) => { assert.ok(rx.test(v)); assert.ok(ok1([item({ emp_no: v })]), v); });
+  ['DZY90', 'DZY90123', 'dzy901', 'DZY90a'].forEach((v) => { assert.ok(!rx.test(v)); assert.ok(bad([item({ emp_no: v })]), v); });
+  assert.ok(bad([item({ op: 'A'.repeat(32) })])); assert.ok(new RegExp(L.opPattern).test(OP1));
+  assert.ok(ok1([item({ text: L.textPrefix + 'x'.repeat(L.textMax - L.textPrefix.length) })])); assert.ok(bad([item({ text: L.textPrefix + 'x'.repeat(L.textMax - L.textPrefix.length + 1) })]));
+  assert.ok(bad([item({ text: '有單 ' + L.urlPrefix })])); assert.ok(ok1([item({ text: L.textPrefix + L.urlPrefix + 'x' })])); assert.ok(bad([item({ text: L.textPrefix + 'http://dzy.mozhuting.com/x' })]));
+  CONTRACT.stores.forEach((st) => assert.ok(ok1([item({ to: [{ store: st, emp_id: 'NOBODY' }] })]), st));
+  assert.ok(bad([item({ to: [{ store: 'zzz', emp_id: 'E901' }] })]));
+});
+
+ok('契約：整批錯碼（off／unauthorized／bad_version／no_token／bad_input）名稱與形狀照契約；每筆結果代碼都在 item_results 裡', () => {
+  assert.deepStrictEqual(make({ props: { APV_NOTIFY_ON: undefined } }).call(req()), plain(CONTRACT.batch_error_example));
+  const errs = { off: make({ props: { APV_NOTIFY_ON: '0' } }).call(req()), unauthorized: make().call(req(undefined, { svc_key: 'x' })), bad_version: make().call(req(undefined, { v: 2 })),
+    no_token: make({ token: null }).call(req()), bad_input: make().call(req([])) };
+  Object.keys(errs).forEach((k) => { assert.ok(CONTRACT.batch_errors.includes(k), k); assert.strictEqual(errs[k].ok, false); assert.strictEqual(errs[k].error, k); });
+  const seen = new Set();
+  [200, 409, 400, 403, 429, 500].forEach((c) => make({ responder: () => c }).call(req()).results.forEach((x) => seen.add(x.result)));
+  const mm = make(); mm.call(req()); seen.add(mm.call(req()).results[0].result);                      // dup
+  seen.add(make().call(req([item({ to: [{ store: 'gf', emp_id: 'E902' }] })])).results[0].result);    // no_line
+  seen.add(make({ props: { APV_NOTIFY_MONTH_CAP: '0' } }).call(req()).results[0].result);               // cap
+  seen.add(make({ unreadable: { hq: true } }).call(req([item({ to: [{ store: 'hq', emp_id: 'HQ-91' }] })])).results[0].result);   // unreadable
+  seen.forEach((r) => assert.ok(CONTRACT.item_results.includes(r), r));
+  assert.deepStrictEqual(Array.from(seen).sort(), CONTRACT.item_results.slice().sort());
 });
 
 console.log('\n共 ' + n + ' 項全過');

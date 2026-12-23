@@ -41,7 +41,7 @@ function apvBindParse_(text) {
   var s = String(text === undefined || text === null ? '' : text);
   try { s = s.normalize('NFKC'); } catch (e) { /* 沒有 normalize 就只認半形 */ }
   s = s.replace(/[\s　]+/g, ' ').trim();
-  var m = /^綁定簽核通知\s*DZY\s*(\d{3,5})$/i.exec(s);
+  var m = /^綁定簽核通知\s*DZY\s*(\d{3,4})$/i.exec(s);
   if (m) return { kind: 'bind', emp: 'DZY' + m[1] };
   if (/^解除簽核通知$/.test(s)) return { kind: 'unbind' };
   return null;

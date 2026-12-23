@@ -4,8 +4,8 @@
  * 只部署在光復後端（LineHub.gs 只在光復；機器人權杖 LINE_HUB_BOT_TOKEN、九店名冊設定 LINE_HUB_STORES_CONFIG 也只在光復）。
  * 管理系統（Mac mini）用 svc 金鑰（＝指令碼屬性 STAFF_SVC_KEY）送 {action:'line_hub_apv_notify', v:1, svc_key, items:[…]}：
  *   items[i]＝{ op:'<32 位小寫 hex>', emp_no:'DZY901', keys:[1–20 個字串，各 ≤80 字], to:[0–6 個 {store, emp_id}], text:'【表單簽核】…' }，最多 10 筆。
- *   emp_no（DZY 編號）每筆都帶；to 可以是空陣列（這個人完全沒有打卡對照），但 to 空且沒有 emp_no 是 bad_input。
- *   （2026-12-23 修訂，主管改回「行政群綁定」：規格 A.2 原本沒有 emp_no；欄位名 emp_no 由大腦交辦包指定，也接受 emp 作別名。）
+ *   emp_no（DZY 編號，必填，^DZY\d{3,4}$）；to 可以是空陣列（這個人完全沒有打卡對照）。契約 v1.1（2026-12-23 主管改回「行政群綁定」），
+ *   對照 tests/fixtures/apv-notify-contract-v1.json（與 dzy-minikit 同名檔逐字相同，測試釘 sha256）。
  * 這裡只做三件事：找到這個人的 LINE userId（①名冊：跨店，依 to 的順序，第一個在職且已綁 LINE 的列；②名冊沒有才查 ApvBind.gs 的
  *   apv_line_bind 表裡這個 emp_no 的 active 列；都沒有＝no_line）、push 一則私訊、回結果代碼。
  *
@@ -63,11 +63,10 @@ function apvNotifyTextOk_(text) {
   return true;
 }
 
-/** 這筆的 DZY 編號：沒帶回 ''；帶了但格式不對回 null。 */
+/** 這筆的 DZY 編號（契約 v1.1：必填，^DZY\d{3,4}$）；不合格回 null。 */
 function apvNotifyEmp_(it) {
-  var v = it.emp_no !== undefined ? it.emp_no : it.emp;
-  if (v === undefined || v === null || v === '') return '';
-  return (typeof v === 'string' && /^DZY\d{3,5}$/.test(v)) ? v : null;
+  var v = it.emp_no;
+  return (typeof v === 'string' && /^DZY\d{3,4}$/.test(v)) ? v : null;
 }
 
 /** 整批格式檢查。通過回 null，否則回原因（只給呼叫端自己看，不回給對方細節）。 */
@@ -84,7 +83,6 @@ function apvNotifyValidate_(b) {
     if (!Array.isArray(it.to) || it.to.length > APV_NOTIFY_TO_MAX) return 'to';
     var emp = apvNotifyEmp_(it);
     if (emp === null) return 'emp_no';
-    if (it.to.length === 0 && !emp) return 'to';
     for (var t = 0; t < it.to.length; t++) {
       var d = it.to[t];
       if (!d || typeof d !== 'object' || typeof d.store !== 'string' || APV_NOTIFY_STORES.indexOf(d.store) === -1) return 'store';
