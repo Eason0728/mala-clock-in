@@ -160,7 +160,7 @@ all.forEach((sc, i) => {
 });
 fs.rmSync(base, { recursive: true, force: true });
 show('D0', '天數（照班表核／照預填核）、B1 那種日子、有晚入帳卡的日子、核得過的、其中核定套新規則的（種子 ' + seeds.join(',') + '，每種子 ' + nEmp + ' 位同仁×一個月）', cnt);
-check('D0b', '語料有涵蓋到：B1 那種日子至少 100、晚入帳卡至少 100、核定套新規則且核得過至少 30', [cnt.b1hit >= 100, cnt.late >= 100, cnt.trigOk >= 30], [true, true, true]);
+check('D0b', '語料有涵蓋到（每個種子）：B1 那種日子至少 35、晚入帳卡至少 35、核定套新規則且核得過至少 8', [cnt.b1hit >= 35 * seeds.length, cnt.late >= 35 * seeds.length, cnt.trigOk >= 8 * seeds.length], [true, true, true]);
 check('D1', '改之前 vs 改之後（B1 關）：不同的只有 F4 那種日子（核定套新規則、有晚入帳的卡、核定回應一樣、夜間＝新規則對當下打卡）',
   d1bad.slice(0, 5).map((i) => [all[i].seed, all[i].emp, all[i].date, all[i].src, A[i].flow.ap && A[i].flow.ap.st, A[i].flow.st, C[i].flow.st, C[i].flow.nightNew]), []);
 check('D2', 'B1 開 vs 關：不同的全部是 B1 那種日子、擋不擋一樣、遲到早退與「有多出的打卡段」只少不多',
