@@ -2222,6 +2222,16 @@ function payAnnualFirstPs_(hireStr) {
   const d = payAddMonthsClamp_(h, 6);
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 }
+/** 特休未休折算那一列的 memo：寫明這筆涵蓋哪幾個特休年度（起算日），之後 payAnnualInfo 的 paidBefore 依年度認已付（PAY-1 #2）。
+ *  memo 不顯示在薪資單上；沒有年度資料回 ''（不寫 memo，跟改版前同一列）。 */
+function payAnnualPayoutMemo_(psList) {
+  const L = (psList || []).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(String(x)); });
+  return L.length ? '特休年度起算日 ' + L.join('、') : '';
+}
+/** 反解 memo 裡的特休年度起算日；舊紀錄（memo 空白、沒有日期）回 []。 */
+function payAnnualPayoutTags_(memo) {
+  return String(memo == null ? '' : memo).match(/\d{4}-\d{2}-\d{2}/g) || [];
+}
 
 /** 這個人可以開始請特休的日子（到職滿六個月那天，payAnnualFirstPs_；到職日讀薪資主檔，同計薪）。1113 紅燈 d3。
  *  st＝薪資門市代碼；empId＝打卡工號（別家店的打卡工號可能沒帶 emp_prefix，兩種都認）。找不到人或沒填到職日回 ''（＝不擋）。 */
@@ -2647,11 +2657,23 @@ function payCompMonthCalc(ots, leaves, reqs, kinds) {
 /* 遲到／早退每分鐘費率（正職）的基數自這個月起含全勤上限（Eason 2026-11-07，全部門市）。
  * 之前月份照舊：底薪＋職能＋夜間＋店長。 */
 var PAY_LATE_ATTEND_FROM = '2026-10';
-function payLateBaseFT(e, ym, cfg) {
+/** 正職遲到／早退的月基數（分子）：底薪＋職能（＋職務）＋夜間＋店長（＋全勤上限，PAY_LATE_ATTEND_FROM 起）。 */
+function payLateNumFT_(e, ym) {
   // 職務加給（job_allow，2026-12-02）比照職能：跟職能先加在一起再進基數。十進位精確相加（payDecAdd_）：1,024.07＋(−1,022.57)＝1.5、0＋0.4999999＝0.4999999（Codex 第一、二輪擋項 4／5）；職務 0 時原值不動
-  const m = payNum(e.base) + (payNum(e.job_allow) ? payDecAdd_(payNum(e.skill_allow), payNum(e.job_allow)) : payNum(e.skill_allow)) + payNum(e.night_allow) + payNum(e.mgr_allow)
+  return payNum(e.base) + (payNum(e.job_allow) ? payDecAdd_(payNum(e.skill_allow), payNum(e.job_allow)) : payNum(e.skill_allow)) + payNum(e.night_allow) + payNum(e.mgr_allow)
     + (String(ym) >= PAY_LATE_ATTEND_FROM ? payNum(e.attend_cap) : 0);
-  return m / payCfgPos_(cfg, 'late_div_days') / payCfgPos_(cfg, 'late_div_hours') / 60;
+}
+function payLateBaseFT(e, ym, cfg) {
+  return payLateNumFT_(e, ym) / payCfgPos_(cfg, 'late_div_days') / payCfgPos_(cfg, 'late_div_hours') / 60;
+}
+/** 遲到／早退扣款金額。PAY_HALFUP_FROM（2026-12）起：先乘分鐘數、再除完整分母，最後 payRoundLast_（剛好 x.5 元進位）。
+ *  正職＝基數 × 分鐘 ÷（late_div_days × late_div_hours × 60）；計時＝有效時薪 × 分鐘 ÷ 60。
+ *  例：37,000 × 36 ÷ 14,400 ＝ 92.5 → 93（原本每分鐘費率連除後再乘，得 92.4999… → 92）。
+ *  之前月份照舊：每分鐘費率 × 分鐘數直接 Math.round（逐位元不變）。 */
+function payLateAmt_(e, ym, cfg, ft, ptWage, min) {
+  if (!payHalfUpOn_(ym)) return payR0((ft ? payLateBaseFT(e, ym, cfg) : ptWage / 60) * min);
+  if (!ft) return payRoundLast_(ptWage * min / 60);
+  return payRoundLast_(payLateNumFT_(e, ym) * min / (payCfgPos_(cfg, 'late_div_days') * payCfgPos_(cfg, 'late_div_hours') * 60));
 }
 var PAY_OT_DAILY_FROM = '2026-11';
 /* 出勤規範第 3 批（Eason 2026-11-08 確認），2026-11 薪資起：
@@ -3305,6 +3327,16 @@ var PAY_LEAVE_RAW_FROM = '2026-11';
 /** 最後一步的四捨五入。先乘後取整時，0.2 這類比例在浮點數裡會差一點點（2.5 × 163 × 0.2 算出 81.49999…），
  *  加一個遠小於 1 分錢的量再取整，剛好 .5 的才會照規則進位。 */
 function payRoundLast_(v) { return Math.round(payNum(v) + 1e-9); }
+/* 剛好 x.5 元照四捨五入進位、特休折算時數不先取一位（2026-12-23 全系統驗證 PAY-1，主管照推薦）。2026-12 薪資起；
+ *   2026-11 以前（已發薪、已鎖定）的月份逐欄不變——解鎖重算也照舊，不會多出 1 元差額。
+ *   ① 加班、例假、國定假日、選舉假加發（payOtDailyItems 那幾列）：每一列各自用 payRoundLast_ 取整（各明細分開取整的規則不變）。
+ *      原本 (2×1.34＋4×1.67)×30,500÷240＝1,189.5 在浮點數裡是 1,189.4999…，Math.round 給 1,189。
+ *   ② 遲到、早退按分鐘扣：月工資基數 × 分鐘數 ÷（30×8×60）先乘後除，再用 payRoundLast_（37,000×36÷14,400＝92.5 → 93）。
+ *      單價欄照舊顯示每分鐘費率取兩位。
+ *   ③ 特休未休折算（週年結算、離職結算兩條路）：時數用沒取整的剩餘時數（取到兩位）乘時薪；畫面的 used_h／left_h 照舊一位。
+ *   改這個月份＝改一行。 */
+var PAY_HALFUP_FROM = '2026-12';
+function payHalfUpOn_(ym) { return String(ym) >= PAY_HALFUP_FROM; }
 /** 特休未休折算金額（第 4 項）。rawRate＝沒有取整的時薪；舊月份照舊用取到 2 位的時薪乘。 */
 function payAnnualPayoutAmt_(ym, hours, rawRate) {
   if (String(ym) < PAY_ANNUAL_RAW_FROM) return payR0(hours * payR2(rawRate));
@@ -3343,6 +3375,8 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     if (memo) x.memo = memo;
     L.push(x);
   }
+  // 加班類每一列的金額（PAY_HALFUP_FROM 起剛好 x.5 元照規則進位；之前月份原值交給 push 的 Math.round，逐位元不變）
+  const otAmt = function (a) { return payHalfUpOn_(ym) ? payRoundLast_(a) : a; };
   // 加班費新算法（2026-11 起）：有逐日資料（att.daily）才走逐日判斷；沒有的呼叫端（舊月份、單元測試）照舊
   const daily = payOtDailyOn(ym) && !!att.daily;
   const MW = payOtMonthWage(e, cfg);   // 月工資總額（加班時薪÷240、一日工資÷30 的基數）
@@ -3388,7 +3422,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
       otS = payOtDailySum(Object.assign({}, att.daily, {
         comp_off: /^MZT/.test(String(e.store || '')) && String(ym) < PAY_MZT_COMP_FROM, extra_ot: att.extra_ot, comp_h: compH }));
       otPaid = otS.ot_month_h;
-      payOtDailyItems(otS, true, MW, 0, function (k, l, q, r, a, m) { push(earn, k, l, q, r, a, m); });
+      payOtDailyItems(otS, true, MW, 0, function (k, l, q, r, a, m) { push(earn, k, l, q, r, otAmt(a), m); });
     } else {
       otPaid = payR2((otBase > 0 ? otBase : 0) + payNum(att.extra_ot));
       if (otPaid > 0) push(earn, 'overtime', '加班', otPaid, payNum(e.ot_rate), otPaid * payNum(e.ot_rate));
@@ -3442,12 +3476,12 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     // 國定假日出勤：計時同仁時薪雙倍（正職是給假、不另計）。
     // 時數本身已含在上面的總時數裡，這裡只補「多的那一倍」。
     const holH = payR2(Math.min(payNum(att.holiday_h), payNum(att.hours)));
-    if (holH > 0) push(earn, 'holiday_double', '國定假日加倍', holH, w, holH * w);
+    if (holH > 0) push(earn, 'holiday_double', '國定假日加倍', holH, w, otAmt(holH * w));
     if (daily) {
       // 國定假日去別店支援：別店不算這個人的薪資，由本店用支援費率補發多的那一倍（2026-11 起）
       (att.sup_hol || []).forEach(function (x) {
         const r = payNum(x.rate) || w;
-        push(earn, 'holiday_double', '國定假日加倍（支援' + String(x.name || x.code || '') + '）', x.hours, r, x.hours * r);
+        push(earn, 'holiday_double', '國定假日加倍（支援' + String(x.name || x.code || '') + '）', x.hours, r, otAmt(x.hours * r));
       });
       // 選舉假（Eason 2026-11-22）：勾選、班表上班日、當天有出勤 → 跟國定假日一樣當天時數再給一倍；item_key 沿用 holiday_double，名稱獨立
       /* 本店時數跟國定假日加倍共用當月總時數上限（國定假日先算）。手填的國定假日時數跟打卡歸集不同時（att.elec_hol_manual），
@@ -3456,12 +3490,12 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
       const elecStop = !!att.elec_hol_manual;                               // 手填衝突：本店不自動發
       // 手填衝突時支援也不自動發：payElecSupPaid_ 依翻轉點 PAY_ELEC_MANUAL_STOPS_SUP 把那幾列標 stopped
       const elecH = elecStop ? 0 : payR2(Math.min(elecWant, Math.max(0, payNum(att.hours) - holH)));
-      if (elecH > 0) push(earn, 'holiday_double', PAY_ELEC_LABEL, elecH, w, elecH * w);
+      if (elecH > 0) push(earn, 'holiday_double', PAY_ELEC_LABEL, elecH, w, otAmt(elecH * w));
       let elecSupStopped = 0;   // 因手填衝突沒發的支援選舉日時數（提醒用）
       payElecSupPaid_(att).forEach(function (x) {
         if (x.stopped) { elecSupStopped = payR2(elecSupStopped + Math.max(0, payNum(x.want))); return; }
         const r = payNum(x.rate) || w;
-        if (payNum(x.hours) > 0) push(earn, 'holiday_double', PAY_ELEC_LABEL + '（支援' + String(x.name || x.code || '') + '）', x.hours, r, x.hours * r);
+        if (payNum(x.hours) > 0) push(earn, 'holiday_double', PAY_ELEC_LABEL + '（支援' + String(x.name || x.code || '') + '）', x.hours, r, otAmt(x.hours * r));
         if (payNum(x.want) > payNum(x.hours) + 0.005) (ptElecSupWarn = ptElecSupWarn || []).push({ store: String(x.name || x.code || ''), want: payR2(payNum(x.want)), paid: payR2(payNum(x.hours)) });
       });
       // 提醒：手填衝突時，本店＋支援（當天只在別店支援也算）有選舉日時數就提醒；否則照舊只看本店被總時數上限截掉
@@ -3470,7 +3504,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
       // 2026-11 起：一天超過 8 小時、休息日、例假的加成（時數本身上面已照時薪給，這裡只加多的那段）
       otS = payOtDailySum(Object.assign({}, att.daily, { extra_ot: 0, comp_h: 0 }));
       otPaid = otS.ot_month_h;
-      payOtDailyItems(otS, false, 0, w, function (k, l, q, r, a, m) { push(earn, k, l, q, r, a, m); });
+      payOtDailyItems(otS, false, 0, w, function (k, l, q, r, a, m) { push(earn, k, l, q, r, otAmt(a), m); });
       // 計時特休（出勤認定清單 E2）：請特休的時數照有效時薪給（計時本來只按上班時數領錢）
       const ptAnnualH = payNum(payAttLeaves(att).annual);
       if (ptAnnualH > 0) push(earn, 'pt_annual', '特休（計時）', payR2(ptAnnualH), w, ptAnnualH * w);
@@ -3536,7 +3570,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     // 2026-11 起（薪酬挑錯第 4 項）：金額用沒有取整的時薪乘、最後才四捨五入；rate 欄照舊顯示 2 位
     const aRaw = !payOtDailyOn(ym) ? rateRaw
       : (ft ? MW / PAY_OT_DAY_DIV / payCfgPos_(cfg, 'daily_hours') : ptWage);
-    push(earn, 'annual_payout', '特休未休折算', ah, payR2(aRaw), payAnnualPayoutAmt_(ym, ah, aRaw));
+    push(earn, 'annual_payout', '特休未休折算', ah, payR2(aRaw), payAnnualPayoutAmt_(ym, ah, aRaw), payAnnualPayoutMemo_(att.annual.payout_ps));
   }
 
   /* 遲到分鐘不計薪（Eason 2026-08-23 定案）
@@ -3555,7 +3589,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     const lateBase = ft
       ? payLateBaseFT(e, ym, cfg)
       : ptWage / 60;
-    const lateAmt = payR0(lateBase * lateMin);
+    const lateAmt = payLateAmt_(e, ym, cfg, ft, ptWage, lateMin);   // 2026-12 起先乘後除、x.5 進位（PAY_HALFUP_FROM）
     if (lateAmt > 0) push(ded, 'late_deduct', '遲到不計薪', lateMin, payR2(lateBase), lateAmt);
   }
   // 早退比照遲到按分鐘扣（出勤認定清單 B4，2026-11 起）：同一個費率、同一個開關與起始月份
@@ -3564,7 +3598,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     const earlyBase = ft
       ? payLateBaseFT(e, ym, cfg)
       : ptWage / 60;
-    const earlyAmt = payR0(earlyBase * earlyMin);
+    const earlyAmt = payLateAmt_(e, ym, cfg, ft, ptWage, earlyMin);   // 同遲到
     if (earlyAmt > 0) push(ded, 'early_deduct', '早退不計薪', earlyMin, payR2(earlyBase), earlyAmt);
   }
 
@@ -8886,7 +8920,15 @@ function payAnnualInfo(ym, store) {
      item 分頁已經有這個人的 annual_payout、而且那個月落在這次折算的特休年度內（≥ 年度起算月）→ 這個月不再發。
      草稿月份不算；上一個特休年度的折算（年度起算月之前）不算。用到才讀，讀不到當作沒發過（照舊發）。 */
   let paidIdx = null;
-  function paidBefore(empId, fromYm) {
+  /* 已付紀錄依「特休年度」認（2026-12-23 全系統驗證 PAY-1 #2，主管照推薦）：
+     原本只比月份——非 1 號到職的人，上一個特休年度（含滿半年那期）的週年結算月＝新年度的起算月，
+     那筆上一年度的折算被當成新年度已發過，之後離職結算漏發（例：到職 2025-11-15，11 月結半年 24H 已鎖，12 月離職的 56H 發 0）。
+     ① 新紀錄：item 的 memo 寫「特休年度起算日 YYYY-MM-DD（、…）」（payAnnualPayoutMemo_）→ 只認寫到這個年度起算日的那筆。
+     ② 舊紀錄（memo 沒有日期）：照舊看月份落在 [年度起算月, 這個月)；但如果那個月剛好是上一年度的週年結算月
+        （起算日不是 1 號、而且之前有上一年度），那筆先當成上一年度的結算——除非時數比上一年度整年額度還多
+        （＝當時是離職結算、把新年度一起算進去了），才算新年度已發。
+     1 號到職：上一年度的結算月在起算月之前，本來就不在範圍內，行為不變。 */
+  function paidBefore(e, qp, ratio, firstPs) {
     if (!paidIdx) {
       paidIdx = {};
       try {
@@ -8895,11 +8937,26 @@ function payAnnualInfo(ym, store) {
         payRead('item').forEach(function (i) {
           if (String(i.item_key) !== 'annual_payout' || !(payNum(i.amount) > 0)) return;
           if (!fin[String(i.ym) + '|' + payStore(i.store) + '|' + String(i.emp_id)]) return;
-          (paidIdx[String(i.emp_id)] = paidIdx[String(i.emp_id)] || []).push(String(i.ym));
+          (paidIdx[String(i.emp_id)] = paidIdx[String(i.emp_id)] || []).push({ ym: String(i.ym), tags: payAnnualPayoutTags_(i.memo), qty: payNum(i.qty) });
         });
       } catch (err) { paidIdx = {}; }
     }
-    return (paidIdx[String(empId)] || []).filter(function (m) { return m >= fromYm && m < String(ym); }).sort().pop() || '';
+    const fromYm = qp.ps.slice(0, 7);
+    // 上一年度的週年結算月＝起算日前一天所在的月份；起算日不是 1 號時就是起算月本身
+    const prevSettleYm = (firstPs && qp.ps !== firstPs && qp.ps.slice(8, 10) !== '01') ? payDayBefore(qp.ps).slice(0, 7) : '';
+    let prevCapH = null;   // 上一年度整年額度（時），用到才算
+    return (paidIdx[String(e.emp_id)] || []).filter(function (x) {
+      if (!(x.ym >= fromYm && x.ym < String(ym))) return false;
+      if (x.tags.length) return x.tags.indexOf(qp.ps) >= 0;
+      if (prevSettleYm && x.ym === prevSettleYm) {
+        if (prevCapH === null) {
+          const pq = payAnnualQuota(e.hire_date, payDayBefore(fromYm + '-01').slice(0, 7));
+          prevCapH = pq && pq.days > 0 ? pq.days * 8 * ratio : 0;
+        }
+        return x.qty > prevCapH + 0.05;
+      }
+      return true;
+    }).map(function (x) { return x.ym; }).sort().pop() || '';
   }
   master.forEach(function (e) {
     // 計時同仁：2026-10 以前沒有特休（Eason 2026-08 定案）；2026-11 起依工時比例給（出勤認定清單 E2、四週變形 C21：報到日起算）
@@ -8936,6 +8993,9 @@ function payAnnualInfo(ym, store) {
         const m = String(r.ym);
         if (!/^\d{4}-\d{2}$/.test(m)) return;
         if (!qp.ps || (m + '-31') < qp.ps || (m + '-01') >= qp.pe) return;
+        /* 「僅 support」列（hours_manual='0'，只帶跨店支援，本店時數與假別照打卡歸集）不算手動月份（PAY-1 #3，2026-12-23）：
+           原本會把那個月請假表的特休整批略過（已休 8H 變 0H、多發折算）。跟 payLeaveUsedBefore／payLeaveFlatRows 同一套、同一個起算月。 */
+        if (payLeaveDedupOn_(ym) && payInputSupportOnly_(r)) return;
         if (payInputFw_(r) && payCellBlank_(r.annual_h)) return;   // 逐欄手填列沒填特休＝沿用 leave 分頁（2026-12-01）
         inputMonths[m] = true;
         used += payAnnualManualShare_(m, r.annual_h, qp, myAnnualLeaves, noPrev);
@@ -8959,9 +9019,22 @@ function payAnnualInfo(ym, store) {
                               left_h: payR1(quotaH - used),
                               ps: q.ps, pe: q.pe, payout_ym: (leavingNow || settleNow) ? ym : payDayBefore(q.pe).slice(0, 7) };
     // 離職當月：q 若已是新週年期，舊週年期剩下的也要一起結；q 就是到期那一期時，照 left_h 不重複算
-    const paidYm = (leavingNow && q.ps) ? paidBefore(e.emp_id, q.ps.slice(0, 7)) : '';   // d1：這個特休年度的折算已在更早的鎖定月份發過
-    if (settleNow && (!leavingNow || settle.ps !== q.ps)) out[String(e.emp_id)].payout_h = payR1(Math.max(0, settle.days * 8 * ratio - usedIn(settle)) + (leavingNow && !paidYm ? Math.max(0, quotaH - used) : 0));
-    else if (paidYm) out[String(e.emp_id)].payout_h = 0;
+    const o = out[String(e.emp_id)];
+    /* 折算時數（PAY-1 #4）：PAY_HALFUP_FROM 起用沒取整的剩餘時數（取到兩位），之前月份照舊先取一位。
+       畫面的 used_h／left_h 一律一位（顯示規則不變）；payCalcOne 用 payout_h（有就用它，沒有才用 left_h）。
+       payout_ps＝這個月折算涵蓋的特休年度起算日，payCalcOne 寫進 annual_payout 的 memo，之後 paidBefore 依年度認已付。 */
+    const hr = payHalfUpOn_(ym) ? payR2 : payR1;
+    const paidYm = (leavingNow && q.ps) ? paidBefore(e, q, ratio, firstPs) : '';   // d1：這個特休年度的折算已在更早的鎖定月份發過
+    if (settleNow && (!leavingNow || settle.ps !== q.ps)) {
+      const withNew = leavingNow && !paidYm;
+      o.payout_h = hr(Math.max(0, settle.days * 8 * ratio - usedIn(settle)) + (withNew ? Math.max(0, quotaH - used) : 0));
+      o.payout_ps = withNew ? [settle.ps, q.ps] : [settle.ps];
+    }
+    else if (paidYm) o.payout_h = 0;
+    else if (o.payout_ym === ym && q.ps) {
+      o.payout_ps = [q.ps];
+      if (payHalfUpOn_(ym)) o.payout_h = payR2(Math.max(0, quotaH - used));
+    }
     if (paidYm) out[String(e.emp_id)].payout_paid_ym = paidYm;
     if (!ft) out[String(e.emp_id)].ratio = payR2(ratio);   // 計時：工時比例（畫面說明用）
   });
