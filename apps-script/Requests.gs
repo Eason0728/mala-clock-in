@@ -3484,13 +3484,19 @@ function reqPeerMine_(r) { return !String(r.mirror_src || '').trim(); }   // 不
 var REQ_PEER_PREV_MS_ = 86400000;
 function reqPeerDayHasWork_(ids, date, events, dayStart, dayEnd) {
   var mine = events.filter(function (e) { return ids.indexOf(String(e.emp_id)) >= 0 && reqPeerMine_(e); });
-  if (typeof dayPunchSegments !== 'function') {   // 沒載入程式碼.js（不會發生；保險＝原本的判斷）
-    return mine.some(function (e) {
-      var t = new Date(String(normCellTs(e.ts))).getTime();
-      return e.status === 'ok' && t < dayEnd && (String(e.type) === 'in' ? t >= dayStart : t >= dayStart + 6 * 3600000);
-    });
-  }
-  var evs = mine.map(function (e) { return { emp_id: String(e.emp_id), type: String(e.type), status: String(e.status), ts: String(normCellTs(e.ts)) }; });
+  // 修正前的判斷（只認成功的卡、用時間點比）：新判斷要它也成立才算（2026-12-25 B2-A：被擋的重複上班卡會被配對當成新一段的起點，不能讓舊版沒算的人變成有上班）
+  var oldWorked = mine.some(function (e) {
+    var t = new Date(String(normCellTs(e.ts))).getTime();
+    return e.status === 'ok' && t < dayEnd && (String(e.type) === 'in' ? t >= dayStart : t >= dayStart + 6 * 3600000);
+  });
+  if (!oldWorked) return false;
+  if (typeof dayPunchSegments !== 'function') return oldWorked;   // 沒載入程式碼.js（不會發生；保險＝原本的判斷）
+  // 時間一律先解析成時間點、再轉台北時間文字（2026-12-25 B2-B）：dayPunchSegments 看日期是直接截字串前十字，UTC 文字（…Z）會判錯天；
+  // 解析不出來的照原樣給（舊判斷本來就不會算它）。+08:00 文字與日期物件轉出來跟原本逐字相同。
+  var evs = mine.map(function (e) {
+    var raw = String(normCellTs(e.ts)), t = new Date(raw).getTime();
+    return { emp_id: String(e.emp_id), type: String(e.type), status: String(e.status), ts: isNaN(t) ? raw : String(normCellTs(new Date(t))) };
+  });
   return ids.some(function (id) {
     return dayPunchSegments(evs, id, date).segments.some(function (s) { return !!s.in || (!!s.out && !s.cross); });
   });
