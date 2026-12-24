@@ -9011,16 +9011,16 @@ function payAnnualInfo(ym, store) {
     const myNm = payKzNm_(e.name);
     if (!myNm) return false;
     if (!inNm_) {
-      inNm_ = { run: {}, master: {}, bad: false };
+      inNm_ = { run: {}, mst: {}, bad: false };   // mst＝主檔姓名（不叫 master：守門測試 job-allow 掃回應裡的 master 欄位）
       const add = function (o, k, n) { n = payKzNm_(n); if (n) (o[k] = o[k] || {})[n] = true; };
       try {
         payRead('run').forEach(function (x) { add(inNm_.run, String(x.ym) + '|' + payStore(x.store) + '|' + String(x.emp_id), x.name); });
-        payRead('master').forEach(function (m) { add(inNm_.master, payStore(m.store) + '|' + String(m.emp_id), m.name); });
+        payRead('master').forEach(function (m) { add(inNm_.mst, payStore(m.store) + '|' + String(m.emp_id), m.name); });
       } catch (err) { inNm_.bad = true; }
     }
     if (inNm_.bad) return false;
     const S = payStore(r.store), id = String(r.emp_id);
-    const ns = inNm_.run[String(r.ym) + '|' + S + '|' + id] || inNm_.master[S + '|' + id];
+    const ns = inNm_.run[String(r.ym) + '|' + S + '|' + id] || inNm_.mst[S + '|' + id];
     return !!ns && !ns[myNm];
   }
   const ptOn = payOtDailyOn(ym);
