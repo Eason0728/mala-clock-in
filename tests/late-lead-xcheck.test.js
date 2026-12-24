@@ -184,14 +184,18 @@ const fe = list.map((c) => {
 //   一個子行程 2 萬多組時 node 偶爾 SIGSEGV（第五輪 run-all 遇過，沙盒每組一個 vm context）；失敗的那份自動重跑一次。
 const CHUNK = 2500, JOBS = Math.max(1, Number(process.env.LATE_XCHECK_JOBS) || Math.min(4, os.cpus().length - 1));
 const DUMMY = { date: '2026-12-03', brk: { start: '12:00', end: '13:00' }, punches: [], reqs: [], periods: [{ start: '09:00', end: '10:00' }] };
-function runPart(root, file) {
+// 2026-12-23 B1（同一段核定時段兩段打卡、短空檔接成一串再比，Code.gs shortGapChain_）：改動前（f21cc25）沒有那條；拿這一版的狀態字跟主線逐字比的 (e) 用 b1Off（GS_B1_OFF=1），
+//   (a)(b) 照正式的樣子（B1 開著）跑——(b) 卡片遲到＝打卡端遲到在 B1 開著時一樣要 0（上午整段沒到那種日子的其餘段照改之前，見 Code.gs computeApprovalStatus）
+function runPart(root, file, b1Off) {
   return new Promise((resolve, reject) => {
-    const ch = spawn(process.execPath, [path.join(__dirname, 'helpers', 'late-lead-xcheck-run.js')], { env: Object.assign({}, process.env, { GS_ROOT: root, LATE_XCHECK_IN: file }) });
+    const env = Object.assign({}, process.env, { GS_ROOT: root, LATE_XCHECK_IN: file });
+    if (b1Off) env.GS_B1_OFF = '1'; else delete env.GS_B1_OFF;
+    const ch = spawn(process.execPath, [path.join(__dirname, 'helpers', 'late-lead-xcheck-run.js')], { env });
     const out = []; ch.stdout.on('data', (d) => out.push(d)); ch.stderr.on('data', () => {});
     ch.on('close', (code) => (code === 0 ? resolve(JSON.parse(Buffer.concat(out).toString('utf8'))) : reject(new Error('打卡端子行程失敗 ' + code + ' ' + (ch.signalCode || '')))));
   });
 }
-async function runCI(root, items) {
+async function runCI(root, items, b1Off) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'late-xcheck-')), parts = [];
   for (let k = 0; k * CHUNK < items.length; k++) {
     const f = path.join(dir, 'in' + k + '.json');
@@ -200,14 +204,14 @@ async function runCI(root, items) {
   }
   const res = new Array(parts.length);
   let next = 0;
-  const worker = async () => { while (next < parts.length) { const k = next++; try { res[k] = await runPart(root, parts[k]); } catch (e) { res[k] = await runPart(root, parts[k]); } } };
+  const worker = async () => { while (next < parts.length) { const k = next++; try { res[k] = await runPart(root, parts[k], b1Off); } catch (e) { res[k] = await runPart(root, parts[k], b1Off); } } };
   await Promise.all(Array.from({ length: JOBS }, worker));
   fs.rmSync(dir, { recursive: true, force: true });
   return [].concat(...res);
 }
 (async () => {
   const ciN = await runCI(ROOT, fe.map((x) => x.inN)), ciM = await runCI(base, fe.map((x) => x.inM));
-  const ciD = await runCI(ROOT, fe.map((x) => x.inM));      // (d) 主線前端的預填直接送這一版打卡端（模擬主管用舊畫面或手動填）
+  const ciD = await runCI(ROOT, fe.map((x) => x.inM), true);      // (d) 主線前端的預填直接送這一版打卡端（模擬主管用舊畫面或手動填）；(e) 跟主線逐字比＝B1 關掉（見 runPart）
   fs.rmSync(base, { recursive: true, force: true });
   const bad = { a: [], b: [], c: [], d: [], e: [] }, cnt = { all: list.length, grid: nGrid, trig: 0, trigOk: 0, nt: 0, otLong: 0, seeds: {}, drift: 0, d16: 0 };
   list.forEach((c, i) => {

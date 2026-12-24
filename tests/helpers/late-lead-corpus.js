@@ -92,7 +92,8 @@ for (let i = 0; i < N; i++) {
   let inv = null;
   if (trig) {
     const ll = sb.lateLeadOf_(pms, segMs, bw);
-    const restSt = sb.computeApprovalStatus(ll.rest, segMs, false, false, bw, false);
+    // 其餘段照 computeApprovalStatus 自己那條遞迴的叫法（段號往後挪 lead 段數；2026-12-23 起那條遞迴裡 B1 短空檔照改之前，見 Code.gs）
+    const restSt = sb.computeApprovalStatus(ll.rest, segMs, false, false, bw, false, false, ll.lead.length);
     const sum = (x) => String(x).split('、').reduce((a, n) => { const g = /^遲到(\d+)分$/.exec(n); return a + (g ? Number(g[1]) : 0); }, 0);
     const nLate = (x) => String(x).split('、').filter((n) => /^遲到/.test(n)).length;
     inv = { leadMin: ll.leadMin, restLate: sum(restSt), newLate: sum(st), lateNotes: nLate(st), restLateNotes: nLate(restSt), hasFirst: /第一段/.test(st) };
