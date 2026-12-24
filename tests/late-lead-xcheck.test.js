@@ -22,7 +22,7 @@ const fs = require('fs'), os = require('os'), path = require('path'), crypto = r
 const { execFileSync, spawn } = require('child_process');
 const { check, show, done, ROOT, T } = require('./helpers/gs-sandbox');
 
-const FROZEN_SHA = '9f7e1ee2574d9bda3dab8a9c15933d74ef20b91bec3d1b85594da3bfd00a1e41';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
+const FROZEN_SHA = '291acfbbd2eb99721b48f3a06d853d68558cfebcc937d05db7c920552a6816af';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
 const SO = process.env.STOREOPS_ROOT;
 const newPath = SO ? path.join(SO, 'web', 'modules', 'duty', 'core-calc.js') : path.join(__dirname, 'fixtures', 'storeops-core-calc.js');
 const oldPath = SO ? path.join(SO, 'test', 'fixtures', 'core-calc-before-latelead.mjs') : path.join(__dirname, 'fixtures', 'storeops-core-calc-before.mjs');
@@ -177,7 +177,10 @@ const fe = list.map((c) => {
   }
   const lm = (r) => (c.lateKind === '' ? '' : c.lateKind === '0' ? '0' : c.lateKind === 'less' ? String(Math.max(0, (r ? r.late : 0) - 30)) : String((r ? r.late : 0) + 30));
   const inOf = (r) => (r && r.periods.length ? { now: c.now, openAt: c.openAt, date: c.date, brk: c.brk, punches: c.punches, reqs: c.reqs, leaves: leavesOf(c.reqs), periods: r.periods, late_min: lm(r), sched_spans: c.plan } : null);
-  return { n, m, inN: inOf(n), inM: inOf(m) };
+  // (c) 用的：營運系統 2026-12-24「二段班第一段提早走、下一段前 15 分內回來」（twoSpanEarlyOld）退回改之前——那條跟上午整段沒到無關，對照在 mala-store-ops core-calc-twospan-early.test.js；
+  //   (a)(b)(d)(e) 照樣用這一版真的預填 n（新預填送打卡端要過、卡片遲到＝打卡端）
+  let nc = n; if (n) { try { nc = NEW.corePeriods(Object.assign(o(), { twoSpanEarlyOld: true })); } catch (e) { nc = n; } }
+  return { n, m, nc, inN: inOf(n), inM: inOf(m) };
 });
 // 打卡端只檢查：切成幾份平行跑（每份一個子行程，GS_ROOT 決定版本）
 // 打卡端只檢查：切成每份 2500 組的小份、同時跑幾個子行程（GS_ROOT 決定版本）。每個子行程別塞太多沙盒：
@@ -217,7 +220,8 @@ async function runCI(root, items) {
     if (yd && ym && ym.ok && !yd.ok && !((yd.trig && (c.lateKind === '0' || c.lateKind === 'less')) || (yd.rules === 'ot_hours' && schedMin(c) > 480))) fail('d', [c.tag, ps(f.m) + ' 新版打卡端 ' + yd.error + ':' + yd.rules, '主線打卡端 ok']);
     // (e) 同一份（主線前端的預填）兩版打卡端都過、這一版沒套新規則 → 狀態字逐字相同（只有確認頁定案要套新規則的才會不同）
     if (yd && ym && ym.ok && yd.ok && !yd.trig && yd.st !== ym.st) fail('e', [c.tag, ps(f.m), '主線 ' + ym.st, '這一版 ' + yd.st]);
-    if (!yn) { if (ps(f.n) !== ps(f.m)) fail('c', [c.tag, ps(f.n), ps(f.m)]); return; }
+    if (f.n && JSON.stringify(f.n) !== JSON.stringify(f.nc)) cnt.twoSpan = (cnt.twoSpan || 0) + 1;
+    if (!yn) { if (ps(f.nc) !== ps(f.m)) fail('c', [c.tag, ps(f.nc), ps(f.m)]); return; }
     if (yn.trig) { cnt.trig++; if (yn.ok) cnt.trigOk++; } else cnt.nt++;
     const otLong = yn.rules === 'ot_hours' && f.n.hours > 8 && schedMin(c) > 480;              // 班表本身超過 8 小時：新規則核滿班表＝超過 8 小時要加班單（第 8 題照現行）
     const sanctioned = (yn.trig && (c.lateKind === '0' || c.lateKind === 'less')) || otLong;      // 第 4 題：填得比系統少，免掉的那段要有單
@@ -228,7 +232,7 @@ async function runCI(root, items) {
     if (yn.trig && yn.ok && c.lateKind === '' && lateSum(yn.st) !== f.n.late) fail('b', [c.tag, ps(f.n), '卡片 ' + f.n.late, '打卡端 ' + yn.st]);
     // 6.1#9（主線既有）：非整數分鐘假單讓預填時段帶小數（例 17:00–17:0.1999…）→ 打卡端 bad_periods、什麼都不寫；時段跟主線一樣、只差卡片遲到分鐘＝不比（計數）
     if (!yn.trig && yn.error === 'bad_periods' && ps(f.n) === ps(f.m) && JSON.stringify(f.n) !== JSON.stringify(f.m)) { cnt.badPer = (cnt.badPer || 0) + 1; return; }
-    if (!yn.trig && JSON.stringify(f.n) !== JSON.stringify(f.m)) fail('c', [c.tag, ps(f.n) + ' late ' + (f.n && f.n.late), ps(f.m) + ' late ' + (f.m && f.m.late)]);
+    if (!yn.trig && JSON.stringify(f.nc) !== JSON.stringify(f.m)) fail('c', [c.tag, ps(f.nc) + ' late ' + (f.nc && f.nc.late), ps(f.m) + ' late ' + (f.m && f.m.late)]);
   });
   if (process.env.LATE_XCHECK_DUMP) { const tags = new Set([].concat(bad.a, bad.b, bad.c, bad.d, bad.e).map((x) => x[0])); fs.writeFileSync(process.env.LATE_XCHECK_DUMP, JSON.stringify(Object.assign({ sc: list.filter((c) => tags.has(c.tag)) }, bad), null, 1)); }      // 除錯用：整份不一致清單
   show('XC1', '組數：全部／其中格點／打卡端套新規則／其中過了／沒套／（不算擋項）班表超過 8 小時、新規則核滿班表要加班單、主線不用；種子 ' + SEEDS.join(',') + ' × ' + NPER, [cnt.all, cnt.grid, cnt.trig, cnt.trigOk, cnt.nt, cnt.otLong]);
@@ -243,6 +247,7 @@ async function runCI(root, items) {
   check('XCb0', '開卡≠送出的組數夠（≥ 10000），其中開卡時在 16 小時內、送出時已過的 ≥ 500（第九輪）', [cnt.drift >= 10000, cnt.d16 >= 500], [true, true]);
   show('XCc9', '（6.1#9）非整數分鐘假單、時段帶小數、打卡端 bad_periods 不寫入：時段同主線、卡片遲到不同的組數（不比）', cnt.badPer || 0);
   show('XCb0n', '開卡≠送出組數／其中跨 16 小時', [cnt.drift, cnt.d16]);
+  show('XCc12', '（2026-12-24）二段班第一段提早走、下一段前 15 分內回來：這一版預填跟退回那條不同的組數（(c) 不比這一條；(a)(b) 照樣用這一版預填比）', cnt.twoSpan || 0);
   check('XCc', '(c) 打卡端沒套新規則：這一版預填跟改動前預填逐字相同：不同 ' + bad.c.length + ' 組', bad.c.slice(0, 6), []);
   check('XCv9', '驗收員第九輪 2 組（v9:repro-i2-a／b）：(a)(b)(c)(d)(e) 都沒有它們', [].concat(bad.a, bad.b, bad.c, bad.d, bad.e).filter((x) => /^v9:/.test(x[0])).map((x) => x[0]), []);
   check('XCd', '(d) 主線前端的預填直接送這一版打卡端：主線打卡端過、這一版不過（主管填得比系統少、班表超過 8 小時除外）：' + bad.d.length + ' 組', bad.d.slice(0, 6), []);
