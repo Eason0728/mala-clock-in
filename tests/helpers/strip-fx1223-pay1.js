@@ -107,7 +107,7 @@ const PAIRS = [
 ]
 ];
 module.exports = function stripFx1223Pay1(src) {
-  let s = String(src);
+  let s = require('./strip-fx1223-pay2')(String(src));   // PAY-2（fix/fx1223-pay2）疊在上面，先拿掉；原始碼本來就沒有＝原樣
   if (!/PAY_HALFUP_FROM/.test(s)) return s;   // 本來就沒有
   PAIRS.forEach(function (p, i) {
     const n = s.split(p[0]).length - 1;
