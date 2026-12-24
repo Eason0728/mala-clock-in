@@ -3756,7 +3756,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
 /* run row ＋ item rows → 還原成 payCalcOne 形狀的 result（前端只認這一種形狀）。
  * ⚠ 放在引擎區段（Handlers 標記之前），讓 payroll_mock.js 能一併抽出、測到本重組邏輯。
  * 攤平時 payItemRow 會把 null 的 qty/rate 寫成 ''，這裡一律還原成 null（前端用 !=null 判斷是否顯示時數/單價）。*/
-function payRunItemsToResult(run, items) {
+function payRunItemsToResult(run, items, forAdmin) {
   function toLine(i) {
     return {
       item_key:  i.item_key,
@@ -3776,7 +3776,16 @@ function payRunItemsToResult(run, items) {
     gross: Number(run.gross), deduction: Number(run.deduction), net: Number(run.net),
   };
   const oi = payParseOtInfo(run.ot_info);
-  if (oi) out.ot_info = oi;   // 2026-11 起才有；之前的月份回應形狀不變
+  if (oi) {
+    /* PAY-1 第 6 輪：ot_info.annual_check＝特休折算的人工確認提醒（給會計看）。管理端（forAdmin）才搬到每人最上層的 annual_check，
+       其他呼叫端（同仁薪資單、LINE 薪資卡）一律拿掉；拿掉之後沒有別的欄位就不帶 ot_info（跟沒有提醒的列相同）。 */
+    if (oi.annual_check !== undefined && typeof oi === 'object') {
+      const ac = String(oi.annual_check || '');
+      const o2 = Object.assign({}, oi); delete o2.annual_check;
+      if (forAdmin && ac) out.annual_check = ac;
+      if (Object.keys(o2).length) out.ot_info = o2;
+    } else out.ot_info = oi;   // 2026-11 起才有；之前的月份回應形狀不變
+  }
   return out;
 }
 function payParseOtInfo(v) {
@@ -8158,7 +8167,11 @@ function handlePayrollCalc(body) {
       status: 'draft', run_at: now, store: st,
     });
     if (XSUP && !XSUP.empty) runRows[runRows.length - 1].support_auto_h = XAUTO_H[String(r.emp_id)] || 0;
-    if (r.ot_info) runRows[runRows.length - 1].ot_info = JSON.stringify(r.ot_info);
+    /* PAY-1 第 6 輪（對抗審查 B1）：特休折算的人工確認提醒（payCalcOne 的 annual_check 文字）存進草稿列 ot_info.annual_check，開頁讀草稿、鎖定後讀都帶得出來；
+       按「重新計算」、每天 06:00 排程、開頁自動重算都走這一段。只存文字、不碰任何金額與時數；沒有提醒的人不加（草稿列跟改版前相同）。
+       回應（results）本身不動：annual_check 照舊在每人的最上層。 */
+    const oiW = r.annual_check ? Object.assign({}, r.ot_info || {}, { annual_check: r.annual_check }) : r.ot_info;
+    if (oiW) runRows[runRows.length - 1].ot_info = JSON.stringify(oiW);
     if (ASOF) runRows[runRows.length - 1].as_of = ASOF;
     if (ELEC_FP) runRows[runRows.length - 1].elec_fp = ELEC_FP;   // 這份草稿用的名單（沒有名單不寫，跟改版前同一列）
   });
@@ -8300,7 +8313,7 @@ function payBuildRunResults(ym, store) {
   const items = payRead('item').filter(function (i) { return String(i.ym) === ym && payStore(i.store) === stB; });
   const byEmp = {};
   items.forEach(function (i) { (byEmp[String(i.emp_id)] = byEmp[String(i.emp_id)] || []).push(i); });
-  const results = runRows.map(function (run) { return payRunItemsToResult(run, byEmp[String(run.emp_id)] || []); });
+  const results = runRows.map(function (run) { return payRunItemsToResult(run, byEmp[String(run.emp_id)] || [], true); });   // 第 6 輪：管理端帶出草稿列存的特休折算提醒
   const out = { results: results, status: String(runRows[0].status || 'draft') };
   const ao = payDateStr(runRows[0].as_of);   // 月中草稿才有（整月算法是空白，回應形狀不變）
   if (ao) out.as_of = ao;
@@ -8440,6 +8453,16 @@ function handlePayrollMonth(body) {
            asof: asofM,   // 本月草稿才帶（其他月份 undefined，回應形狀不變）
            not_in_payroll: notIn.length ? notIn : undefined,   // 沒有就不帶（回應形狀與改版前相同）
            zero_ratio_with_data: zeroRows.length ? zeroRows : undefined };
+  /* PAY-1 第 6 輪（對抗審查 B1）：草稿列沒有存下來的特休折算提醒（第 6 輪上線前算的草稿，或算的當下沒有、之後才有）→ 用這次開頁已經算好的 payAnnualInfo 的 payout_check 補上。
+     唯讀、不多算一次、不碰任何金額；只補草稿（已鎖定月份用現在的資料判斷舊月份會失真，沒存的就不補）；已經有的（存下來的、或這次重算帶的）不覆蓋。 */
+  if (run && run.status !== 'final' && resM.annual) {
+    (run.results || []).forEach(function (r) {
+      if (r.annual_check) return;
+      const a = resM.annual[String(r.emp_id)];
+      const t = a && a.payout_check ? payAnnualCheckText_(a.payout_check) : '';
+      if (t) r.annual_check = t;
+    });
+  }
   payTmMark_('month.resp_build');   // 回應其他欄位：參數、獎金、門市、紅字天數、加班週期
   // 選舉假名單：只帶本店本月、有才加屬性（Codex B5：沒有名單時連值為 undefined 的屬性都不加）
   const heM = payHolEmpFor_(stM, ym);

@@ -84,6 +84,26 @@ const PAIRS = [
 [
 "  const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;\n  if (annual) delete annual.payout_check;   // 給會計看的提醒（PAY-1 第 3 輪 2），不給同仁\n  /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。\n",
 "  const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;\n  /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。\n"
+],
+[
+"    /* PAY-1 第 6 輪（對抗審查 B1）：特休折算的人工確認提醒（payCalcOne 的 annual_check 文字）存進草稿列 ot_info.annual_check，開頁讀草稿、鎖定後讀都帶得出來；\n       按「重新計算」、每天 06:00 排程、開頁自動重算都走這一段。只存文字、不碰任何金額與時數；沒有提醒的人不加（草稿列跟改版前相同）。\n       回應（results）本身不動：annual_check 照舊在每人的最上層。 */\n    const oiW = r.annual_check ? Object.assign({}, r.ot_info || {}, { annual_check: r.annual_check }) : r.ot_info;\n    if (oiW) runRows[runRows.length - 1].ot_info = JSON.stringify(oiW);\n",
+"    if (r.ot_info) runRows[runRows.length - 1].ot_info = JSON.stringify(r.ot_info);\n"
+],
+[
+"function payRunItemsToResult(run, items, forAdmin) {",
+"function payRunItemsToResult(run, items) {"
+],
+[
+"  const oi = payParseOtInfo(run.ot_info);\n  if (oi) {\n    /* PAY-1 第 6 輪：ot_info.annual_check＝特休折算的人工確認提醒（給會計看）。管理端（forAdmin）才搬到每人最上層的 annual_check，\n       其他呼叫端（同仁薪資單、LINE 薪資卡）一律拿掉；拿掉之後沒有別的欄位就不帶 ot_info（跟沒有提醒的列相同）。 */\n    if (oi.annual_check !== undefined && typeof oi === 'object') {\n      const ac = String(oi.annual_check || '');\n      const o2 = Object.assign({}, oi); delete o2.annual_check;\n      if (forAdmin && ac) out.annual_check = ac;\n      if (Object.keys(o2).length) out.ot_info = o2;\n    } else out.ot_info = oi;   // 2026-11 起才有；之前的月份回應形狀不變\n  }\n  return out;\n}\n",
+"  const oi = payParseOtInfo(run.ot_info);\n  if (oi) out.ot_info = oi;   // 2026-11 起才有；之前的月份回應形狀不變\n  return out;\n}\n"
+],
+[
+"payRunItemsToResult(run, byEmp[String(run.emp_id)] || [], true); });   // 第 6 輪：管理端帶出草稿列存的特休折算提醒",
+"payRunItemsToResult(run, byEmp[String(run.emp_id)] || []); });"
+],
+[
+"  /* PAY-1 第 6 輪（對抗審查 B1）：草稿列沒有存下來的特休折算提醒（第 6 輪上線前算的草稿，或算的當下沒有、之後才有）→ 用這次開頁已經算好的 payAnnualInfo 的 payout_check 補上。\n     唯讀、不多算一次、不碰任何金額；只補草稿（已鎖定月份用現在的資料判斷舊月份會失真，沒存的就不補）；已經有的（存下來的、或這次重算帶的）不覆蓋。 */\n  if (run && run.status !== 'final' && resM.annual) {\n    (run.results || []).forEach(function (r) {\n      if (r.annual_check) return;\n      const a = resM.annual[String(r.emp_id)];\n      const t = a && a.payout_check ? payAnnualCheckText_(a.payout_check) : '';\n      if (t) r.annual_check = t;\n    });\n  }\n",
+""
 ]
 ];
 module.exports = function stripFx1223Pay1(src) {

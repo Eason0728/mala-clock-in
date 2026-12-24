@@ -217,13 +217,14 @@ console.log('\n══ #2 第 3 輪：之後月份的已鎖紀錄也算已發；�
   s = env([E('F2', { hire_date: '2025-11-15', leave_date: '2027-01-31' })], { run: [RUNR('2026-12', 'F2', 1)], item: [PAYOUT('2026-12', 'F2', 56, 9100, '特休年度起算日 2026-05-15')], input: [inRow('2027-01', 'F2', 176)] });
   eq('F-2 對照：系統寫的（source auto）同一個 memo → 照年度標記認（上一年度）→ 1 月照發 9,100（直接改試算表才會這樣，系統分不出來）', payoutOf(s, '2027-01', 'F2'), [56, 9100]);
 
-  /* 提醒只給會計：不寫進 run 表、同仁薪資單的特休資料不帶 */
+  /* 提醒只給會計：同仁薪資單的特休資料不帶。第 6 輪起提醒文字存在草稿列的 ot_info.annual_check（run 表沒有獨立的 annual_check／payout_check 欄；同仁端一律拿掉，見 fx1223-pay1-r6.test.js） */
   s = old11('G1', 80);
   const c = s.post('handlePayrollCalc', { ym: '2026-12', store: ST });
   const row = (c.results || []).find((x) => x.emp_id === 'G1');
   const runRow = s.__DATA.run.find((r) => r.ym === '2026-12' && r.emp_id === 'G1');
   const my = J(s.call('payMyPayslipFor_', { emp_id: 'G1', name: '代號G1' }, ST, '2026-12'));
-  eq('G-1 計算結果有 annual_check；run 表沒有；同仁薪資單的 annual 沒有 payout_check', [!!(row && row.annual_check), !!runRow && !('annual_check' in runRow) && !/annual_check|payout_check/.test(JSON.stringify(runRow)), !!(my && my.annual) && !('payout_check' in my.annual)], [true, true, true]);
+  const oiG = JSON.parse(runRow.ot_info || '{}');
+  eq('G-1 計算結果有 annual_check；run 表沒有獨立欄位、提醒存在 ot_info.annual_check（第 6 輪）；同仁薪資單的 annual 沒有 payout_check', [!!(row && row.annual_check), !!runRow && !('annual_check' in runRow) && !/payout_check/.test(JSON.stringify(runRow)) && oiG.annual_check === row.annual_check, !!(my && my.annual) && !('payout_check' in my.annual)], [true, true, true]);
   const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'payroll.html'), 'utf8');
   eq('G-2 薪資計算頁顯示 annual_check（過 esc、橘字同全勤提醒；手機短標「特休折算待確認」）', [/r\.annual_check\?`<span style="color:#b4762a;font-size:calc\(11\.5px \* var\(--fz\)\)"> ⚠ \$\{esc\(r\.annual_check\)\}<\/span>`/.test(html), /\$\{anNote\}<\/small><\/td>/.test(html), /mwt\.push\(\['特休折算待確認',r\.annual_check\]\)/.test(html)], [true, true, true]);
 }
