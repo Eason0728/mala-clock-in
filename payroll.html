@@ -3127,15 +3127,35 @@ function stSsShow(btn,i){
 function stSsSync(inp,i){   // 打卡試算表 ID 改完：遮住時的字與列上的「打卡來源」小標籤跟著換（只換畫面）
   const w=inp.closest('.st-ss'), m=w&&w.querySelector('.st-mask'); if(m) m.textContent=ssMask(inp.value);
   const tr=inp.closest('tr'), chip=tr&&tr.previousElementSibling&&tr.previousElementSibling.querySelector('.st-src');
-  if(chip){ const on=!!String(inp.value||'').trim(); chip.textContent=on?'已設定':'未設定'; chip.className='tag st-src '+(on?'st-src-on':'st-src-off'); }
+  stSrcView(chip,inp.value); stWarnRefresh();
+}
+/* 「打卡來源」小標籤（已設定／未設定）的文字與樣式：stSsSync（改完欄位）與 stSsFlush（離開分頁／重畫前把沒送出的字收進資料）共用這一段，只換畫面。 */
+function stSrcView(chip,v){
+  if(!chip) return; const on=!!String(v==null?'':v).trim();
+  chip.textContent=on?'已設定':'未設定'; chip.className='tag st-src '+(on?'st-src-on':'st-src-off');
+}
+/* 表格上方的提醒（非第一家門市沒填打卡試算表 ID）：renderStores、stSsSync、stSsFlush 共用，依 STORE_LIST 目前的值重算，只換畫面。 */
+function stWarnRefresh(){
+  const t=$('storeTbl'); if(!t) return;
+  const bad=STORE_LIST.filter((x,i)=>i>0&&String(x.code||'').trim()&&!String(x.clock_ss_id||'').trim());
+  let warn=$('storeWarn');
+  if(bad.length){
+    if(!warn){ warn=document.createElement('div'); warn.id='storeWarn'; warn.className='note warn'; warn.style.marginTop='12px';
+      t.parentNode.parentNode.insertBefore(warn,t.parentNode.nextSibling); }
+    warn.innerHTML='⚠ 這些門市還沒填「打卡試算表 ID」：<b>'+bad.map(x=>esc(x.name||x.code)).join('、')
+      +'</b><br>切到這些門市會讀不到工時資料（第一家門市留空代表用本系統所在的試算表，其他門市必須填）。';
+    warn.style.display='';
+  } else if(warn){ warn.style.display='none'; }
 }
 /* 重畫前把「顯示中」輸入框裡還沒送出 onchange 的字寫進對應門市（等同使用者離開欄位）；只在字真的跟門市表裡的不同、且那家店還在表裡時才寫，其餘一律不動。 */
 function stSsFlush(){
   const t=$('storeTbl'); if(!t) return;
+  let changed=false;
   t.querySelectorAll('.st-grp').forEach((g,i)=>{
     const s=ST_ROWS[i], inp=g.querySelector('.st-ss:not(.masked) input'); if(!s||!inp||STORE_LIST.indexOf(s)<0) return;
-    if(String(inp.value)!==String(s.clock_ss_id==null?'':s.clock_ss_id)) s.clock_ss_id=inp.value;
+    if(String(inp.value)!==String(s.clock_ss_id==null?'':s.clock_ss_id)){ s.clock_ss_id=inp.value; stSrcView(g.querySelector('.st-src'),inp.value); changed=true; }   // 資料換了，同一列的小標籤跟著換（只換畫面）
   });
+  if(changed) stWarnRefresh();   // 上方提醒也依新值重算
 }
 function stSsMaskAll(){   // 離開參數設定分頁：全部回到遮住（先把沒送出的字寫回去，再換字、換按鈕）
   stSsFlush(); ST_SHOW=new WeakSet();
@@ -3171,16 +3191,7 @@ function renderStores(){
       +'</div></td></tr></tbody>';
   });
   t.innerHTML=h; ST_ROWS=STORE_LIST.slice();
-  // 提醒：非第一家門市若沒填打卡試算表 ID，切過去會讀不到資料
-  const bad=STORE_LIST.filter((x,i)=>i>0&&String(x.code||'').trim()&&!String(x.clock_ss_id||'').trim());
-  let warn=$('storeWarn');
-  if(bad.length){
-    if(!warn){ warn=document.createElement('div'); warn.id='storeWarn'; warn.className='note warn'; warn.style.marginTop='12px';
-      t.parentNode.parentNode.insertBefore(warn,t.parentNode.nextSibling); }
-    warn.innerHTML='⚠ 這些門市還沒填「打卡試算表 ID」：<b>'+bad.map(x=>esc(x.name||x.code)).join('、')
-      +'</b><br>切到這些門市會讀不到工時資料（第一家門市留空代表用本系統所在的試算表，其他門市必須填）。';
-    warn.style.display='';
-  } else if(warn){ warn.style.display='none'; }
+  stWarnRefresh();   // 提醒：非第一家門市若沒填打卡試算表 ID，切過去會讀不到資料
 }
 function addStoreRow(){
   STORE_LIST.push({code:'',name:'',clock_ss_id:'',dzy_node:'',emp_prefix:'',active:'true',sort:STORE_LIST.length+1});
