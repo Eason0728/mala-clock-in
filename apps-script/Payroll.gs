@@ -2278,6 +2278,7 @@ function payAnnualCheckText_(c) {
   if (c.kind === 'other_name') return '特休折算：' + c.ym + ' 有同工號但姓名不同的人的折算紀錄，系統當成別人的紀錄、這次照算；若是同一人改過姓名，請人工確認沒有重發';
   if (c.kind === 'name_unknown') return '特休折算：' + c.ym + ' 的折算紀錄（或這個人的主檔）沒有姓名，認不出是不是同一人，系統當成這個人的紀錄判斷，請人工確認';
   if (c.kind === 'manual_skip') return '特休折算：' + c.ym + ' 有手動輸入的特休折算明細，週年結算不看手動明細、這次照算，請人工確認沒有重發';
+  if (c.kind === 'other_input') return '特休折算：' + c.ym + ' 別店有同工號但姓名不同的人的手動工時特休 ' + c.h + 'H，系統當成別人的、沒有算進這個人的已休；若是同一人改過姓名，請人工確認沒有多發';   // PAY-3 P2
   if (c.kind === 'hire_changed') return '特休折算：' + c.ym + ' 已發的折算寫的到職日 ' + c.hire + ' 跟現在主檔的到職日 ' + c.now + ' 不同，年度可能對錯，請人工確認這次的金額沒有重發也沒有漏發';
   if (c.kind === 'read_fail') return '特休折算：讀不到已發的折算紀錄（薪資結果／明細分頁），這次先不發，請重新計算；仍讀不到請人工確認後再鎖定';
   return '';
@@ -7991,7 +7992,7 @@ function handlePayrollCalc(body) {
       // 年度上限用：本月之前已用幾日（病假 30 日、事假 14 日…）
       leave_usage: USAGE_BEFORE[String(e.emp_id)] || {},
       // 特休週年期與剩餘時數；週年期屆滿當月要折算工資（計時同仁為 null）
-      annual: ANNUAL_INFO[String(e.emp_id)] || null,
+      annual: payAnnualPick_(ANNUAL_INFO, e, masterAll, st),   // PAY-3 P3：同店同工號兩列時拿這一列自己的（只有一列＝照舊 ANNUAL_INFO[工號]）
       // 全勤門檻用（手動輸入工時的月份沒有這些資料→0／false→不會觸發歸零）
       forget_punch: o.forget_punch !== undefined ? payNum(o.forget_punch) : payNum(c.forget_punch),
       forget_day:   o.forget_day   !== undefined ? payNum(o.forget_day)   : payNum(c.forget_day),
@@ -9000,6 +9001,28 @@ function payAnnualInfo(ym, store) {
   }
   const out = {};
   const savedRows = payRead('input');   // 手動工時（打卡上線前的月份特休 key 在這裡，不在 leave 分頁）
+  /* PAY-3 P2（2026-12-25）：別店的手動工時列是不是「同工號不同人」的。手動工時列只有工號、沒有姓名：
+     用那一列同月、同店、同工號的薪資列姓名認人（沒有薪資列才看那家店現在的主檔），payKzNm_ 正規化後跟這個人主檔姓名比
+     （同第 5 輪已付索引 X1／R5 的認法：全形半形、空白差異當同一人）。有姓名而且沒有一個相同＝別人的，回 true；
+     查不到姓名、這個人主檔沒有姓名、讀不到薪資列或主檔＝照舊當成這個人的（從嚴：寧可少發）。本店的列呼叫端不問（同店換人照舊）。
+     用到才讀（只有別店有同工號的手動工時列才會走到）。 */
+  let inNm_ = null;
+  function inputOther_(r, e) {
+    const myNm = payKzNm_(e.name);
+    if (!myNm) return false;
+    if (!inNm_) {
+      inNm_ = { run: {}, mst: {}, bad: false };   // mst＝主檔姓名（不叫 master：守門測試 job-allow 掃回應裡的 master 欄位）
+      const add = function (o, k, n) { n = payKzNm_(n); if (n) (o[k] = o[k] || {})[n] = true; };
+      try {
+        payRead('run').forEach(function (x) { add(inNm_.run, String(x.ym) + '|' + payStore(x.store) + '|' + String(x.emp_id), x.name); });
+        payRead('master').forEach(function (m) { add(inNm_.mst, payStore(m.store) + '|' + String(m.emp_id), m.name); });
+      } catch (err) { inNm_.bad = true; }
+    }
+    if (inNm_.bad) return false;
+    const S = payStore(r.store), id = String(r.emp_id);
+    const ns = inNm_.run[String(r.ym) + '|' + S + '|' + id] || inNm_.mst[S + '|' + id];
+    return !!ns && !ns[myNm];
+  }
   const ptOn = payOtDailyOn(ym);
   const runRows = ptOn ? payRead('run') : [];
   /* 離職當月的特休折算只發一次（1113 紅燈 d1，Eason 2026-11-13 選 A）：更早的已鎖定月份（run 狀態 final）
@@ -9046,7 +9069,7 @@ function payAnnualInfo(ym, store) {
           const run = fin[String(i.ym) + '|' + payStore(i.store) + '|' + String(i.emp_id)];
           if (!run) return;
           const rr = (run.ratio === '' || run.ratio == null) ? null : payNum(run.ratio);
-          (paidIdx[String(i.emp_id)] = paidIdx[String(i.emp_id)] || []).push({ ym: String(i.ym),
+          (paidIdx[String(i.emp_id)] = paidIdx[String(i.emp_id)] || []).push({ ym: String(i.ym), st: payStore(i.store),   // PAY-3 P1：哪一家店鎖的
             tags: String(i.source) === 'auto' ? payAnnualPayoutTags_(i.memo) : [], qty: payNum(i.qty),   // 只認系統寫的（source 剛好是 auto；空白、manual、其他都不算，第 4 輪 B4）
             nm: payKzNm_(run.name), manual: String(i.source) === 'manual',   // 第 5 輪：鎖定當時的姓名（X1／R5）、手動明細（R1）
             hire: String(i.source) === 'auto' ? payAnnualPayoutHire_(i.memo) : '',   // 第 5 輪 R3：寫入當時的到職日（舊格式沒有＝''）
@@ -9064,7 +9087,9 @@ function payAnnualInfo(ym, store) {
     const myNm = payKzNm_(e.name), myHire = payDateStr(e.hire_date), extra = [];
     let other = null, anon = null, manualS = null, hireChg = null;
     (paidIdx[String(e.emp_id)] || []).forEach(function (x) {
-      if (x.ym === String(ym)) return;
+      /* PAY-3 P1（2026-12-25）：「這個月自己那筆不算」只跳過同月＋同店（鎖定後再試算＝自己那筆）。原本只比月份，
+         同一人在週年月當月調店時，別店同月已鎖的那筆也被跳過 → 兩家店各發一次。別店同月已鎖的照「已發」認，跟跨月調店同一套（先鎖的那家發）。 */
+      if (x.ym === String(ym) && x.st === stA) return;
       const inYear = x.ym >= fromYm && x.ym <= endYm;
       if (myNm && x.nm && myNm !== x.nm) {   // 第 5 輪 X1／R5：同工號、姓名不同＝別人的紀錄，不看
         if (!other && (inYear || x.tags.indexOf(qp.ps) >= 0)) other = { kind: 'other_name', ym: x.ym };
@@ -9117,7 +9142,7 @@ function payAnnualInfo(ym, store) {
     if (oldYm) return { ym: oldYm, check: oldFar ? { kind: 'far_tag', ym: oldYm, tag: oldFar } : { kind: 'legacy_unpaid', ym: oldYm }, extra: extra };
     return { ym: '', check: check || (moved ? { kind: 'hire_moved', ym: moved.ym, tag: moved.tag, ps: qp.ps } : null), extra: extra };
   }
-  master.forEach(function (e) {
+  function annOne(e) {   // 一列主檔 → out[工號]（同店同工號兩列以上時排後面的蓋前面的，回應形狀同改版前；逐列的另存，見下面 PAY-3 P3）
     // 計時同仁：2026-10 以前沒有特休（Eason 2026-08 定案）；2026-11 起依工時比例給（出勤認定清單 E2、四週變形 C21：報到日起算）
     const ft = String(e.is_full_time).toLowerCase() === 'true' || e.is_full_time === true;
     if (!ft && (!ptOn || !payPtInsured_(e))) { out[String(e.emp_id)] = null; return; }
@@ -9140,6 +9165,7 @@ function payAnnualInfo(ym, store) {
       });
     });
     const firstPs = payAnnualFirstPs_(e.hire_date);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度
+    const inSkip = {};   // PAY-3 P2：被當成別人的別店手動工時特休 {年度起算日: {店|月: {ym, h}}}
     const usedIn = function (qp) {
       let used = 0;
       const noPrev = !!(firstPs && qp.ps === firstPs);
@@ -9156,6 +9182,11 @@ function payAnnualInfo(ym, store) {
            原本會把那個月請假表的特休整批略過（已休 8H 變 0H、多發折算）。跟 payLeaveUsedBefore／payLeaveFlatRows 同一套、同一個起算月。 */
         if (payLeaveDedupOn_(ym) && payInputSupportOnly_(r)) return;
         if (payInputFw_(r) && payCellBlank_(r.annual_h)) return;   // 逐欄手填列沒填特休＝沿用 leave 分頁（2026-12-01）
+        if (payStore(r.store) !== stA && inputOther_(r, e)) {   // PAY-3 P2：別店同工號不同人的手動工時，不算已休、也不蓋掉這個人那個月的請假紀錄
+          const sh = payAnnualManualShare_(m, r.annual_h, qp, myAnnualLeaves, noPrev);
+          if (sh > 0) (inSkip[qp.ps] = inSkip[qp.ps] || {})[payStore(r.store) + '|' + m] = { ym: m, h: sh };   // 給會計的提醒用（同一年度重算幾次都只記一次）
+          return;
+        }
         inputMonths[m] = true;
         used += payAnnualManualShare_(m, r.annual_h, qp, myAnnualLeaves, noPrev);
       });
@@ -9214,11 +9245,47 @@ function payAnnualInfo(ym, store) {
       // 第 5 輪的提醒接在後面；兩個年度查到同一列的同一則只留一則
       const seen = {};
       [].concat((pbS && pbS.extra) || [], (pb && pb.extra) || []).forEach(function (c) { const k = JSON.stringify(c); if (!seen[k]) { seen[k] = 1; cks.push(c); } });
+      // PAY-3 P2：這次結算的年度有別店同工號、姓名不同的手動工時特休沒算進已休 → 提醒（若其實是同一人改過姓名，這次會多發）
+      (o.payout_ps || []).forEach(function (ps) {
+        const z = inSkip[ps]; if (!z) return;
+        const ks = Object.keys(z).sort(), yms = [];
+        ks.forEach(function (k) { if (yms.indexOf(z[k].ym) < 0) yms.push(z[k].ym); });
+        cks.push({ kind: 'other_input', ym: yms.join('、'), h: payR2(ks.reduce(function (t, k) { return t + z[k].h; }, 0)) });
+      });
       if (cks.length) o.payout_check = cks.length === 1 ? cks[0] : cks;
     }
     if (!ft) out[String(e.emp_id)].ratio = payR2(ratio);   // 計時：工時比例（畫面說明用）
+  }
+  /* PAY-3 P3（2026-12-25）：同店同工號兩列以上（換人沿用工號、前一位離職月還在名冊）時，out 照工號只有一格（排後面那列的），
+     兩個人拿到同一份。逐列的結果另存在不列舉的 __rows（{工號: [{nm, hire, v}]}，依主檔順序；JSON 回應、Object.keys 都看不到，回應形狀不變），
+     薪資試算／損益估算用 payAnnualPick_ 拿主檔列自己那份。 */
+  const rowsBy = {};
+  master.forEach(function (e) {
+    annOne(e);
+    const id = String(e.emp_id);
+    (rowsBy[id] = rowsBy[id] || []).push({ nm: payKzNm_(e.name), hire: payDateStr(e.hire_date), v: out[id] });
   });
+  if (!Object.prototype.hasOwnProperty.call(out, '__rows')) Object.defineProperty(out, '__rows', { value: rowsBy, enumerable: false });   // 工號剛好叫 __rows 就不加（照舊）
   return out;
+}
+/** PAY-3 P3：payAnnualInfo 的結果裡，主檔這一列（e，取自 all＝同一份主檔全表）自己的那份。
+ *  同店同工號只有一列（或結果沒有逐列資料，例如測試替身）＝照舊 info[工號]，逐字不變。
+ *  兩列以上：用「同店同工號裡排第幾列」對回去，那一份的姓名（正規化）＋到職日要跟 e 相同；對不上就找唯一相同的那份；都不行＝照舊 info[工號]。 */
+function payAnnualPick_(info, e, all, st) {
+  const id = String(e.emp_id), base = info ? (info[id] || null) : null;
+  const list = info && info.__rows && info.__rows[id];
+  if (!list || list.length < 2) return base;
+  const nm = payKzNm_(e.name), hire = payDateStr(e.hire_date);
+  const same = function (x) { return !!x && x.nm === nm && x.hire === hire; };
+  let k = -1, n = 0;
+  (all || []).some(function (m) {
+    if (payStore(m.store) !== st || String(m.emp_id) !== id) return false;
+    if (m === e) { k = n; return true; }
+    n++; return false;
+  });
+  if (k >= 0 && k < list.length && same(list[k])) return list[k].v || null;
+  const hit = list.filter(same);
+  return hit.length === 1 ? (hit[0].v || null) : base;
 }
 
 /* ═══════════════════ 補休：讀資料（規則本身在引擎區段的 payCompMonthCalc）═══════════════════ */
@@ -12794,7 +12861,8 @@ function handlePnlLaborEstimate_(body) {
   }
 
   // 名單跟 handlePayrollCalc 同一個判斷（payInRoster_）：在職，或已停用但離職日在這個月
-  var master = payRead('master').filter(function (m) { return payInRoster_(m, st, ym); });
+  var masterAllE = payRead('master');   // PAY-3 P3：payAnnualPick_ 要用同一份全表找「同店同工號第幾列」
+  var master = masterAllE.filter(function (m) { return payInRoster_(m, st, ym); });
   if (!master.length) return { ok: false, error: 'NO_DATA', message: st + ' 沒有在職同仁主檔' };
 
   var holRow = payHolidayRow(ym, st);
@@ -12854,7 +12922,7 @@ function handlePnlLaborEstimate_(body) {
       custom_add_label: c.custom_add_label || '', custom_add_amt: payNum(c.custom_add_amt),
       custom_ded_label: c.custom_ded_label || '', custom_ded_amt: payNum(c.custom_ded_amt),
       bonuses: bonusBy[String(e.emp_id)] || [], leaves: c.leaves || {},
-      leave_usage: USAGE_BEFORE[String(e.emp_id)] || {}, annual: ANNUAL_INFO[String(e.emp_id)] || null,
+      leave_usage: USAGE_BEFORE[String(e.emp_id)] || {}, annual: payAnnualPick_(ANNUAL_INFO, e, masterAllE, st),   // PAY-3 P3
       forget_punch: payNum(c.forget_punch), forget_day: payNum(c.forget_day),
       late_min: payNum(c.late_min), early_min: payNum(c.early_min), attend_void: !!c.attend_void,
       menstrual_times: c.menstrual_times || null,
