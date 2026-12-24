@@ -2223,17 +2223,26 @@ function payAnnualFirstPs_(hireStr) {
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 }
 /** 特休未休折算那一列的 memo：寫明這筆涵蓋哪幾個特休年度（起算日），之後 payAnnualInfo 的 paidBefore 依年度認已付（PAY-1 #2）。
- *  memo 不顯示在薪資單上；沒有年度資料回 ''（不寫 memo，跟改版前同一列）。 */
-function payAnnualPayoutMemo_(psList) {
+ *  第 5 輪（R3）：後面帶寫入當時的到職日「（到職 YYYY-MM-DD）」，之後主檔到職日改過就出提醒（不改金額判斷）；到職日不是 YYYY-MM-DD 就不帶括號。
+ *  例「特休年度起算日 2026-07-28（到職 2026-01-28）」。memo 不顯示在薪資單上；沒有年度資料回 ''（不寫 memo，跟改版前同一列）。 */
+function payAnnualPayoutMemo_(psList, hireStr) {
   const L = (psList || []).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(String(x)); });
-  return L.length ? '特休年度起算日 ' + L.join('、') : '';
+  if (!L.length) return '';
+  const h = payDateStr(hireStr);
+  return '特休年度起算日 ' + L.join('、') + (/^\d{4}-\d{2}-\d{2}$/.test(h) ? '（到職 ' + h + '）' : '');
 }
-/** 反解 memo 裡的特休年度起算日：只認 payAnnualPayoutMemo_ 寫的固定格式（整段剛好是「特休年度起算日 日期（、日期…）」）。
+/** 反解 memo 裡的特休年度起算日：只認 payAnnualPayoutMemo_ 寫的固定格式（整段剛好是「特休年度起算日 日期（、日期…）」，
+ *  後面可有可無「（到職 日期）」——第 4 輪以前寫的沒有括號，照認）。
  *  memo 空白、人工文字（就算含日期，例「2026-12-31 補發」）一律回 []＝沒有年度標記（PAY-1 第 2 輪風險 B）。 */
-var PAY_ANNUAL_MEMO_RE_ = /^特休年度起算日 (\d{4}-\d{2}-\d{2}(、\d{4}-\d{2}-\d{2})*)$/;
+var PAY_ANNUAL_MEMO_RE_ = /^特休年度起算日 (\d{4}-\d{2}-\d{2}(、\d{4}-\d{2}-\d{2})*)(（到職 (\d{4}-\d{2}-\d{2})）)?$/;
 function payAnnualPayoutTags_(memo) {
   const m = String(memo == null ? '' : memo).match(PAY_ANNUAL_MEMO_RE_);   // 不先 trim：頭尾有空白＝不是系統寫的（PAY-1 第 4 輪 B4）
   return m ? m[1].split('、') : [];
+}
+/** memo 裡寫入當時的到職日（第 5 輪 R3）；舊格式（沒有括號）、不是系統格式回 ''。 */
+function payAnnualPayoutHire_(memo) {
+  const m = String(memo == null ? '' : memo).match(PAY_ANNUAL_MEMO_RE_);
+  return m && m[4] ? m[4] : '';
 }
 /** 年度標記對到現在的哪一個特休年度（PAY-1 第 4 輪 B1：到職日更正後，舊標記的起算日跟現在算的差幾天）。
  *  現在的各年度起算日＝到職＋6 個月、到職＋12、24、36…個月（payAddMonthsClamp_，同 payAnnualQuota）；回傳離標記最近的那一個與相差天數。
@@ -2265,6 +2274,11 @@ function payAnnualCheckText_(c) {
   if (c.kind === 'hire_shift') return '特休折算：' + c.ym + ' 已發的折算寫的年度起算日 ' + c.tag + ' 跟現在算的 ' + c.ps + ' 不同（到職日改過？），系統當成同一年度已發、這次不發，請人工確認';
   if (c.kind === 'far_tag') return '特休折算：' + c.ym + ' 已發的折算寫的年度起算日 ' + c.tag + ' 跟現在的到職日差超過 62 天（到職日改過？），認不出是哪一年，系統依月份當成這個年度已發、這次不發，請人工確認';
   if (c.kind === 'hire_moved') return '特休折算：' + c.ym + ' 已發的折算寫的年度起算日 ' + c.tag + ' 跟現在的到職日算的不同（到職日改過？），系統當成別的年度、這次照發 ' + c.ps + ' 起的年度，請人工確認沒有重發';
+  // 第 5 輪：同工號姓名不同（X1／R5）、紀錄沒有姓名、週年結算遇到手動明細（R1）、memo 的到職日跟現在不同（R3）
+  if (c.kind === 'other_name') return '特休折算：' + c.ym + ' 有同工號但姓名不同的人的折算紀錄，系統當成別人的紀錄、這次照算；若是同一人改過姓名，請人工確認沒有重發';
+  if (c.kind === 'name_unknown') return '特休折算：' + c.ym + ' 的折算紀錄（或這個人的主檔）沒有姓名，認不出是不是同一人，系統當成這個人的紀錄判斷，請人工確認';
+  if (c.kind === 'manual_skip') return '特休折算：' + c.ym + ' 有手動輸入的特休折算明細，週年結算不看手動明細、這次照算，請人工確認沒有重發';
+  if (c.kind === 'hire_changed') return '特休折算：' + c.ym + ' 已發的折算寫的到職日 ' + c.hire + ' 跟現在主檔的到職日 ' + c.now + ' 不同，年度可能對錯，請人工確認這次的金額沒有重發也沒有漏發';
   if (c.kind === 'read_fail') return '特休折算：讀不到已發的折算紀錄（薪資結果／明細分頁），這次先不發，請重新計算；仍讀不到請人工確認後再鎖定';
   return '';
 }
@@ -3606,7 +3620,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     // 2026-11 起（薪酬挑錯第 4 項）：金額用沒有取整的時薪乘、最後才四捨五入；rate 欄照舊顯示 2 位
     const aRaw = !payOtDailyOn(ym) ? rateRaw
       : (ft ? MW / PAY_OT_DAY_DIV / payCfgPos_(cfg, 'daily_hours') : ptWage);
-    push(earn, 'annual_payout', '特休未休折算', ah, payR2(aRaw), payAnnualPayoutAmt_(ym, ah, aRaw), payAnnualPayoutMemo_(att.annual.payout_ps));
+    push(earn, 'annual_payout', '特休未休折算', ah, payR2(aRaw), payAnnualPayoutAmt_(ym, ah, aRaw), payAnnualPayoutMemo_(att.annual.payout_ps, e.hire_date));
   }
 
   /* 遲到分鐘不計薪（Eason 2026-08-23 定案）
@@ -8988,8 +9002,17 @@ function payAnnualInfo(ym, store) {
         或被當成週年結算但時數比上一年度現在算的剩餘多（legacy_paid，可能當時已一起發過）。
      1 號到職：上一年度的結算月在起算月之前，本來就不在範圍內，金額行為不變（之後的已鎖月份也算已發＝第 3 輪 1）。
      第 4 輪：① 系統標記只認 source 剛好是 auto（B4）；標記跟現在的起算日差 1～62 天（到職日更正過）時對到最近的年度（B1，payAnnualTagNear_）；
-     ② 的分界照需求「超過才算」不加 0.05H（B3）；週年到期要結的上一年度（settle）也用同一套查已付（E1／E2）。 */
-  function paidBefore(e, qp, ratio, firstPs, usedFn, ft) {
+     ② 的分界照需求「超過才算」不加 0.05H（B3）；週年到期要結的上一年度（settle）也用同一套查已付（E1／E2）。
+     第 5 輪（2026-12-24 主管同意，只修三處）：
+       X1／R5 已付索引只用工號認人：那一列鎖定時 run 的姓名跟這個人主檔姓名不同（payKzNm_ 正規化：全形半形、空白差異當同一人，
+         同 PR #277 同號不同人的認人寫法；比讀請假紀錄的 trim 相等更寬＝更容易當成同一人、不會因此多發）＝別人的紀錄，整列跳過
+         （別店同工號不同人不再吃掉這個人的折算；同店換人沿用工號，前一位的列不算、也不出「到職日改過？」）。
+         同一人調店（姓名相同）照舊算已發。姓名查不到（run 列或主檔姓名空白）＝照舊當成這個人的紀錄（從嚴：寧可少發有提醒）＋name_unknown 提醒。
+         被跳過的列如果原本會算進這個年度（月份在年度內或標記剛好是這個年度），出 other_name 提醒（同一人改名的情況靠它追）。
+       R1 forSettle（週年結算那一路，pbS）：source 是 manual 的列不算已發，月份在年度內就出 manual_skip 提醒（＝主線週年不查已付的金額）；離職那一路不變。
+       R3 memo 帶寫入當時的到職日：跟現在主檔不同（月份在這個年度前後一年內）一律出 hire_changed 提醒，金額判斷不變（62 天規則照舊）。
+       新的提醒放 extra（不改 check 原本的形狀），呼叫端接在原本的提醒後面。 */
+  function paidBefore(e, qp, ratio, firstPs, usedFn, ft, forSettle) {
     if (!paidIdx) {
       paidIdx = {};
       try {
@@ -9002,6 +9025,8 @@ function payAnnualInfo(ym, store) {
           const rr = (run.ratio === '' || run.ratio == null) ? null : payNum(run.ratio);
           (paidIdx[String(i.emp_id)] = paidIdx[String(i.emp_id)] || []).push({ ym: String(i.ym),
             tags: String(i.source) === 'auto' ? payAnnualPayoutTags_(i.memo) : [], qty: payNum(i.qty),   // 只認系統寫的（source 剛好是 auto；空白、manual、其他都不算，第 4 輪 B4）
+            nm: payKzNm_(run.name), manual: String(i.source) === 'manual',   // 第 5 輪：鎖定當時的姓名（X1／R5）、手動明細（R1）
+            hire: String(i.source) === 'auto' ? payAnnualPayoutHire_(i.memo) : '',   // 第 5 輪 R3：寫入當時的到職日（舊格式沒有＝''）
             partial: rr !== null && rr > 0 && rr < 1 - 1e-9,   // 那個月在職比例不足一個月＝當時是離職月
             ft: (run.is_full_time === '' || run.is_full_time == null) ? null : (run.is_full_time === true || String(run.is_full_time).toLowerCase() === 'true') });   // 那個月鎖定時的身分（第 4 輪：計時轉正職）
         });
@@ -9013,8 +9038,21 @@ function payAnnualInfo(ym, store) {
     // 上一年度的週年結算月＝起算日前一天所在的月份；起算日不是 1 號時就是起算月本身
     const prevSettleYm = (firstPs && qp.ps !== firstPs && qp.ps.slice(8, 10) !== '01') ? payDayBefore(qp.ps).slice(0, 7) : '';
     let tagYm = '', oldYm = '', check = null, split = null, shift = null, exact = false, moved = null, oldFar = '';
+    const myNm = payKzNm_(e.name), myHire = payDateStr(e.hire_date), extra = [];
+    let other = null, anon = null, manualS = null, hireChg = null;
     (paidIdx[String(e.emp_id)] || []).forEach(function (x) {
       if (x.ym === String(ym)) return;
+      const inYear = x.ym >= fromYm && x.ym <= endYm;
+      if (myNm && x.nm && myNm !== x.nm) {   // 第 5 輪 X1／R5：同工號、姓名不同＝別人的紀錄，不看
+        if (!other && (inYear || x.tags.indexOf(qp.ps) >= 0)) other = { kind: 'other_name', ym: x.ym };
+        return;
+      }
+      if ((!myNm || !x.nm) && !anon && (inYear || x.tags.indexOf(qp.ps) >= 0)) anon = { kind: 'name_unknown', ym: x.ym };   // 認不出是誰：照舊當成這個人的
+      if (forSettle && x.manual) {   // 第 5 輪 R1：週年結算不認手動明細
+        if (inYear && !manualS) manualS = { kind: 'manual_skip', ym: x.ym };
+        return;
+      }
+      if (x.hire && x.hire !== myHire && x.ym >= nearFrom && x.ym <= nearEnd && !hireChg) hireChg = { kind: 'hire_changed', ym: x.ym, hire: x.hire, now: myHire };   // 第 5 輪 R3
       let xFar = '';   // 這一筆的標記認不出年度（差超過 62 天）＝當成沒有標記，記下來給提醒用
       if (x.tags.length) {
         /* 第 4 輪 B1：標記跟現在的起算日不完全相同（到職日更正過）時，對到離它最近的起算日（≤ 62 天，payAnnualTagNear_）——
@@ -9051,9 +9089,10 @@ function payAnnualInfo(ym, store) {
       }
       if (x.ym > oldYm) { oldYm = x.ym; oldFar = xFar; }
     });
-    if (tagYm) return { ym: tagYm > oldYm ? tagYm : oldYm, check: (shift && !exact) ? { kind: 'hire_shift', ym: shift.ym, tag: shift.tag, ps: qp.ps } : null };
-    if (oldYm) return { ym: oldYm, check: oldFar ? { kind: 'far_tag', ym: oldYm, tag: oldFar } : { kind: 'legacy_unpaid', ym: oldYm } };
-    return { ym: '', check: check || (moved ? { kind: 'hire_moved', ym: moved.ym, tag: moved.tag, ps: qp.ps } : null) };
+    [other, anon, manualS, hireChg].forEach(function (c) { if (c) extra.push(c); });
+    if (tagYm) return { ym: tagYm > oldYm ? tagYm : oldYm, check: (shift && !exact) ? { kind: 'hire_shift', ym: shift.ym, tag: shift.tag, ps: qp.ps } : null, extra: extra };
+    if (oldYm) return { ym: oldYm, check: oldFar ? { kind: 'far_tag', ym: oldYm, tag: oldFar } : { kind: 'legacy_unpaid', ym: oldYm }, extra: extra };
+    return { ym: '', check: check || (moved ? { kind: 'hire_moved', ym: moved.ym, tag: moved.tag, ps: qp.ps } : null), extra: extra };
   }
   master.forEach(function (e) {
     // 計時同仁：2026-10 以前沒有特休（Eason 2026-08 定案）；2026-11 起依工時比例給（出勤認定清單 E2、四週變形 C21：報到日起算）
@@ -9128,7 +9167,7 @@ function payAnnualInfo(ym, store) {
     /* 已付紀錄（d1＋PAY-1 #2）：這個年度（q，離職才看）與要結的上一年度（settle，第 4 輪 E1／E2）分別查，只發還沒發過的部分再合計。
        E1：先做離職折算鎖了（例 11 月結半年 24H），之後離職日延後跨過週年 → 12 月原本把那 24H 再結一次；1 號到職同理（E2）。 */
     const pb = (leavingNow && q.ps) ? paidBefore(e, q, ratio, firstPs, usedIn, ft) : null;
-    const pbS = withSettle ? paidBefore(e, settle, ratio, firstPs, usedIn, ft) : null;
+    const pbS = withSettle ? paidBefore(e, settle, ratio, firstPs, usedIn, ft, true) : null;   // 第 5 輪 R1：週年那一路不認手動明細
     const paidYm = pb ? pb.ym : '';   // d1：這個特休年度的折算已在別的鎖定月份發過
     const paidS = pbS ? pbS.ym : '';  // 上一年度已在別的鎖定月份發過
     if ((pb && pb.fail) || (pbS && pbS.fail)) {
@@ -9149,6 +9188,9 @@ function payAnnualInfo(ym, store) {
       if (paidYm || paidS) out[String(e.emp_id)].payout_paid_ym = paidYm || paidS;
       // 給會計看的提醒（第 3 輪 2／第 4 輪）：沒有年度標記的舊紀錄參與判斷、到職日改過而對到同一年度；兩個年度都有就兩則
       const cks = [pbS && pbS.check, pb && pb.check].filter(function (c) { return c; });
+      // 第 5 輪的提醒接在後面；兩個年度查到同一列的同一則只留一則
+      const seen = {};
+      [].concat((pbS && pbS.extra) || [], (pb && pb.extra) || []).forEach(function (c) { const k = JSON.stringify(c); if (!seen[k]) { seen[k] = 1; cks.push(c); } });
       if (cks.length) o.payout_check = cks.length === 1 ? cks[0] : cks;
     }
     if (!ft) out[String(e.emp_id)].ratio = payR2(ratio);   // 計時：工時比例（畫面說明用）
