@@ -174,7 +174,7 @@ console.log('══ 1) 舊版請求與改版前（' + BASE.slice(0, 7) + '）逐
   const a = world(baseSheets(), OLD), b = world(baseSheets());
   chk('  w1／w2／w3 白名單常數與改版前相同', ['PAY_SHADOW_W1_', 'PAY_SHADOW_W2_', 'PAY_SHADOW_W3_', 'PAY_SHADOW_PROPS_', 'PAY_SHADOW_W3_READ_', 'PAY_SHADOW_TABLES_'].map((n) => b.F('JSON.stringify(' + n + ')') === a.F('JSON.stringify(' + n + ')')), [true, true, true, true, true, true]);
   chk('  payroll_shadow_export 之外的程式只差白名單／分派那幾行（Payroll.gs 刪除行＝4 行，逐一列）',
-    OLD.P.split('\n').filter((l) => GS.split('\n').indexOf(l) < 0).map((l) => l.trim().slice(0, 60)),
+    OLD.P.split('\n').filter((l) => require('./helpers/strip-attach-owner')(GS).split('\n').indexOf(l) < 0).map((l) => l.trim().slice(0, 60)),
     ['const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_ };'.slice(0, 60), 'function payShadowExportW3_(ym, curYm) {', 'const wl = PAY_SHADOW_W3_;', "return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: 'w3', ym: ym,".slice(0, 60)]);
   chk('  helpers/strip-shadow-w4 把本版拿回改版前逐位元組相同（別支舊基準比對測試靠它）；改版前本來就沒有 w4＝原樣', [require('./helpers/strip-shadow-w4')(GS) === OLD.P, require('./helpers/strip-shadow-w4')(OLD.P) === OLD.P], [true, true]);
   chk('  Code.gs、DutyFeed.gs 與改版前逐字相同', [require('./helpers/strip-leave-allow-cache')(require('./helpers/strip-precheck-timing')(C)) === OLD.C, DF === OLD.DF], [true, true]);   // 2026-12-13 白名單外假別答案暫存（PR 338）動了 Code.gs：先換回舊寫法再比

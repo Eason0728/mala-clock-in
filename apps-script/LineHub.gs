@@ -2182,6 +2182,12 @@ function handleLineHubPayLock_(body) {
 
 var LINE_HUB_ATTACH_FOLDER = '打卡申請附件';
 var LINE_HUB_ATTACH_MAX = 3 * 1024 * 1024;   // 解碼後 3MB（前端會先壓成 1600px JPEG，一般 200–500KB）
+/** 唯讀版：只讀 REQ_ATTACH_FOLDER 與 getFolderById；沒設或取不到就丟例外，絕不建資料夾、不寫屬性（Status、Undo 用；上傳與授權仍用上面會補建的 lineHubAttachFolder_）。 */
+function reqAttFolderRO_() {
+  var id = PropertiesService.getScriptProperties().getProperty('REQ_ATTACH_FOLDER');
+  if (!id) throw new Error('沒有設定附件資料夾');
+  return DriveApp.getFolderById(id);
+}
 function lineHubAttachFolder_() {
   var p = PropertiesService.getScriptProperties(), id = p.getProperty('REQ_ATTACH_FOLDER');
   if (id) { try { return DriveApp.getFolderById(id); } catch (e) { /* 被刪了就重建 */ } }
@@ -2194,14 +2200,30 @@ function handleLineHubAttachPut_(body) {
   var userId = verifyLineIdToken_(body.id_token);
   if (!userId) return { ok: false, error: 'invalid_id_token' };
   if (lineHubThrottled_('att', userId, 10, 600)) return { ok: false, error: 'too_many', message: '上傳太多次了，請 10 分鐘後再試' };
-  if (!lineHubMine_(userId, null, false).length) return { ok: false, error: 'not_bound' };
+  var mine = lineHubMine_(userId, null, false);
+  if (!mine.length) return { ok: false, error: 'not_bound' };
   var m = /^data:(image\/jpeg|image\/png|application\/pdf);base64,([A-Za-z0-9+\/=]+)$/.exec(String(body.data_url || ''));
   if (!m) return { ok: false, error: 'bad_file', message: '只能上傳照片或 PDF' };
   var bytes = Utilities.base64Decode(m[2]);
   if (bytes.length > LINE_HUB_ATTACH_MAX) return { ok: false, error: 'too_big', message: '檔案太大（上限 3MB）' };
   var ext = m[1] === 'application/pdf' ? 'pdf' : m[1] === 'image/png' ? 'png' : 'jpg';
   var name = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd-HHmmss') + '-' + Utilities.getUuid().slice(0, 8) + '.' + ext;
+  // 先讀「要不要寫標記」的開關、再建檔（讀開關失敗＝還沒建檔就回請再試一次，不會留下沒標記又沒丟垃圾桶的檔）
+  var writeMark;
+  try { writeMark = PropertiesService.getScriptProperties().getProperty('ATTACH_OWNER_MARK') !== 'off'; }
+  catch (e) { return { ok: false, error: 'busy', message: '附件沒有上傳成功，請再試一次' }; }
   var file = lineHubAttachFolder_().createFile(Utilities.newBlob(bytes, m[1], name));
+  // 上傳者標記（2026-12-22 收緊）：把上傳當下這支 LINE 綁的每個（店代碼, 工號）＋LINE 帳號雜湊寫進雲端檔說明欄（沒有姓名）。
+  //   寫不進去就把檔丟垃圾桶、請同仁重傳——不會留下「新傳的卻沒有標記」的檔（沒標記＝上線前的舊檔，照舊規則）。
+  //   ATTACH_OWNER_MARK=off＝不寫（緊急關閉用，編輯器 reqAttachMarkSetOff）。
+  if (writeMark) {
+    try {
+      file.setDescription(REQ_ATT_MARK_ + JSON.stringify({ a: mine.slice(0, 20).map(function (x) { return [String(x.st.code), reqAttEmp_(x.row.emp_id)]; }), u: reqAttUidH_(userId), t: Date.now() }));
+    } catch (e) {
+      try { file.setTrashed(true); } catch (e2) { /* 丟不掉也只是一個沒人知道編號的檔 */ }
+      return { ok: false, error: 'busy', message: '附件沒有上傳成功，請再試一次' };
+    }
+  }
   return { ok: true, attach_id: file.getId() };
 }
 /** 附件檔案（只給附件資料夾裡的檔；attach_id 是同仁送申請時自己帶的，不檢查的話可以填任何本帳號讀得到的雲端檔 ID）。不在資料夾回 null。 */
@@ -2212,6 +2234,73 @@ function reqAttachFile_(id) {
   while (parents.hasNext()) if (parents.next().getId() === folderId) return file;
   return null;
 }
+/* ── 附件「是誰傳的」標記與讀檔收緊（2026-12-22）──
+ * 標記：上傳時寫在雲端檔的說明欄＝ 'dzyatt1 ' + JSON {a:[[店代碼,工號]…], u:LINE 帳號雜湊（32 碼十六進位）, t:上傳時間, b:1＝事後補記}。沒有姓名；資料夾不分享。
+ * 沒標記＝上線前的舊檔（上傳一律先標記、標不上就丟檔），讀檔照舊規則，不會一夕讀不到。
+ * 三個開關（指令碼屬性；光復屬性區已滿，一律用編輯器 reqAttach*Set* 函式切，不要手動新增）：
+ *   ATTACH_OWNER_ON      off（沒設）／log（照舊給檔、只計數）／1（申請人＝上傳者的單才算數）：兩個讀檔入口都看這個
+ *   ATTACH_GET_OPS_ONLY  off（沒設）／log／1：line_hub_attach_get 只收營運系統那把鑰匙（managers 列 allow_acting）
+ *   ATTACH_OWNER_MARK    沒設＝上傳寫標記；off＝不寫（緊急關閉）
+ * 計數放指令碼屬性 ATT_NOTE（JSON，每種只留最近 14 天的每日筆數；ATT_ 開頭 RelayG 不帶、也不在白名單）。 */
+var REQ_ATT_MARK_ = 'dzyatt1 ';
+function reqAttTrue_(v) { return v === true || String(v).toLowerCase() === 'true'; }
+/** 工號比對用寫法：表格可能把 0007 存成 7、或前面多一個 '；只有純數字才去掉前面的 0（E07 跟 E7 不同） */
+function reqAttEmp_(v) {
+  var s = String(v == null ? '' : v).trim().replace(/^'/, '').trim();
+  return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
+}
+function reqAttUidH_(uid) {
+  var d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'att|' + String(uid), Utilities.Charset.UTF_8);
+  return d.map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('').slice(0, 32);
+}
+/** 上傳者標記；null＝沒標記（舊檔）或認不得（照舊規則，不擋） */
+function reqAttOwnerOf_(file) { var r = reqAttOwnerRead_(file); return r === undefined ? null : r; }
+/** 同 reqAttOwnerOf_，但把「說明欄讀失敗」（undefined）跟「確定沒標記或認不得」（null）分開：讀檔入口在 ATTACH_OWNER_ON 開著時，讀失敗不能當舊檔放行。 */
+function reqAttOwnerRead_(file) {
+  var s = ''; try { s = String(file.getDescription() || ''); } catch (e) { return undefined; }
+  if (s.indexOf(REQ_ATT_MARK_) !== 0) return null;
+  try { var o = JSON.parse(s.slice(REQ_ATT_MARK_.length)); return o && Array.isArray(o.a) ? { a: o.a, u: typeof o.u === 'string' ? o.u : '', b: o.b === 1 } : null; } catch (e) { return null; }
+}
+/** rows（同一家店、attach_id 相同的申請列）裡「申請人＝上傳者」的列 id → 1；null＝沒標記、不檢查；undefined＝說明欄讀失敗（呼叫端要擋或另記，不可當沒標記）。
+ *  先比上傳當下記的（店, 工號）；對不上才讀那家店名冊（rosterOf），看這個工號綁的 LINE 是不是上傳者那支（上傳後才加入的支援帳號）。 */
+function reqAttLegitIds_(file, code, rows, rosterOf) {
+  var own = reqAttOwnerRead_(file);
+  if (own === undefined) return undefined;
+  if (!own) return null;
+  var pair = {}; own.a.forEach(function (p) { if (Array.isArray(p)) pair[String(p[0]) + '|' + reqAttEmp_(p[1])] = 1; });
+  var ok = {}, roster = null;
+  rows.forEach(function (r) {
+    var e = reqAttEmp_(r.emp_id);
+    if (pair[String(code) + '|' + e]) { ok[String(r.id)] = 1; return; }
+    if (!own.u) return;
+    if (roster === null) { try { roster = rosterOf() || []; } catch (x) { roster = []; } }
+    if (roster.some(function (m) { return reqAttEmp_(m.emp_id) === e && m.line_user_id && reqAttUidH_(String(m.line_user_id).trim()) === own.u; })) ok[String(r.id)] = 1;
+  });
+  return ok;
+}
+/** 薪資用：這份打卡試算表是光復打卡中樞的哪一家（回店代碼，光復是 ''）；對不到回 null。總部兩個薪資代號都對到同一份打卡表，所以比試算表 ID、不比薪資店代號。 */
+function reqAttHubCodeOfSs_(ss) {
+  if (!ss) return null;
+  var id = String(ss.getId()), hit = lineHubStores_().filter(function (s) { return s.ss_id && String(s.ss_id) === id; })[0];
+  if (hit) return String(hit.code);
+  return String(getSS().getId()) === id ? '' : null;
+}
+function reqAttSwitchMode_(key) { var v = PropertiesService.getScriptProperties().getProperty(key); return v === '1' ? 'on' : v === 'log' ? 'log' : 'off'; }
+/** 讀檔入口讀不到開關或標記時的回應：保守、請再試一次（不放寬、不丟未處理例外） */
+function reqAttBusy_() { return { ok: false, error: 'busy', message: '暫時讀不到附件設定，請再試一次' }; }
+function reqAttOwnerMode_() { return reqAttSwitchMode_('ATTACH_OWNER_ON'); }
+function reqAttOpsMode_() { return reqAttSwitchMode_('ATTACH_GET_OPS_ONLY'); }
+/** 'log' 模式計數：只記筆數、不記人。同時間重複寫可能少算一兩筆，但「有發生過」不會變成 0。 */
+function reqAttNote_(kind) {
+  try {
+    var p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd'), o = {};
+    try { o = JSON.parse(p.getProperty('ATT_NOTE') || '{}') || {}; } catch (e) { o = {}; }
+    var k = o[kind] = o[kind] || {};
+    k[d] = (Number(k[d]) || 0) + 1;
+    Object.keys(k).sort().slice(0, -14).forEach(function (x) { delete k[x]; });
+    p.setProperty('ATT_NOTE', JSON.stringify(o));
+  } catch (e) { /* 計數寫不進去不影響給檔 */ }
+}
 /** {action:'line_hub_attach_get', store, mgr_key, attach_id, date?} → {ok, mime, data}。
  *  驗：那家店的值班主管金鑰＋這個附件真的掛在那家店的某筆申請上（不能拿 ID 亂撈別店或別人的檔）。
  *  date：核定工時看某天已核准申請的證明（2026-10-30）——那天的 mgr_req_day 看得到這個附件也放行。 */
@@ -2221,33 +2310,216 @@ function handleLineHubAttachGet_(body) {
   if (!st) return { ok: false, error: 'bad_store' };
   var ss = code === '' ? getSS() : (st.ss_id ? SpreadsheetApp.openById(st.ss_id) : null);
   if (!ss) return { ok: false, error: 'bad_store' };
-  var msh = ss.getSheetByName('managers');
-  if (!msh || !findManagerByKey(readSheetAsObjects(msh).rows, body.mgr_key)) return { ok: false, error: 'unauthorized' };
+  var msh = ss.getSheetByName('managers'), mgr = msh ? findManagerByKey(readSheetAsObjects(msh).rows, body.mgr_key) : null;
+  if (!mgr) return { ok: false, error: 'unauthorized' };
+  // 只給營運系統代管的那把（managers 列 allow_acting＝TRUE）：主管個人的舊金鑰手寫請求不能直接拿證明（2026-12-22；ATTACH_GET_OPS_ONLY：沒設＝照舊、log＝只計數、1＝擋）。
+  //   營運系統個人登入、門市共用登入都用同一把，畫面上的看證明不受影響。
+  var opsMode;
+  try { opsMode = reqAttOpsMode_(); } catch (e) { return reqAttBusy_(); }   // 讀開關失敗：請再試一次（不當成 off、也不丟未處理例外）
+  if (opsMode !== 'off' && !reqAttTrue_(mgr.allow_acting)) {
+    reqAttNote_('NONOPS');
+    if (opsMode === 'on') return { ok: false, error: 'unauthorized' };
+  }
   var rsh = ss.getSheetByName('requests'), id = String(body.attach_id || '');
-  if (!id || !rsh || !readSheetAsObjects(rsh).rows.some(function (r) { return String(r.attach_id) === id; })) return { ok: false, error: 'not_found' };
+  var hitRows = id && rsh ? readSheetAsObjects(rsh).rows.filter(function (r) { return String(r.attach_id) === id; }) : [];
+  if (!hitRows.length) return { ok: false, error: 'not_found' };
   // 只給附件資料夾裡的檔（審查 #1）
   var file = reqAttachFile_(id);
   if (!file) return { ok: false, error: 'not_found' };
+  // 上傳者（2026-12-22；ATTACH_OWNER_ON）：檔有標記時，只有「申請人＝上傳者」的單算數，別人拿這個編號送的單不算；沒標記的舊檔＝照舊。比對靠單號 id。
+  var mode;
+  try { mode = reqAttOwnerMode_(); } catch (e) { return reqAttBusy_(); }
+  var legit = mode === 'off' ? null
+    : reqAttLegitIds_(file, code, hitRows, function () { var rs = ss.getSheetByName('roster'); return rs ? readSheetAsObjects(rs).rows : []; });
+  if (legit === undefined) {   // 說明欄讀不到：on＝請再試一次（不退回舊規則）；log＝照舊給檔、另記一筆讀取失敗
+    if (mode === 'on') return reqAttBusy_();
+    reqAttNote_('OWNER_ERR'); legit = null;
+  }
+  var looseRow = function (x) { return String(x.attach_id || '') === id; };
+  var strictRow = function (x) { return looseRow(x) && (legit === null || legit[String(x.id)] === 1); };
   // 只給這把鑰匙看得到的申請附件（2026-10-29 審查：不算本店支援的人，本店主管看不到；營運系統代核帶 acting_name 照常）：
   // 帶 date＝那天已核准的申請（mgr_req_day），沒帶＝待審清單（mgr_req_pending）
-  var date = String(body.date || ''), seen;
+  var date = String(body.date || ''), seen, seenStrict;
   if (date) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: 'bad_date' };
     var day = lineHubCallStore_(st, { action: 'mgr_req_day', mgr_key: body.mgr_key, acting_name: body.acting_name, date: date });
     if (!day || !day.ok || !day.by_emp || typeof day.by_emp !== 'object') return { ok: false, error: 'busy', message: '暫時讀不到申請清單，請再試一次' };
-    seen = Object.keys(day.by_emp).some(function (k) {
-      return (day.by_emp[k] || []).some(function (x) { return String(x.attach_id || '') === id; });
-    });
+    seen = Object.keys(day.by_emp).some(function (k) { return (day.by_emp[k] || []).some(looseRow); });
+    seenStrict = seen && Object.keys(day.by_emp).some(function (k) { return (day.by_emp[k] || []).some(strictRow); });
   } else {
     var pend = lineHubCallStore_(st, { action: 'mgr_req_pending', mgr_key: body.mgr_key, acting_name: body.acting_name });
     if (!pend || !pend.ok || !Array.isArray(pend.items)) return { ok: false, error: 'busy', message: '暫時讀不到申請清單，請再試一次' };
-    seen = pend.items.some(function (x) { return String(x.attach_id || '') === id; });
+    seen = pend.items.some(looseRow);
+    seenStrict = seen && pend.items.some(strictRow);
   }
+  if (mode === 'on' && legit !== null) seen = seenStrict;
   if (!seen) return { ok: false, error: 'not_found' };
+  if (mode === 'log' && legit !== null && !seenStrict) reqAttNote_('OWNER');   // 開了 on 會被擋的才計數（只計數、照舊給檔）
   var blob = file.getBlob();
   return { ok: true, mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
 }
-/** 一次性授權（Eason 在光復編輯器執行）：讓附件存得進雲端硬碟。只建／讀資料夾，不動其他檔案。 */
+/* ══ 附件收緊：編輯器函式（負責人在光復編輯器選函式按執行；只印筆數、店代碼、單號、日期，不印姓名、不印金鑰）══ */
+/** 切開關（光復指令碼屬性已滿 50 個，編輯器屬性區新增不了，所以用函式切）。只收下面三個鍵、固定幾種值，不是通用屬性設定器。
+ *  mode：'1'／'log'＝設成那個值；null＝刪掉（回到沒設）；ATTACH_OWNER_MARK 只收 'off'。回切換後的狀態字串。 */
+function reqAttSwitchSet_(key, mode) {
+  var okKeys = { ATTACH_OWNER_ON: [null, 'log', '1'], ATTACH_GET_OPS_ONLY: [null, 'log', '1'], ATTACH_OWNER_MARK: [null, 'off'] };
+  if (!okKeys[key] || okKeys[key].indexOf(mode) < 0) throw new Error('不收這個切換');
+  var p = PropertiesService.getScriptProperties(), before = p.getProperty(key);
+  if (mode === null) p.deleteProperty(key); else p.setProperty(key, mode);
+  var after = p.getProperty(key);
+  if ((after === null || after === undefined ? null : after) !== mode) throw new Error('切換沒有生效，請再執行一次');
+  var msg = key + '：' + (before === null || before === undefined ? '沒設' : before) + ' → ' + (mode === null ? '沒設' : mode);
+  Logger.log(msg);
+  return msg;
+}
+function reqAttachOwnerSetLog() { return reqAttSwitchSet_('ATTACH_OWNER_ON', 'log'); }
+function reqAttachOwnerSetOn() { return reqAttSwitchSet_('ATTACH_OWNER_ON', '1'); }
+function reqAttachOwnerSetOff() { return reqAttSwitchSet_('ATTACH_OWNER_ON', null); }
+function reqAttachOpsOnlySetLog() { return reqAttSwitchSet_('ATTACH_GET_OPS_ONLY', 'log'); }
+function reqAttachOpsOnlySetOn() { return reqAttSwitchSet_('ATTACH_GET_OPS_ONLY', '1'); }
+function reqAttachOpsOnlySetOff() { return reqAttSwitchSet_('ATTACH_GET_OPS_ONLY', null); }
+function reqAttachMarkSetOff() { return reqAttSwitchSet_('ATTACH_OWNER_MARK', 'off'); }
+function reqAttachMarkSetDefault() { return reqAttSwitchSet_('ATTACH_OWNER_MARK', null); }
+
+/** 唯讀狀態：三個開關、計數、屬性總數、附件資料夾有標記的檔數（最多掃 4 分鐘）、每家店 managers 的 active／allow_acting 列數。只印數字。 */
+function reqAttachStatus() {
+  var p = PropertiesService.getScriptProperties(), L = function (s) { Logger.log(s); }, t0 = Date.now(), out = { ok: true };
+  out.sw = { owner: reqAttOwnerMode_(), ops_only: reqAttOpsMode_(), mark: p.getProperty('ATTACH_OWNER_MARK') === 'off' ? 'off' : 'on' };
+  L('開關：ATTACH_OWNER_ON=' + out.sw.owner + '、ATTACH_GET_OPS_ONLY=' + out.sw.ops_only + '、上傳寫標記=' + out.sw.mark);
+  var note = {}; try { note = JSON.parse(p.getProperty('ATT_NOTE') || '{}') || {}; } catch (e) { note = {}; }
+  out.note = note;
+  ['NONOPS', 'OWNER', 'OWNER_PAY', 'OWNER_ERR'].forEach(function (k) { L('計數 ' + k + '（日期:筆數，最近 14 天）：' + JSON.stringify(note[k] || {})); });
+  try { out.props = Object.keys(p.getProperties()).length; L('指令碼屬性總數：' + out.props + '（超過 50 個編輯器屬性區會變唯讀）'); } catch (e) { L('屬性總數讀不到'); }
+  var total = 0, marked = 0, backfilled = 0, scanned = true;
+  try {
+    var it = reqAttFolderRO_().getFiles();
+    while (it.hasNext()) {
+      if (Date.now() - t0 > 240000) { scanned = false; break; }
+      var o = reqAttOwnerOf_(it.next()); total++;
+      if (o) { marked++; if (o.b) backfilled++; }
+    }
+  } catch (e) { scanned = false; L('附件資料夾讀不到：' + (e && e.message)); }
+  out.files = { total: total, marked: marked, backfilled: backfilled, complete: scanned };
+  L('附件檔：共 ' + total + '、有標記 ' + marked + '（其中事後補記 ' + backfilled + '）、沒標記（舊檔）' + (total - marked) + (scanned ? '' : '（沒掃完）'));
+  out.managers = [];
+  lineHubStores_().forEach(function (st) {
+    try {
+      var ss = st.code === '' ? getSS() : (st.ss_id ? SpreadsheetApp.openById(st.ss_id) : null), sh = ss && ss.getSheetByName('managers');
+      if (!sh) { L('店 ' + st.code + '：沒有 managers 分頁'); return; }
+      var rows = readSheetAsObjects(sh).rows, act = rows.filter(function (m) { return reqAttTrue_(m.active); });
+      var row = { code: String(st.code), active: act.length, allow_acting: act.filter(function (m) { return reqAttTrue_(m.allow_acting); }).length };
+      out.managers.push(row);
+      L('店 ' + row.code + '：managers active ' + row.active + '、其中 allow_acting ' + row.allow_acting + '（預期剛好 1）');
+    } catch (e) { L('店 ' + st.code + '：讀不到'); }
+  });
+  return out;
+}
+
+/** 最早建立的那一列（created_at 字串比大小；一樣就取表上較前面的） */
+function reqAttEarliest_(list) {
+  var best = list[0];
+  list.forEach(function (x) { if (String(x.r.created_at) < String(best.r.created_at)) best = x; });
+  return best;
+}
+/** 掃九家申請表上有 attach_id 的列，依編號分組。預設唯讀（opts.go===true 才寫回補標記，見 reqAttachOwnerBackfillGo）。
+ *  印：有標記的檔數、標記對不上的列數（＝ATTACH_OWNER_ON=1 之後會被擋的待審／已核准列）、沒標記的舊檔數、舊檔被兩個以上不同的人引用的數量（＝可疑）。
+ *  只印筆數與（店代碼、單號、日期）清單，不印姓名。補標記一次最多跑 5 分鐘；游標存屬性 ATT_BF_CURSOR，重跑接著做。 */
+function reqAttachOwnerAudit(opts) {
+  var go = !!(opts && opts.go === true), t0 = Date.now(), L = function (s) { Logger.log(s); };
+  var stores = lineHubStores_(), rosters = {}, byId = {}, ids = [];
+  var rosterOf = function (code) {
+    if (rosters[code] === undefined) {
+      try { var st = stores.filter(function (s) { return String(s.code) === code; })[0], r = st ? lineHubRoster_(st) : null; rosters[code] = r || []; } catch (e) { rosters[code] = []; }
+    }
+    return rosters[code];
+  };
+  stores.forEach(function (st) {
+    try {
+      var ss = st.code === '' ? getSS() : (st.ss_id ? SpreadsheetApp.openById(st.ss_id) : null), sh = ss && ss.getSheetByName('requests');
+      if (!sh) return;
+      readSheetAsObjects(sh).rows.forEach(function (r) {
+        var id = String(r.attach_id || ''); if (!id) return;
+        if (!byId[id]) { byId[id] = []; ids.push(id); }
+        byId[id].push({ code: String(st.code), r: r });
+      });
+    } catch (e) { L('店 ' + st.code + '：申請表讀不到，這家沒掃'); }
+  });
+  ids.sort();
+  var n = { files: ids.length, nofile: 0, marked: 0, rows_marked: 0, rows_mismatch: 0, old: 0, old_multi: 0, backfilled: 0, left: 0 };
+  var bad = [], sus = [], P = PropertiesService.getScriptProperties(), startAt = 0;
+  if (go) { var cur = Number(P.getProperty('ATT_BF_CURSOR')); startAt = isFinite(cur) && cur > 0 ? cur : 0; }
+  var personKey = function (code, emp) {   // 同一支 LINE 綁的不同店帳號算同一個人
+    var e = reqAttEmp_(emp), m = rosterOf(code).filter(function (x) { return reqAttEmp_(x.emp_id) === e && x.line_user_id; })[0];
+    return m ? 'u:' + reqAttUidH_(String(m.line_user_id).trim()) : code + '|' + e;
+  };
+  for (var i = startAt; i < ids.length; i++) {
+    var id = ids[i], list = byId[id], file = null;
+    if (go && Date.now() - t0 > 300000) { P.setProperty('ATT_BF_CURSOR', String(i)); n.left = ids.length - i; break; }
+    try { file = reqAttachFile_(id); } catch (e) { file = null; }
+    if (!file) { n.nofile++; continue; }
+    var own = reqAttOwnerOf_(file);
+    if (own) {
+      n.marked++;
+      var perStore = {}; list.forEach(function (x) { (perStore[x.code] = perStore[x.code] || []).push(x.r); });
+      Object.keys(perStore).forEach(function (code) {
+        var legit = reqAttLegitIds_(file, code, perStore[code], function () { return rosterOf(code); }) || {};
+        perStore[code].forEach(function (r) {
+          if (String(r.status) !== 'pending' && String(r.status) !== 'approved') return;
+          n.rows_marked++;
+          if (legit[String(r.id)] !== 1) { n.rows_mismatch++; bad.push(code + ' ' + r.id + ' ' + r.date); }
+        });
+      });
+      continue;
+    }
+    n.old++;
+    var persons = {}; list.forEach(function (x) { persons[personKey(x.code, x.r.emp_id)] = 1; });
+    if (Object.keys(persons).length > 1) { n.old_multi++; list.forEach(function (x) { sus.push(x.code + ' ' + x.r.id + ' ' + x.r.date); }); }
+    if (!go) continue;
+    var first = reqAttEarliest_(list);
+    try {   // 補記：最早那張單的（店, 工號）＋名冊裡同一支 LINE 的其他帳號；說明欄原本有別的內容就不動
+      if (String(file.getDescription() || '') !== '') continue;
+      var e0 = reqAttEmp_(first.r.emp_id), pairs = [[first.code, e0]], uid = '';
+      var mine0 = rosterOf(first.code).filter(function (x) { return reqAttEmp_(x.emp_id) === e0 && x.line_user_id; })[0];
+      if (mine0) {
+        uid = String(mine0.line_user_id).trim();
+        stores.forEach(function (st) {
+          rosterOf(String(st.code)).forEach(function (x) {
+            if (x.line_user_id && String(x.line_user_id).trim() === uid && !(String(st.code) === first.code && reqAttEmp_(x.emp_id) === e0)) pairs.push([String(st.code), reqAttEmp_(x.emp_id)]);
+          });
+        });
+      }
+      file.setDescription(REQ_ATT_MARK_ + JSON.stringify({ a: pairs.slice(0, 20), u: uid ? reqAttUidH_(uid) : '', t: Date.now(), b: 1 }));
+      n.backfilled++;
+    } catch (e) { L('補記失敗一筆（單號 ' + first.r.id + '）'); }
+  }
+  if (go && !n.left) P.deleteProperty('ATT_BF_CURSOR');
+  L('申請表上有附件的檔：' + n.files + '（不在附件資料夾／讀不到 ' + n.nofile + '）');
+  L('有標記的檔：' + n.marked + '；其中待審／已核准的列 ' + n.rows_marked + '、標記對不上的列 ' + n.rows_mismatch + '（＝ATTACH_OWNER_ON=1 後會被擋；開之前要是 0）');
+  bad.slice(0, 50).forEach(function (s) { L('  對不上：' + s); });
+  L('沒標記的舊檔：' + n.old + '；被兩個以上不同的人引用（可疑）：' + n.old_multi);
+  sus.slice(0, 50).forEach(function (s) { L('  可疑：' + s); });
+  if (go) L('補記：已補 ' + n.backfilled + (n.left ? '；還有 ' + n.left + ' 個沒跑到，請再執行一次' : '；全部跑完'));
+  return n;
+}
+/** 事後補標記（Q1 選 A 才用）：等於 reqAttachOwnerAudit({go:true})。編輯器按不了帶參數的函式，所以另開這支。 */
+function reqAttachOwnerBackfillGo() { return reqAttachOwnerAudit({ go: true }); }
+/** 只清掉事後補記（b:1）的標記；上傳當下寫的標記不動。一次最多跑 5 分鐘，沒跑完會說，再執行一次。 */
+function reqAttachOwnerBackfillUndo() {
+  var t0 = Date.now(), n = 0, scanned = 0, left = false;
+  try {
+    var it = reqAttFolderRO_().getFiles();
+    while (it.hasNext()) {
+      if (Date.now() - t0 > 300000) { left = true; break; }
+      var f = it.next(), o = reqAttOwnerOf_(f); scanned++;
+      if (o && o.b) { f.setDescription(''); n++; }
+    }
+  } catch (e) { Logger.log('清除中斷：' + (e && e.message)); left = true; }
+  Logger.log('補記標記已清 ' + n + '（掃了 ' + scanned + ' 個檔）' + (left ? '；還沒掃完，請再執行一次' : '；全部跑完'));
+  return { cleared: n, scanned: scanned, complete: !left };
+}
+/** 清掉 log 模式的計數（屬性 ATT_NOTE）：觀察完、或要重新數時執行；順便讓屬性總數少 1。 */
+function reqAttachNoteClear() { PropertiesService.getScriptProperties().deleteProperty('ATT_NOTE'); Logger.log('計數已清（ATT_NOTE）'); }
+/** 一次性授權（負責人在光復編輯器執行）：讓附件存得進雲端硬碟。只建／讀資料夾，不動其他檔案。 */
 function reqAuthorizeDrive() {
   var f = lineHubAttachFolder_();
   Logger.log('附件資料夾：' + f.getName() + '（' + f.getId() + '）授權完成');

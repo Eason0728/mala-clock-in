@@ -7,6 +7,7 @@ const FN = "/** 這位同仁在別家店有 confirmed 打卡對照嗎（2026-12-
 const LINE_NEW = "    if (!id) { if (state === 'active' && !payMsyncClockElsewhere_(p)) flag('no_clock_id', p, null, '還沒有本店打卡編號，打卡帳號建好後才會自動帶入'); return; }";
 const LINE_OLD = "    if (!id) { if (state === 'active') flag('no_clock_id', p, null, '還沒有本店打卡編號，打卡帳號建好後才會自動帶入'); return; }";
 module.exports = function stripMsyncClockElsewhere(src) {
+  src = require('./strip-attach-owner')(src);   // 附件收緊（2026-12-22）：每條 strip 鏈的根先把它拿掉
   let s = String(src);
   const nFn = s.split(FN).length - 1, nLine = s.split(LINE_NEW).length - 1;
   if (nFn === 0 && nLine === 0) return s;

@@ -10065,10 +10065,24 @@ function handlePayrollAttachGet(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   const st = payStore(body.store), id = String(body.attach_id || '');
   if (!id || !payHasClock(st)) return { ok: false, error: 'not_found' };
-  if (!payClockRead(st, 'requests').some(function (q) { return String(q.attach_id || '') === id && String(q.status) === 'approved'; }))
-    return { ok: false, error: 'not_found' };
+  const rows = payClockRead(st, 'requests').filter(function (q) { return String(q.attach_id || '') === id && String(q.status) === 'approved'; });
+  if (!rows.length) return { ok: false, error: 'not_found' };
   const file = reqAttachFile_(id);
   if (!file) return { ok: false, error: 'not_found' };
+  let om;
+  try { om = typeof reqAttOwnerMode_ === 'function' ? reqAttOwnerMode_() : 'off'; }
+  catch (e) { return { ok: false, error: 'busy', message: '暫時讀不到附件設定，請再試一次' }; }   // 讀開關失敗：保守、請再試一次（不當成 off）
+  if (om !== 'off') {   // 上傳者（2026-12-22，同 line_hub_attach_get；ATTACH_OWNER_ON：沒設＝照舊、log＝只計數、1＝這家店要有一張「申請人＝上傳者」的已核准單才給；沒標記的舊檔照舊）
+    const code = reqAttHubCodeOfSs_(payClockSS(st, true));   // 薪資店代號 → 光復打卡中樞的店代碼（比試算表 ID；對不到＝只靠名冊 LINE 比對）
+    const legit = reqAttLegitIds_(file, code === null ? '\u0000' : code, rows, function () { return payClockRead(st, 'roster'); });
+    if (legit === undefined) {   // 說明欄讀不到（≠沒標記）：1＝請再試一次、不退回舊規則；log＝照舊給檔、另記一筆讀取失敗
+      if (om === 'on') return { ok: false, error: 'busy', message: '暫時讀不到附件設定，請再試一次' };
+      reqAttNote_('OWNER_ERR');
+    } else if (legit !== null && !rows.some(function (q) { return legit[String(q.id)] === 1; })) {
+      if (om === 'on') return { ok: false, error: 'not_found' };
+      reqAttNote_('OWNER_PAY');
+    }
+  }
   const blob = file.getBlob();
   return { ok: true, mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
 }

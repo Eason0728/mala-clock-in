@@ -20,6 +20,7 @@ const INS = [
   + "  });\n",
 ];
 module.exports = function stripDashXsup(src) {
+  src = require('./strip-attach-owner')(src);   // 附件收緊（2026-12-22）：每條 strip 鏈的根先把它拿掉
   let s = String(src);
   const LEFT = /DASHXSUP|payDashXsup|PAY_DASH_XSUP/;
   if (!LEFT.test(s)) return s;
