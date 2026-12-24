@@ -110,6 +110,12 @@ main.snap-hide{display:none}
 #snapOv .snap-body{background:#ecebea;border-radius:16px;padding:12px;filter:grayscale(.7);opacity:.8;user-select:none}
 #snapOv .snap-body .panel{display:block}
 @media print{#snapOv,#loadBar{display:none!important}}
+#pvBar{position:sticky;top:0;z-index:20;margin:0 30px 12px;padding:10px 14px;border-radius:10px;background:#fff8e6;border:1px solid #f0d58a;font-size:calc(14px * var(--fz));line-height:1.6}
+#pvBar.pv-bad{background:#fdecea;border-color:#e8a49c}
+#pvBar .lb-time{font-weight:900}
+html.pay-preview body.loading main{opacity:1}   /* 先算的數字要看得清楚；滑鼠點不到（pointer-events:none 照舊），原因寫在頂部橫條 */
+@media print{#pvBar{display:none!important}html.pay-preview body{display:none!important}}   /* 先算的數字確認前整頁不印（擋 Ctrl+P） */
+
 main{padding:14px 30px 72px;transition:opacity .2s ease}
 .panel{display:none}.panel.on{display:block}
 
@@ -274,7 +280,7 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px;borde
  .brand{padding:14px 16px}.nav-label{display:none}.side-user{display:none}
  #nav{flex-direction:row;padding:0 10px;gap:4px}#nav button{white-space:nowrap;padding:9px 13px}
  .topbar{padding:16px 16px 6px}main{padding:12px 16px 60px}
- #snapOv{padding:12px 16px 60px}#loadBar{margin:0 16px 12px}
+ #snapOv{padding:12px 16px 60px}#loadBar{margin:0 16px 12px}#pvBar{margin:0 16px 12px}
  .slipcols{grid-template-columns:1fr}
  /* 手機版面（2026-10-26 巡檢）：body 有 zoom:1.25（字體放大，保留），窄螢幕要讓寬元素自己收縮，不可撐破整頁 */
  .grid2{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
@@ -1038,11 +1044,25 @@ const DZY_ORIGIN=(function(){
   return 'http://localhost:8777';
 })();
 const BR_WAIT={}; let BR_SEQ=0;
+const BR_PV={};   // 帶 preview:1 的呼叫（id → 控制物件）：只有重新計算會有；沒有人帶＝永遠是空的，下面「先算先顯示」整段不動作
 window.addEventListener('message',e=>{
   if(!EMBED||e.source!==window.parent||e.origin!==DZY_ORIGIN) return;
   const d=e.data; if(!d||d.type!=='dzy-payroll-result'||d.v!==1||typeof d.id!=='string') return;
   const f=BR_WAIT[d.id]; if(!f) return; delete BR_WAIT[d.id];
   f(d.result&&typeof d.result==='object'?d.result:{ok:false,error:'bad_response'});
+});
+/* 先算好的結果（管理系統轉接送來的 dzy-payroll-preview）：只收父頁＋管理系統網址、id 要是這一頁帶 preview:1 問過的、而且正式結果還沒回來（回來之後才到的一律丟掉） */
+window.addEventListener('message',e=>{
+  if(!EMBED||e.source!==window.parent||e.origin!==DZY_ORIGIN) return;
+  const d=e.data; if(!d||d.type!=='dzy-payroll-preview'||d.v!==1||typeof d.id!=='string') return;
+  if(d.preview_void===true){   // 平台說「這一筆的先算作廢」（Google 那趟失敗或逾時）：跟自己收到失敗回應，誰先到誰做、做一次；正式結果已經回來（登記已清）＝忽略
+    const pv0=BR_PV[d.id]; if(!pv0||pv0.id!==d.id) return;
+    try{ if(typeof pvVoid==='function') pvVoid(pv0); }catch(err){ try{ if(typeof pvCancel==='function') pvCancel(true); }catch(e2){} }
+    return;
+  }
+  const pv=BR_PV[d.id]; if(!pv||!BR_WAIT[d.id]||pv.id!==d.id) return;
+  pv.recv=true;   // 轉接那邊已經把這一筆記成「預覽送過了」：正式結果沒成功時要通知它丟掉（就算這一頁不顯示）
+  try{ if(typeof pvOnPreview==='function') pvOnPreview(pv,d.result,d.data_at); }catch(err){ try{ if(typeof pvCancel==='function') pvCancel(true); }catch(e2){} }
 });
 window.addEventListener('message',e=>{   // 字體大小：{type:'dzy-fz',fz}（不帶 v 或 v:1；來源要是父頁＋管理系統網址）
   if(!EMBED||e.source!==window.parent||e.origin!==DZY_ORIGIN) return;
@@ -1056,12 +1076,14 @@ window.addEventListener('message',e=>{
   const b=document.querySelector('#nav button[data-p="'+d.p+'"]');
   if(b&&!b.classList.contains('on')) b.click();
 });
-function bridgeCall(action,body){
+function bridgeCall(action,body,pv){   // pv：重新計算才帶（先算先顯示）；沒帶＝送出的訊息跟改版前逐欄相同
   return new Promise(resolve=>{
     const id='c'+(++BR_SEQ)+'_'+Date.now().toString(36);
-    const t=setTimeout(()=>{ delete BR_WAIT[id]; resolve({ok:false,error:'timeout',message:'等候逾時，請稍後再試'}); },130000);
-    BR_WAIT[id]=r=>{ clearTimeout(t); resolve(r); };
-    window.parent.postMessage({type:'dzy-payroll-call',v:1,id,action,body},DZY_ORIGIN);
+    const t=setTimeout(()=>{ delete BR_WAIT[id]; delete BR_PV[id]; resolve({ok:false,error:'timeout',message:'等候逾時，請稍後再試'}); },130000);
+    BR_WAIT[id]=r=>{ clearTimeout(t); delete BR_PV[id]; resolve(r); };
+    const msg={type:'dzy-payroll-call',v:1,id,action,body};
+    if(pv){ pv.id=id; pv.recv=false; BR_PV[id]=pv; msg.preview=1; }
+    window.parent.postMessage(msg,DZY_ORIGIN);
   });
 }
 /* 薪酬代轉同時最多 3 件（minikit app.json payroll.maxInflight），第 4 件回 503、管理系統翻成「系統忙碌，請稍後再試」。
@@ -1074,13 +1096,14 @@ const BR_Q=[];
 function brSlot(){ return new Promise(res=>{ if(BR_RUN<BR_MAX){ BR_RUN++; res(); } else BR_Q.push(res); }); }
 function brFree(){ const next=BR_Q.shift(); if(next) next(); else BR_RUN--; }   // 有人在等就直接把名額交給他
 const SUPERSEDED={ok:false,error:'superseded'};   // 讀取還沒送出就被新的切換取代（opt.stale）：不送，呼叫端照「已被取代」處理（不跳提示）
-async function bridgeCallQueued(action,body,stale){
+async function bridgeCallQueued(action,body,stale,pv){
   for(let i=0;;i++){
     await brSlot();
     if(stale&&stale()){ brFree(); return Object.assign({},SUPERSEDED); }   // 排隊等名額時使用者已經切走（2026-12-07 切換順暢包 A）：名額讓給新的讀取
     let j;
-    try{ j=await bridgeCall(action,body); } finally { brFree(); }
+    try{ j=await (pv?bridgeCall(action,body,pv):bridgeCall(action,body)); } finally { brFree(); }
     if(j.ok||j.error!==BR_BUSY||i>=BR_RETRY) return j;
+    if(pv&&typeof pvAbandon==='function') pvAbandon(pv);   // 這一次被擋回「系統忙碌」、等一下會用新的呼叫重送：先把這一次的預覽收掉（還原畫面、通知管理系統丟掉）
     await new Promise(r=>setTimeout(r,BR_BUSY_WAIT_MS));
   }
 }
@@ -1175,9 +1198,11 @@ function toast(t,bad){const m=$('msg');m.textContent=t;m.style.background=bad?'#
   m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',2600)}
 
 async function post(action,body,opt){   // opt.quiet：被擋（scope_forbidden）時不跳提示（boot 的平行呼叫用）；opt.noRetry：斷線／回應壞掉不自動重送（鎖定用，F21）；opt.stale：送出前回 true＝已被新的切換取代、不送（只給讀取用，2026-12-07）
+  if(typeof PV!=='undefined'&&PV&&typeof pvBlocks==='function'&&pvBlocks(action)){ if(!(opt&&(opt.noToast||opt.quiet))) toast(PV_MSG,true); return {ok:false,error:'preview_pending',message:PV_MSG}; }   // 最低一層擋：先算的數字還沒被 Google 確認，任何寫入、匯出一律不送（上面各按鈕的擋是第一層）
   const stale=(opt&&typeof opt.stale==='function')?opt.stale:null;
   if(EMBED){
-    const j=await bridgeCallQueued(action,Object.assign({store:STORE},body||{}),stale);
+    const pv=(opt&&opt.preview&&PV_ACTIONS.indexOf(action)>=0)?opt.preview:null;   // 先算先顯示：只有重新計算帶
+    const j=await (pv?bridgeCallQueued(action,Object.assign({store:STORE},body||{}),stale,pv):bridgeCallQueued(action,Object.assign({store:STORE},body||{}),stale));
     if(!j.ok&&j.error==='scope_forbidden'&&j.detail==='emp_out_of_scope'){ toast('編號 '+(j.emp_ids||[]).join('、')+' 不在你負責門市的薪資主檔，無法儲存',true); return j; }
     if(!j.ok&&j.error==='scope_forbidden'){ if(!(opt&&opt.quiet)) toast('這家門市不在你的負責範圍',true); return j; }
     if(!j.ok&&j.message&&!(opt&&opt.noToast)) toast(j.message,true);
@@ -1334,10 +1359,10 @@ let WRITING=0, WRITE_WAITERS=[], BOOT_BUSY=0;
  */
 /* OV_ON：正顯示上次結果的唯讀覆蓋層（2026-12-07 切換順暢包 E）＝這個店月的新資料還沒換上，算「讀取在途」：任何使用者按的寫入一律不送（提示同「讀取中…」）。
    覆蓋層出現時真正的按鈕已經藏起來＋inert，這裡是第二道。 */
-function readBusy(){ return !!(LOAD_INFLIGHT||BOOT_BUSY||(typeof ONCE!=='undefined'&&(ONCE.lt||ONCE.lev))||(typeof OV_ON!=='undefined'&&OV_ON)); }
+function readBusy(){ return !!(LOAD_INFLIGHT||BOOT_BUSY||(typeof ONCE!=='undefined'&&(ONCE.lt||ONCE.lev))||(typeof OV_ON!=='undefined'&&OV_ON)||(typeof PV!=='undefined'&&PV)); }   // PV＝畫面上是先算的數字、Google 還沒確認（先算先顯示，2026-12-17）：也算「讀取在途」，所有存檔、重算、鎖定、清除一律不送
 /* 規則一（擴充）：有讀取在途 → 「讀取中…」；有寫入在途（WRITING>0）→ 「存取中…」（現成字串）。只用在「使用者另外按的」入口（各種存檔按鈕、重新計算鈕、鎖定、清除、名冊同步／建立、差異決定）。
    「同一個操作的後續」不經過這個檢查：存檔後的自動重算（doCalc 帶 inputsSaved／pendSeq／auto、doCalcAfterLoad）、存完的重讀（loadMonth／boot／loadLeaveTypes／loadLeaveEvents）、saveElec 的另一店月重算。 */
-function loadingStop(){ if(readBusy()){ toast('讀取中…',true); return true; } if(WRITING>0){ toast('存取中…',true); return true; } return false; }
+function loadingStop(){ if(readBusy()){ toast((typeof PV!=='undefined'&&PV)?PV_MSG:'讀取中…',true); return true; } if(WRITING>0){ toast('存取中…',true); return true; } return false; }
 /** 寫入用的 post：在途期間 WRITING>0（讀取排隊）；不管成功、失敗、丟例外都遞減，歸零後以 setTimeout 喚醒排隊的讀取（讓寫入收尾的同步段落先跑完）。 */
 /* 名單自動同步只擋同一家店的月資料讀取（2026-12-07 切換順暢包 B）：o.wstore＝這筆寫入是哪家店的「同仁名單自動同步」（只有 autoSyncMaster1 會帶），
    另外記在 WRITE_AS[店]（店名寫法同 syncCurStore：大寫、空白＝SSLGF）。WRITING 照舊包含它（規則一、儲存主檔等同步 #300 都看 WRITING，不動）。
@@ -1362,6 +1387,144 @@ function writeBlocks(st){
   return WRITING-other>0;
 }
 async function writeIdle(st){ while(typeof writeBlocks==='function'?writeBlocks(st):WRITING>0) await new Promise(r=>WRITE_WAITERS.push(r)); }
+/* ═════ 先算先顯示（薪資快速通道 C1-4，2026-12-17；設計稿 payroll-to-mini-1217 §1.5、A2 §6）═════
+   只有「重新計算」（payroll_calc）會帶 preview:1 問管理系統：mini 有沒有先算好的數字？有 → 先畫到畫面上、頂部標「先算好的數字（資料時間）、正在跟 Google 確認」；
+   Google 的結果回來才算數：相同＝收掉標示；不同＝整份換成 Google 的、提示「數字已更新」；失敗／逾時＝還原成按重算之前的畫面（清掉先算的數字）、通知管理系統丟掉預覽，可以再按一次。
+   不變式：①先算的數字只放這一頁的記憶體（不進 localStorage／sessionStorage／console／網址）；
+           ②確認完成前一切寫入、匯出、鎖定、列印、重算都不送：readBusy（→ loadingStop，所有存檔鈕）、readExportStop／pvStop（匯出、列印）、post 最低一層、列印樣式；
+           ③先算的結果不設任何「來源標記」（ATT_KEY／MASTER_ST／BONUS_KEY…）、不進 SNAP（先顯示上次結果的複本）、不進 RUN_FP、不做任何同步或寫入；
+           ④比 Google 晚到、不是這個店月、不是這一次請求的預覽一律丟掉；切門市、切月份、關頁、回上一頁（pagehide／pageshow）一律還原；
+           ⑤平台沒送預覽（舊版管理系統、開關關、mini 沒有先算好的）＝這一節完全不動作，畫面與請求同改版前。 */
+const PV_ACTIONS=['payroll_calc'];   // 同管理系統轉接 modules/payroll/bridge.js PREVIEW_ACTIONS；mini 與轉接都列才會先算
+const PV_READS=['payroll_month','payroll_get','payroll_group','payroll_trend','payroll_inputs','payroll_punch','payroll_master_get','payroll_store_get','payroll_leave_type_get','payroll_leave_event_get','payroll_leave_options','payroll_attach_get','payroll_audit_get','payroll_xmap_get','payroll_status','payroll_net_list','payroll_bank_get','payroll_dzy_staff','payroll_dzy_xmap'];   // 先算期間只放行這些讀取（同管理系統 dryrun.js 的讀取清單，扣掉出勤匯出）；其餘一律擋
+const PV_MSG='先算的數字還在跟 Google 確認，確認完成後才能操作';   // 按鈕被擋時的提示（字串 2）
+let PV=null, PVH=null, PV_NOTE=null, PV_NOTE_T=0, PV_SEQ=0;   // PV＝畫面上正顯示的先算結果 {h,key,snap,prev,at}；PVH＝最新一次重算的預覽控制物件；PV_NOTE＝確認後的提示（數字已更新／沒確認成功）
+function pvBlocks(action){ return PV_READS.indexOf(action)<0; }
+function pvOnNow(){ return !!PV; }
+function pvStop(){ if(!PV) return false; toast(PV_MSG,true); return true; }
+function pvStart(key){   // 重算送出前：嵌入模式才有預覽；回控制物件（帶進 wpost 的 opt.preview）
+  if(!EMBED) return null;
+  if(PV) pvCancel(true);
+  PV_SEQ++; const h={key,seq:PV_SEQ,id:'',recv:false,ended:false,dropFor:''}; PVH=h; pvNoteClear(); return h;
+}
+function pvDropSend(h){   // 通知管理系統：這一筆的預覽我不顯示了（它才會放開寫入的擋；不送它會一直擋到頁面重新載入）
+  if(!EMBED||!h||!h.id||h.dropFor===h.id) return; h.dropFor=h.id;
+  try{ window.parent.postMessage({type:'dzy-payroll-preview-drop',v:1,id:h.id},DZY_ORIGIN); }catch(e){}
+}
+function pvSnap(){ return {RESULTS,unit:RESULTS&&RESULTS.unit,STATUS,COST_SNAP,ELEC_STALE,ASOF,NOT_IN_PAY,ZERO_RATIO,LEAVE_MM,DUPX_ON,HOL_GAP}; }
+function pvPut(o){ setResults(o.RESULTS,o.unit); STATUS=o.STATUS; COST_SNAP=o.COST_SNAP; ELEC_STALE=o.ELEC_STALE; ASOF=o.ASOF; NOT_IN_PAY=o.NOT_IN_PAY; ZERO_RATIO=o.ZERO_RATIO; LEAVE_MM=o.LEAVE_MM; DUPX_ON=o.DUPX_ON; HOL_GAP=o.HOL_GAP; }
+function pvSync(){   // 狀態換了：樣式旗標（列印不印）、按鈕、頂部橫條一起更新
+  if(typeof document==='undefined') return;
+  document.documentElement.classList.toggle('pay-preview',!!PV);
+  try{ elecBtns(); }catch(e){}
+  pvBarRender();
+  if(typeof topUiSoon==='function') topUiSoon();
+}
+function pvNoteClear(){ PV_NOTE=null; if(PV_NOTE_T){ clearTimeout(PV_NOTE_T); PV_NOTE_T=0; } }
+function pvNote(kind,text){ pvNoteClear(); PV_NOTE={kind,text}; PV_NOTE_T=setTimeout(()=>{ PV_NOTE_T=0; PV_NOTE=null; pvBarRender(); },10000); }
+function pvBarRender(){
+  if(typeof document==='undefined') return;
+  const main=document.querySelector('main'); if(!main) return;
+  let h='', bad=false;
+  if(PV) h='這是先算好的數字（資料時間 <span class="lb-time">'+esc(snapTime(PV.at))+'</span>），正在跟 Google 確認。確認完成前不能儲存、重新計算、鎖定、匯出或列印。';   // 字串 1
+  else if(PV_NOTE){ h=esc(PV_NOTE.text); bad=PV_NOTE.kind==='fail'; }
+  let bar=$('pvBar');
+  if(!h){ if(bar) bar.remove(); return; }
+  if(!bar){ bar=document.createElement('div'); bar.id='pvBar'; bar.setAttribute('role','status'); }
+  bar.className='noprint'+(bad?' pv-bad':'');
+  const anchor=$('loadBar')||$('snapOv')||main; if(bar.nextSibling!==anchor) anchor.parentNode.insertBefore(bar,anchor);
+  if(bar.innerHTML!==h) bar.innerHTML=h;
+}
+/** 嵌入模式收到先算好的結果（pv＝bridgeCall 的控制物件）。條件全部成立才顯示，任何一條不成立＝丟掉（畫面維持原狀，等 Google） */
+function pvOnPreview(h,res,dataAt){
+  if(PVH!==h||h.ended||(h.voidFor&&h.voidFor===h.id)||PV) return;   // voidFor＝平台已說「這一筆（這個呼叫 id）」作廢：之後才到的先算也不收（系統忙碌重送會換新的 id，不受影響）   // 不是最新一次請求的、已經結束的、已經有一份在顯示的
+  if(h.key!==STORE+'|'+ym()) return;   // 切走了
+  const t=Date.parse(dataAt); if(typeof dataAt!=='string'||!isFinite(t)) return;   // 一定要有資料時間（畫面要標）
+  if(!res||typeof res!=='object'||res.ok!==true||!Array.isArray(res.results)) return;
+  if(res.ym!==undefined&&String(res.ym)!==ym()) return;
+  if(res.store!==undefined&&wsKey(res.store)!==wsKey(STORE)) return;
+  if(STATUS==='final'||LOAD_INFLIGHT||BOOT_BUSY||(typeof OV_ON!=='undefined'&&OV_ON)||ELEC_PEND[h.key]||monUnsure()) return;   // 已鎖定、月資料在讀、名單待確認、這個月讀取失敗過：不拿先算的數字蓋畫面
+  const snap=pvSnap();
+  PV={h,key:h.key,snap,prev:res,at:t};
+  try{
+    setResults(res.results,STORE); STATUS='draft'; COST_SNAP=null; ELEC_STALE=false;
+    asofFromCalc(res); if(ASOF&&typeof ASOF==='object'&&ASOF.run_at!==undefined) ASOF.run_at=new Date(t).toISOString();   // 「更新時間」標先算的資料時間，不是現在
+    NOT_IN_PAY=res.not_in_payroll||[]; ZERO_RATIO=res.zero_ratio_with_data||[]; LEAVE_MM=res.leave_mismatch||[]; DUPX_ON=!!res.dup_xacct_on; HOL_GAP=res.hol_sched_gap||[];
+    renderRun(); renderSlipSel();
+    pvSync();
+  }catch(e){ pvCancel(true); }
+}
+function pvTake(h){ if(!PV||PV.h!==h) return null; const d=PV; PV=null; return d; }   // Google 的結果回來：旗標先放掉，畫面由 pvEnd 決定
+function pvRestore(d){   // 還原成先算之前的畫面（按重算之前、或使用者切走之前的樣子）
+  try{ pvPut(d.snap); renderRun(); renderSlipSel(); }catch(e){}
+  pvSync();
+}
+/** 平台說這一筆的先算作廢（preview_void）：先算的數字清掉、還原、通知平台放開；失敗回應之後才到時只剩顯示既有錯誤（pvEnd 不重複做） */
+function pvVoid(h){
+  if(!h||h.ended||(h.voidFor&&h.voidFor===h.id)) return; h.voidFor=h.id; h.recv=true;
+  if(PV&&PV.h===h){ const d=PV; PV=null; pvRestore(d); pvNote('fail','Google 沒有確認成功，先算的數字已經清掉，畫面回到按重新計算之前。請再按一次「重新計算」。'); pvBarRender(); }   // 字串 4（同失敗）
+  h.dropFor='';   // 先算顯示中切走時已送過一次 drop（那時 Google 還在途，平台等於沒做事）；平台現在明確要求作廢＝要再送一次，不能被「同一筆不重複送」擋掉
+  pvDropSend(h);
+}
+/** 切門市、切月份、關頁、回上一頁：先算的數字不殘留 */
+function pvCancel(drop){
+  PVH=null; pvNoteClear();
+  if(!PV){ pvSync(); return; }
+  const d=PV; PV=null; pvRestore(d);
+  if(drop&&d.h.recv) pvDropSend(d.h);
+}
+/** 這一次被擋回「系統忙碌」、要用新的呼叫重送：這一次的預覽收掉 */
+function pvAbandon(pv){
+  if(PV&&PV.h===pv){ const d=PV; PV=null; pvRestore(d); }
+  if(pv.recv) pvDropSend(pv); pv.recv=false;
+}
+// 比對先算與 Google 的結果：只看金額與數量（逐人的 run 欄＋逐項 qty／rate／amount，同 mini compare 的欄位）、ot_info 全欄，加鎖定相關的提醒清單；不同回 {n,names,flags}、相同回 null
+const PV_RUN_F=['is_full_time','ratio','total_hours','base_hours','surplus_hours','ot_paid_hours','support_hours','gross','deduction','net'];
+function pvNorm(v){ if(v===undefined||v===null||v==='') return null; if(typeof v==='boolean') return v?'true':'false'; if(typeof v==='number') return v; const t=String(v).trim(); return /^-?(\d+\.?\d*|\.\d+)$/.test(t)?Number(t):t; }
+function pvCanon(v){ if(Array.isArray(v)) return '['+v.map(pvCanon).join(',')+']'; if(v&&typeof v==='object') return '{'+Object.keys(v).sort().filter(k=>v[k]!==undefined).map(k=>JSON.stringify(k)+':'+pvCanon(v[k])).join(',')+'}'; return JSON.stringify(v===undefined?null:v); }
+function pvSig(r){
+  const it=x=>({k:String(x&&x.item_key),q:pvNorm(x&&x.qty),r:pvNorm(x&&x.rate),a:pvNorm(x&&x.amount)});
+  const o={}; PV_RUN_F.forEach(k=>{ o[k]=pvNorm(r&&r[k]); });
+  o.earn=((r&&r.earn)||[]).map(it); o.ded=((r&&r.ded)||[]).map(it);
+  // ot_info（跨店請款加成、超時／不足欄、免打卡、加班上限）：整份比。沒有／null／空物件／只有 null 值＝同一種「沒有」；數字字串與數字同；欄位順序不影響（pvCanon 排序）
+  const nd=v=>{ if(Array.isArray(v)){ const a=v.map(nd); return a.length?a:null; } if(v&&typeof v==='object'){ const q={}; Object.keys(v).forEach(k=>{ const x=nd(v[k]); if(x!==null) q[k]=x; }); return Object.keys(q).length?q:null; } return pvNorm(v); };
+  o.ot=nd(r&&r.ot_info);
+  return pvCanon(o);
+}
+function pvDiff(a,b){
+  const ra=Array.isArray(a&&a.results)?a.results:[], rb=Array.isArray(b&&b.results)?b.results:[];
+  const ma=new Map(); ra.forEach(x=>ma.set(String(x&&x.emp_id),x));
+  const names=[]; let n=0;
+  rb.forEach(x=>{ const k=String(x&&x.emp_id), y=ma.get(k); ma.delete(k); if(!y||pvSig(y)!==pvSig(x)){ n++; names.push(String((x&&x.name)||k)); } });
+  ma.forEach((y,k)=>{ n++; names.push(String((y&&y.name)||k)); });   // 先算有、Google 沒有的人
+  const L=['not_in_payroll','zero_ratio_with_data','leave_mismatch','hol_sched_gap'];
+  const flags=L.some(k=>pvCanon(a&&a[k])!==pvCanon(b&&b[k]))||!!(a&&a.dup_xacct_on)!==!!(b&&b.dup_xacct_on)||pvCanon(a&&a.asof&&a.asof.as_of)!==pvCanon(b&&b.asof&&b.asof.as_of);
+  return (n||flags)?{n,names,flags}:null;
+}
+/** 一次重算結束。applied＝Google 的數字已經套到畫面（成功）；d＝畫面上顯示過的先算結果（沒顯示過＝null）；r＝Google 的回應 */
+function pvEnd(h,d,r,applied){
+  if(!h||h.ended) return; h.ended=true; if(PVH===h) PVH=null;
+  if(!d&&PV&&PV.h===h){ d=PV; PV=null; }   // 保險：例外中途離開、旗標還沒放掉
+  const ok=!!(r&&r.ok);
+  if(applied){
+    if(d){
+      const df=pvDiff(d.prev,r);
+      if(df){   // 字串 3：Google 的和先算的不同（畫面已經是 Google 的）
+        const list=df.names.slice(0,5).join('、')+(df.n>5?' 等':'');
+        pvNote('diff','數字已更新：Google 算出來的和先算的不同，畫面已換成 Google 的數字。'+(df.n?'有 '+df.n+' 位同仁的數字不同（'+list+'）。':'不同的是提醒事項。'));
+      } else pvNoteClear();   // 相同：標示收掉、不另外提示
+    }
+    pvSync(); return;
+  }
+  if(d) pvRestore(d);   // 沒套用 Google 的結果（失敗、逾時、切走、名單待確認）：先算的數字清掉，回到按重算之前的畫面
+  if(h.recv&&!ok) pvDropSend(h);   // Google 沒成功：通知管理系統丟掉預覽（它才不會繼續擋寫入），使用者才能再按重新計算
+  if(d&&!ok) pvNote('fail','Google 沒有確認成功，先算的數字已經清掉，畫面回到按重新計算之前。請再按一次「重新計算」。');   // 字串 4
+  pvSync();
+}
+try{
+  window.addEventListener('pagehide',()=>{ try{ pvCancel(true); }catch(e){} });   // 關頁、換頁、回上一頁：先算的數字不留
+  window.addEventListener('pageshow',e=>{ if(e&&e.persisted){ try{ pvCancel(true); }catch(err){} } });   // 從上一頁／下一頁的快取回來：同樣不留
+}catch(e){}
 /** 程式自己發出的重算（存獎金、改設定、鎖月收到 stale_run）遇到月資料正在讀：不可以默默丟掉（背景讀取可能是存檔前發出的，套回來的是舊草稿）。
     等讀取結束再算一次（算的是讀取完成後的畫面與後端最新資料）；等的期間店月變了（key＝存檔當下的店月）就不算、不送任何請求。沒有讀取在跑時＝立刻 doCalc，行為同改版前（2026-11-23） */
 let LOAD_WAITERS=[];
@@ -1833,13 +1996,17 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
   if(pendSeq===undefined&&!inputsSaved&&!auto&&loadingStop()) return false;   // 使用者按「重新計算」（沒帶參數）時月資料正在讀：不送（程式自動發出的重算走 doCalcAfterLoad，等讀取結束再算）；存檔後的重算（帶 pendSeq／inputsSaved）自己處理在途的讀取（2026-11-23）
   if(supCrossBlock('重新計算')) return false;
   setBusy(true);
+  let pvh=null, pvd=null, pvr=null;   // 先算先顯示（2026-12-17）：pvh＝這次重算的預覽控制物件（嵌入模式才有；舊平台／開關關＝永遠沒有預覽，下面全部不動作）、pvd＝畫面上顯示過的先算結果、pvr＝Google 的回應
+  const pvDone=ok=>{ if(pvh&&!pvh.ended&&typeof pvEnd==='function') pvEnd(pvh,pvd,pvr,ok); };   // 一定收尾：成功（換掉／相同）或沒套用（還原畫面、通知管理系統丟掉預覽）
   try{
     const reqKey=STORE+'|'+ym();
-    const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(attQtrStop(cb[1])) return false;   // 未存的時數不合規則：不重算、不寫草稿（外部審查第二輪擋項 2）
-    const r=await wpost('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]),{noToast:true});
-    if(STORE+'|'+ym()!==reqKey) return false;   // 等回應時切到別家店／別個月：不套用（Codex 複審 S5）
-    if(ELEC_PEND[reqKey]&&ELEC_PEND[reqKey]!==pendSeq) return false;   // 這個店月的名單存檔／存後重算還沒確認：這份可能是舊名單算的，不套用（Codex 第四、五次）
+    const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(attQtrStop(cb[1])) return false; pvh=(typeof pvStart==='function')?pvStart(reqKey):null;   // 未存的時數不合規則：不重算、不寫草稿（外部審查第二輪擋項 2）；pvh＝先算先顯示的控制物件（嵌入模式才有）
+    const r=await wpost('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]),pvh?{noToast:true,preview:pvh}:{noToast:true});
+    pvr=r; pvd=(pvh&&typeof pvTake==='function')?pvTake(pvh):null;   // Google 的結果回來了：先把「先算中」的旗標放掉，下面每個出口再決定要換掉還是還原
+    if(STORE+'|'+ym()!==reqKey){ pvDone(false); return false; }   // 等回應時切到別家店／別個月：不套用（Codex 複審 S5）
+    if(ELEC_PEND[reqKey]&&ELEC_PEND[reqKey]!==pendSeq){ pvDone(false); return false; }   // 這個店月的名單存檔／存後重算還沒確認：這份可能是舊名單算的，不套用（Codex 第四、五次）
     if(!r.ok){
+      pvDone(false);   // 失敗／逾時：先把先算的數字清掉（還原成按之前的畫面）再顯示錯誤
       // 紅字天數那格空白／不是數字（F17，2026-11-19）：對話框講清楚哪個月、怎麼補，不只閃一下提示
       if(r.error==='red_days_blank'||r.error==='red_days_bad') alert(r.message);
       else if(r.message) toast(r.message,true);
@@ -1856,13 +2023,14 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
     LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];
     vClear();   // 重算後儀表板／集團總覽的數字會變
     renderRun();renderSlipSel();toast('已重新計算');
+    pvDone(true);   // Google 的數字已經套到畫面：跟先算的一樣就收起標示，不同就提示「數字已更新」（snapTake 在這之後，複本只放 Google 的數字）
     if(typeof snapTake==='function'&&!monUnsure()) snapTake(['run','slip','export']);   // 先顯示上次結果用的複本：換成剛寫進後端的草稿（讀取失敗旗標在時不記，切換順暢包 E）
     /* 這個月先前讀取失敗（旗標還在）、也沒有月資料在路上：重算成功後重新載入這個月，載入成功才解開（規則同切月份重新載入；2026-11-22 後續 PR）。
        出勤表單有尚未儲存的編輯（且不是剛存好）就不重新載入（Codex 複審 2026-11-22 BLOCKER）：重新載入會把表單換回試算表的值、清掉「儲存工時 ●」，
        草稿卻是用未存的編輯算的；所以留著編輯與未存標記，匯出、列印、鎖定照擋，等按「儲存工時」（存好→重算→這裡重新載入）成功才解開 */
     if(STORE+'|'+ym()===reqKey&&monUnsure()&&!(LOAD_INFLIGHT&&LOAD_INFLIGHT.key===reqKey)&&(!ATT_DIRTY||inputsSaved)) await loadMonth();
     return true;
-  } finally { setBusy(false); }
+  } finally { pvDone(false); setBusy(false); }
 }
 
 /* ═════ 月結 ═════ */
@@ -3367,6 +3535,7 @@ async function switchStore(code){
      儲存中不能切。放棄後編輯欄也關掉：舊店的編輯欄、未存狀態不帶到新店（外部審查擋項 2）。 */
   if((typeof empLeaveAsk==='function'&&!empLeaveAsk('切換門市'))||!confirmLeaveAtt('切換門市')){ const sel=$('storeSel'); if(sel) sel.value=STORE; return; }
   if(typeof empLeaveCommit==='function') empLeaveCommit(true);
+  if(typeof pvCancel==='function') pvCancel(true);   // 畫面上若是先算的數字（Google 還沒確認）：切走就清掉、還原成按重算之前的畫面（不殘留到別家店）
   STORE=String(code); localStorage.setItem('pay_store',STORE); vClear();
   if(typeof topUiNow==='function') topUiNow();   // 切店：進度條狀態字「同一個動作裡」就換成「—」（不等下一輪計時器；2026-12-16 第二輪實測：計時器那 0～60ms 內還看得到上一家店的字），不留上一家店的
   if(typeof applyBrand==='function') applyBrand();   // 左上品牌名／標誌切換當下就換成新店（只換畫面，第 2 輪）；以前要等月資料回來，覆蓋層期間還寫著上一家店
@@ -5051,10 +5220,12 @@ function monUnsureStop(){ if(!monUnsure()) return false; toast(MON_UNSURE_MSG,tr
    匯出要用鎖進去的那份）、選舉假名單（失敗或結果不明要以後端為準）、重試與自動重讀（不帶 expOk）。切店、切月（OV_KEY＝這個店月）、開頁載入、覆蓋層顯示中一律擋。 */
 function readExportStop(){
   const L=LOAD_INFLIGHT, mine=!!(L&&L.expOk&&L.key===STORE+'|'+ym()&&(typeof OV_KEY==='undefined'||OV_KEY!==L.key));
+  if(typeof PV!=='undefined'&&PV){ toast(PV_MSG,true); return true; }   // 先算的數字還沒被 Google 確認：不匯出、不列印（先算先顯示，2026-12-17）
   if(!((L&&!mine)||BOOT_BUSY||(typeof OV_ON!=='undefined'&&OV_ON))) return false; toast('讀取中…',true); return true; }
 /* 薪資單頁「列印 / 存成 PDF」：讀取失敗時畫面上可能還是上一個月的薪資單，同匯出一樣先擋（Codex 複審 2026-11-22 SHOULD-FIX 1） */
 function printSlip(){ if(monUnsureStop()) return; if(readExportStop()) return; window.print(); }
-function elecBtns(){ const p=elecPending(), lb=$('lockBtn'), cb=$('calcBtn'); if(lb&&!LOCK_BUSY) lb.disabled=monBlocked(); if(cb) cb.disabled=p; }   // 重新計算鈕不看讀取失敗旗標：重算成功後會重新載入，載入成功才解開（doCalc）
+function elecBtns(){ const p=elecPending(), lb=$('lockBtn'), cb=$('calcBtn'); if(lb&&!LOCK_BUSY) lb.disabled=monBlocked(); if(cb) cb.disabled=p;
+  if(typeof PV!=='undefined'&&PV){ if(lb) lb.disabled=true; if(cb) cb.disabled=true; } }   // 先算的數字確認前：鎖定鈕、重新計算鈕停用   // 重新計算鈕不看讀取失敗旗標：重算成功後會重新載入，載入成功才解開（doCalc）
 /* 同後端 payInRosterYm_（防漂移測試 election-day-emp 會拿兩邊比）：主檔 active 是 true；或已停用但離職日（YYYY-MM-DD）在這個月或之後。 */
 function elecLeaveYmd(v){ const t=String(v==null?'':v).trim();
   if(/^\d{4}-\d{2}-\d{2}T.*Z$/.test(t)){ const d=new Date(t); if(!isNaN(d)) return new Date(d.getTime()+8*3600000).toISOString().slice(0,10); }   // 試算表 Date 物件經 JSON 變 UTC 字串 → 台北日期
@@ -5522,6 +5693,7 @@ function attLoadXlsxLib(){
   });
 }
 async function exportAttExcel(){
+  if(typeof pvStop==='function'&&pvStop()) return;   // 先算的數字還沒被 Google 確認：不匯出
   const list=await attEnsure(); if(!list) return;
   try{ await attLoadXlsxLib(); }catch(e){ toast('無法載入 Excel 元件（需要連網），請稍後再試',true); return; }
   const d=ATTX.data, wb=XLSX.utils.book_new(), used={};
@@ -5551,6 +5723,7 @@ async function exportAttExcel(){
   toast('已匯出 Excel（'+list.length+' 人）');
 }
 async function exportAttPDF(){
+  if(typeof pvStop==='function'&&pvStop()) return;   // 同上：不列印
   const list=await attEnsure(); if(!list) return;
   renderAttExp();
   document.body.classList.add('att-printing');
@@ -5602,6 +5775,7 @@ function renderOplog(){
 /* Excel 儲存格：開頭是 = + - @ 的文字補一個單引號，避免被當公式執行（原因欄是人打的字） */
 const oplogCell=v=>{ const t=String(v==null?'':v); return /^[=+\-@]/.test(t)?"'"+t:t; };
 async function exportOplogExcel(){
+  if(typeof pvStop==='function'&&pvStop()) return;   // 同上：不匯出
   await loadOplog(false);
   const list=oplogFiltered();
   if(!OPLOG.data||!list.length){ toast('沒有可匯出的資料',true); return; }
@@ -5835,6 +6009,7 @@ $('ym').addEventListener('change',function(){
   // 切月份會重載 ATT，未存的東西就沒了——先問。使用者取消就把月份選回去。
   if((typeof empLeaveAsk==='function'&&!empLeaveAsk('切換月份'))||!confirmLeaveAtt('切換月份')){ $('ym').value=YM_LAST||$('ym').value; return; }   // 員工設定編輯欄有沒存的修改（2026-12-16）＋出勤：兩個確認都通過才放棄員工修改；儲存中不能換月
   if(typeof empLeaveCommit==='function') empLeaveCommit(false);
+  if(typeof pvCancel==='function') pvCancel(true);   // 同切門市：先算的數字不殘留到別的月份
   YM_LAST=$('ym').value;
   if(typeof topUiNow==='function') topUiNow();   // 換月：進度條狀態字「同一個動作裡」就換成「—」（同切店）
   if(typeof ovSwitch==='function') ovSwitch();   // 先顯示這個月上次看過的結果（唯讀覆蓋層，切換順暢包 E）
