@@ -419,14 +419,14 @@ ok('契約：整批錯碼（off／unauthorized／bad_version／no_token／bad_in
   assert.deepStrictEqual(Array.from(seen).sort(), CONTRACT.item_results.slice().sort());
 });
 
-// ═══ v1.2 招呼語開頭（2026-12-23；董事長、執行長私訊第一行是招呼語；規則範例檔與 dzy-minikit 同名檔逐字相同）═══
+// ═══ v1.2 招呼語開頭（2026-12-23；董事長、執行長私訊第一行是招呼語；規則範例檔以本 repo 這份為正本；dzy-minikit、dzy 的副本必須與它逐字相同，三處各自釘同一個 sha256）═══
 const GF = __dirname + '/fixtures/apv-notify-greet-v1.json';
 const GREET = JSON.parse(fs.readFileSync(GF, 'utf8'));
 const U1 = 'https://dzy.mozhuting.com/#/todo';
 const GT = (greet, tail) => greet + '\n【待辦提醒】表單簽核 1 張\n請到管理系統查看：\n' + (tail === undefined ? U1 : tail);
 const badText = (t) => { const m = make(); const r = m.call(req([item({ text: t })])); return { r, m }; };
 
-ok('招呼語規則檔 sha256 釘住（逐字等於 dzy-minikit 那一份）；契約 v1 檔沒動', () => {
+ok('招呼語規則檔 sha256 釘住（本 repo 為正本；dzy-minikit、dzy 的副本必須逐字等於這份，三處釘同一個值）；契約 v1 檔沒動', () => {
   assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(GF)).digest('hex'), '8d6fda6d181ee8fc4871dc66c9d72376aba414c77d2443c16f4fcec32a4c6c67');
   assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(CF)).digest('hex'), '4da11d6b6354cc741b471c75620ddebfd11f90e371d7a6fd2eed55d2ac125e3a');
   assert.strictEqual(GREET.contract, 'apv-notify-greet-v1'); assert.strictEqual(GREET.accept.length, 6); assert.ok(GREET.reject.length >= 6);
@@ -512,6 +512,26 @@ ok('新格式走同一套後續檢查：6 小時內同 op 第二次 dup、本月
   assert.strictEqual(make().call(req([item({ text: t, to: [{ store: 'gf', emp_id: 'E902' }] })])).results[0].result, 'no_line');
   assert.strictEqual(make({ props: { APV_NOTIFY_ON: '0' } }).call(req([item({ text: t })])).error, 'off');
   assert.ok(!JSON.stringify(m.call(req([item({ text: t })]))).includes(UID.gf));
+});
+
+// ═══ 招呼語第一行判定表（2026-12-24 三端對齊；正本是這份，dzy-minikit、dzy 的副本逐字相同並各自釘 sha256）═══
+// 每筆 line 接在固定的第二行（【待辦提醒】…）與限定網址之後組成全文，ok＝本檔 ApvNotify.gs 的判定。平台（dzy）apvNotifyGreetOk_ 與 mini（dzy-minikit）greetFirstOk 對每一筆都必須給出同樣的判定。
+const LF = __dirname + '/fixtures/apv-greet-line-cases-v1.json';
+const LINES = JSON.parse(fs.readFileSync(LF, 'utf8'));
+ok('第一行判定表 sha256 釘住（本 repo 為正本；dzy-minikit、dzy 的副本必須逐字等於這份）', () => {
+  assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(LF)).digest('hex'), 'c296673a3b64a50db554bf729e9da151afcfbbf3efdbee5e20c95a433e5940e9');
+  assert.ok(LINES.cases.length >= 40); assert.ok(LINES.cases.some((c) => c.ok) && LINES.cases.some((c) => !c.ok));
+});
+
+ok('第一行判定表：每一筆的 ok 與 apvNotifyGreetOk_／apvNotifyTextOk_ 相同；整份送進 handler，ok→sent、不 ok→bad_input 且 UrlFetch 0 次', () => {
+  const { sb } = make();
+  LINES.cases.forEach((c) => {
+    const t = c.line + LINES.tail;
+    assert.strictEqual(sb.apvNotifyGreetOk_(t), c.ok, c.name); assert.strictEqual(sb.apvNotifyTextOk_(t), c.ok, c.name);
+    const { r, m } = badText(t);
+    if (c.ok) { assert.strictEqual(r.ok, true, c.name); assert.strictEqual(m.fetches.length, 1, c.name); }
+    else { assert.deepStrictEqual(r, { ok: false, error: 'bad_input' }, c.name); assert.strictEqual(m.fetches.length, 0, c.name); }
+  });
 });
 
 console.log('\n共 ' + n + ' 項全過');
