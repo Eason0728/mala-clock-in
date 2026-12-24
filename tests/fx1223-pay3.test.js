@@ -166,5 +166,15 @@ const OLD = E('E09', { name: '代號丙', hire_date: '2024-03-15', leave_date: '
   eq('P3-4 損益估算（handlePnlLaborEstimate_）：新人 0、前一位 80H', [p.ok, po('代號丁'), po('代號丙')], [true, 0, 80]);
 }
 
+console.log('\n══ 拿掉本修正後跟 2298cdd 逐位元組相同（別支「跟舊基準比」的測試靠 helpers/strip-fx1223-pay1 → strip-fx1223-pay3）══');
+{
+  const fs = require('fs'), path = require('path'), cp = require('child_process');
+  const NOW = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
+  let base = null; try { base = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', '2298cdd:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
+  const strip = require('./helpers/strip-fx1223-pay3');
+  eq('S-1 Payroll.gs 拿掉本修正後跟 2298cdd 逐位元組相同', !!base && strip(NOW) === base, true);
+  eq('S-2 已經是舊寫法＝原樣回傳', !!base && strip(base) === base, true);
+}
+
 console.log('\n' + (fail ? '❌' : '✅') + ' PAY-3（特休週年結算 P1／P2／P3）：' + pass + ' 過、' + fail + ' 失敗');
 process.exit(fail ? 1 : 0);
