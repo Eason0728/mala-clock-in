@@ -9265,7 +9265,7 @@ function payAnnualInfo(ym, store) {
     const id = String(e.emp_id);
     (rowsBy[id] = rowsBy[id] || []).push({ nm: payKzNm_(e.name), hire: payDateStr(e.hire_date), v: out[id] });
   });
-  Object.defineProperty(out, '__rows', { value: rowsBy, enumerable: false });
+  if (!Object.prototype.hasOwnProperty.call(out, '__rows')) Object.defineProperty(out, '__rows', { value: rowsBy, enumerable: false });   // 工號剛好叫 __rows 就不加（照舊）
   return out;
 }
 /** PAY-3 P3：payAnnualInfo 的結果裡，主檔這一列（e，取自 all＝同一份主檔全表）自己的那份。
