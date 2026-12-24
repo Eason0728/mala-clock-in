@@ -1907,7 +1907,10 @@ function payLockStale_(body, ym, st) {
     const k = String(r.emp_id).trim(), on = !sfBad && !!(r.ot_info && r.ot_info.sched_free === true);
     free[k] = (free[k] === undefined ? true : free[k]) && on;
   });
-  return { list: list, claim: claim, sup_rows: supRows, sup_err: supErr, sup_legacy: supLegacy, sup_unknown: supUnknown, free: free };
+  /* 第 7 輪 R2：這次鎖定前重算算出的特休折算提醒（payCalcOne 的 annual_check 文字，跟開頁補提醒用的是同一支 payAnnualInfo），工號 → 文字；只給 finalize 補存草稿列沒存的那幾句 */
+  const annualChk = {};
+  (calc.results || []).forEach(function (r) { if (r && r.annual_check) annualChk[String(r.emp_id)] = String(r.annual_check); });
+  return { list: list, claim: claim, sup_rows: supRows, sup_err: supErr, sup_legacy: supLegacy, sup_unknown: supUnknown, free: free, annual_chk: annualChk };
 }
 
 /* ═══════════════════ 計算引擎（與 ~/mala-payroll 已驗證版本同一套公式）═══════════════════ */
@@ -8712,6 +8715,7 @@ function handlePayrollFinalize(body) {
   payTmMark_('fin.sig');   // 選舉假名單快照、草稿指紋
   let LOCK_FREE = null;   // 鎖定前重算認定「本月沒有任何出勤資料」的人（paySchedFree_）；沒跑重算＝null＝班表查不到照舊全擋
   let LOCK_SUP = null;   // r7：後端從定案草稿列組的請款逐筆（2026-11 起），存快照時取代畫面送來的請款欄位
+  let LOCK_ANNUAL = null;   // PAY-1 第 7 輪 R2：鎖定前重算的特休折算提醒（工號 → 文字）；沒跑重算＝null＝不補
   if (lock && !payLockRecheckOn(ym)) {   // 職務加給（Codex 第二輪擋項 7）：舊月份只比職能／職務明細；主檔沒有職務加給欄＝不做
     const st7 = payAllowOnlyStale_(body, ym, stF);
     if (st7.error) return { ok: false, error: 'recheck_failed', message: '鎖定前重算比對失敗，這次沒有鎖定，請再按一次：' + st7.error };
@@ -8736,6 +8740,7 @@ function handlePayrollFinalize(body) {
       return { ok: false, error: 'stale_run', list: [], message: '試算後資料有改過，不能直接鎖定。請重新計算、確認新數字後再鎖定。' };
     LOCK_SUP = { rows: stale.sup_rows, err: stale.sup_err || '', legacy: stale.sup_legacy || [], unknown: stale.sup_unknown || [] };
     LOCK_FREE = stale.free || null;
+    LOCK_ANNUAL = stale.annual_chk || null;
   }
   payTmMark_('fin.recheck_cmp');
   /* 補休帳是負的不能鎖定（Eason 2026-11-01：不自動扣，擋住鎖定）。解鎖不擋。 */
@@ -8882,7 +8887,7 @@ function handlePayrollFinalize(body) {
     /* 選舉假名單在上面的草稿比對、補休檢查之後被改了（Codex B1）：那些檢查用的是舊名單 → 不鎖，前端照 stale_run 自動重算 */
     if (lock && ELEC_FP0 !== null) { PAY_ELEC_PIN_ = null; payInvalidate('hol_emp'); if (payElecFp_(payHolEmpRows_(), ym, stF) !== ELEC_FP0 || payRunElecStale_(rows, ym, stF, ELEC_FP0)) { elecChanged = true; return; } }
     if (lock && payRunSig_(rows, ym, stF) !== RUN_SIG0) { runChanged = true; return; }   // 草稿在比對之後被換掉
-    rows.forEach(function (r) { if (String(r.ym) === ym && payStore(r.store) === stF) { r.status = lock ? 'final' : 'draft'; n++; } });
+    rows.forEach(function (r) { if (String(r.ym) === ym && payStore(r.store) === stF) { r.status = lock ? 'final' : 'draft'; n++; if (lock && LOCK_ANNUAL) payRunKeepAnnualChk_(r, LOCK_ANNUAL); } });
     if (n) payReplaceAll('run', rows);
     if (!n) return;
     payAppend('audit', [{ ts: nowTaipeiIso(), ym: ym, action: lock ? 'lock' : 'unlock',
@@ -8957,6 +8962,22 @@ function handlePayrollFinalize(body) {
   return out;
   } finally { PAY_ELEC_PIN_ = null; }   // 名單快照只在這次定案內有效
 }
+/** PAY-1 第 7 輪 R2（2026-12-25 Codex 審第 6 輪，主管同意）：舊草稿（第 6 輪前算的、或算的當下沒有提醒）開頁時才補出的特休折算提醒，
+ *  原本只在回應裡、沒寫回試算表 → 鎖完重讀就不見。鎖定時（寫鎖內、草稿指紋比對過之後）把鎖定前重算算出的提醒補存進這一列的 ot_info.annual_check。
+ *  ·只補草稿列「沒有存」的（已經存的那句不覆蓋，同第 6 輪開頁補的規則）；重算這個人沒有提醒＝不寫。
+ *  ·ot_info 空白＝新建 {annual_check}；ot_info 是壞掉的字串（解析不了）或不是物件＝不動（不可蓋掉原本的內容）。
+ *  ·只動 ot_info 的 annual_check 這一個鍵：金額、時數、明細、鎖定條件、匯出的其他欄位都不碰（ot_info 其他鍵的讀法都只看指定欄位，見第 6 輪審查 4.1）。
+ *  chk＝工號 → 提醒文字。 */
+function payRunKeepAnnualChk_(r, chk) {
+  const t = chk[String(r.emp_id)];
+  if (!t) return;
+  let oi = r.ot_info;
+  if (oi === '' || oi == null) oi = {};
+  else if (typeof oi === 'string') { try { oi = JSON.parse(oi); } catch (e) { return; } }
+  if (!oi || typeof oi !== 'object' || Array.isArray(oi)) return;
+  if (oi.annual_check) return;
+  r.ot_info = JSON.stringify(Object.assign({}, oi, { annual_check: t }));
+}
 /** 某店某月草稿列的內容指紋（不含 status）：定案時確認寫鎖內要鎖的就是鎖外比對過的那一份（Codex 複審 K1b） */
 function payRunSig_(rows, ym, st) {
   const byEmp = function (a, b) { const x = String(a.emp_id), y = String(b.emp_id); return x === y ? 0 : (x < y ? -1 : 1); };
@@ -9001,7 +9022,13 @@ function payAnnualInfo(ym, store) {
   const out = {};
   const savedRows = payRead('input');   // 手動工時（打卡上線前的月份特休 key 在這裡，不在 leave 分頁）
   const ptOn = payOtDailyOn(ym);
-  const runRows = ptOn ? payRead('run') : [];
+  /* 第 7 輪 B2（2026-12-25 Codex 審第 6 輪，主管同意）：這裡第一次讀 run 表（計時工時比例用）讀不到，原本整個 payAnnualInfo 直接丟例外
+     （薪資計算整頁失敗、沒有提醒）。改成跟已付紀錄讀不到（第 4 輪 E3）同一套：這個月要折算的人一律 0 元＋read_fail 提醒、計算照常完成。
+     run 表讀不到＝已付紀錄也分不出來 → paidBefore 直接當讀不到（不再重讀一次：重讀成功時計時工時比例仍是空的，會變成 0 元又沒有提醒）。
+     計時同仁的工時比例也靠這張表：這個月不是折算月的計時同仁回 null（跟「沒有特休資料」同一個形狀，不顯示一個錯的 0 額度）。
+     讀得到＝一行都沒變（不是 ptOn 的月份本來就不讀，也不會進這裡）。 */
+  let runRows = [], runErr = false;
+  if (ptOn) { try { runRows = payRead('run'); } catch (err) { runRows = []; runErr = true; } }
   /* 離職當月的特休折算只發一次（1113 紅燈 d1，Eason 2026-11-13 選 A）：更早的已鎖定月份（run 狀態 final）
      item 分頁已經有這個人的 annual_payout、而且那個月落在這次折算的特休年度內（≥ 年度起算月）→ 這個月不再發。
      草稿月份不算；上一個特休年度的折算（年度起算月之前）不算。用到才讀；讀不到＝這次不發＋提醒（第 4 輪 E3，原本當作沒發過照發）。 */
@@ -9036,6 +9063,7 @@ function payAnnualInfo(ym, store) {
        R3 memo 帶寫入當時的到職日：跟現在主檔不同（月份在這個年度前後一年內）一律出 hire_changed 提醒，金額判斷不變（62 天規則照舊）。
        新的提醒放 extra（不改 check 原本的形狀），呼叫端接在原本的提醒後面。 */
   function paidBefore(e, qp, ratio, firstPs, usedFn, ft, forSettle) {
+    if (!paidIdx && runErr) { paidIdx = {}; paidErr = true; }   // 第 7 輪 B2：開頭讀 run 表就失敗＝已付紀錄讀不到
     if (!paidIdx) {
       paidIdx = {};
       try {
@@ -9179,6 +9207,7 @@ function payAnnualInfo(ym, store) {
                               ps: q.ps, pe: q.pe, payout_ym: (leavingNow || settleNow) ? ym : payDayBefore(q.pe).slice(0, 7) };
     // 離職當月：q 若已是新週年期，舊週年期剩下的也要一起結；q 就是到期那一期時，照 left_h 不重複算
     const o = out[String(e.emp_id)];
+    if (runErr && !ft && o.payout_ym !== ym) { out[String(e.emp_id)] = null; return; }   // 第 7 輪 B2：計時工時比例讀不到、這個月也不折算 → 不給錯的額度
     /* 折算時數（PAY-1 #4）：PAY_HALFUP_FROM 起用沒取整的剩餘時數（取到兩位），之前月份照舊先取一位。
        畫面的 used_h／left_h 一律一位（顯示規則不變）；payCalcOne 用 payout_h（有就用它，沒有才用 left_h）。
        payout_ps＝這個月折算涵蓋的特休年度起算日，payCalcOne 寫進 annual_payout 的 memo，之後 paidBefore 依年度認已付。 */
@@ -9193,7 +9222,7 @@ function payAnnualInfo(ym, store) {
     const pbS = withSettle ? paidBefore(e, settle, ratio, firstPs, usedIn, ft, true) : null;   // 第 5 輪 R1：週年那一路不認手動明細
     const paidYm = pb ? pb.ym : '';   // d1：這個特休年度的折算已在別的鎖定月份發過
     const paidS = pbS ? pbS.ym : '';  // 上一年度已在別的鎖定月份發過
-    if ((pb && pb.fail) || (pbS && pbS.fail)) {
+    if ((runErr && o.payout_ym === ym) || (pb && pb.fail) || (pbS && pbS.fail)) {   // 第 7 輪 B2：開頭讀 run 表失敗、這個月要折算的人同一套
       // 第 4 輪 E3：讀不到已付紀錄（run／item 分頁）＝分不出發過沒有，這次不發、給會計提醒（原本當成沒發過照發，可能整筆重發）
       o.payout_h = 0;
       o.payout_check = { kind: 'read_fail' };
