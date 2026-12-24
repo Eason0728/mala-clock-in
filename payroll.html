@@ -1106,7 +1106,7 @@ let DIR_WARN=[];   // 總監名單對不到唯一一位（payroll_month dir_warn
 let HOL_GAP=[];   // 班表排了國定假日假、薪資國定假日清單沒有的日子（payroll_month／payroll_calc 的 hol_sched_gap，2026-12 起；只提示）
 let LEAVE_MM=[];   // 請假單和請假登記對不上（payroll_calc 的 leave_mismatch，1113 紅燈 a1）：鎖定前要先處理
 let NOT_IN_PAY=[];   // 主檔已停用、離職日不在本月、本月卻有時數的人（payroll_month／payroll_calc 的 not_in_payroll，2026-11-11）
-let DRAFT_GONE=[];   // PAY-2 #1：草稿裡有、已不在這個月薪資名單的人（payroll_month 的 draft_gone；重新計算後草稿就沒有他們＝清空）
+let DRAFT_GONE=[];   // PAY-2 第 2 件：草稿裡有、已不在這個月薪資名單的人（payroll_month 的 draft_gone；重新計算後草稿就沒有他們＝清空）
 let SUPA=null;   // 跨店支援自動帶入（2026-11 起後端 payroll_month 回的 support_auto；之前的月份是 null）
 /* 鎖完不重讀（2026-12-06 主管選甲）：畫面上這份月結是 payroll_month 直接從試算表讀出來的（後端回 run.fp）時記下：
    {key:'店|月', fp:後端指紋, res:當時的 RESULTS 陣列本身, json:當時 RESULTS 的字串, page:當時獎金／主檔／參數的字串}。
@@ -2361,7 +2361,7 @@ function annualLockMsg(){
   const show=w.slice(0,8).map(r=>'・'+String(r.name==null?'':r.name)+'（'+String(r.emp_id==null?'':r.emp_id)+'）：'+String(r.annual_check)).join('\n');
   return `有 ${w.length} 位的特休折算有提醒，確定要鎖定嗎？\n\n${show}${w.length>8?`\n…等共 ${w.length} 位（其餘看畫面橘字）`:''}\n\n按「確定」照舊鎖定；按「取消」先不鎖。`;
 }
-/* PAY-2 #1：鎖定前的確認框（草稿有已不在薪資名單的人）。沒有＝空字串（不問）。不擋：按確定照舊鎖定（那幾位照草稿鎖進去）。 */
+/* PAY-2 第 2 件：鎖定前的確認框（草稿有已不在薪資名單的人）。沒有＝空字串（不問）。不擋：按確定照舊鎖定（那幾位照草稿鎖進去）。 */
 function goneLockMsg(){
   const w=(typeof DRAFT_GONE!=='undefined'&&Array.isArray(DRAFT_GONE))?DRAFT_GONE:[]; if(!w.length) return '';
   const show=w.slice(0,8).map(x=>'・'+String(x.name==null?'':x.name)+'（'+String(x.emp_id==null?'':x.emp_id)+'）').join('\n');
@@ -2535,7 +2535,7 @@ function renderOtInfo(t){
     :x.field==='health_ins_dep'
     ?`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：有填健保眷屬人數但健保費（本人）空白，這個月不會扣健保。請到「員工設定」填好、儲存後重新計算（2026-12 起不填不能鎖定）</li>`
     :`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：薪資主檔的${x.field==='base'?'正職底薪':'計時時薪'}沒填，這個月算出來是 0 元。請到「員工設定」填好、儲存後重新計算（沒填不能鎖定）</li>`));
-  // PAY-2 #1：草稿算完之後主檔改了，這個人已不在這個月的薪資名單，草稿卻還有他（鎖定會照草稿把他鎖進去）
+  // PAY-2 第 2 件：草稿算完之後主檔改了，這個人已不在這個月的薪資名單，草稿卻還有他（鎖定會照草稿把他鎖進去）
   if(typeof DRAFT_GONE!=='undefined') DRAFT_GONE.forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：已不在這個月的薪資名單（主檔停用、離職日早於這個月、換了計薪單位或被刪除），草稿還有他的薪資——<b>有人已不在名單，請重算</b>（按「重新計算」）</li>`));
   // 主檔已停用、離職日不在本月、本月卻有時數：沒有進薪資（薪酬挑錯第 2 項，2026-11-11）
   NOT_IN_PAY.forEach(x=>rows.push(`<li class="bad"><b class="bad">${esc(x.name)}</b>：本月有 ${esc(r2(Number(x.hours)||0))} 小時，但主檔已取消在職、離職日沒填或早於這個月，沒有算進薪資。這個月還有上班的話，請到員工設定填正確的離職日</li>`));
@@ -2556,7 +2556,7 @@ function renderOtInfo(t){
     // 後端標 sched_free（本月在這個單位完全沒有出勤資料，鎖定時不查班表，2026-12-06）：不列「補發布班表前不能鎖定」，只在區尾淡色提一行
     if(o.missing&&o.missing.length&&o.sched_free===true) SCHED_FREE.add(String(r.name||''));
     else if(o.missing&&o.missing.length) rows.push(`<li><b class="bad">${nm}</b>：${o.missing.length} 天在班表上查不到（${list(o.missing)}）——<b>補發布班表前不能鎖定</b></li>`);
-    if(o.out_emp&&o.out_emp.h>0) rows.push(`<li><b style="color:#b7791f">${nm}</b>：<span style="color:#b7791f">到職日之前或離職日之後有 ${r2(o.out_emp.h)} 小時核定（${list(o.out_emp.dates)}），${Number(o.out_emp.cut_h)>0?'沒有算進薪資時數':'這個月的時數是手填的，系統沒有扣，請確認'}。請確認主檔的到職日、離職日</span></li>`);   // PAY-2 ③（2026-12 起）
+    if(o.out_emp&&o.out_emp.h>0) rows.push(`<li><b style="color:#b7791f">${nm}</b>：<span style="color:#b7791f">到職日之前或離職日之後有 ${r2(o.out_emp.h)} 小時核定（${list(o.out_emp.dates)}），${Number(o.out_emp.cut_h)>0?'沒有算進薪資時數':'這個月的時數是手填的，系統沒有扣，請確認'}。請確認主檔的到職日、離職日</span></li>`);   // PAY-2 第 4 件（2026-12 起）
     if(o.elec_warn) rows.push(o.elec_warn.reason==='hol_manual'
       ? `<li><b class="bad">${nm}</b>：選舉日出勤沒有自動加發（這個月手填的國定假日時數和打卡不同，分不出是不是選舉日；請確認後用自訂加薪補）</li>`
       : o.elec_warn.reason==='no_daily'
@@ -2603,7 +2603,7 @@ async function toggleLock(){
   if(lock&&ASOF){ alert(ym()+' 還沒過完，現在的數字只算到昨天，不能鎖定。\n請等這個月過完、數字變成整月之後再鎖定。'); return; }
   if(lock&&attQtrStop(attCalcBody(CALC_INPUTS())[1])) return;   // 畫面未存的時數不合規則：不鎖（外部審查第二輪擋項 2）
   /* 特休折算有提醒（PAY-1 第 6 輪）：確認框寫人數與名單、不擋——按確定照舊鎖定、按取消先不鎖。健保變動確認後同店月再鎖的第二輪（toggleLock.hchg 有值）已經問過、不再問。typeof：既有測試只抽 toggleLock 出來跑 */
-  if(lock&&!toggleLock.hchg&&typeof goneLockMsg==='function'&&typeof confirm==='function'){ const gm=goneLockMsg(); if(gm&&!confirm(gm)) return; }   // PAY-2 #1：草稿有已不在名單的人（不擋，提醒重算）
+  if(lock&&!toggleLock.hchg&&typeof goneLockMsg==='function'&&typeof confirm==='function'){ const gm=goneLockMsg(); if(gm&&!confirm(gm)) return; }   // PAY-2 第 2 件：草稿有已不在名單的人（不擋，提醒重算）
   if(lock&&!toggleLock.hchg&&typeof annualLockMsg==='function'&&typeof confirm==='function'){ const am=annualLockMsg(); if(am&&!confirm(am)) return; }
   /* 結轉要跑幾秒（後端要寫 run／item／audit 三張表），按鈕沒有回饋會讓人以為按了沒反應
      而連按好幾次（Eason 2026-09-03）。按下就 disable ＋ 顯示已經跑了幾秒。

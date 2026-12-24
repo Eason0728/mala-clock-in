@@ -2278,7 +2278,7 @@ function payAnnualCheckText_(c) {
   if (c.kind === 'other_name') return '特休折算：' + c.ym + ' 有同工號但姓名不同的人的折算紀錄，系統當成別人的紀錄、這次照算；若是同一人改過姓名，請人工確認沒有重發';
   if (c.kind === 'name_unknown') return '特休折算：' + c.ym + ' 的折算紀錄（或這個人的主檔）沒有姓名，認不出是不是同一人，系統當成這個人的紀錄判斷，請人工確認';
   if (c.kind === 'manual_skip') return '特休折算：' + c.ym + ' 有手動輸入的特休折算明細，週年結算不看手動明細、這次照算，請人工確認沒有重發';
-  if (c.kind === 'manual_prev') return '特休折算：' + c.ym + ' 有手動輸入的特休折算明細 ' + c.qty + 'H，系統當成上一年度的週年結算、這次照發新年度，請人工確認那筆沒有包含新年度（沒有重發）';   // PAY-2 ④
+  if (c.kind === 'manual_prev') return '特休折算：' + c.ym + ' 有手動輸入的特休折算明細 ' + c.qty + 'H，系統當成上一年度的週年結算、這次照發新年度，請人工確認那筆沒有包含新年度（沒有重發）';   // PAY-2 第 5 件
   if (c.kind === 'hire_changed') return '特休折算：' + c.ym + ' 已發的折算寫的到職日 ' + c.hire + ' 跟現在主檔的到職日 ' + c.now + ' 不同，年度可能對錯，請人工確認這次的金額沒有重發也沒有漏發';
   if (c.kind === 'read_fail') return '特休折算：讀不到已發的折算紀錄（薪資結果／明細分頁），這次先不發，請重新計算；仍讀不到請人工確認後再鎖定';
   return '';
@@ -3389,10 +3389,10 @@ function payRoundLast_(v) { return Math.round(payNum(v) + 1e-9); }
 var PAY_HALFUP_FROM = '2026-12';
 function payHalfUpOn_(ym) { return String(ym) >= PAY_HALFUP_FROM; }
 /* PAY-2（2026-12-25，全系統驗證第二包；主管 12/23 照推薦）：2026-12 薪資起，之前月份（已發薪、已鎖定）逐欄不變——解鎖重算也照舊。
- *   ① 年度上限（病假 30 日、事假 14 日…）的「本月之前已用日數」不先取兩位：239.25H÷8＝29.90625 日，原本存成 29.91 日，
+ *   第 1 件 年度上限（病假 30 日、事假 14 日…）的「本月之前已用日數」不先取兩位：239.25H÷8＝29.90625 日，原本存成 29.91 日，
  *      剩餘半薪額度只剩 0.72H（應 0.75H），多扣 2 元。顯示用的 used_before_days 照舊兩位，計算改讀 used_before_exact。
- *   ② 計時人員主檔有月額津貼（職能、夜間、店長、全勤上限）時，事假、病假不扣（skill「計時請假扣款費率為 0」）；其他假別照舊。
- *   ③ 到職日之前、離職日之後的本店核定時數不計入總時數（也不算國定假日加倍）；只動「沿用打卡」的時數，手填的照手填。
+ *   第 3 件 計時人員主檔有月額津貼（職能、夜間、店長、全勤上限）時，事假、病假不扣（skill「計時請假扣款費率為 0」）；其他假別照舊。
+ *   第 4 件 到職日之前、離職日之後的本店核定時數不計入總時數（也不算國定假日加倍）；只動「沿用打卡」的時數，手填的照手填。
  *   改這個月份＝改一行。 */
 var PAY_PAY2_FROM = '2026-12';
 function payPay2On_(ym) { return String(ym) >= PAY_PAY2_FROM; }
@@ -3674,7 +3674,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     if (t.tenure_months != null && tenureM != null && tenureM < t.tenure_months) ratio = t.under_ratio;
     if (code === 'menstrual' && String(ym) < PAY_MENSTRUAL_FULL_FROM) ratio = 0.5;   // 3 次內全薪從 2026-11 起，之前月份照舊半薪
     const usage = (att.leave_usage || {})[code] || {};
-    const before = (payPay2On_(ym) && usage.used_before_exact != null) ? payNum(usage.used_before_exact) : payNum(usage.used_before_days);   // PAY-2 ①
+    const before = (payPay2On_(ym) && usage.used_before_exact != null) ? payNum(usage.used_before_exact) : payNum(usage.used_before_days);   // PAY-2 第 1 件
     let overH = 0;
     if (t.cap_days != null && t.cap_basis !== 'tenure') {
       const days = h / dayH;
@@ -3690,7 +3690,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     }
     const withinH = payR2(h - overH);
     // 2026-11 起（薪酬挑錯第 10 項）：時數 × 整數時薪 ×（1 − 給薪比例）最後才四捨五入；之前月份照舊先把單價取整
-    // PAY-2 ②：計時的事假、病假不扣（月額津貼不因請假被扣；計時本來就只按上班時數領錢）。列照印、金額 0（同計時 base=0 的舊樣子）
+    // PAY-2 第 3 件：計時的事假、病假不扣（月額津貼不因請假被扣；計時本來就只按上班時數領錢）。列照印、金額 0（同計時 base=0 的舊樣子）
     const LD = payLeaveDeduct_(ym, withinH, overH, (!ft && payPay2On_(ym) && (code === 'personal' || code === 'sick')) ? 0 : rate, ratio, t.over_ratio);
     const r1 = LD.unit, amt = LD.amt;
     // 全薪假（特休、婚喪、公傷、公假…）本來就不該有扣款列。
@@ -4069,7 +4069,7 @@ function payLeaveUsedBefore(ym, store, ltypes, cfg, master) {
     });
     const slot = {};
     capped.forEach(function (t) { slot[t.code] = { used_before_days: payR2(acc[t.code] || 0) }; });
-    if (payPay2On_(ym)) capped.forEach(function (t) { slot[t.code].used_before_exact = acc[t.code] || 0; });   // PAY-2 ①：計算用沒取整的日數（顯示照舊兩位）
+    if (payPay2On_(ym)) capped.forEach(function (t) { slot[t.code].used_before_exact = acc[t.code] || 0; });   // PAY-2 第 1 件：計算用沒取整的日數（顯示照舊兩位）
     if (marT) {
       const ev = (marEvents[emp.trim()] || {}).marriage || '';
       const lo = ev ? payDateAddDays_(ev, -(payNum(marT.window_before) || 10)) : payDateAddDays_(firstOfMonth, -(payNum(marT.window_max) || 365));
@@ -6789,7 +6789,7 @@ function payHolGapView_(ym, results) {
   const out = Object.keys(by).sort().map(function (k) { return by[k]; });
   return out.length ? out : null;
 }
-/** PAY-2 ③（2026-12-25，規格題 3 主管照推薦）：到職日之前、離職日之後的本店核定時數不計入總時數。
+/** PAY-2 第 4 件（2026-12-25，規格題 3 主管照推薦）：到職日之前、離職日之後的本店核定時數不計入總時數。
  *  e＝主檔（真的到職／離職日，不是月中草稿的複本）；col＝打卡歸集（day_h 逐日核定）；o＝這次畫面送來的未存值；holList＝這個人算國定假日加倍的日子。
  *  只動「沿用打卡」的欄位：沒有手動列、逐欄手填列沒填那一格、或畫面送來的值跟打卡歸集相同（原樣送回）；手填的時數照手填（主管自己填的數字不改）。
  *  回 null＝這個月沒有在職期間以外的核定（att 一格不動）；否則 { h:在職期間以外的核定合計, dates:[日期], cut_h:這次從總時數扣掉的, cut_hol_h:從國定假日時數扣掉的 }。 */
@@ -8113,7 +8113,7 @@ function handlePayrollCalc(body) {
     // 在職天數 0 且沒有任何時數、支援、請假、自訂加扣、獎金、手動明細 → 不產生列；有其中一項照舊計算
     // 例外：這個月是他的特休折算月且有時數可折 → 照修改前產生列（payMonthActivity_ 第三個參數）
     if (ZERO_DAYS && !payMonthActivity_(att, c.support_error, ym) && !(manualByEmp[String(e.emp_id)] || []).length) return;
-    // PAY-2 ③：到職日之前、離職日之後的本店核定時數不計（只動沿用打卡的總時數／國定假日時數；手填的照手填）。沒有這種日子＝att 不動
+    // PAY-2 第 4 件：到職日之前、離職日之後的本店核定時數不計（只動沿用打卡的總時數／國定假日時數；手填的照手填）。沒有這種日子＝att 不動
     const OUTE = (DAILY && payPay2On_(ym)) ? payOutEmpHours_(e, ym, c, o, (!payIsFt(e) && payPtHolOn_(ym)) ? payHolKeep_(HOLD_PT, HOLMV_PT[String(e.emp_id)]) : HOLD) : null;
     if (OUTE) {
       if (OUTE.cut_h > 0) att.hours = payR2(Math.max(0, payNum(att.hours) - OUTE.cut_h));
@@ -8490,7 +8490,7 @@ function handlePayrollMonth(body) {
   // 停用且離職日不在本月、卻有時數的人（薪酬挑錯第 2 項）；月結（草稿或鎖定）裡已經有他的列就不提醒
   const notIn = payNotInPayroll_(masterM, stM, ym, inputs, run ? run.results : null);
   const zeroRows = payZeroRatioRows_(masterM, stM, ym, run ? run.results : null);   // 在職天數 0 卻有列的人
-  const goneRows = payDraftGone_(masterM, stM, ym, run);   // PAY-2 #1：草稿裡有、已不在薪資名單的人（只提醒）
+  const goneRows = payDraftGone_(masterM, stM, ym, run);   // PAY-2 第 2 件（Codex #1）：草稿裡有、已不在薪資名單的人（只提醒）
   payTmMark_('month.checks');   // 成本快照、名冊比對、同名、停用有時數、在職 0 天
   const resM = { ok: true, ym: ym, store: stM, has_clock: payHasClock(stM), inputs: inputs, run: run, annual: (payTmMark_('month.checks'), payAnnualInfo(ym, stM)),
            master: (payTmMark_('month.annual'), payMasterOut_(masterM)), roster_mismatch: rosterMiss.length ? rosterMiss : undefined, same_name: sameName.length ? sameName : undefined,   // 沒有就不帶（回應形狀與改版前相同）
@@ -8533,7 +8533,7 @@ function handlePayrollMonth(body) {
   return resM;
 }
 
-/** PAY-2 #1（2026-12-25，Codex 薪酬 #1；主管定案「不自動處理，改成提醒：有人已不在名單，請重算」）：
+/** PAY-2 第 2 件（2026-12-25，Codex 薪酬 #1；主管定案「不自動處理，改成提醒：有人已不在名單，請重算」）：
  *  草稿算完之後主檔改了（停用、離職日改到上個月以前、換計薪單位、刪掉），這個人已不在這個月的薪資名單（payInRoster_，跟重新計算同一條），草稿卻還有他的列。
  *  鎖定照舊會把草稿那一列一起鎖進去（鎖前重算只擋「重算多出來的人」與金額不同的人）——所以開頁就提醒、鎖定確認框再問一次，請會計重新計算。
  *  只看草稿（已鎖定月份不提醒：那是鎖定當時的名單）；只讀、不動任何資料。回 [{emp_id, name}]，沒有回 []。 */
@@ -9168,7 +9168,7 @@ function payAnnualInfo(ym, store) {
            不會把明確超過分界的（例 3.8＞3.75）判成未發。 */
         if (!(x.qty > split.cut_h + 1e-6)) {   // 當成上一年度的週年結算：新年度沒發
           if (x.qty > split.left_h + 1e-6 && !check) check = { kind: 'legacy_paid', ym: x.ym, qty: payR2(x.qty), left_h: split.left_h };
-          else if (x.manual && !manualP) manualP = { kind: 'manual_prev', ym: x.ym, qty: payR2(x.qty) };   // PAY-2 ④：手動明細被當成上一年度的週年結算、這次照發新年度——手動列看不出有沒有含新年度，提醒（金額不變）
+          else if (x.manual && !manualP) manualP = { kind: 'manual_prev', ym: x.ym, qty: payR2(x.qty) };   // PAY-2 第 5 件：手動明細被當成上一年度的週年結算、這次照發新年度——手動列看不出有沒有含新年度，提醒（金額不變）
           return;
         }
       }
@@ -9177,7 +9177,7 @@ function payAnnualInfo(ym, store) {
     [other, anon, manualS, hireChg].forEach(function (c) { if (c) extra.push(c); });
     if (tagYm) return { ym: tagYm > oldYm ? tagYm : oldYm, check: (shift && !exact) ? { kind: 'hire_shift', ym: shift.ym, tag: shift.tag, ps: qp.ps } : null, extra: extra };
     if (oldYm) return { ym: oldYm, check: oldFar ? { kind: 'far_tag', ym: oldYm, tag: oldFar } : { kind: 'legacy_unpaid', ym: oldYm }, extra: extra };
-    if (manualP) extra.push(manualP);   // PAY-2 ④：只有這個年度真的照發（上面兩個 return 都沒走到）才提醒
+    if (manualP) extra.push(manualP);   // PAY-2 第 5 件：只有這個年度真的照發（上面兩個 return 都沒走到）才提醒
     return { ym: '', check: check || (moved ? { kind: 'hire_moved', ym: moved.ym, tag: moved.tag, ps: qp.ps } : null), extra: extra };
   }
   master.forEach(function (e) {
