@@ -2,7 +2,7 @@
  * #369 的 stSsFlush 會把顯示中、還沒 onchange 的字寫回 STORE_LIST，但小標籤與提醒沒跟著換；本測試用假 DOM 實跑 stSsFlush／stSsMaskAll／stSsSync，驗：
  *   ①寫回資料後，同一列小標籤的文字與樣式、上方提醒跟實際值一致（含清空→未設定、補上→已設定）
  *   ②#369 的保證不變：遮住的格子不讀、遮罩文字不會被寫回；切離分頁全部遮回；STORE_LIST 內容只被改到該改的那一欄
- *   ③stSsSync 與 stSsFlush 共用同一個換小標籤的函式、同一個重算提醒的函式（原始碼檢查）；saveStores 與 renderStores 的寫入面沒有被動到 */
+ *   ③stSsSync 與 stSsFlush 共用同一個換小標籤的函式、同一個重算提醒的函式（原始碼檢查）；輸入框 onchange 先寫 STORE_LIST 再呼叫 stSsSync（原始碼＋把那段 onchange 實跑）；saveStores 與 renderStores 的寫入面沒有被動到 */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const H = fs.readFileSync(path.join(__dirname, '..', 'payroll.html'), 'utf8');
@@ -107,6 +107,15 @@ console.log('══ ③ 共用同一段、寫入面沒動（原始碼）══')
   ok((H.match(/chip\.className=/g) || []).length === 1 && (H.match(/warn\.innerHTML=/g) || []).length === 1, '換樣式與提醒文字的程式各只剩一份');
   ok(/s\.clock_ss_id=inp\.value;/.test(flush) && (flush.match(/\.clock_ss_id\s*=[^=]/g) || []).length === 1, 'flush 對資料只有一處寫入（STORE_LIST 內容的寫法與 #369 相同）');
   ok(/const r=await wpost\('payroll_store_set',\{stores:STORE_LIST\}\);/.test(ssv) && ssv.indexOf('stSs') < 0 && ssv.indexOf('stWarn') < 0, 'saveStores：送出的仍是整張 STORE_LIST，函式內沒碰任何顯示輔助函式');
+  // 輸入框 onchange 的順序：一定要「先把值寫進 STORE_LIST、再呼叫 stSsSync」——stSsSync 會馬上重算上方提醒，順序反了提醒會拿舊值算（慢一拍）。
+  const onch = (rs.match(/onchange="[^"]*"/g) || []).filter(a => a.indexOf('stSsSync(') >= 0);
+  ok(onch.length === 1 && onch[0] === 'onchange="STORE_LIST[${i}][\'${k}\']=this.value;stSsSync(this,${i})"', 'renderStores 裡打卡試算表 ID 輸入框的 onchange 只有一個，且寫法是「先寫 STORE_LIST、再 stSsSync」（原始碼）', onch);
+  {   // 同一段 onchange 真的跑一次：資料改成空白後，上方提醒必須立刻列出該店（順序反了這裡會是「沒提醒」）
+    const S = mkStores(); const { ctx, env } = setup(S, [false, true, false]);
+    const code = (onch[0] || 'onchange=""').slice('onchange="'.length, -1).replace(/\$\{i\}/g, '1').replace(/\$\{k\}/g, 'clock_ss_id');
+    vm.runInContext('(function(){' + code + '})', ctx).call({ value: '', closest: () => null });
+    ok(S[1].clock_ss_id === '' && env.els.storeWarn && env.els.storeWarn.style.display === '' && env.els.storeWarn.innerHTML.indexOf('示範二店') > 0, 'onchange 實跑：清空後資料已是空白、上方提醒馬上列出「示範二店」（提醒沒有慢一拍）', env.els.storeWarn && env.els.storeWarn.innerHTML);
+  }
   ok(/stSsFlush\(\);\n\s*const more=/.test(rs), 'renderStores 一開頭仍先 stSsFlush');
   ok(/if\(b\.dataset\.p!=='cfg'\) stSsMaskAll\(\);/.test(H), '離開參數設定分頁仍呼叫 stSsMaskAll');
 }
