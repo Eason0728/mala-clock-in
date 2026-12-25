@@ -1688,6 +1688,9 @@ function reqUpperWhy_(empId, ss, cache) {
   if (c.home && reqInList_(c.home, id)) return 'home';
   return (c.dept && reqInList_(c.dept, id)) ? 'dept' : '';
 }
+/** 這位同仁在不在本店「不算支援」名單（home）：本店主管讀申請時要先看這個（優先於值班主管本人、部門同仁；2026-12-24 考勤 B3）。
+ *  名單讀不到時 reqEmpListProp_ 回 {'*':true}＝全部都在名單裡（從嚴：不多露出） */
+function reqHomeHit_(c, empId) { return !!(c && c.home && reqInList_(c.home, String(empId == null ? '' : empId))); }
 function reqIsUpper_(empId, ss, cache) { return !!reqUpperWhy_(empId, ss, cache); }
 function reqUpperMsg_(why) { return why === 'home' ? REQ_HOME_REQ_MSG_ : why === 'dept' ? REQ_DEPT_MSG_ : REQ_UPPER_MSG_; }
 var REQ_HOME_REQ_MSG_ = '這位同仁在本店上班不算支援，申請由所屬部門在管理系統（人資部門 → 考勤管理 → 申請審核）審核';
@@ -1717,7 +1720,8 @@ function handleMgrReqPending_(body) {
   if (!rows.length) return { ok: true, items: [] };
   var events = liffEvents_(ss), upc = reqUpperCache_(ss);
   var hideHome = !reqMgrActing_(reqMgr_(body), body);   // 不算支援的人：本店主管連申請都看不到（2026-10-29）
-  if (hideHome) rows = rows.filter(function (r) { return reqUpperWhy_(r.emp_id, ss, upc) !== 'home'; });
+  // 直接看 home 名單（同 mgr_req_month；2026-12-24 考勤 B3）：原本看 reqUpperWhy_，同仁兼值班主管時先回 'mgr'，home 的人就漏出來；名單讀不到＝全部當 home（不露）
+  if (hideHome) rows = rows.filter(function (r) { return !reqHomeHit_(upc, r.emp_id); });
   // 補單核准後打回（2026-11-26 第 5 題 A）：開關開著時，現在核准會打回那天的單標 day_approved:true（跟核准時同一個判斷）；
   //   開關關著不讀、不加（回應跟以前一樣）；讀不到就不標，不影響清單
   var reopenOn = reqReopenOn_(), reopenMemo = { reqs: all }, todayR = todayTaipeiStr();
@@ -2395,8 +2399,8 @@ function handleMgrReqDay_(body) {
   var by = {}, ss = getSS(), upc = reqMgrActing_(mgr, body) ? null : reqUpperCache_(ss);
   reqRows_(ss).forEach(function (r) {
     if (r.date !== date || r.status !== 'approved') return;
+    if (upc && reqHomeHit_(upc, r.emp_id)) return;   // 不算支援的人：本店主管看不到（2026-10-29）；直接看 home 名單，兼值班主管也一樣（2026-12-24 考勤 B3，同 mgr_req_month）
     var why = upc ? reqUpperWhy_(r.emp_id, ss, upc) : '';
-    if (why === 'home') return;   // 不算支援的人：本店主管看不到（2026-10-29）
     if (r.proxy_by) why = 'director';
     var o = reqPublic_(r); o.summary = reqSummary_(r);
     o.attach_id = String(r.attach_id || '');   // 核定工時看已核准申請的證明（2026-10-30；經光復 line_hub_attach_get 帶 date，會再核對主管金鑰）
@@ -3433,8 +3437,9 @@ function reqPeerDayRaw_(name, date, fresh) {
   if (REQ_PEER_MEMO_[mk]) return REQ_PEER_MEMO_[mk];
   // 只檢查（一批，READ_MEMO_ 開著）才用 10 分鐘暫存（2026-11-14 Eason：量出光復正職每人 7～9.6 秒花在這裡）；
   // 真正送出核定、撤銷試算、fresh 重找一律重查別家店，不用暫存。讀不到別家（failed）的結果不存。
+  // 暫存鍵 rpd3（2026-12-24 B2 改了別家「有上班」的判斷，換鍵讓上線前存的舊結果不再被用到）
   var given = reqPeerGivenFor_(date);   // Mac mini 帶來的別家店摘要（只檢查一批才有；2026-11-15 核定前檢查加快 A）
-  var useC = !given && !fresh && typeof READ_MEMO_ !== 'undefined' && !!READ_MEMO_, ck = 'rpd2:' + date + '|' + String(name).slice(0, 80), cache = null;
+  var useC = !given && !fresh && typeof READ_MEMO_ !== 'undefined' && !!READ_MEMO_, ck = 'rpd3:' + date + '|' + String(name).slice(0, 80), cache = null;
   if (useC) {
     try { cache = CacheService.getScriptCache(); var hit = cache.get(ck); if (hit) { REQ_PEER_MEMO_[mk] = JSON.parse(hit); return REQ_PEER_MEMO_[mk]; } } catch (e) { cache = null; }
   }
@@ -3460,7 +3465,7 @@ function reqPeerDayRaw_(name, date, fresh) {
       var pm = typeof READ_MEMO_ !== 'undefined' ? READ_MEMO_ : null;
       var ss = rs.ss || (pm && pm['ss:' + p.ss]) || SpreadsheetApp.openById(p.ss);
       if (pm) { pm['ss:' + p.ss] = ss; rs.ss = ss; }
-      var c = reqPeerOne_(ids, date, readEventsSince(ss.getSheetByName('events'), dayStart).rows,
+      var c = reqPeerOne_(ids, date, readEventsSince(ss.getSheetByName('events'), dayStart - REQ_PEER_PREV_MS_).rows,   // 多讀前一天：跨夜班配對（B2，2026-12-24）
         buildLatestApprovedMap(readSheetAsObjects(ss.getSheetByName('approved')).rows.filter(reqPeerMine_))[date] || {}, reqRows_(ss));
       if (c) reqPeerAdd_(out, p.code, c);
     } catch (e) { out.failed = true; Logger.log('滿 8 小時讀別家店 ' + p.code + ' 失敗（滿 8 小時先放行、加班照單店規則）：' + e); }
@@ -3472,16 +3477,37 @@ function reqPeerDayRaw_(name, date, fresh) {
 }
 var REQ_PEER_CACHE_S_ = 600;   // 只檢查用的跨店暫存秒數（10 分鐘）
 function reqPeerMine_(r) { return !String(r.mirror_src || '').trim(); }   // 不算總部鏡像列
+/* 別家這天算不算「有上班」（2026-12-24 考勤 B2）：前一天跨夜班的下班卡（這天 06:00 以後才打、跟前一天的上班卡配成一段）
+   原本被當成「這天在別家有打卡、還沒核定」，這天的滿 8 小時、加班單檢查就先放行。改成跟那家考勤頁同一套配對與日期歸屬（dayPunchSegments）：
+   這天有上班卡（配到沒配到都算）＝有上班；只有下班卡的段，要是真正孤單（沒配到上班卡）、歸到這天、而且就打在這天才算
+   （隔天凌晨歸到這天的孤單下班卡照舊不算，跟原本一樣）。呼叫端要多給前一天的打卡（readEventsSince 往前多讀一天）。 */
+var REQ_PEER_PREV_MS_ = 86400000;
+function reqPeerDayHasWork_(ids, date, events, dayStart, dayEnd) {
+  var mine = events.filter(function (e) { return ids.indexOf(String(e.emp_id)) >= 0 && reqPeerMine_(e); });
+  // 修正前的判斷（只認成功的卡、用時間點比）：新判斷要它也成立才算（2026-12-25 B2-A：被擋的重複上班卡會被配對當成新一段的起點，不能讓舊版沒算的人變成有上班）
+  var oldWorked = mine.some(function (e) {
+    var t = new Date(String(normCellTs(e.ts))).getTime();
+    return e.status === 'ok' && t < dayEnd && (String(e.type) === 'in' ? t >= dayStart : t >= dayStart + 6 * 3600000);
+  });
+  if (!oldWorked) return false;
+  if (typeof dayPunchSegments !== 'function') return oldWorked;   // 沒載入程式碼.js（不會發生；保險＝原本的判斷）
+  // 時間一律先解析成時間點、再轉台北時間文字（2026-12-25 B2-B）：dayPunchSegments 看日期是直接截字串前十字，UTC 文字（…Z）會判錯天；
+  // 解析不出來的照原樣給（舊判斷本來就不會算它）。+08:00 文字與日期物件轉出來跟原本逐字相同。
+  var evs = mine.map(function (e) {
+    var raw = String(normCellTs(e.ts)), t = new Date(raw).getTime();
+    return { emp_id: String(e.emp_id), type: String(e.type), status: String(e.status), ts: isNaN(t) ? raw : String(normCellTs(new Date(t))) };
+  });
+  return ids.some(function (id) {
+    return dayPunchSegments(evs, id, date).segments.some(function (s) { return !!s.in || (!!s.out && !s.cross); });
+  });
+}
 /** 一家店、一位同仁（ids 只有一個員編）這天的情形：{w:有沒有算數的卡, r:幾筆已核定, work:核定時數合計, lv:已核准假單時數, ot:已核准加班時數}；都沒有回 null。
  *  這家還沒核定（r＝0）又有已核准出差單時多一欄 tp（出差單時數；2026-11-23 Eason 定案，見 reqPeerAdd_）；沒有就沒有這欄、回傳跟以前逐字相同。
  *  reqPeerDayRaw_（Google 自己開別家）與 reqPeerDigest_（別家自己算好給 Mac mini）共用，兩條路算法一模一樣。 */
 function reqPeerOne_(ids, date, events, day, reqs) {
   var dayStart = Date.parse(date + 'T00:00:00+08:00'), dayEnd = dayStart + 86400000;
   // 這天在別家上班：上班卡打在這天，或忘了打上班卡、只有 06:00 以後的下班卡（跨夜班隔天凌晨的下班卡不算，2026-11-13 審查 8、9）
-  var worked = events.some(function (e) {
-    var t = new Date(String(normCellTs(e.ts))).getTime();
-    return ids.indexOf(String(e.emp_id)) >= 0 && reqPeerMine_(e) && e.status === 'ok' && t < dayEnd && (String(e.type) === 'in' ? t >= dayStart : t >= dayStart + 6 * 3600000);
-  });
+  var worked = reqPeerDayHasWork_(ids, date, events, dayStart, dayEnd);
   var recs = ids.map(function (id) { return day[id]; }).filter(Boolean);
   var lv = 0, ot = 0, work = 0, tp = 0, tsp = [];
   reqs.forEach(function (r) {
@@ -3570,7 +3596,7 @@ function reqPeerDigest_(ss, date) {
     (byName[nm] = byName[nm] || []).push(String(r.emp_id));
   });
   var dayStart = Date.parse(date + 'T00:00:00+08:00');
-  var events = readEventsSince(ss.getSheetByName('events'), dayStart).rows;
+  var events = readEventsSince(ss.getSheetByName('events'), dayStart - REQ_PEER_PREV_MS_).rows;   // 多讀前一天：跨夜班配對（B2，2026-12-24）
   var day = buildLatestApprovedMap(readSheetAsObjects(ss.getSheetByName('approved')).rows.filter(reqPeerMine_))[date] || {};
   var reqs = reqRows_(ss), people = {};
   Object.keys(byName).forEach(function (nm) {
