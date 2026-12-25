@@ -62,6 +62,7 @@ const PAIRS = [
  ]
 ];
 module.exports = function stripNoTripMeal(src) {
+  src = require('./strip-attach-owner')(src);   // 附件收緊（2026-12-22）：每條 strip 鏈的根先把它拿掉
   let s = src;
   PAIRS.forEach(function (p, i) {
     const n = s.split(p[0]).length - 1;

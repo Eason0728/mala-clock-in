@@ -15,6 +15,10 @@
  *   ‧沒有機器人權杖回 no_token；格式不對回 bad_input（整批不發）。
  *   ‧text 必須以「【表單簽核】」開頭、≤1000 字、內含網址只准 https://dzy.mozhuting.com/ 開頭（其他 http 一律 bad_input，
  *     防止被拿來對同仁發任意連結）。store 只認九個代碼（gf 對到設定裡 code 為空字串那家）。
+ *   ‧v1.2（2026-12-23，董事長、執行長私訊要「開頭是招呼語」）：除了上面的舊開頭，另接受「招呼語格式」＝
+ *     第一行是招呼語（1–40 字、至少一個非空白字、不含任何控制字元與零寬字元、不含「【」「】」、不含 http 與 :// ），
+ *     第二行以「【待辦提醒】」開頭，而且整段至少要含一個 https://dzy.mozhuting.com/ 開頭的網址（舊開頭不要求網址，維持原樣）。
+ *     其餘檢查（長度上限、網址白名單、每月上限、6 小時去重、開關、綁定）一字不變。規則範例檔 tests/fixtures/apv-notify-greet-v1.json（兩個 repo 逐字相同）。
  *   ‧收件人只來自名冊（to 只是「去哪家店找哪個工號」）；回應任何情況都不帶 userId、姓名、名冊內容。
  *   ‧每月上限 APV_NOTIFY_MONTH_CAP（指令碼屬性；沒設或不是整數＝程式預設 60）；已送則數存在指令碼屬性 APV_NOTIFY_N_<YYYYMM>（台北月份）。
  *     只算真的送出去的（200），409 不算。不上 LockService（唯一呼叫者是 mini、一次一批，避免跟打卡搶鎖）。
@@ -32,6 +36,8 @@
 
 var APV_NOTIFY_STORES = ['gf', 'mztjs', 'mztgf', 'mztlzl', 'mztmc', 'mztrg', 'mztwx', 'hq', 'cf'];
 var APV_NOTIFY_TEXT_HEAD = '【表單簽核】';
+var APV_NOTIFY_TEXT_HEAD2 = '【待辦提醒】';   // v1.2 招呼語格式：第二行的固定開頭
+var APV_NOTIFY_GREET_MAX = 40;               // v1.2 招呼語（第一行）字數上限（JS length）
 var APV_NOTIFY_TEXT_MAX = 1000;
 var APV_NOTIFY_URL_PREFIX = 'https://dzy.mozhuting.com/';
 var APV_NOTIFY_PUSH_URL = 'https://api.line.me/v2/bot/message/push';
@@ -52,11 +58,25 @@ function apvNotifyRetryKey_(op) {
   return op.slice(0, 8) + '-' + op.slice(8, 12) + '-' + op.slice(12, 16) + '-' + op.slice(16, 20) + '-' + op.slice(20, 32);
 }
 
-/** text 規則：前綴、長度、網址白名單。通過回 true。 */
+/** v1.2 招呼語格式：第一行（1–40 字、不全是空白、無控制字元／零寬字元、無「【」「】」、無 http 與 ://）＋第二行以「【待辦提醒】」開頭。 */
+function apvNotifyGreetOk_(text) {
+  var nl = text.indexOf('\n');
+  if (nl < 1) return false;                                   // 沒有換行，或第一行是空的
+  var greet = text.slice(0, nl);
+  if (greet.length > APV_NOTIFY_GREET_MAX || !/\S/.test(greet)) return false;
+  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]/.test(greet)) return false;   // \r、tab 等一律不准
+  if (/[【】]/.test(greet) || /http|:\/\//i.test(greet)) return false;
+  return text.slice(nl + 1).indexOf(APV_NOTIFY_TEXT_HEAD2) === 0;
+}
+
+/** text 規則：前綴（舊「【表單簽核】」或 v1.2 招呼語格式）、長度、網址白名單。通過回 true。 */
 function apvNotifyTextOk_(text) {
-  if (typeof text !== 'string' || text.indexOf(APV_NOTIFY_TEXT_HEAD) !== 0 || text.length > APV_NOTIFY_TEXT_MAX) return false;
+  if (typeof text !== 'string' || text.length > APV_NOTIFY_TEXT_MAX) return false;
+  var oldHead = text.indexOf(APV_NOTIFY_TEXT_HEAD) === 0;
+  if (!oldHead && !apvNotifyGreetOk_(text)) return false;
   var urls = text.match(/https?:\/\/\S*/gi) || [];
   for (var i = 0; i < urls.length; i++) if (urls[i].indexOf(APV_NOTIFY_URL_PREFIX) !== 0) return false;
+  if (!oldHead && urls.length < 1) return false;              // 招呼語格式一定要有限定網址（舊開頭維持不要求）
   // 把合格網址拿掉後，不准還剩任何 http(s): 或 :// 的痕跡（例：大小寫混寫、全形空白隔開的第二個網址）
   var rest = text.replace(/https?:\/\/\S*/gi, '');
   if (/https?:|:\/\//i.test(rest)) return false;

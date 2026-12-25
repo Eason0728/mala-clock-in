@@ -3,6 +3,7 @@
  * 拿不掉（原句對不上）就丟錯，不會靜靜放過。 */
 'use strict';
 module.exports = function stripDirDupWarn(src) {
+  src = require('./strip-attach-owner')(src);   // 附件收緊（2026-12-22）：每條 strip 鏈的根先把它拿掉
   const rules = [
     [" *       warn:[{name, kind:'dup'|'dup_dir'|'dup_id'|'loose'|'none', n}] }", " *       warn:[{name, kind:'dup'|'dup_dir'|'loose'|'none', n}] }"],
     ['；none＝主檔沒有這個人；dup_id＝認得到唯一一列、但那一列的「計薪單位＋工號」在主檔有 n 列（工號重複，不當總監處理）。 */', '；none＝主檔沒有這個人。 */'],

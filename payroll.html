@@ -3130,15 +3130,18 @@ const SF=[['code','門市代碼'],['name','門市名稱'],['clock_ss_id','打卡
    只改畫面：每個欄位都還是同一個 <input>，onchange 照舊直接寫進 STORE_LIST[i][欄位]，收起來的欄位沒動過就不會被改，存檔送出的整張表（STORE_LIST）跟改版前逐欄相同。
    打卡試算表 ID 預設不露出（只顯示「已設定・結尾 xxxx」），按「顯示／修改」才看得到輸入框，值不變。 */
 const ST_OPEN=new WeakSet();   // 展開中的門市（以物件記，重畫、移除別列都不會錯位）；新加的列一律展開（要填代碼）
+let ST_SHOW=new WeakSet();    // 試算表 ID 目前是「顯示」的門市（同樣以物件記，不用列索引：移除別列後索引會位移，會把別家店的 ID 露出來）；離開參數設定分頁、重讀門市表（換新物件）就回到遮住
+let ST_ROWS=[];               // 上一次畫出來的各列對應哪個門市物件（重畫前用來把顯示中輸入框裡還沒 onchange 的字寫回去）
 function ssMask(v){ v=String(v==null?'':v).trim(); return !v?'未設定（留空＝用本系統所在的試算表）':(v.length>8?'已設定・結尾 '+v.slice(-4):'已設定'); }
 function stToggle(btn,i){
   const det=btn.closest('tr').nextElementSibling, s=STORE_LIST[i]; if(!det||!s) return;
   const open=det.hidden; det.hidden=!open; btn.setAttribute('aria-expanded',open?'true':'false'); btn.textContent=open?'收起':'更多設定';
   if(open) ST_OPEN.add(s); else ST_OPEN.delete(s);
 }
-function stSsShow(btn){
+function stSsShow(btn,i){
   const w=btn.closest('.st-ss'); if(!w) return; const inp=w.querySelector('input'), m=w.querySelector('.st-mask');
   const show=w.classList.contains('masked'); w.classList.toggle('masked',!show);
+  const so=STORE_LIST[i]; if(so){ if(show) ST_SHOW.add(so); else ST_SHOW.delete(so); }
   btn.textContent=show?'隱藏':'顯示／修改'; if(!show&&inp&&m) m.textContent=ssMask(inp.value);
   if(show&&inp) inp.focus();
 }
@@ -3147,12 +3150,28 @@ function stSsSync(inp,i){   // 打卡試算表 ID 改完：遮住時的字與列
   const tr=inp.closest('tr'), chip=tr&&tr.previousElementSibling&&tr.previousElementSibling.querySelector('.st-src');
   if(chip){ const on=!!String(inp.value||'').trim(); chip.textContent=on?'已設定':'未設定'; chip.className='tag st-src '+(on?'st-src-on':'st-src-off'); }
 }
+/* 重畫前把「顯示中」輸入框裡還沒送出 onchange 的字寫進對應門市（等同使用者離開欄位）；只在字真的跟門市表裡的不同、且那家店還在表裡時才寫，其餘一律不動。 */
+function stSsFlush(){
+  const t=$('storeTbl'); if(!t) return;
+  t.querySelectorAll('.st-grp').forEach((g,i)=>{
+    const s=ST_ROWS[i], inp=g.querySelector('.st-ss:not(.masked) input'); if(!s||!inp||STORE_LIST.indexOf(s)<0) return;
+    if(String(inp.value)!==String(s.clock_ss_id==null?'':s.clock_ss_id)) s.clock_ss_id=inp.value;
+  });
+}
+function stSsMaskAll(){   // 離開參數設定分頁：全部回到遮住（先把沒送出的字寫回去，再換字、換按鈕）
+  stSsFlush(); ST_SHOW=new WeakSet();
+  document.querySelectorAll('#storeTbl .st-ss').forEach(w=>{
+    const inp=w.querySelector('input'), m=w.querySelector('.st-mask'), b=w.querySelector('.st-ssbtn');
+    w.classList.add('masked'); if(b) b.textContent='顯示／修改'; if(m&&inp) m.textContent=ssMask(inp.value);
+  });
+}
 function renderStores(){
   const t=$('storeTbl'); if(!t) return;
+  stSsFlush();
   const more=SF.filter(f=>f[0]!=='name'&&f[0]!=='sort');   // SF 的欄位一個不少：名稱、順序在列上，其餘收進「更多設定」
   let h='<thead><tr><th style="text-align:left">門市</th><th style="text-align:left">狀態</th><th>順序</th><th style="text-align:left">品牌</th><th style="text-align:left">打卡來源</th><th></th><th></th></tr></thead>';
   STORE_LIST.forEach((s,i)=>{
-    const on=String(s.active).toLowerCase()!=='false', open=ST_OPEN.has(s)||!String(s.code||'').trim(), ss=!!String(s.clock_ss_id||'').trim();
+    const on=String(s.active).toLowerCase()!=='false', open=ST_OPEN.has(s)||!String(s.code||'').trim(), ss=!!String(s.clock_ss_id||'').trim(), shown=ST_SHOW.has(s);
     h+=`<tbody class="st-grp"><tr class="st-main${on?'':' st-off'}">
       <td class="st-nm" style="text-align:left"><input type="text" value="${esc(s.name??'')}" aria-label="門市名稱" onchange="STORE_LIST[${i}]['name']=this.value"></td>
       <td class="st-on" style="text-align:left"><label class="st-sw"><input type="checkbox" ${on?'checked':''} style="width:18px;height:18px;min-width:0"
@@ -3167,12 +3186,12 @@ function renderStores(){
         onclick="STORE_LIST.splice(${i},1);renderStores()">移除</button></td></tr>
       <tr class="st-det"${open?'':' hidden'}><td colspan="7"><div class="st-grid">`
       +more.map(([k,lb])=>k==='clock_ss_id'
-        ?`<div class="fld st-ss masked"><label>${lb}</label><div class="st-ssrow"><span class="st-mask">${esc(ssMask(s[k]))}</span><input type="text" value="${esc(s[k]??'')}" aria-label="${lb}"
-            onchange="STORE_LIST[${i}]['${k}']=this.value;stSsSync(this,${i})"><button type="button" class="btn ghost st-ssbtn" onclick="stSsShow(this)">顯示／修改</button></div></div>`
+        ?`<div class="fld st-ss${shown?'':' masked'}"><label>${lb}</label><div class="st-ssrow"><span class="st-mask">${esc(ssMask(s[k]))}</span><input type="text" value="${esc(s[k]??'')}" aria-label="${lb}"
+            onchange="STORE_LIST[${i}]['${k}']=this.value;stSsSync(this,${i})"><button type="button" class="btn ghost st-ssbtn" onclick="stSsShow(this,${i})">${shown?'隱藏':'顯示／修改'}</button></div></div>`
         :`<div class="fld"><label>${lb}</label><input type="text" value="${esc(s[k]??'')}" aria-label="${lb}" onchange="STORE_LIST[${i}]['${k}']=this.value"></div>`).join('')
       +'</div></td></tr></tbody>';
   });
-  t.innerHTML=h;
+  t.innerHTML=h; ST_ROWS=STORE_LIST.slice();
   // 提醒：非第一家門市若沒填打卡試算表 ID，切過去會讀不到資料
   const bad=STORE_LIST.filter((x,i)=>i>0&&String(x.code||'').trim()&&!String(x.clock_ss_id||'').trim());
   let warn=$('storeWarn');
@@ -5804,6 +5823,7 @@ $('nav').addEventListener('click',ev=>{
   document.querySelectorAll('#nav button').forEach(x=>x.classList.remove('on'));
   document.querySelectorAll('.panel').forEach(x=>x.classList.remove('on'));
   b.classList.add('on');$('p-'+b.dataset.p).classList.add('on');
+  if(b.dataset.p!=='cfg') stSsMaskAll();   // 離開參數設定：門市表的試算表 ID 全部回到遮住
   if(b.dataset.p==='punch') loadPunch();
   if(b.dataset.p==='attexp') loadAttExp();
   if(b.dataset.p==='oplog') loadOplog();

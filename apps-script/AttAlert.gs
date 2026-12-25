@@ -706,7 +706,7 @@ function attAlertHiddenIds_(claimed, msgs, info) {
   return hidden;
 }
 // ───────────────────────── 通知匣（§8.11；照 inboxNotify_ 的接法，網址與 token 讀指令碼屬性）─────────────────────────
-/** 真正打通知匣（只有保底觸發器的 outbox 會呼叫）。keyEvent 例：'guard:2026-11-23'（冒號分段，每段只留小寫英數與連字號）→ key＝att-alert:guard:2026-11-23。
+/** 真正打通知匣（只有保底觸發器的 outbox 會呼叫）。keyEvent 例：'guard:2026-11-23'（冒號分段，每段只留小寫英數與連字號）→ key＝att-alert:guard-2026-11-23（只能一個冒號：接收端 notify-inbox/core.js normalizeAdd 只認 /^[a-z0-9-]+:[a-z0-9-]+$/，兩個冒號會被丟掉改成 misc:hash，同日同標題的事件就被併成一則）。
  *  不拋例外；成功判準 ok===true && added===true */
 function attAlertInbox_(title, text, keyEvent) {
   try {
@@ -716,7 +716,7 @@ function attAlertInbox_(title, text, keyEvent) {
     var parts = String(keyEvent || 'event').split(':').map(function (s) { return s.toLowerCase().replace(/[^a-z0-9-]/g, ''); }).filter(Boolean);
     var payload = JSON.stringify({
       action: 'add', token: tok, from: 'att-alert', title: String(title).slice(0, 60),
-      text: String(text).slice(0, 1000), level: 'normal', key: ['att-alert'].concat(parts).join(':'),
+      text: String(text).slice(0, 1000), level: 'normal', key: 'att-alert:' + (parts.join('-') || 'event'),
     });
     for (var i = 0; i < 2; i++) {
       try {

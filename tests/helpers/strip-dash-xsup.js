@@ -20,7 +20,8 @@ const INS = [
   + "  });\n",
 ];
 module.exports = function stripDashXsup(src) {
-  let s = require('./strip-fx1223-pay1')(String(src));   // 2026-12-23 薪資 PAY-1 修正（fix/fx1223-pay1）疊在上面，先拿掉；原始碼本來就沒有＝原樣
+  src = require('./strip-attach-owner')(src);   // 附件收緊（2026-12-22）：每條 strip 鏈的根先把它拿掉
+  let s = require('./strip-fx1223-pay1')(String(src));   // 2026-12-23 薪資 PAY-1 修正（fix/fx1223-pay1）疊在上面，接著拿掉；原始碼本來就沒有＝原樣
   const LEFT = /DASHXSUP|payDashXsup|PAY_DASH_XSUP/;
   if (!LEFT.test(s)) return s;
   const cnt = (x) => s.split(x).length - 1;

@@ -1,0 +1,282 @@
+{
+ "contract": "apv-greet-line-cases-v1",
+ "note": "招呼語「第一行」判定表：每筆 line 接在固定的第二行之後（「\\n【待辦提醒】表單簽核 1 張」＋說明＋https://dzy.mozhuting.com/#/todo）組成全文，ok 是打卡端 mala-clock-in ApvNotify.gs apvNotifyGreetOk_／apvNotifyTextOk_ 的判定（正本）。dzy 平台 apvNotifyGreetOk_、dzy-minikit greetFirstOk／textOk 必須對每一筆給出同樣的判定。三個 repo 各放一份、逐字相同、各自釘 sha256。全部是假資料。",
+ "tail": "\n【待辦提醒】表單簽核 1 張\n請到管理系統「待處理」查看、核准：\nhttps://dzy.mozhuting.com/#/todo",
+ "cases": [
+  {
+   "name": "正常",
+   "line": "董事長您好，目前有以下事項等您處理：",
+   "ok": true
+  },
+  {
+   "name": "1 字",
+   "line": "您",
+   "ok": true
+  },
+  {
+   "name": "剛好 40 字",
+   "line": "甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+   "ok": true
+  },
+  {
+   "name": "41 字",
+   "line": "甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+   "ok": false
+  },
+  {
+   "name": "39 字",
+   "line": "甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+   "ok": true
+  },
+  {
+   "name": "空字串",
+   "line": "",
+   "ok": false
+  },
+  {
+   "name": "只有半形空白",
+   "line": "   ",
+   "ok": false
+  },
+  {
+   "name": "只有全形空白",
+   "line": "\u3000\u3000",
+   "ok": false
+  },
+  {
+   "name": "只有 nbsp",
+   "line": "\u00a0",
+   "ok": false
+  },
+  {
+   "name": "前後有空白",
+   "line": " 您好 ",
+   "ok": true
+  },
+  {
+   "name": "中間全形空白",
+   "line": "您好\u3000請查看",
+   "ok": true
+  },
+  {
+   "name": "20 個 emoji（40 單位）",
+   "line": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+   "ok": true
+  },
+  {
+   "name": "21 個 emoji（42 單位）",
+   "line": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+   "ok": false
+  },
+  {
+   "name": "含 http",
+   "line": "請看 http 說明",
+   "ok": false
+  },
+  {
+   "name": "含 HTTP 大寫",
+   "line": "請看 HTTP 說明",
+   "ok": false
+  },
+  {
+   "name": "含 Https 混寫",
+   "line": "Https 您好",
+   "ok": false
+  },
+  {
+   "name": "含 http 無冒號且黏字",
+   "line": "chttp您好",
+   "ok": false
+  },
+  {
+   "name": "含 https://",
+   "line": "看 https://x",
+   "ok": false
+  },
+  {
+   "name": "含 ://",
+   "line": "連結 x://y",
+   "ok": false
+  },
+  {
+   "name": "含全形冒號 http：",
+   "line": "http：您好",
+   "ok": false
+  },
+  {
+   "name": "含 ftp:/ 單斜線",
+   "line": "ftp:/x 您好",
+   "ok": true
+  },
+  {
+   "name": "含 ht tp（不算）",
+   "line": "ht tp 您好",
+   "ok": true
+  },
+  {
+   "name": "含 URL 樣子但無 http",
+   "line": "www.example.com 您好",
+   "ok": true
+  },
+  {
+   "name": "含【",
+   "line": "【公告】您好",
+   "ok": false
+  },
+  {
+   "name": "含】",
+   "line": "您好】",
+   "ok": false
+  },
+  {
+   "name": "含「」",
+   "line": "「您好」",
+   "ok": true
+  },
+  {
+   "name": "含（）",
+   "line": "您好（早安）",
+   "ok": true
+  },
+  {
+   "name": "含 tab 中間",
+   "line": "您好\t請看",
+   "ok": false
+  },
+  {
+   "name": "開頭 tab",
+   "line": "\t您好",
+   "ok": false
+  },
+  {
+   "name": "結尾 tab",
+   "line": "您好\t",
+   "ok": false
+  },
+  {
+   "name": "含 \\r 中間",
+   "line": "您\r好",
+   "ok": false
+  },
+  {
+   "name": "結尾 \\r",
+   "line": "您好\r",
+   "ok": false
+  },
+  {
+   "name": "含 NUL",
+   "line": "您\u0000好",
+   "ok": false
+  },
+  {
+   "name": "含 U+001F",
+   "line": "您\u001f好",
+   "ok": false
+  },
+  {
+   "name": "含 U+007F",
+   "line": "您\u007f好",
+   "ok": false
+  },
+  {
+   "name": "含 U+0085",
+   "line": "您\u0085好",
+   "ok": false
+  },
+  {
+   "name": "含 U+009F",
+   "line": "您\u009f好",
+   "ok": false
+  },
+  {
+   "name": "含 U+00A0（不禁）",
+   "line": "您\u00a0好",
+   "ok": true
+  },
+  {
+   "name": "含 U+2028",
+   "line": "您\u2028好",
+   "ok": false
+  },
+  {
+   "name": "含 U+2029",
+   "line": "您\u2029好",
+   "ok": false
+  },
+  {
+   "name": "含 U+200B 零寬空白",
+   "line": "您\u200b好",
+   "ok": false
+  },
+  {
+   "name": "含 U+200D",
+   "line": "您\u200d好",
+   "ok": false
+  },
+  {
+   "name": "含 U+200E",
+   "line": "您\u200e好",
+   "ok": false
+  },
+  {
+   "name": "含 U+202A",
+   "line": "您\u202a好",
+   "ok": false
+  },
+  {
+   "name": "含 U+202E",
+   "line": "您\u202e好",
+   "ok": false
+  },
+  {
+   "name": "含 U+202F（不禁）",
+   "line": "您\u202f好",
+   "ok": true
+  },
+  {
+   "name": "含 U+2060",
+   "line": "您\u2060好",
+   "ok": false
+  },
+  {
+   "name": "含 U+2064",
+   "line": "您\u2064好",
+   "ok": false
+  },
+  {
+   "name": "含 U+2065（不禁）",
+   "line": "您\u2065好",
+   "ok": true
+  },
+  {
+   "name": "開頭 BOM",
+   "line": "\ufeff您好",
+   "ok": false
+  },
+  {
+   "name": "中間 BOM",
+   "line": "您\ufeff好",
+   "ok": false
+  },
+  {
+   "name": "U+200A（不禁）",
+   "line": "您\u200a好",
+   "ok": true
+  },
+  {
+   "name": "英數標點",
+   "line": "Chair 您好！(今日 12/24)",
+   "ok": true
+  },
+  {
+   "name": "含 emoji",
+   "line": "早安😀",
+   "ok": true
+  },
+  {
+   "name": "含 {職稱} 字樣",
+   "line": "{職稱}您好",
+   "ok": true
+  }
+ ]
+}
