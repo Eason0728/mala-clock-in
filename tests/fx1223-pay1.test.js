@@ -590,7 +590,8 @@ console.log('\n══ 拿掉本修正後跟改版前逐位元組相同（別支�
   const NOW = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
   let base = null; try { base = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', '3e10a07:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
   const strip = require('./helpers/strip-fx1223-pay1');
-  eq('S-1 Payroll.gs 拿掉本修正後跟 3e10a07 逐位元組相同', !!base && strip(NOW) === base, true);
+  /* 2026-12-25 併入主線：主線的 #366（附件收緊，只動 handlePayrollAttachGet）也在 NOW 裡，先用 strip-attach-owner 拿掉它再比（跟 strip-dash-xsup 鏈的順序一致） */
+  eq('S-1 Payroll.gs 拿掉附件收緊（#366）與本修正後跟 3e10a07 逐位元組相同', !!base && strip(require('./helpers/strip-attach-owner')(NOW)) === base, true);
   eq('S-2 已經是舊寫法＝原樣回傳', !!base && strip(base) === base, true);
 }
 
