@@ -288,9 +288,9 @@ ok('handleMgrApprove 只在 dry_run === true 時把「只檢查」傳給 leaveTy
   let base = null;
   try { base = cp.execFileSync('git', ['show', '2816206:apps-script/Code.gs'], { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); } catch (e) { console.log('（取不到基準 2816206 的歷史，跳過逐位元對拆）'); }
   if (base !== null) ok('strip-leave-allow-cache 還原後與 2816206 的 Code.gs 逐位元組相同；已是舊寫法則原樣', () => {
-    assert.strictEqual(strip(require('./helpers/strip-precheck-timing')(code)), base);      // 12/14 核定前檢查補計時（diag/lzl-precheck-slow）：先拿掉計時再還原暫存
+    assert.strictEqual(strip(require('./helpers/strip-precheck-timing')(require('./helpers/strip-fx1223-clk1')(code))), base);      // 12/14 核定前檢查補計時（diag/lzl-precheck-slow）：先拿掉計時再還原暫存；12/23 CLK-1（B1、F4）先換回
     assert.strictEqual(strip(base), base);
-    assert(!/leaveAllowCache|LEAVE_ALLOW_CACHE/.test(strip(require('./helpers/strip-precheck-timing')(code))));
+    assert(!/leaveAllowCache|LEAVE_ALLOW_CACHE/.test(strip(require('./helpers/strip-precheck-timing')(require('./helpers/strip-fx1223-clk1')(code)))));
   });
 }
 console.log('\n' + n + ' 項通過');

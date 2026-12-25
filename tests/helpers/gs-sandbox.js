@@ -141,6 +141,9 @@ function make(opts) {
   vm.runInContext('Object.assign(CONFIG, ' + JSON.stringify(cfg) + ');', sb);
   sb.REST_PEERS_ = Object.keys(peers).map((id, i) => ({ code: 'p' + i, ss: id })).concat([{ code: 'self', ss: 'SELF' }]);
   if (opts.hubStores) sb.LINE_HUB_STORES_CONFIG = opts.hubStores;
+  // 2026-12-23 B1（同一段核定時段兩段打卡、短空檔併起來比）：opts.b1Off 或環境變數 GS_B1_OFF=1 ＝把那條關掉（跟改之前逐字相同）。
+  //   只給「拿改動前的舊版本逐筆對照」的測試用（舊版本沒有這個變數＝沒作用）；預設不關
+  if (opts.b1Off || process.env.GS_B1_OFF === '1') vm.runInContext('if (typeof SHORT_GAP_JOIN_MS !== "undefined") SHORT_GAP_JOIN_MS = -1;', sb);
   const run = (code) => vm.runInContext(code, sb);
   return { sb, self, peers, props, run, cache,
     setNow: (v) => { sb.__now = typeof v === 'number' ? v : T(v); },
