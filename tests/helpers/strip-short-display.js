@@ -4,6 +4,7 @@
  * 拿不掉（原句對不上）就丟錯，不會靜靜放過。 */
 'use strict';
 module.exports = function stripShortDisplay(src) {
+  src = require('./strip-attach-owner')(src);   // 附件收緊（2026-12-22）：每條 strip 鏈的根先把它拿掉
   const rules = [
     [/\n  let leaveOffsetH = null;[^\n]*/, ''],
     [/\n    leaveOffsetH = payR2\(paidLeave\);[^\n]*/, ''],

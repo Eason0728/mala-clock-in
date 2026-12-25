@@ -12,6 +12,7 @@ const WRAP_RE = /^payTmProbeWrap_\(PAYROLL_HANDLERS\);[^\n]*\n/gm;
 const MARK_RE = /^[ \t]*payTm(?:Mark|Cnt)_\('(lo\.[a-z_]+)'[^\n]*\);[ \t]*\/\/ 請假選項計時\n/gm;
 const MARKS = ['lo.auth', 'lo.types_cfg', 'lo.master_span', 'lo.flat', 'lo.book_new', 'lo.usage', 'lo.comp', 'lo.locked', 'lo.emp'];
 module.exports = function stripLoTiming(src) {
+  src = require('./strip-attach-owner')(src);   // 附件收緊（2026-12-22）：每條 strip 鏈的根先把它拿掉
   let s = String(src);
   const a = s.indexOf(BEGIN), b = s.indexOf(END);
   const wraps = s.match(WRAP_RE) || [];
