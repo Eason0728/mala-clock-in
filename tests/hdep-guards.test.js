@@ -44,7 +44,7 @@ const BASE = process.env.HG_BASE || 'cdeeb63';   // 2026-12-11 合進 main cdeeb
 const MAIN_GS = git(['show', BASE + ':apps-script/Payroll.gs']), MAIN_HTML = git(['show', BASE + ':payroll.html']);
 if (!MAIN_GS || !MAIN_HTML) { console.log('✗ 讀不到 ' + BASE + ' 的 Payroll.gs／payroll.html（不跳過，跳過會假綠燈）'); console.log('\n❌ 0 過、1 失敗'); process.exit(1); }
 const ON_BASE = process.env.HG_SRC === 'base';
-const GS = ON_BASE ? MAIN_GS : fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
+const GS = ON_BASE ? MAIN_GS : require('./helpers/strip-fx1223-pay1')(fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8'));   // 2026-12-23 薪資 PAY-1（特休折算備註、x.5 進位）先拿掉再跟 main 比：由 tests/fx1223-pay1.test.js 守
 const HTML = ON_BASE ? MAIN_HTML : fs.readFileSync(path.join(ROOT, 'payroll.html'), 'utf8');
 console.log('受測：' + (ON_BASE ? BASE + '（main，修前）' : '工作目錄') + '；對照：' + BASE);
 

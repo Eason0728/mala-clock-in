@@ -15,7 +15,7 @@ const fs = require('fs'), vm = require('vm'), path = require('path'), crypto = r
 const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const rd = (f) => fs.readFileSync(path.join(ROOT, 'apps-script', f), 'utf8');
-const GS = rd('Payroll.gs'), C = rd('Code.gs'), DF = rd('DutyFeed.gs');
+const GS = require('./helpers/strip-fx1223-pay1')(rd('Payroll.gs')), C = rd('Code.gs'), DF = rd('DutyFeed.gs');   // 2026-12-23 薪資 PAY-1（特休折算備註、x.5 進位）先拿掉再跟基準比：由 tests/fx1223-pay1.test.js 守
 const git = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
 let BASE = '';
 try { BASE = git(['merge-base', 'HEAD', 'origin/main']).trim(); } catch (e) { BASE = ''; }

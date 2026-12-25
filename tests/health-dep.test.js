@@ -275,7 +275,7 @@ new Function('require', 'module', '__dirname', T.slice(0, cut).replace("'use str
 const { world, W, R, E, DAYS } = mod.exports;
 const Hc = mod.exports.H;
 const mkWorld = (gs) => world({ only: [], elec: [], gs });
-const WO = mkWorld(baseGs), WN = mkWorld(NEW_GS);
+const WO = mkWorld(baseGs), WN = mkWorld(require('./helpers/strip-fx1223-pay1')(NEW_GS));   // 2026-12-23 薪資 PAY-1（特休折算備註、x.5 進位）先拿掉再跟基準比：由 tests/fx1223-pay1.test.js 守
 const front = (html) => {
   const ai = html.indexOf('const COST_REDUCE_EXTRA='), bi = html.indexOf('function renderCost(){');
   const sb = { console }; vm.createContext(sb);

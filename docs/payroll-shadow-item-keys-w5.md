@@ -33,7 +33,7 @@ Payroll.gs 行號以 feat/payshadow-w5 為準。`source` 欄在 :8065／:8066 �
 | `night_allow` | :3487 | 固定「夜間津貼」 | 無 | 是 | 否 |
 | `mgr_allow` | :3488 | 固定「店長津貼」 | 無 | 是 | 否 |
 | `editor_allow` | :3489 | 固定「小編津貼」 | 無 | 是 | 否 |
-| `annual_payout` | :3539 | 固定「特休未休折算」 | 無 | 是 | 否 |
+| `annual_payout` | :3539 | 固定「特休未休折算」 | 2026-12-23 起（PAY-1）系統寫「特休年度起算日 YYYY-MM-DD」（只有日期，給 paidBefore 認年度） | 是 | 否 |
 | `late_deduct` | :3559 | 固定「遲到不計薪」 | 無 | 是 | 否 |
 | `early_deduct` | :3568 | 固定「早退不計薪」 | 無 | 是 | 否 |
 | `absent_deduct` | :2593 | 固定 PAY_KZ_LABEL（:2514）＋天數數字 | 無 | 是 | 否 |
@@ -59,7 +59,7 @@ Payroll.gs 行號以 feat/payshadow-w5 為準。`source` 欄在 :8065／:8066 �
 
 ## 三、memo 的來源
 
-會產生 memo 的只有：`ot_rest`（:3275-3276，固定文字與數字，進 memo 清單）、舊制 `comp_bank`（含加班申請 id，不進）、人工明細列（handlePayrollItemUpsert :8546 強制 source＝manual，會計自由輸入，本來就不出）。
+會產生 memo 的只有：`ot_rest`（:3275-3276，固定文字與數字，進 memo 清單）、`annual_payout`（PAY-1，系統產生的特休年度起算日，不進清單）、舊制 `comp_bank`（含加班申請 id，不進）、人工明細列（handlePayrollItemUpsert :8546 強制 source＝manual，會計自由輸入，本來就不出）。
 其餘 `payItemRow`（:8167-8170）寫的 memo 都是空字串。
 
 ## 四、殘留風險
