@@ -1771,7 +1771,6 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     ATT=r.inputs||{}; attFmtFrom(r); ANNUAL=r.annual||{}; BONUS=(r.bonuses||[]).map(b=>Object.assign({},b));
     SUPA=r.support_auto||null; SUP_OPEN={};
     ROSTER_MISS=r.roster_mismatch||[];
-    NO_MASTER=r.no_master||[]; NO_MASTER_ERR=!!r.no_master_error; NO_MASTER_KEY=(r.store||STORE)+'|'+ym();
     if(SUPA&&SUPA.recalc) toast('別家門市的核定時數有變動，已自動重新計算');
     /* ⚠ 這裡把 ATT 換成試算表的內容了，旗標一定要跟著清（與 loadAtt 同一個道理）。
        2026-09-03 起 ATT_DIRTY 決定「重算要不要送影本」，殘留 true 會讓保護失效：
@@ -1797,6 +1796,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     ELEC_STALE=(!!r.elec_stale||!!ELEC_PEND[reqKey])&&STATUS!=='final'; if(ELEC_STALE) RESULTS=[];   // 這個店月的名單存檔／存後重算還沒確認：一樣不顯示舊數字
     // （原本這裡有「後端重算過就丟掉開頁預抓的趨勢」：預抓拿掉後趨勢一律在月資料套用之後才抓，不會比重算舊）
     HOLEMP=Array.isArray(r.hol_emp)?r.hol_emp:[]; HOLEMP_OTHER=Array.isArray(r.hol_emp_other_dates)?r.hol_emp_other_dates:[]; ELEC_DAYS=Array.isArray(r.elec_vote_days)?r.elec_vote_days.map(String):null; ELEC_KEY=STORE+'|'+ym(); renderElec();   // ELEC_DAYS＝本月投票日（後端 PAY_ELEC_VOTE_DAYS，唯一來源）；舊後端沒帶＝null（不顯示說明、不跳確認框）   // 選舉假名單隨門市、月份、鎖定狀態重畫
+    NO_MASTER=r.no_master||[]; NO_MASTER_ERR=!!r.no_master_error; NO_MASTER_KEY=STORE+'|'+ym();   // STORE 上面已換成這次讀到的店
     ASOF=r.asof||null;
     COST_SNAP=(r.run&&r.run.status==='final'&&r.run.cost_snap)||null;   // 已鎖定月份的成本快照（沒有就即時算＋標記）
     renderAtt();renderRun();renderSlipSel();
