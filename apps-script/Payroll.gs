@@ -6152,20 +6152,22 @@ function payCarryMarkStr_(ym, emp, own) { return (own.add || own.ded) ? ym + '|'
 function payCarryOwn_(r, g) { return !!r && (payCarryMark_(r)[g] || payCarryList_(r, g).length > 0 || (g === 'add' && !!payCarryMoreErr_(r))); }
 
 /** 某店某月「有哪些沿用自上個月」→ { map:{工號:{from, add?, ded?, err?}}, skipped:[{emp_id,name,from,add?,ded?}] }。
- *  只列當月沒有自己值的那一邊。起算月之前、已鎖定的月份不要呼叫（呼叫端 payCarryApply_ 會分）。只讀，不寫任何分頁。 */
-function payCarryMap_(ym, st) {
+ *  只列當月沒有自己值的那一邊。起算月之前、已鎖定的月份不要呼叫（呼叫端 payCarryNow_ 會分）。只讀，不寫任何分頁。
+ *  rd＝讀表的方法（省略＝payRead）；薪資影子匯出 w6 給自己已經讀好的列，同一套判定、不另外寫一份。 */
+function payCarryMap_(ym, st, rd) {
+  rd = rd || payRead;
   const out = { map: {}, skipped: [] };
   if (!payCarryOn_(ym)) return out;
   st = payStore(st);
   const rows = {}, locked = {};
-  payRead('input').forEach(function (r) { if (payStore(r.store) === st) rows[String(r.ym) + '|' + String(r.emp_id)] = r; });
-  const runs = payRead('run');
+  rd('input').forEach(function (r) { if (payStore(r.store) === st) rows[String(r.ym) + '|' + String(r.emp_id)] = r; });
+  const runs = rd('run');
   const isLocked = function (m) { if (!(m in locked)) locked[m] = payMonthLocked_(runs, m, st); return locked[m]; };
   let paid = null;   // 已鎖定月份真正發出去的自訂項（用到才讀 item）：'月|工號|add' → [[名稱,金額]]
   const paidOf = function (m, emp, g) {
     if (!paid) {
       paid = {};
-      payRead('item').forEach(function (i) {
+      rd('item').forEach(function (i) {
         const k = String(i.item_key);
         if ((k !== 'custom_add' && k !== 'custom_ded') || String(i.source) === 'manual' || payStore(i.store) !== st) return;
         const id = String(i.ym) + '|' + String(i.emp_id) + '|' + (k === 'custom_add' ? 'add' : 'ded');
@@ -6175,7 +6177,7 @@ function payCarryMap_(ym, st) {
     return payCarryNorm_(paid[m + '|' + emp + '|' + g] || [], g);
   };
   const people = {};
-  payRead('master').forEach(function (m) {
+  rd('master').forEach(function (m) {
     if (!payInRoster_(m, st, ym) || !(payRatio(m, ym) > 0)) return;
     const id = String(m.emp_id), old = people[id];
     if (!old || payDateStr(m.hire_date) > payDateStr(old.hire_date)) people[id] = m;   // 同工號兩列都在名單：看到職日較晚的那位（保守）
@@ -6216,28 +6218,33 @@ function payCarryPut_(o, g, L) {
   o.custom_add_label = a[0]; o.custom_add_amt = a[1];
   o.custom_add_more = ((L || []).slice(1)).map(function (x) { return { label: x[0], amt: x[1] }; });
 }
+/** 這家店這個月「現在生效」的沿用值（形狀同 payCarryMap_）：已鎖定＝照鎖定當時記下來的，不再往前推算；其他＝往前推算。rd 同 payCarryMap_。 */
+function payCarryNow_(ym, st, rd) {
+  const runs = (rd || payRead)('run');
+  if (!payMonthLocked_(runs, ym, st)) return payCarryMap_(ym, st, rd);
+  const map = {};
+  runs.forEach(function (r) {
+    if (String(r.ym) !== ym || payStore(r.store) !== st) return;
+    const c = (payParseOtInfo(r.ot_info) || {}).carry;
+    if (!c) return;
+    const K = { from: c.from };
+    PAY_CARRY_G_.forEach(function (g) { if (c[g] && (c.off || []).indexOf(g) < 0) K[g] = c[g]; });
+    if (K.add || K.ded) map[String(r.emp_id)] = K;
+  });
+  return { map: map, skipped: [] };
+}
 /** 把沿用值合進 inputs（就地；payInputsBase 之後呼叫）：custom_* 換成上個月的值，並多帶 _carry＝{from, add?, ded?, err?}。
  *  回沿用說明（payCarryInfo_）；起算月之前回 null、inputs 一格不動。payroll_month／payroll_inputs／計算三處共用。 */
 function payCarryApply_(ym, st, inputs) {
   if (!payCarryOn_(ym)) return null;
   st = payStore(st);
-  let map = {}, skipped = [];
-  if (payMonthLocked_(payRead('run'), ym, st)) {   // 已鎖定：照鎖定當時記下來的顯示，不再往前推算
-    payRead('run').forEach(function (r) {
-      if (String(r.ym) !== ym || payStore(r.store) !== st) return;
-      const c = (payParseOtInfo(r.ot_info) || {}).carry;
-      if (!c) return;
-      const K = { from: c.from };
-      PAY_CARRY_G_.forEach(function (g) { if (c[g] && (c.off || []).indexOf(g) < 0) K[g] = c[g]; });
-      if (K.add || K.ded) map[String(r.emp_id)] = K;
-    });
-  } else { const M = payCarryMap_(ym, st); map = M.map; skipped = M.skipped; }
+  const M = payCarryNow_(ym, st), map = M.map;
   Object.keys(map).forEach(function (emp) {
     const o = inputs[emp] = inputs[emp] || {}, K = map[emp];
     PAY_CARRY_G_.forEach(function (g) { if (K[g]) payCarryPut_(o, g, K[g]); });
     o._carry = K;
   });
-  return { ym: ym, st: st, map: map, skipped: skipped };
+  return { ym: ym, st: st, map: map, skipped: M.skipped };
 }
 /** 計算時：畫面送來的未存值（o）要不要蓋過沿用值。att＝已照「有送就用送的」組好的那包，就地改回沿用值；回這次沒採用沿用的那幾邊。
  *  沒看過沿用值的舊分頁（上線前開著的，送回來的物件沒有 _carry）送空白＝沒看到、不是清掉，照沿用算。 */
@@ -8596,13 +8603,12 @@ function handlePayrollMonth(body) {
       else asofFail = true;   // 忙碌中、沒有紅字天數…：畫面照舊草稿，並標「沒更新成功」
     }
   }
-  /* 自訂加扣沿用（2026-12-28）：草稿用的沿用值跟現在推算的不同（上個月改過、剛上線）→ 開頁自動重算一次；沒重算成功標 carry_stale。已鎖定不動。 */
+  /* 自訂加扣沿用（2026-12-28）：草稿用的沿用值跟現在推算的不同（上個月改過、剛上線）→ 開頁自動重算一次；沒重算成功標 carry_stale（同 elec_stale：畫面不顯示舊數字、不能匯出、不能鎖定；鎖定另有 payLockStale_ 擋）。已鎖定不動。 */
   let carryStale = false, carryRecalc = false;
-  if (run && run.status !== 'final' && !triedCalc && payCarryStale_(CARRY, run.results)) {
+  if (run && run.status !== 'final' && payCarryStale_(CARRY, run.results)) {
     let calc = null;
-    triedCalc = true;
     payTmMark_('month.recalc_check');
-    try { calc = handlePayrollCalc({ admin_key: body.admin_key, ym: ym, store: stM }); } catch (e) { Logger.log('carry recalc in month: ' + e); }
+    if (!triedCalc) { triedCalc = true; try { calc = handlePayrollCalc({ admin_key: body.admin_key, ym: ym, store: stM }); } catch (e) { Logger.log('carry recalc in month: ' + e); } }   // 上面剛重算失敗過就不再算第二次，直接標過期
     if (calc && calc.ok) { carryRecalc = true; run = (calc.results || []).length ? { results: calc.results, status: 'draft' } : null; if (run && calc.asof && calc.asof.as_of) run.as_of = calc.asof.as_of; }
     else carryStale = true;
   }
@@ -8668,7 +8674,7 @@ function handlePayrollMonth(body) {
            zero_ratio_with_data: zeroRows.length ? zeroRows : undefined };
   { const cv = payCarryView_(CARRY, run ? run.results : null); if (cv) resM.custom_carry = cv; }   // 本月沿用清單（2026-12 起、有才帶）
   if (carryRecalc) resM.carry_recalc = true;   // 這次開頁因沿用值不同重算過草稿
-  if (carryStale) resM.carry_stale = true;     // 該重算但沒成功：畫面標「數字還沒更新」
+  if (carryStale) resM.carry_stale = true;     // 該重算但沒成功：畫面不顯示舊數字，請人按重新計算
   payTmMark_('month.resp_build');   // 回應其他欄位：參數、獎金、門市、紅字天數、加班週期
   // 選舉假名單：只帶本店本月、有才加屬性（Codex B5：沒有名單時連值為 undefined 的屬性都不加）
   const heM = payHolEmpFor_(stM, ym);
@@ -13138,6 +13144,51 @@ const PAY_SHADOW_W5_ = (function () {
   o.item = o.item.concat(['item_label', 'memo']);
   return o;
 })();
+/* w6（2026-12-28；主管同日「薪資影子同步也一起做」）＝w5＋一張表 custom_carry（自訂加扣每月沿用，docs/decisions/0007）。其他表、其他欄一個都沒動。
+ *   一列＝一筆沿用：ym（請求月）、emp_id、store、side（add＝加薪／ded＝扣款）、amount（元）；同一人同一邊多筆照原順序多列。
+ *   有列＝這一邊沿用上個月、金額是判定後的有效值；沒有列＝當月自己填、清掉過、沒有可沿用的、或讀不出來（那邊本來就算 0）。
+ *   判定用計算端同一支 payCarryNow_（未鎖定往前推算、已鎖定照鎖定當時記的），資料用這次匯出已經讀進來的列，不另外讀分頁、不經 payRead。
+ *   不出：名稱（會計自由輸入）、上個月的工時列金額（維持「非請求月不抄金額」）、custom_own 記號（判定已經做完，不需要）。2026-11 以前＝空表。
+ *   run.ot_info 裡的 carry 也帶著名稱：匯出時一律清空，只留金額（payShadowOtInfo_，w5、w6 都經過）。
+ *   要明確帶 whitelist_version:'w6' 才給。mini 端不認得 w6 之前只會要 w5。 */
+const PAY_SHADOW_W6_ = (function () {
+  const o = {};
+  Object.keys(PAY_SHADOW_W5_).forEach(function (t) { o[t] = PAY_SHADOW_W5_[t].slice(); });
+  o.custom_carry = ['ym', 'emp_id', 'store', 'side', 'amount'];
+  return o;
+})();
+/** w6 判定沿用要多讀、但不輸出的欄（輸出照白名單逐欄挑，這幾欄不會出現）：名稱只看有沒有填、custom_own 是當月作主記號、source 用來排除手動明細。 */
+function payShadowCarryCols_(p, wl) {
+  const cols = p.cols || wl[p.out];
+  if (p.out === 'input') return cols.concat(['custom_add_label', 'custom_ded_label', 'custom_own']);
+  return p.out === 'payout_hist' ? cols.concat(['source']) : cols;
+}
+/** w6 的 custom_carry 表：每家店用同一批列各推算一次（店跟店分開，不互帶）。 */
+function payShadowCarryRows_(ym, raw) {
+  const T = { input: raw.input, run: raw.run.concat(raw.run_hist), item: raw.payout_hist, master: raw.master };
+  const rd = function (kind) { return T[kind]; }, sts = {}, out = [];
+  raw.master.concat(raw.run).forEach(function (r) { sts[payStore(r.store)] = true; });
+  Object.keys(sts).sort().forEach(function (st) {
+    const map = payCarryNow_(ym, st, rd).map;
+    Object.keys(map).sort().forEach(function (emp) {
+      PAY_CARRY_G_.forEach(function (g) { (map[emp][g] || []).forEach(function (x) { out.push({ ym: ym, emp_id: emp, store: st, side: g, amount: payNum(x[1]) }); }); });
+    });
+  });
+  return out;
+}
+/** 匯出的 ot_info：carry 裡的名稱（會計自由輸入）清成空白，只留金額；沒有 carry 的照原字串。有 carry 卻解析不了＝空白（不帶原文）。 */
+function payShadowOtInfo_(v) {
+  if (typeof v !== 'string' || v.indexOf('"carry"') < 0) return v;
+  let o;
+  try { o = JSON.parse(v); } catch (e) { return ''; }
+  if (!o || typeof o !== 'object' || !o.carry) return v;
+  const c = o.carry, k = { from: c.from };
+  PAY_CARRY_G_.forEach(function (g) { if (Array.isArray(c[g])) k[g] = c[g].map(function (x) { return ['', payNum(x && x[1])]; }); });
+  if (Array.isArray(c.off)) k.off = c.off;
+  if (c.err) k.err = c.err;
+  o.carry = k;
+  return JSON.stringify(o);
+}
 /* w5 item_label／memo 的允許清單（逐一列名；清單外的 item_key 含 custom_add、custom_ded、bonus_*、*_leave、cross_store、holiday_double、舊月份 key、未來新增的 key 一律不出）。
  *   label 清單：每個 key 的名稱都是程式內固定文字，或固定文字加數字（倍率、天數、分鐘）。memo 清單：只有 ot_rest 的備註（固定文字加倍率與時數數字）。
  *   要加 key＝先在 docs/payroll-shadow-item-keys-w5.md 查過它的名稱與備註不含任何人填的內容，再兩邊（mini 端不用改，它只收）一起登記。 */
@@ -13152,7 +13203,7 @@ function payShadowItemTextOk_(r, keys) { return String(r.source) === 'auto' && k
  *   要加一個鍵＝先問主管、兩邊（mini 端白名單）一起加。 */
 const PAY_SHADOW_PROPS_ = ['KUANGZHI_FROM', 'PAY_HOL_SOURCE'];
 const PAY_SHADOW_HIST_BACK_ = 12;
-const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_, w4: PAY_SHADOW_W4_, w5: PAY_SHADOW_W5_ };
+const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_, w4: PAY_SHADOW_W4_, w5: PAY_SHADOW_W5_, w6: PAY_SHADOW_W6_ };
 /* 每張表怎麼讀：month＝'ym' 只回這個月；'win13' 只回 ym 往前 12 個月 ～ 台北本月（手填工時；主管 2026-11-23 定案方案 b＋大腦補請求月之後到本月，見 PAY_SHADOW_INPUT_EARLY_）；false＝整張。need＝分頁不存在要回 no_sheet（其他分頁不存在＝空陣列）。
    max＝筆數上限（超過回 too_many_rows、不截斷）；master／config／store／run 2,000、item 60,000 照契約 4.2b，其餘依各表性質另定。 */
 const PAY_SHADOW_TABLES_ = {
@@ -13180,6 +13231,7 @@ function handlePayrollShadowExport(body) {
   if (ver === 'w3') return payShadowExportW3_(ym, curYm);   // w3 另走一支（w1／w2 下面的程式一個字沒動）
   if (ver === 'w4') return payShadowExportW3_(ym, curYm, 'w4');   // w4＝w3 的讀法與轉換，只有白名單多 master.health_dep（同一支，傳版本）
   if (ver === 'w5') return payShadowExportW3_(ym, curYm, 'w5');   // w5＝w4 的讀法與轉換，白名單多 run.ot_info／elec_fp、item.item_label／memo（人工列不出名稱與備註）
+  if (ver === 'w6') return payShadowExportW3_(ym, curYm, 'w6');   // w6＝w5 的讀法與轉換，多一張 custom_carry（自訂加扣沿用的有效金額）
   const wl = PAY_SHADOW_WHITELISTS_[ver];
   const names = Object.keys(wl);
   const raw = {};
@@ -13274,10 +13326,11 @@ const PAY_SHADOW_W3_READ_ = [
   { out: 'marriage_event', sheet: 'leave_event', spec: { month: false, need: false, max: 20000 }, cols: ['emp_id', 'store', 'code', 'event_date', 'updated_at'],
     reqRows: ['emp_id', 'store', 'code', 'event_date'] },   // 有資料列才要求（＝payLeaveEventMap 實際讀的欄）；缺欄回 bad_header，不回空陣列冒充「沒有婚假」（Codex w3 第 1 輪觀察，12/08）
 ];
-const PAY_SHADOW_W3_MAX_ = { run_hist: 30000, payout_hist: 20000, emp_stores: 20000, marriage_event: 5000 };
+const PAY_SHADOW_W3_MAX_ = { run_hist: 30000, payout_hist: 20000, emp_stores: 20000, marriage_event: 5000, custom_carry: 20000 };
 
 function payShadowExportW3_(ym, curYm, ver) {
-  const wl = ver === 'w5' ? PAY_SHADOW_W5_ : ver === 'w4' ? PAY_SHADOW_W4_ : PAY_SHADOW_W3_;
+  const W6 = ver === 'w6', CARRY = W6 && payCarryOn_(ym);   // CARRY：請求月有沒有「自訂加扣沿用」（2026-12 起）
+  const wl = W6 ? PAY_SHADOW_W6_ : ver === 'w5' ? PAY_SHADOW_W5_ : ver === 'w4' ? PAY_SHADOW_W4_ : PAY_SHADOW_W3_;
   const plan = PAY_SHADOW_W3_READ_;
   const raw = {};
   let changed = 0;
@@ -13301,7 +13354,7 @@ function payShadowExportW3_(ym, curYm, ver) {
       const p = plan[i], tName = p.out.split(':')[0];
       if (!shs[i]) { raw[p.out] = []; continue; }
       const req = p.out.indexOf('emp_stores:') === 0 ? [] : p.reqRows ? (shs[i].lr >= 2 ? p.reqRows : []) : (PAY_SHADOW_REQUIRED_[p.sheet] || []);   // reqRows：分頁不存在或只有表頭＝空陣列
-      const got = payShadowReadBounded_(shs[i], p.cols || wl[p.out], p.spec, ym, budget, curYm, req);
+      const got = payShadowReadBounded_(shs[i], CARRY ? payShadowCarryCols_(p, wl) : p.cols || wl[p.out], p.spec, ym, budget, curYm, req);
       if (got.error === 'bad_header') return { ok: false, error: 'bad_header', table: tName, missing: got.missing };
       if (got.error) return { ok: false, error: 'too_many_rows', table: tName, limit: got.error };
       raw[p.out] = got.rows;
@@ -13338,10 +13391,11 @@ function payShadowExportW3_(ym, curYm, ver) {
     const childCode = t === 'leave_span' ? payShadowChildCodes_(rows) : null;
     tables[t] = rows.map(function (r) {
       const cols = (t === 'input' && r.ym !== ym) ? PAY_SHADOW_INPUT_EARLY_.filter(function (c) { return wl[t].indexOf(c) >= 0; })
-        : (t === 'item' && ver === 'w5') ? wl[t].filter(function (c) { return (c !== 'item_label' || payShadowItemTextOk_(r, PAY_SHADOW_ITEM_LABEL_KEYS_)) && (c !== 'memo' || payShadowItemTextOk_(r, PAY_SHADOW_ITEM_MEMO_KEYS_)); })   // w5：名稱與備註走允許清單（source 剛好是 auto 且 item_key 在清單內才出）；source＝auto 的列也可能含會計自填文字
+        : (t === 'item' && (ver === 'w5' || W6)) ? wl[t].filter(function (c) { return (c !== 'item_label' || payShadowItemTextOk_(r, PAY_SHADOW_ITEM_LABEL_KEYS_)) && (c !== 'memo' || payShadowItemTextOk_(r, PAY_SHADOW_ITEM_MEMO_KEYS_)); })   // w5：名稱與備註走允許清單（source 剛好是 auto 且 item_key 在清單內才出）；source＝auto 的列也可能含會計自填文字
         : wl[t].filter(function (c) { return c !== 'clock_h'; });
       const o = payShadowPick_(t, r, cols, childCode, flags);
       if (t === 'store') o.clock_h = payShadowClockH_(r.clock_ss_id, flags);
+      if (t === 'run' && o.ot_info) o.ot_info = payShadowOtInfo_(o.ot_info);
       return o;
     });
     counts[t] = tables[t].length;
@@ -13387,12 +13441,13 @@ function payShadowExportW3_(ym, curYm, ver) {
   } catch (e) {
     return { ok: false, error: 'read_failed' };
   }
-  const extra = ['run_hist', 'payout_hist', 'emp_stores', 'marriage_event'];
+  if (W6) tables.custom_carry = CARRY ? payShadowCarryRows_(ym, raw) : [];
+  const extra = ['run_hist', 'payout_hist', 'emp_stores', 'marriage_event'].concat(W6 ? ['custom_carry'] : []);
   for (let i = 0; i < extra.length; i++) {
     if (tables[extra[i]].length > PAY_SHADOW_W3_MAX_[extra[i]]) return { ok: false, error: 'too_many_rows', table: extra[i], limit: 'rows' };
   }
   extra.concat(['props']).forEach(function (t) { counts[t] = tables[t].length; });
-  return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: ver === 'w5' ? 'w5' : ver === 'w4' ? 'w4' : 'w3', ym: ym,
+  return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: W6 ? 'w6' : ver === 'w5' ? 'w5' : ver === 'w4' ? 'w4' : 'w3', ym: ym,
            generated_at: nowTaipeiIso(), counts: counts, flags: flags, tables: tables };
 }
 /** 打卡試算表 ID → SHA-256 前 16 碼（小寫十六進位）；空白＝''；前後有空白＝'!'（計入 flags.store_clock_ws，見 PAY_SHADOW_W3_ 註解）。不出原 ID。 */

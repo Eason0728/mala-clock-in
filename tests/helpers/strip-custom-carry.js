@@ -48,13 +48,33 @@ const PAIRS = [
     "    if (o.comp_xerr) base.push('comp_xerr');"],
   ["  const CARRY = payCarryApply_(ym, stM, inputs);   // 自訂加扣沿用上個月（2026-12 起；之前回 null、inputs 不動）\n  const attVer = FW ? payAttVer_(ym, stM, CARRY && CARRY.map) : '';",
     "  const attVer = FW ? payAttVer_(ym, stM) : '';"],
-  ["  /* 自訂加扣沿用（2026-12-28）：草稿用的沿用值跟現在推算的不同（上個月改過、剛上線）→ 開頁自動重算一次；沒重算成功標 carry_stale。已鎖定不動。 */\n  let carryStale = false, carryRecalc = false;\n  if (run && run.status !== 'final' && !triedCalc && payCarryStale_(CARRY, run.results)) {\n    let calc = null;\n    triedCalc = true;\n    payTmMark_('month.recalc_check');\n    try { calc = handlePayrollCalc({ admin_key: body.admin_key, ym: ym, store: stM }); } catch (e) { Logger.log('carry recalc in month: ' + e); }\n    if (calc && calc.ok) { carryRecalc = true; run = (calc.results || []).length ? { results: calc.results, status: 'draft' } : null; if (run && calc.asof && calc.asof.as_of) run.as_of = calc.asof.as_of; }\n    else carryStale = true;\n  }\n  /* 選舉假名單改過、草稿還是舊名單算的（例：",
+  ["  /* 自訂加扣沿用（2026-12-28）：草稿用的沿用值跟現在推算的不同（上個月改過、剛上線）→ 開頁自動重算一次；沒重算成功標 carry_stale（同 elec_stale：畫面不顯示舊數字、不能匯出、不能鎖定；鎖定另有 payLockStale_ 擋）。已鎖定不動。 */\n  let carryStale = false, carryRecalc = false;\n  if (run && run.status !== 'final' && payCarryStale_(CARRY, run.results)) {\n    let calc = null;\n    payTmMark_('month.recalc_check');\n    if (!triedCalc) { triedCalc = true; try { calc = handlePayrollCalc({ admin_key: body.admin_key, ym: ym, store: stM }); } catch (e) { Logger.log('carry recalc in month: ' + e); } }   // 上面剛重算失敗過就不再算第二次，直接標過期\n    if (calc && calc.ok) { carryRecalc = true; run = (calc.results || []).length ? { results: calc.results, status: 'draft' } : null; if (run && calc.asof && calc.asof.as_of) run.as_of = calc.asof.as_of; }\n    else carryStale = true;\n  }\n  /* 選舉假名單改過、草稿還是舊名單算的（例：",
     "  /* 選舉假名單改過、草稿還是舊名單算的（例："],
-  ["  { const cv = payCarryView_(CARRY, run ? run.results : null); if (cv) resM.custom_carry = cv; }   // 本月沿用清單（2026-12 起、有才帶）\n  if (carryRecalc) resM.carry_recalc = true;   // 這次開頁因沿用值不同重算過草稿\n  if (carryStale) resM.carry_stale = true;     // 該重算但沒成功：畫面標「數字還沒更新」\n  payTmMark_('month.resp_build');   // 回應其他欄位",
+  ["  { const cv = payCarryView_(CARRY, run ? run.results : null); if (cv) resM.custom_carry = cv; }   // 本月沿用清單（2026-12 起、有才帶）\n  if (carryRecalc) resM.carry_recalc = true;   // 這次開頁因沿用值不同重算過草稿\n  if (carryStale) resM.carry_stale = true;     // 該重算但沒成功：畫面不顯示舊數字，請人按重新計算\n  payTmMark_('month.resp_build');   // 回應其他欄位",
     "  payTmMark_('month.resp_build');   // 回應其他欄位"],
   ["  /* 自訂加扣沿用上個月（2026-12-28，2026-12 起）：資料壞掉的擋；有沿用項要會計看過清單再鎖（confirm_carry＝清單指紋）。\n     放在健保確認旁邊、所有「擋下不能鎖」的檢查之後：草稿已確定是用最新的沿用值算的。解鎖不看。 */\n  if (lock && payCarryOn_(ym)) {\n    const cl = payCarryLock_(ym, stF, payRead('run'), body.confirm_carry);\n    if (cl && !cl.ok) return cl;\n    if (cl) HCHG_NOTE = cl.note + (HCHG_NOTE ? '；' + HCHG_NOTE : '');\n  }\n  let n = 0, savedSnap = null, already = false,",
     "  let n = 0, savedSnap = null, already = false,"],
+  /* 薪資影子匯出 w6（同一個功能：沿用的有效金額另出一張表）；W6 常數那一整段用 CUT 切 */
+  ["const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_, w4: PAY_SHADOW_W4_, w5: PAY_SHADOW_W5_, w6: PAY_SHADOW_W6_ };\n",
+    "const PAY_SHADOW_WHITELISTS_ = { w1: PAY_SHADOW_W1_, w2: PAY_SHADOW_W2_, w3: PAY_SHADOW_W3_, w4: PAY_SHADOW_W4_, w5: PAY_SHADOW_W5_ };\n"],
+  ["const PAY_SHADOW_W3_MAX_ = { run_hist: 30000, payout_hist: 20000, emp_stores: 20000, marriage_event: 5000, custom_carry: 20000 };\n",
+    "const PAY_SHADOW_W3_MAX_ = { run_hist: 30000, payout_hist: 20000, emp_stores: 20000, marriage_event: 5000 };\n"],
+  ["      const got = payShadowReadBounded_(shs[i], CARRY ? payShadowCarryCols_(p, wl) : p.cols || wl[p.out], p.spec, ym, budget, curYm, req);\n",
+    "      const got = payShadowReadBounded_(shs[i], p.cols || wl[p.out], p.spec, ym, budget, curYm, req);\n"],
+  ["        : (t === 'item' && (ver === 'w5' || W6)) ? wl[t].filter(function (c) { return (c !== 'item_label' || payShadowItemTextOk_(r, PAY_SHADOW_ITEM_LABEL_KEYS_)) && (c !== 'memo' || payShadowItemTextOk_(r, PAY_SHADOW_ITEM_MEMO_KEYS_)); })   // w5：名稱與備註走允許清單（source 剛好是 auto 且 item_key 在清單內才出）；source＝auto 的列也可能含會計自填文字\n",
+    "        : (t === 'item' && ver === 'w5') ? wl[t].filter(function (c) { return (c !== 'item_label' || payShadowItemTextOk_(r, PAY_SHADOW_ITEM_LABEL_KEYS_)) && (c !== 'memo' || payShadowItemTextOk_(r, PAY_SHADOW_ITEM_MEMO_KEYS_)); })   // w5：名稱與備註走允許清單（source 剛好是 auto 且 item_key 在清單內才出）；source＝auto 的列也可能含會計自填文字\n"],
+  ["  return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: W6 ? 'w6' : ver === 'w5' ? 'w5' : ver === 'w4' ? 'w4' : 'w3', ym: ym,\n",
+    "  return { ok: true, format: PAY_SHADOW_FORMAT_, whitelist_version: ver === 'w5' ? 'w5' : ver === 'w4' ? 'w4' : 'w3', ym: ym,\n"],
+  ["  if (ver === 'w6') return payShadowExportW3_(ym, curYm, 'w6');   // w6＝w5 的讀法與轉換，多一張 custom_carry（自訂加扣沿用的有效金額）\n",
+    ""],
+  ["  const W6 = ver === 'w6', CARRY = W6 && payCarryOn_(ym);   // CARRY：請求月有沒有「自訂加扣沿用」（2026-12 起）\n  const wl = W6 ? PAY_SHADOW_W6_ : ver === 'w5' ? PAY_SHADOW_W5_ : ver === 'w4' ? PAY_SHADOW_W4_ : PAY_SHADOW_W3_;\n",
+    "  const wl = ver === 'w5' ? PAY_SHADOW_W5_ : ver === 'w4' ? PAY_SHADOW_W4_ : PAY_SHADOW_W3_;\n"],
+  ["      if (t === 'run' && o.ot_info) o.ot_info = payShadowOtInfo_(o.ot_info);\n",
+    ""],
+  ["  if (W6) tables.custom_carry = CARRY ? payShadowCarryRows_(ym, raw) : [];\n  const extra = ['run_hist', 'payout_hist', 'emp_stores', 'marriage_event'].concat(W6 ? ['custom_carry'] : []);\n",
+    "  const extra = ['run_hist', 'payout_hist', 'emp_stores', 'marriage_event'];\n"],
 ];
+const CUT = ['/* w6（2026-12-28；主管同日「薪資影子同步也一起做」）', '/* w5 item_label／memo 的允許清單（逐一列名；'];   // 從頭切到尾（不含尾）
 const cnt = (s, x) => s.split(x).length - 1;
 module.exports = function stripCustomCarry(src) {
   let s = String(src);
@@ -65,6 +85,8 @@ module.exports = function stripCustomCarry(src) {
   const a = s.indexOf(BEGIN), b = s.indexOf(END);
   if (b < a) throw new Error('strip-custom-carry：區段標記順序不對');
   s = s.slice(0, a) + s.slice(b + END.length);
-  if (/payCarry|PAY_CARRY_|custom_own/.test(s)) throw new Error('strip-custom-carry：還有殘留');
+  one(CUT[0], 'w6 區段開頭'); one(CUT[1], 'w6 區段結尾');
+  s = s.slice(0, s.indexOf(CUT[0])) + s.slice(s.indexOf(CUT[1]));
+  if (/payCarry|PAY_CARRY_|custom_own|custom_carry|PAY_SHADOW_W6_|payShadowOtInfo_|'w6'/.test(s)) throw new Error('strip-custom-carry：還有殘留');
   return s;
 };

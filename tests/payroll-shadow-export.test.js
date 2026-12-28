@@ -273,7 +273,7 @@ console.log('══ 2) 白名單 ══');
   chk('  w2 的 hol_emp 只有 ym、date、store、emp_id（不抄 name／note／updated_at）', wl.hol_emp, ['ym', 'date', 'store', 'emp_id']);
   chk('  w2 的 input 不抄兩個 label、bonus 不抄 label／memo、leave_span 不抄 name／memo',
     [wl.input.filter((c) => /label|updated_at/.test(c)), wl.bonus.filter((c) => /label|memo|updated_at/.test(c)), wl.leave_span.filter((c) => /name|memo|updated_at/.test(c))], [[], [], []]);
-  chk('  版本號不認得 → whitelist_version_mismatch（w3 2026-12-07、w4 2026-12-12、w5 2026-12-17 起認得，改用 w6）', ask(w, { whitelist_version: 'w6' }), { ok: false, error: 'whitelist_version_mismatch' });
+  chk('  版本號不認得 → whitelist_version_mismatch（w3 2026-12-07、w4 2026-12-12、w5 2026-12-17、w6 2026-12-28 起認得，改用 w7）', ask(w, { whitelist_version: 'w7' }), { ok: false, error: 'whitelist_version_mismatch' });
   chk('  沒帶版本號 → whitelist_version_mismatch', ask(w, { whitelist_version: undefined }), { ok: false, error: 'whitelist_version_mismatch' });
   chk('  版本號是物件原型上的名字（constructor）→ 不認', ask(w, { whitelist_version: 'constructor' }), { ok: false, error: 'whitelist_version_mismatch' });
 }
@@ -306,7 +306,11 @@ console.log('══ 3) 唯讀 ══');
   const BUILTIN = new Set(['String', 'Number', 'Object', 'Array', 'JSON', 'isFinite', 'Boolean', 'Date', 'isNaN']);
   const called = new Set();
   code.replace(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g, (m, id) => { if (!KW.has(id) && !BUILTIN.has(id) && !own.has(id)) called.add(id); return m; });
-  chk('  靜態：呼叫到的外部函式只有這幾支唯讀的', [...called].sort(), ['checkAdmin', 'getSS', 'nowTaipeiIso', 'payDateStr', 'payNum', 'payStore', 'payTaipeiYmd_', 'todayTaipeiStr']);   // payStore：w3 的 emp_stores；payDateStr：w3 的 marriage_event（同 payLeaveEventMap 的日期讀法，純函式）   // r2 起不再用整張讀的 readSheetAsObjects（擋項三）
+  chk('  靜態：呼叫到的外部函式只有這幾支唯讀的', [...called].sort(), ['checkAdmin', 'getSS', 'nowTaipeiIso', 'payCarryNow_', 'payCarryOn_', 'payDateStr', 'payNum', 'payStore', 'payTaipeiYmd_', 'todayTaipeiStr']);   // payStore：w3 的 emp_stores；payDateStr：w3 的 marriage_event（同 payLeaveEventMap 的日期讀法，純函式）   // r2 起不再用整張讀的 readSheetAsObjects（擋項三）
+  /* w6（2026-12-28）：沿用判定跟計算端共用 payCarryNow_ 那幾支。它們只准從匯出傳進去的 rd 拿資料，本體也不准有寫入類呼叫 */
+  const cA = GS.indexOf('function payCarryOn_('), cB = GS.indexOf('function payCarryApply_(', cA);   // 判定那一整段：payCarryOn_ 到 payCarryNow_（payCarryApply_ 之前）
+  const carryCode = (cA > 0 && cB > cA ? GS.slice(cA, cB) : '找不到').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/'(?:[^'\\]|\\.)*'/g, "''");
+  chk('  靜態：w6 共用的沿用判定函式都在、沒有寫入類呼叫、不直接讀分頁（只有「沒傳 rd 才用 payRead」兩處）', [!/function payCarryMap_\(/.test(carryCode) || !/function payCarryNow_\(/.test(carryCode), (carryCode.match(BAD) || [null])[0], (carryCode.match(/payRead\b/g) || []).length, (carryCode.match(/rd \|\| payRead\b/g) || []).length], [false, null, 2, 2]);
 }
 
 console.log('══ 4) 月份、空月份、不存在的分頁 ══');

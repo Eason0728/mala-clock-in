@@ -274,6 +274,56 @@ console.log('\n── ⑦ 已鎖定的月份（手算 F、G） ──');
   eq(deds(s.post('payroll_month', { ym: '2026-12', att_fmt: 2 }).run.results.find((x) => x.emp_id === 'E1')), [['制服', 300]], '⑦-19 11 月（未鎖）改了扣款 → 12 月草稿開頁自動跟上');
 }
 
+console.log('\n── ⑬ 重算失敗（carry_stale）、解鎖後重算、每日草稿重算 ──');
+{ // 開頁自動重算失敗 → 標 carry_stale；試算表不動；直接鎖也擋得住；重算成功後標記消失
+  const s = env({ today: '2027-01-05', input: [row('2026-11', 'E1', NOV)] });
+  vm.runInContext("PAY_CARRY_FROM = '9999-12';", s); s.calc('2026-12'); vm.runInContext("PAY_CARRY_FROM = '2026-12';", s);
+  vm.runInContext("var __realCalc = handlePayrollCalc, __calcN = 0; handlePayrollCalc = function () { __calcN++; return { ok: false, error: 'locked' }; };", s);
+  const before = JSON.stringify([s.__DATA.run, s.__DATA.item]);
+  const m = s.post('payroll_month', { ym: '2026-12', att_fmt: 2 });
+  eq([m.ok, m.carry_stale, 'carry_recalc' in m, vm.runInContext('__calcN', s)], [true, true, false, 1], '⑬-1 開頁重算失敗 → 回 carry_stale、只試一次');
+  eq(JSON.stringify([s.__DATA.run, s.__DATA.item]) === before, true, '⑬-2 失敗那次不動薪資列與明細');
+  vm.runInContext("handlePayrollCalc = function () { throw new Error('x'); };", s);
+  eq(s.post('payroll_month', { ym: '2026-12', att_fmt: 2 }).carry_stale, true, '⑬-3 重算丟例外也一樣標');
+  vm.runInContext('handlePayrollCalc = __realCalc;', s);
+  eq(s.post('payroll_finalize', { ym: '2026-12', lock: true }).error, 'stale_run', '⑬-4 這時直接送鎖定 → 後端擋 stale_run');
+  const m2 = s.post('payroll_month', { ym: '2026-12', att_fmt: 2 });
+  eq(['carry_stale' in m2, m2.carry_recalc, both(m2.run.results.find((x) => x.emp_id === 'E1'))], [false, true, [A2, D1]], '⑬-5 之後重算成功 → 標記消失、數字有沿用');
+}
+{ // 前面「算到哪天」那次重算已經失敗：不再試第二次，但也不可以當作沒事
+  const s = env({ today: '2026-12-20', input: [row('2026-11', 'E1', NOV)] });
+  vm.runInContext("PAY_CARRY_FROM = '9999-12';", s); s.calc('2026-12'); vm.runInContext("PAY_CARRY_FROM = '2026-12';", s);
+  s.__DATA.run.forEach((r) => { r.as_of = '2026-12-10'; });
+  vm.runInContext("var __calcN = 0; handlePayrollCalc = function () { __calcN++; return { ok: false, error: 'locked' }; };", s);
+  const m = s.post('payroll_month', { ym: '2026-12', att_fmt: 2 });
+  eq([m.carry_stale, vm.runInContext('__calcN', s)], [true, 1], '⑬-6 前一段重算已失敗 → 照樣標 carry_stale、不重複試');
+}
+{ // 解鎖後重算：不再看鎖定當時記的，改照現在的 11 月往前推
+  const s = env({ today: '2027-01-05', input: [row('2026-11', 'E1', NOV)] });
+  s.calc('2026-12');
+  const sig = s.post('payroll_finalize', { ym: '2026-12', lock: true }).sig;
+  s.post('payroll_finalize', { ym: '2026-12', lock: true, confirm_carry: sig });
+  s.__DATA.input.find((x) => x.ym === '2026-11').custom_ded_amt = 300;
+  eq(deds(s.post('payroll_month', { ym: '2026-12', att_fmt: 2 }).run.results.find((x) => x.emp_id === 'E1')), [['制服', 200]], '⑬-7 鎖定中：11 月改成 300，12 月仍是 200');
+  const u = s.post('payroll_finalize', { ym: '2026-12', lock: false, reason: '測試解鎖' });
+  eq([u.ok, u.status], [true, 'draft'], '⑬-8 解鎖');
+  eq(both(s.one('2026-12')), [A2, [['制服', 300]]], '⑬-9 解鎖後重算 → 照現在的 11 月（300），不留鎖定當時的 200、也不重複加');
+  const L = s.post('payroll_finalize', { ym: '2026-12', lock: true, confirm_carry: sig });
+  eq([L.error, L.list[0].ded], ['carry_confirm', [['制服', 300]]], '⑬-10 金額變了 → 舊的確認不算數，要重新看清單才能鎖');
+}
+{ // 每日草稿重算（payAsOfDaily）：沒有畫面、沒帶 inputs，也要照樣沿用；已鎖定的店不動
+  const s = env({ today: '2026-12-20', input: [row('2026-11', 'E1', NOV)] });
+  vm.runInContext("PAY_CARRY_FROM = '9999-12';", s); s.calc('2026-12'); vm.runInContext("PAY_CARRY_FROM = '2026-12'; CONFIG.ADMIN_KEY='k';", s);
+  const sheetOf = () => ['custom_add', 'custom_ded'].map((k) => s.__DATA.item.filter((x) => x.ym === '2026-12' && x.emp_id === 'E1' && x.item_key === k).map((x) => x.amount));
+  eq(sheetOf(), [[], []], '⑬-11 起點：上線前的 12 月草稿沒有自訂項');
+  const d = J(s.call('payAsOfDaily'));
+  eq([d.done.indexOf(ST + ' 2026-12') >= 0, d.fails], [true, []], '⑬-12 每日重算跑到這家店、沒有失敗');
+  eq(sheetOf(), [[1000, 500], [200]], '⑬-13 重算後草稿明細就有沿用的三筆');
+  s.call('payAsOfDaily');
+  eq(sheetOf(), [[1000, 500], [200]], '⑬-14 再跑一次不會累加');
+  eq(s.rows('2026-12').length, 0, '⑬-15 每日重算不替人存工時列（下個月照樣往前接）');
+}
+
 console.log('\n── ⑧ 跨店、離職、新進、同工號換人 ──');
 {
   const s = env({ master: [E('E1'), E('E1', { store: ST2 }), E('E3', { store: ST2 })], input: [row('2026-11', 'E1', NOV), row('2026-11', 'E3', NOV)] });
@@ -392,6 +442,17 @@ const uiDone = (async () => {
   ok(/本月沿用清單/.test(box.innerHTML) && /甲&lt;b&gt;<\/b>：開店加給 \+1,000、種子計畫 \+500；扣 制服 200/.test(box.innerHTML), '⑫-5 薪資計算頁列出誰、項目、金額（名字有跳脫）', box.innerHTML);
   c.CARRY = null; vm.runInContext('renderCarry()', c);
   eq(box.innerHTML, '', '⑫-6 沒有沿用（含 2026-11 以前）→ 不顯示');
+
+  /* carry_stale：同 elec_stale，畫面不留舊數字；鎖定鈕按了也不送 */
+  vm.runInContext("var CARRY_STALE=true, __toasts=[]; toast=function(t){__toasts.push(t)}; " + grabLine(NEW_HTML, 'const CARRY_STALE_MSG=').replace('const ', 'var '), c);
+  await lock(LIST, [], true);
+  eq([asks.length, sent.length, vm.runInContext('__toasts', c).map((t) => /請按「重新計算」/.test(t))], [0, 0, [true]], '⑫-13 沿用值過期 → 按鎖定不送出、提示先重新計算');
+  vm.runInContext('CARRY_STALE=false;', c);
+  const stLine = grabLine(NEW_HTML, 'CARRY_STALE=!!r.carry_stale');
+  const st = (r, status) => { const v = { r, STATUS: status, RESULTS: [{ net: 1 }], CARRY: LIST, CARRY_STALE: null }; vm.createContext(v); vm.runInContext(stLine, v); return [v.CARRY_STALE, v.RESULTS.length, v.CARRY === null]; };
+  eq([st({ carry_stale: true }, 'draft'), st({}, 'draft'), st({ carry_stale: true }, 'final')], [[true, 0, true], [false, 1, false], [false, 1, false]], '⑫-14 開頁：過期 → 舊數字與舊清單都不顯示（匯出、列印、薪資單看 RESULTS 就擋下）；沒過期、已鎖定照舊');
+  ok(['async function doCalc(', 'async function autoCalc('].every((h) => /ELEC_STALE=false;CARRY_STALE=false;/.test(grabFn(NEW_HTML, h))), '⑫-15 重算成功（手動、存檔後自動）都會清掉過期記號');
+  ok(['function exportExcel(', 'function exportPDF('].every((h) => /if\(!RESULTS\.length/.test(grabFn(NEW_HTML, h))), '⑫-16 匯出 Excel、列印都以 RESULTS 是空的擋下');
 
   await lock(null);
   eq([asks.length, sent.length, 'confirm_carry' in (sent[0] || {})], [0, 1, false], '⑫-7 沒有沿用 → 鎖定照舊，不多問、不多送欄位');
