@@ -13193,8 +13193,8 @@ function payShadowCarryCols_(p, wl) {
 }
 /** w6 的 custom_carry 表：每家店用同一批列各推算一次（店跟店分開，不互帶）。 */
 function payShadowCarryRows_(ym, raw) {
-  const T = { input: raw.input, run: raw.run.concat(raw.run_hist), item: raw.payout_hist, master: raw.master };
-  const rd = function (kind) { return T[kind]; }, sts = {}, out = [];
+  const runs = raw.run.concat(raw.run_hist), sts = {}, out = [];
+  const rd = function (kind) { return kind === 'run' ? runs : kind === 'item' ? raw.payout_hist : raw[kind]; };   // input、master 直接用 raw 那份
   raw.master.concat(raw.run).forEach(function (r) { sts[payStore(r.store)] = true; });
   Object.keys(sts).sort().forEach(function (st) {
     const map = payCarryNow_(ym, st, rd).map;
