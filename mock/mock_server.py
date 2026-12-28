@@ -66,6 +66,27 @@ def today_str():
     return now_taipei().strftime("%Y-%m-%d")
 
 
+EXTRA_POINTS = []   # 額外打卡點（2026-12-03）：目前這家店的 extra_points（store_context 換店時一起換）；光復沒有
+
+
+def extra_points_of(pts, default_r):
+    """同 Code.gs clockExtraPoints_：格式正確的點才算、壞掉的略過、radius_m 沒寫＝店家半徑。"""
+    out = []
+    for p in (pts if isinstance(pts, list) else []):
+        if not isinstance(p, dict):
+            continue
+        la, ln = p.get("lat"), p.get("lng")
+        if isinstance(la, bool) or isinstance(ln, bool) or not isinstance(la, (int, float)) or not isinstance(ln, (int, float)):
+            continue
+        if not (math.isfinite(la) and math.isfinite(ln)) or abs(la) > 90 or abs(ln) > 180:
+            continue
+        r = default_r if p.get("radius_m") is None else p.get("radius_m")
+        if isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r) or r <= 0:
+            continue
+        out.append({"name": str(p.get("name") or ""), "lat": la, "lng": ln, "radius_m": r})
+    return out
+
+
 def haversine_m(lat1, lng1, lat2, lng2):
     """兩點間距離（公尺）。與 Code.gs 的 haversineM 為同一公式。"""
     r = 6371000.0
@@ -1226,6 +1247,12 @@ def handle_clock(data, body):
     accuracy_credit = 0 if accuracy_m is None else min(accuracy_m, ACCURACY_CREDIT_CAP_M)
     effective_distance_m = max(0, round(distance_m - accuracy_credit, 1))   # 相減後再取到 0.1（同 Code.gs，2026-11-11 B20）
     within_range = effective_distance_m <= RADIUS_M
+    for p in extra_points_of(EXTRA_POINTS, RADIUS_M):   # 額外打卡點：同一條算式，任一點過就過；距離記最近點（同 Code.gs）
+        d = math.floor(haversine_m(p["lat"], p["lng"], lat, lng) * 10 + 0.5) / 10
+        if max(0, round(d - accuracy_credit, 1)) <= p["radius_m"]:
+            within_range = True
+        if d < distance_m:
+            distance_m = d
 
     # 檢查順序：重複檢查 → 裝置檢查 → 範圍檢查
     last_counted = last_counted_event(data, roster["emp_id"])
@@ -1956,9 +1983,15 @@ def _hub_pick(lat, lng, acc):
     hits, nearest, nd = [], None, float("inf")
     for st in stores:
         d = haversine_m(lat, lng, st["lat"], st["lng"])
+        ok = max(0, r1(d) - min(a, ACCURACY_CREDIT_CAP_M)) <= st["radius_m"]
+        for p in extra_points_of(st.get("extra_points"), st["radius_m"]):   # 額外打卡點（同 LineHub.gs）
+            dp = haversine_m(lat, lng, p["lat"], p["lng"])
+            if max(0, r1(dp) - min(a, ACCURACY_CREDIT_CAP_M)) <= p["radius_m"]:
+                ok = True
+            d = min(d, dp)
         if d < nd:
             nd, nearest = d, st
-        if max(0, r1(d) - min(a, ACCURACY_CREDIT_CAP_M)) <= st["radius_m"]:
+        if ok:
             hits.append(st)
     if len(hits) == 1:
         return "ok", hits[0], nd
@@ -2539,21 +2572,23 @@ def store_context(code):
       POST /api/mztjs {"action":"liff_whoami","id_token":"MOCK_ID_TOKEN_U1","device_id":"D1"} → not_bound
     打卡頁：/clock-line.html?mock_uid=U1&api=/api&loc=<緯度>,<經度>&acc=12
     """
-    global DATA_FILE, STORE_LAT, STORE_LNG, RADIUS_M
+    global DATA_FILE, STORE_LAT, STORE_LNG, RADIUS_M, EXTRA_POINTS
     if code is None:
         yield
         return
-    saved = (DATA_FILE, STORE_LAT, STORE_LNG, RADIUS_M)
+    saved = (DATA_FILE, STORE_LAT, STORE_LNG, RADIUS_M, EXTRA_POINTS)
     if code == "":
         DATA_FILE, STORE_LAT, STORE_LNG, RADIUS_M = HUB_STORE_
+        EXTRA_POINTS = []
     else:
         st = STORE_TABLE[code]
         DATA_FILE = os.path.join(BASE_DIR, "mock_data_%s.json" % code)
         STORE_LAT, STORE_LNG, RADIUS_M = st["lat"], st["lng"], st["radius_m"]
+        EXTRA_POINTS = st.get("extra_points") or []
     try:
         yield
     finally:
-        DATA_FILE, STORE_LAT, STORE_LNG, RADIUS_M = saved
+        DATA_FILE, STORE_LAT, STORE_LNG, RADIUS_M, EXTRA_POINTS = saved
 
 
 # 加班請假／忘打卡申請＋主管 QR（2026-10-09）：本機模擬在 requests_mock.py，與 Requests.gs 同合約

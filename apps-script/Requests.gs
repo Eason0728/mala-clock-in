@@ -844,15 +844,20 @@ function handleReqSubmit_(body, wbWho) {
   var segP = reqSegsOf_(body, false);
   if (segP && segP.error) return reqSegFail_(segP);
   if (segP && segP.single) { body = segP.single; segP = null; }
+  // 國定假日當天不能另外請假（2026-12-26）：鎖外先查（別家店要問光復），欄位驗過才回這個結果
+  var hol = reqHolLeaveBlock_(String(body.kind || ''), String(body.date || ''),
+    { me: who.me, userId: who.userId, idToken: who.tokenless ? '' : body.id_token, mgrKey: who.tokenless ? body.mgr_key : '', strict: !!who.tokenless });
+  if (hol && hol.error === 'busy') return hol;
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return { ok: false, error: 'busy', message: '系統忙碌，請幾秒後再送一次' };
   try {
     var existing = reqRows_(who.ss);
     var dupR = reqId ? reqSubmitDup_(reqId, existing, who) : null;   // 同一把鎖內查：這個單號寫過就回原本那張，不再寫
     if (dupR) return dupR;
-    if (segP) return reqSubmitSegs_(body, segP, who, existing, reqId);
+    if (segP) return reqSubmitSegs_(body, segP, who, existing, reqId, hol);
     var v = reqValidate_(body, who.me, liffEvents_(who.ss), todayTaipeiStr(), existing);
     if (v.error) return { ok: false, error: v.error, message: v.message };
+    if (hol) return hol;
     var kzOld = reqKzOldBlock_(who.ss, who.me, v.row.kind, v.row.date, todayTaipeiStr());   // 2026-12-15：新放行範圍＋已認定曠職的日子維持總監把關
     if (kzOld) return kzOld;
     var r = v.row;
@@ -1030,10 +1035,11 @@ function reqSegsValidate_(body, segP, me, events, today, existing, proxy) {
   return { rows: rows };
 }
 /** 同仁送多段（handleReqSubmit_ 在鎖裡呼叫）：補休、特休、額度只檢查一次（同一個人、同一天、同一個假別；額度用各段合計比＝分兩次送的結果） */
-function reqSubmitSegs_(body, segP, who, existing, reqId) {
+function reqSubmitSegs_(body, segP, who, existing, reqId, hol) {
   var today = todayTaipeiStr();
   var sv = reqSegsValidate_(body, segP, who.me, liffEvents_(who.ss), today, existing, false);
   if (sv.error) return reqSegFail_(sv);
+  if (hol) return hol;
   var r0 = sv.rows[0];
   var kzOld = reqKzOldBlock_(who.ss, who.me, r0.kind, r0.date, today);   // 兩段同一天同一類：檢查一次＝整張擋
   if (kzOld) return kzOld;
@@ -1399,6 +1405,106 @@ function reqAnnualFromEmp_(empId, mgrKey) {
     var j = reqPayPost_({ action: 'payroll_annual_from', store: CONFIG.PAYROLL_STORE || '', mgr_key: String(mgrKey || ''), emp_id: String(empId) });
     return j && j.ok ? String(j.annual_from || '') : '';
   } catch (e) { return ''; }
+}
+
+/* ── 國定假日當天不能另外請假（2026-12-26 主管：「國定假日當天沒出勤就是國定假日假，不可以排其他假別」「同仁在 line 送單這塊要擋」）──
+   正職的請假單（全部假別含補休）請假日期是國定假日＝不收。只看請假日期：跨午夜的班算在上班那天，12/31 22:00–02:00 不因為跨到 1/1 凌晨而擋。
+   加班、忘打卡、出差不擋；計時不擋。
+   擋兩個入口：同仁送單（handleReqSubmit_，含簽名寫回、多段）、主管／營運系統代開（handleMgrReqProxy_）。核准不擋（已送出的單照舊）。
+   國定假日＝薪資 payroll_holiday 那個月的國定假日加發日（跟薪資正職同一份：平日節日＋補假日）；正職＝薪資主檔 is_full_time。
+   這兩樣只有光復有：別家店問光復 line_hub_hol_leave。讀不到、主檔查不到是不是正職＝不擋（同鎖月、特休）；
+   例外：簽名寫回而且沒有 token、光復問不到＝回 busy 稍後重送（同鎖月）。假有沒有移到別天送單時不查，一律同一句。
+   起算：指令碼屬性 REQ_HOL_LEAVE_FROM（yyyy-MM-dd，請假日期在這天起才擋；沒設或填錯＝2027-01-01；off＝整條關掉）。
+   規則 2026-12-26 才定：12/26（含）以前的請假日一律不擋、也不讀屬性（屬性往前設最多從 12/27 起擋）。 */
+var REQ_HOL_LEAVE_FROM_DEFAULT_ = '2027-01-01';
+var REQ_HOL_LEAVE_FLOOR_ = '2026-12-26';
+var REQ_HOL_TTL_ = 600;   // 別家店記住「這個月哪幾天是國定假日」10 分鐘
+function reqHolFrom_() {
+  var v = '';
+  try { v = String(reqProp_('REQ_HOL_LEAVE_FROM') || ''); } catch (e) {}
+  if (v === 'off') return null;
+  return reqIsDate_(v) ? v : REQ_HOL_LEAVE_FROM_DEFAULT_;
+}
+/** 店代碼正規化（這個功能比對店別、查節日表／主檔／名冊前一律走這支；只有光復呼叫得到）：
+ *  打卡端代碼（空字串／gf／mztjs…）或薪資端代碼（SSLGF／MZTJS…，大小寫不拘）→ 薪資門市代碼。
+ *  光復的打卡端代碼取自 LINE_HUB_STAFF_CODE_MAP、預設店取自 payStore，不另列對照表。 */
+function reqHolStore_(v) {
+  var c = String(v == null ? '' : v).trim().toUpperCase();
+  var gf = typeof LINE_HUB_STAFF_CODE_MAP === 'object' ? String(LINE_HUB_STAFF_CODE_MAP['']) : 'gf';
+  return payStore(c === gf.toUpperCase() ? '' : c);
+}
+/** 光復（有薪資模組）：這家店這個月的正職國定假日；沒有節日分頁（Mac mini 核定引擎的副本）＝null，不建分頁 */
+function reqHolDatesOf_(ym, store) {
+  if (typeof payHolidayRow !== 'function') return null;
+  if (!getSS().getSheetByName(PAY_SHEET_NAME.holiday)) { console.warn('國定假日檢查：這份試算表沒有 payroll_holiday 分頁，不擋'); return null; }
+  var row = payHolidayRow(ym, reqHolStore_(store));
+  if (!row) console.warn('國定假日檢查：payroll_holiday 沒有 ' + ym + ' 那一列，這個月的請假不擋');
+  return payHolidayDates(row).map(function (d) { return String(d).trim(); });
+}
+/** 送單（或代開）那個帳號在薪資主檔是不是正職：支援帳號（有 src_emp_id）看原單位，其他看送單那家店；不看同一支 LINE 的其他帳號。
+ *  只認「同一家店＋同工號＋同姓名」唯一那一筆：工號各店自己編，別店同號同名不能當成同一個人。
+ *  查無、姓名不符、不只一筆、沒填、支援帳號沒記原單位＝null（身分判不準一律不擋）。 */
+function reqHolFtOfRow_(me, store) {
+  var src = String(me.src_emp_id || '').trim(), from = String(me.src_store || '').trim(), emp = src || String(me.emp_id || '');
+  var st = reqHolStore_(src ? from : store);
+  var norm = function (s) { return String(s || '').replace(/[\s\u3000]/g, ''); }, nm = norm(me.name);
+  var hit = src && !from ? [] : payRead('master').filter(function (m) {
+    return String(m.emp_id) === emp && reqHolStore_(m.store) === st && !!nm && norm(m.name) === nm;
+  });
+  if (hit.length === 1) return payFtKnown_(hit[0]);
+  console.warn('國定假日檢查：' + st + ' 薪資主檔對不到唯一一筆（查無、姓名不符或重複），不擋');
+  return null;
+}
+/** 別家店問光復。回 true＝這天是國定假日而且是正職；false＝不擋；null＝問不到；'retry'＝問太多次 */
+function reqHolAsk_(date, ctx) {
+  var api = String(CONFIG.PAYROLL_API || '').trim(), st = String(CONFIG.PAYROLL_STORE || '').trim();
+  if (!api || !st) return false;   // 本來就不問光復的店（同鎖月）
+  var cache = null, ck = 'rqhd:' + st + ':' + date.slice(0, 7);
+  try {
+    cache = CacheService.getScriptCache();
+    var hit = cache.get(ck);
+    if (hit && JSON.parse(hit).indexOf(date) < 0) return false;
+  } catch (e) { cache = null; }
+  var ask = { action: 'line_hub_hol_leave', store: st, date: date };
+  if (ctx.idToken) { ask.id_token = String(ctx.idToken); ask.emp_id = String(ctx.me.emp_id); }   // 工號只用來在「這支 LINE 綁的帳號」裡指出是哪一個，光復自己查名冊驗
+  else {
+    var src = String(ctx.me.src_emp_id || '').trim();
+    if (src && !String(ctx.me.src_store || '').trim()) { console.warn('國定假日檢查：支援帳號沒記原單位，不擋'); return false; }
+    ask.mgr_key = String(ctx.mgrKey || ''); ask.emp_id = src || String(ctx.me.emp_id); ask.name = String(ctx.me.name);
+    if (src) ask.src_store = String(ctx.me.src_store || '');
+  }
+  try {
+    var j = reqPayPost_(ask);
+    if (j && j.ok === false && j.error === 'too_many') return 'retry';
+    if (j && j.ok === false && (j.error === 'unknown_action' || j.error === 'hol_unavailable')) { console.warn('國定假日檢查：光復回 ' + j.error + '（還沒換版或沒有節日表），放行'); return false; }
+    if (!j || j.ok !== true || !Array.isArray(j.dates) || j.date !== date) { console.warn('國定假日檢查問不到光復：' + String(j && j.error || 'bad_reply')); return null; }
+    if (cache) { try { cache.put(ck, JSON.stringify(j.dates), REQ_HOL_TTL_); } catch (e) { /* 記不了就下次再問 */ } }
+    return j.dates.indexOf(date) >= 0 && j.ft === true;
+  } catch (e) { console.warn('國定假日檢查問不到光復：' + String(e)); return null; }
+}
+function reqHolMsg_(d) {
+  var md = reqMd_(d);
+  return md + ' 是國定假日，當天沒出勤就是國定假日假，不用也不能另外請假。當天有來上班、時數不滿 8 小時也不用補單。班表上這天的國定假日假已經移到別天的，請找主管移回 ' + md + '。';
+}
+/** 要擋回 {ok:false, error:'holiday_no_leave', message}；不擋回 null。
+ *  ctx：{me（名冊列）, userId, idToken（同仁送單）, mgrKey（代開、沒有 token 的簽名寫回）, strict（問不到就回 busy）} */
+function reqHolLeaveBlock_(kind, date, ctx) {
+  if (kind !== 'leave' || !reqIsDate_(date) || date <= REQ_HOL_LEAVE_FLOOR_) return null;
+  var from = reqHolFrom_();
+  if (!from || date < from) return null;
+  var hit = false;
+  if (typeof payHolidayRow === 'function') {   // 光復
+    try {
+      var st = CONFIG.PAYROLL_STORE || '', list = reqHolDatesOf_(date.slice(0, 7), st);
+      if (list && list.indexOf(date) >= 0) hit = reqHolFtOfRow_(ctx.me, st) === true;   // ctx.me＝送單那家店驗過身分的名冊列
+    } catch (e) {   // 讀表失敗＝同別家店問不到光復：不擋（沒有 token 的簽名寫回回 busy），不可以讓送單整個報錯
+      console.warn('國定假日檢查讀不到節日表或薪資主檔：' + String(e));
+      hit = null;
+    }
+  } else hit = reqHolAsk_(date, ctx);
+  if (hit === true) return { ok: false, error: 'holiday_no_leave', message: reqHolMsg_(date) };
+  if (hit === 'retry' || (hit === null && ctx.strict)) return { ok: false, error: 'busy', message: '系統忙碌，請一分鐘後再送一次' };
+  return null;
 }
 
 /** {action:'req_cancel', id_token, id} → 只能取消自己的、還在審核中的。wbWho 同 handleReqSubmit_（只有簽名包裝會傳）。 */
@@ -2673,6 +2779,7 @@ function handleMgrReqProxy_(body) {
   var segP = reqSegsOf_(body, true);
   if (segP && segP.error) return reqSegFail_(segP);
   if (segP && segP.single) { body = segP.single; segP = null; }
+  var hol = reqHolLeaveBlock_(kind, date, { me: me, mgrKey: body.mgr_key });   // 國定假日當天不能另外請假（2026-12-26）：代開也擋
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return { ok: false, error: 'busy', message: '系統忙碌，請再按一次' };
   try {
@@ -2684,6 +2791,7 @@ function handleMgrReqProxy_(body) {
     }
     var v = reqValidate_(body, me, liffEvents_(ss, reqDaySince_(date)), today, existing, true);
     if (v.error) return { ok: false, error: v.error, message: v.message };
+    if (hol) return hol;
     var r = v.row;
     // 2026-11-11（B37）：補休只有正職可以請——本人送會擋，代開也照擋（查不到薪資主檔的店照舊不擋）
     if (r.kind === 'leave' && r.leave_type === REQ_COMP_LEAVE_ && reqCompAllowed_(me) === false) {
@@ -3607,7 +3715,8 @@ function reqPeerDigest_(ss, date) {
   return people;
 }
 /** 回 null（不適用）或 {probs:[{rule,text}], drop:[規則], otNeed, gap}。opt.peer 可直接給（測試用），沒給才讀別家店。
- *  sched_ft＝營運系統判斷「正職、這天是出勤日」（支援帳號看原單位的身分與班表）；這家班表是休息日／例假（H／R）照舊規則全算加班，不套。 */
+ *  sched_ft＝營運系統判斷「正職、這天是出勤日」（支援帳號看原單位的身分與班表）；這家班表是休息日／例假（H／R）照舊規則全算加班，不套。
+ *  sched_hol_free（2026-12-26）＝true 時只跳過「不滿 8 小時要補假單」；超過 8 小時、跨店合計與加班歸屬照舊。 */
 function reqFt8_(date, approvedHours, otHave, opt, okRows) {
   var from = reqFt8From_(), sd = String(opt.sched_day || '');
   if (!from || date < from || opt.sched_ft !== true || sd === 'H' || sd === 'R') return null;
@@ -3642,6 +3751,8 @@ function reqFt8_(date, approvedHours, otHave, opt, okRows) {
       }
     }
   }
+  // 國定假日當天、假沒移走的正職（sched_hol_free，2026-12-26 主管）：只拿掉上面「不滿 8 小時要補假單」那一條。上面的跨店重查照做，下面的跨店加班歸屬要用重查後的結果
+  if (opt.sched_hol_free === true) { out.probs = out.probs.filter(function (p) { return p.rule !== 'ft8'; }); out.gap = 0; }
   // 跨店加班歸屬（2026-11-18 Eason 改，取代 11-13）：同一天在原單位和支援單位都有上班（同一單位才相加，見 reqSameUnit_），
   //   兩家合計超過 8 小時的加班算支援單位，不分誰先上後上；支援單位最多吸收它自己上班的時數，超過的留在原單位（確認頁第 1 題 B）。
   //   支援兩家以上：只在支援單位之間比，時數較長的那家吸收；一樣長算後上班（核定最早開始較晚）的那家（第 2 題 A）。
@@ -4113,7 +4224,12 @@ function bindRevokeScan_(ss, from, to, cand) {
 }
 /* 滿 8 小時撤銷（2026-11-13 Eason 第 4、6 題）：{action:'ft8_revoke', admin_key, items:[{emp_id, date, support?}], apply?}
    items＝營運系統依排班算出的「正職、班表上班日」候選（打卡端不知道誰是正職）；用 reqBindCheck_ 預覽只挑 ft8 不滿的，
-   apply 照 bind_revoke 把 approved 列搬到 approved_revoked 留底，那天回待核定。沒有 strict_range 限制（規則上線前核定的都要看）。 */
+   apply 照 bind_revoke 把 approved 列搬到 approved_revoked 留底，那天回待核定。沒有 strict_range 限制（規則上線前核定的都要看）。
+   ⚠ 2026-12-26：正職國定假日當天、假沒移走，不滿 8 小時可以合法核定（sched_hol_free，只在核定當下帶、沒有寫進 approved）。
+     這裡的掃描認不出來，會照樣列成不滿 8；apply 前候選名單要用營運系統 server/tools/ft8-candidates.js 帶 DUTY_HOL_FT8=1 重新產生。
+     只有人工帶管理金鑰呼叫這支，沒有任何排程或程式會自己叫。 */
+var REQ_FT8_HOL_WARN_FROM_ = '2026-12-01';   // 列出的日子有這天以後的才帶警告（更早的回應跟改版前逐字相同）
+var REQ_FT8_HOL_WARN_ = '注意：國定假日當天不滿 8 小時的核定可能是合法放行（正職、假沒移走），這裡認不出來。套用前請確認候選名單是營運系統 server/tools/ft8-candidates.js 帶 DUTY_HOL_FT8=1 產生的，否則會把這些日子打回待核定。';
 function handleFt8Revoke_(body) {
   if (!body.admin_key || !checkAdmin(body)) return { ok: false, error: 'unauthorized' };
   if (!reqFt8From_()) return { ok: false, error: 'ft8_off', message: '滿 8 小時已關閉（REQ_FT8_FROM=off）' };
@@ -4126,7 +4242,9 @@ function handleFt8Revoke_(body) {
     if (d < from) from = d; if (d > to) to = d;
   }
   if (!body.items.length) return { ok: true, apply: body.apply === true, scanned: 0, items: [], moved: 0 };
-  return bindRevokeRun_(from, to, cand, body.apply === true);
+  var out = bindRevokeRun_(from, to, cand, body.apply === true);
+  if (out && out.ok && (out.items || []).some(function (it) { return it.date >= REQ_FT8_HOL_WARN_FROM_; })) out.warn = REQ_FT8_HOL_WARN_;   // 試算與套用都帶（掃描認不出國定假日放行，見上方註解）
+  return out;
 }
 function handleBindRevoke_(body) {
   if (!body.admin_key || !checkAdmin(body)) return { ok: false, error: 'unauthorized' };
