@@ -147,6 +147,33 @@ const PAIRS = [
     "  }\n"],
   ["    // 2026-12 起金額嚴格認：計薪端不算的壞值，這裡不可以變成 900 送出去\n    if (table === 'input' && (c === 'custom_add_amt' || c === 'custom_ded_amt') && payCarryOn_(r.ym) && payCarryErr_(c === 'custom_ded_amt' ? r : Object.assign({}, r, { custom_add_more: '' }), c === 'custom_ded_amt' ? 'ded' : 'add')) v = '!';   // 壞掉的金額不送原文（可能是人打的字）\n    else if (table === 'input' && c === 'custom_add_more') { v = payCarryOn_(r.ym) && payCarryMoreErr_(v) ? '!' : payShadowAddMore_(v); if (flags && (v === '!' || v === '{}')) flags.input_add_more_bad++; }\n",
     "    if (table === 'input' && c === 'custom_add_more') { v = payShadowAddMore_(v); if (flags && (v === '!' || v === '{}')) flags.input_add_more_bad++; }\n"],
+  /* 外部審查第 3 輪（2026-12-29）：結果版本 run_ver、存檔版本 custom_ver */
+  ["  if (CARRY) res.custom_ver = payAttVer_(ym, st, CARRY.map);   // 存檔版本（2026-12 起一律帶，不管新舊存法；畫面存檔都要送回，見 payAttVer_ 的 'c'）\n",
+    ""],
+  ["else if (CON) verOut = verNow(); ",
+    "else if (CON) verNow(); "],
+  ["    if (CON) fres.custom_ver = verOut;\n",
+    ""],
+  ["  if (CON) ores.custom_ver = verOut;\n",
+    ""],
+  ["  if (CARRY) res.run_ver = PAY_RUN_VER_LAST_ = payRunVer_(ym, st, runRows, itemRows);   // 這份結果的版本（2026-12 起）\n",
+    ""],
+  ["  const verRead = run && payCarryOn_(ym) ? payRunVer_(ym, stM, payRead('run'), payRead('item')) : '';   // 跟上面那份草稿同一次讀的列（2026-12 起）\n",
+    ""],
+  ["  if (CARRY) { resM.custom_ver = attVer || payAttVer_(ym, stM, CARRY.map); resM.run_ver = carryStale || !run ? '' : run.results === (runRead && runRead.results) ? verRead : PAY_RUN_VER_LAST_; }   // 存檔版本、這份結果的版本（2026-12 起）\n",
+    ""],
+  [" payReadNoCreate_(k)); });\n      resS.run_ver = mine.length ? payRunVer_(ym, st, mine, memo.item || (memo.item = payReadNoCreate_('item'))) : ''; }   // 匯出、列印、鎖定前畫面拿來比（2026-12-29）\n",
+    " payReadNoCreate_(k)); }); }\n"],
+  ["  if (lock && payCarryOn_(ym)) { const vg = payRunVerGate_(body, payRead('run'), payRead('item'), ym, stF); if (vg) return vg; }   // 畫面上那份薪資要就是現在這份草稿（2026-12-29；寫鎖內重讀再比一次）\n",
+    ""],
+  ["    if (lock && payCarryOn_(ym) && (verStop = payRunVerGate_(body, rows, payRead('item'), ym, stF))) return;\n",
+    ""],
+  ["runChanged = false, carryChanged = false, verStop = null;",
+    "runChanged = false, carryChanged = false;"],
+  ["  if (verStop) return verStop;\n",
+    ""],
+  [" *    run_ver＝現在這份草稿（或已鎖定那份）的版本（payRunVer_；2026-12 起），畫面匯出、列印、鎖定前拿來比。\n",
+    ""],
 ];
 const CUT = ['/* w6（2026-12-28；主管同日「薪資影子同步也一起做」）', '/* w5 item_label／memo 的允許清單（逐一列名；'];   // 從頭切到尾（不含尾）
 const cnt = (s, x) => s.split(x).length - 1;
@@ -161,6 +188,6 @@ module.exports = function stripCustomCarry(src) {
   s = s.slice(0, a) + s.slice(b + END.length);
   one(CUT[0], 'w6 區段開頭'); one(CUT[1], 'w6 區段結尾');
   s = s.slice(0, s.indexOf(CUT[0])) + s.slice(s.indexOf(CUT[1]));
-  if (/payCarry|PAY_CARRY_|custom_own|custom_carry|PAY_SHADOW_W6_|payShadowOtInfo_|'w6'|carry_names|payRunLate_|payRunOtInfo_|custom_edit|custom_ded_err|payCustom|PAY_CUSTOM_|custom_base|paySaneCustom_/.test(s)) throw new Error('strip-custom-carry：還有殘留');
+  if (/payCarry|PAY_CARRY_|custom_own|custom_carry|PAY_SHADOW_W6_|payShadowOtInfo_|'w6'|carry_names|payRunLate_|payRunOtInfo_|custom_edit|custom_ded_err|payCustom|PAY_CUSTOM_|custom_base|paySaneCustom_|custom_ver|run_ver|payRunVer|PAY_RUN_VER/.test(s)) throw new Error('strip-custom-carry：還有殘留');
   return s;
 };

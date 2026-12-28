@@ -52,7 +52,7 @@ function env(o) {
   const s = load({ today: o.today || '2027-03-20', payrollSrc: o.src, clock: o.clock || {}, data: { master: J(o.master || [E('E1'), E('E2')]), input: J(o.input || []), run: J(o.run || []), item: J(o.item || []),
     holiday: J(HOL), config: [], bonus: [], audit: [], leave_type: [], leave_span: [], leave_event: [], xmap: [], cost_snapshot: [],
     store: [{ code: ST, name: '甲店', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: 'sxl' }, { code: ST2, name: '乙店', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: 'sxl' }] } });
-  vm.runInContext("CONFIG.ADMIN_KEY='k'; currentYmTaipei = function () { return __TODAY.slice(0,7); }; payHolidaySync = function () { return {}; };", s);
+  vm.runInContext("CONFIG.ADMIN_KEY='k'; currentYmTaipei = function () { return __TODAY.slice(0,7); }; payHolidaySync = function () { return {}; }; payReadNoCreate_ = function (k) { return payRead(k); };", s);
   s.post = (act, b) => { vm.runInContext('PAY_SF_READ_BAD = {};', s); return J(s.call('PAYROLL_HANDLERS.' + act, Object.assign({ admin_key: 'k', store: ST }, b))); };
   s.page = (act, b, clear) => s.post(act, withCustom(s.post, act, b, clear));   // 剛開頁的現行薪資頁送的格式（自訂項走 custom＝值＋指紋）
   s.calc = (ym, b) => s.post('payroll_calc', Object.assign({ ym }, b || {}));
@@ -75,8 +75,8 @@ function grabFn(html, head) {
   throw new Error('括號沒配對 ' + head);
 }
 const grabLine = (html, head) => { const i = html.indexOf(head); if (i < 0) throw new Error('找不到 ' + head); return html.slice(i, html.indexOf('\n', i)); };
-const CUST_FN = ['customOn()', 'customApply(r)', 'customBase(id,g)', 'customVal(id,g)', 'customNow(id,g)', 'customBody(fpOnly)', 'customChanged(id,g)', 'customSet(id,g,i,k,el)', 'attNoCustom(A)', 'attStrip(att)', 'carryOff(id,g)'];
-const custSrc = (html) => [grabLine(html, 'let CUST0='), grabLine(html, 'const CUSTOM_KEYS='), grabLine(html, 'const customBlank=')].map((x) => x.replace(/^(let|const) /, 'var ')).concat(CUST_FN.map((f) => grabFn(html, 'function ' + f)));
+const CUST_FN = ['customOn()', 'customApply(r)', 'customBase(id,g)', 'customVal(id,g)', 'customNow(id,g)', 'customBody(fpOnly)', 'customChanged(id,g)', 'customSet(id,g,i,k,el)', 'attNoCustom(A)', 'attStrip(att)', 'carryOff(id,g)', 'customName(v)', 'customAmt(v)', 'customOne(l,a,g)'];
+const custSrc = (html) => [grabLine(html, 'let CUST0='), grabLine(html, 'const CUSTOM_KEYS='), grabLine(html, 'const customBlank='), grabLine(html, 'const CUSTOM_LABEL=')].map((x) => x.replace(/^(let|const) /, 'var ')).concat(CUST_FN.map((f) => grabFn(html, 'function ' + f)));
 function page(html, resp) {
   const isNew = html.includes('function carryOff(');
   const src = [grabLine(html, 'const n=v=>'), grabLine(html, 'const ATT_PUNCH_COLS='), 'var ATT={},ATT0={},ATT_FMT=0,ATT_VER="",STATUS="draft",MASTER=[];', 'function markAttDirty(){} function renderAtt(){} function attForeign(){return false} function carryTag(){}']
@@ -238,9 +238,11 @@ console.log('\n── ⑥ 2026-11 以前不沿用、逐字不變（手算 E） �
     eq(run(a), run(b), '⑥-4 ' + ym + ' 存檔、重算、寫進試算表的內容逐字相同');
   });
   const n = [row('2026-12', 'E1', { extra_ot: 1 })], a = env({ input: n }), b = env({ input: n, src: OLD_GS });
-  /* 2026-12 起多的兩樣：custom_base（空的）與 att_ver 前面的 c；拿掉之後要逐字相同 */
-  const bare = (r) => { const o = J(r); if (o.custom_base) { eq(o.custom_base.by, {}, '⑥-5 （前提）custom_base 是空的'); delete o.custom_base; } if (o.att_ver) o.att_ver = o.att_ver.replace(/^c/, ''); return o; };
-  const all = (e) => JSON.stringify([bare(e.inputs('2026-12')), e.calc('2026-12'), bare(e.post('payroll_month', { ym: '2026-12', att_fmt: 2 })), e.__DATA.run, e.__DATA.item]);
+  /* 2026-12 起多的：custom_base（空的）、att_ver 前面的 c、custom_ver、run_ver；拿掉之後要逐字相同 */
+  const bare = (r) => { const o = J(r); if (o.custom_base) { eq(o.custom_base.by, {}, '⑥-5 （前提）custom_base 是空的'); delete o.custom_base; }
+    if (o.custom_ver !== undefined) { ok(/^c\d+-[0-9a-f]+$/.test(o.custom_ver) && (o.att_ver === undefined || o.att_ver === o.custom_ver), '⑥-5 （前提）custom_ver＝存檔版本'); delete o.custom_ver; }
+    if (o.run_ver !== undefined) { ok(/^r1-\d+-\d+-[0-9a-f]{16}$/.test(o.run_ver), '⑥-5 （前提）run_ver＝結果版本'); delete o.run_ver; } if (o.att_ver) o.att_ver = o.att_ver.replace(/^c/, ''); return o; };
+  const all = (e) => JSON.stringify([bare(e.inputs('2026-12')), bare(e.calc('2026-12')), bare(e.post('payroll_month', { ym: '2026-12', att_fmt: 2 })), e.__DATA.run, e.__DATA.item]);
   eq(all(a), all(b), '⑥-5 2026-12、沒有人有自訂項 → 回應與寫入逐字相同');
   const x = env({ input: [row('2026-11', 'E1', NOV)] });
   ['9999-12', '', '2026/12', null].forEach((v) => { vm.runInContext('PAY_CARRY_FROM = ' + JSON.stringify(v) + ';', x); eq(both(x.one('2026-12')), [[], []], '⑥-6 起算月份＝' + JSON.stringify(v) + ' → 整個不沿用（停用開關）'); });
