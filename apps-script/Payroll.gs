@@ -8207,6 +8207,125 @@ function payRosterMismatch_(st, master) {
   return out;
 }
 
+/* ═════ 沒有薪資主檔的提醒（2026-12-28）：唯讀，獨立動作 payroll_no_master，不動 payroll_month 與任何計算 ═════ */
+/** 這個月在本店打卡（有核定時數，或有打卡紀錄）、卻沒有任何一份薪資主檔的打卡帳號（2026-12-28：薪資只算主檔裡的人，沒主檔＝靜默漏發）。
+ *  只給畫面提醒：不寫任何東西、不影響金額、名單與鎖定。cut＝月中草稿算到哪一天（空白＝整月），跟畫面的時數同一個範圍。
+ *  「有主檔」＝①本店主檔有這個編號（停用的另由 not_in_payroll 提醒）②共用同一份打卡表的門市有、本月在名單
+ *  ③同組別店主檔同編號同姓名 ④打卡對照 confirmed 到的那個人在發薪店有主檔（同打卡表、同組，或個人例外 not_support）。
+ *  跨品牌支援由打卡這家店發薪（跟 payCrossIncomingCore_ 同一條規矩）→ 別店有主檔也照列。
+ *  回 [{ emp_id, name, hours, days（有打卡紀錄的天數）, pay_store?, cross?, shared?:[代碼], same_name?:[代碼] }]。
+ *  沒有打卡的店回 []；讀不到資料照樣丟（呼叫端要讓畫面知道「這次沒檢查到」，不可以當成沒有缺漏）。 */
+function payNoMaster_(st, ym, cut, masterAll) {
+  st = payStore(st);
+  if (!payHasClock(st)) return [];
+  const storeBy = payXsupStoreBy_(payRead('store'));
+  const myCode = payXsupCode_(st), myKey = payXsupClockKey_(myCode, storeBy);
+  const inMonth = function (d) { return String(d).slice(0, 7) === ym && !(cut && String(d) > cut); };
+  const act = {};
+  const slot = function (raw, name) {
+    const id = String(raw == null ? '' : raw).trim(), k = payXsupId_(id);
+    if (!k) return null;
+    const a = act[k] || (act[k] = { emp_id: id, name: '', hours: 0, days: {} });
+    if (!a.name) a.name = String(name || '').trim();
+    return a;
+  };
+  const amap = buildLatestApprovedMap(payClockRead(st, 'approved'));
+  Object.keys(amap).forEach(function (d) {
+    if (!inMonth(d)) return;
+    Object.keys(amap[d]).forEach(function (id) {
+      const h = payNum(amap[d][id].approved_hours);
+      const a = h > 0 ? slot(id, amap[d][id].name) : null;
+      if (a) a.hours += h;
+    });
+  });
+  payClockRead(st, 'events').forEach(function (e) {
+    const d = tsDateStr(e.ts);
+    const a = inMonth(d) ? slot(e.emp_id, e.name) : null;
+    if (a) a.days[d] = true;
+  });
+  const prefixOf = function (code) { return String((storeBy[code] || {}).emp_prefix || '').trim(); };
+  const idsOf = function (m) {
+    const id = String(m.emp_id == null ? '' : m.emp_id).trim(), pre = prefixOf(payXsupRowStore_(m.store));
+    return pre && id.indexOf(pre) === 0 ? [payXsupId_(id), payXsupId_(id.slice(pre.length))] : [payXsupId_(id)];
+  };
+  const mine = {}, others = [];
+  (masterAll || []).forEach(function (m) {
+    if (payStore(m.store) === st) idsOf(m).forEach(function (k) { mine[k] = true; });
+    else if (payInRosterYm_(m, ym)) others.push(m);
+  });
+  const left = Object.keys(act).filter(function (k) { return !mine[k]; });
+  if (!left.length) return [];
+  const rosterName = {};
+  payClockRead(st, 'roster').forEach(function (r) { rosterName[payXsupId_(r.emp_id)] = String(r.name || '').trim(); });
+  const xmap = payRead('xmap').filter(payXsupConfirmed_);
+  const keyOf = function (code) { return payXsupClockKey_(code, storeBy); };
+  const sameGroup = function (code) { return paySameGroup_((storeBy[code] || {}).support_group, (storeBy[myCode] || {}).support_group); };
+  const shared = Object.keys(storeBy).filter(function (c) { return c !== myCode && keyOf(c) === myKey; });
+  const out = [];
+  left.forEach(function (k) {
+    const a = act[k], name = rosterName[k] || a.name;
+    const nm = payMsyncNorm_(name);
+    const hit = function (key, id) {
+      return others.filter(function (m) { return keyOf(payXsupRowStore_(m.store)) === key && idsOf(m).indexOf(id) >= 0; });
+    };
+    if (hit(myKey, k).length) return;                                             // ②
+    if (nm && others.some(function (m) {                                          // ③
+      return idsOf(m).indexOf(k) >= 0 && payMsyncNorm_(m.name) === nm && sameGroup(payXsupRowStore_(m.store));
+    })) return;
+    const own = xmap.filter(function (r) { return keyOf(r.acct_store) === myKey && payXsupId_(r.emp_id) === k; });
+    let payStoreCode = '', cross = false, covered = false;
+    own.forEach(function (o) {
+      const ps = payXsupCode_(o.pay_store);
+      if (ps && ps !== myCode) {
+        payStoreCode = ps;
+        const g = String((storeBy[ps] || {}).support_group || '').trim();
+        if (keyOf(ps) !== myKey && g && !sameGroup(ps) && !payXsupBool_(o.not_support)) cross = true;
+      }
+      xmap.forEach(function (r) {                                                 // ④
+        if (String(r.emp_no) !== String(o.emp_no)) return;
+        hit(keyOf(r.acct_store), payXsupId_(r.emp_id)).forEach(function (m) {
+          const code = payXsupRowStore_(m.store);
+          if (keyOf(code) === myKey || sameGroup(code) || payXsupBool_(o.not_support)) covered = true;
+        });
+      });
+    });
+    if (covered) return;
+    const same = [];
+    if (nm) others.forEach(function (m) {
+      const code = payXsupRowStore_(m.store);
+      if (payMsyncNorm_(m.name) === nm && same.indexOf(code) < 0) same.push(code);
+    });
+    const row = { emp_id: a.emp_id, name: name, hours: payR2(a.hours), days: Object.keys(a.days).length };
+    if (payStoreCode) row.pay_store = payStoreCode;
+    if (cross) row.cross = true;
+    if (shared.length) row.shared = shared;
+    if (same.length) row.same_name = same;
+    out.push(row);
+  });
+  return out;
+}
+
+/** {action:'payroll_no_master', admin_key, store, ym} → 該店該月有打卡、卻沒有薪資主檔的人（薪資計算頁的提醒框用）。
+ *  權限＝payroll_month：管理金鑰＋門市範圍（掛在 PAYROLL_HANDLERS，payScopeWrap_ 一樣包，store 要在負責範圍內）。
+ *  唯讀：不重算、不寫月結、不取鎖。月中截止日跟 payroll_month 同一條規矩（已鎖定看整月）。
+ *  回 { ok, ym, store, no_master:[...] }（沒有缺漏＝空陣列）；讀不到 → { ok:false, error:'no_master_read_failed' }，
+ *  前端要講「這次沒檢查到」，不可以當成沒有缺漏。 */
+function handlePayrollNoMaster(body) {
+  if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  const ym = String((body && body.ym) || '');
+  if (!/^\d{4}-\d{2}$/.test(ym)) return { ok: false, error: 'bad_ym' };
+  const st = payStore(body.store);
+  try {
+    const mine = payReadNoCreate_('run').filter(function (r) { return String(r.ym) === ym && payStore(r.store) === st; });
+    const cut = payAsOfCut_(ym, mine.length ? { status: String(mine[0].status || 'draft') } : null);
+    return { ok: true, ym: ym, store: st, no_master: payNoMaster_(st, ym, cut, payRead('master')) };
+  } catch (e) {
+    Logger.log('no_master check: ' + e);
+    return { ok: false, error: 'no_master_read_failed' };
+  }
+}
+/* ═════ 沒有薪資主檔的提醒 END ═════ */
+
 /** 從 run 列＋item 列重建 {results, status}（每人用 payRunItemsToResult 還原 earn/ded）；無資料回 null。 */
 function payBuildRunResults(ym, store) {
   const stB = payStore(store);
@@ -11846,6 +11965,7 @@ const PAYROLL_HANDLERS = {
   payroll_input_set:    handlePayrollInputSet,
   payroll_month:        handlePayrollMonth,
   payroll_status:       handlePayrollStatus,   // 月結狀態唯讀查詢（鎖定逾時後確認用，2026-11-22 待辦 10）
+  payroll_no_master:    handlePayrollNoMaster,   // 有打卡沒薪資主檔的人（只提醒、唯讀，2026-12-28）；權限同 payroll_month
   payroll_shadow_export: handlePayrollShadowExport,   // 薪資影子唯讀匯出給 Mac mini（2026-11-22 P4-1，只限總管理金鑰）
   payroll_calc:         handlePayrollCalc,
   payroll_ot_month_sync: handlePayrollOtMonthSync,   // 月加班 36／46 小時同步到各店（4-15，只給總管理）
