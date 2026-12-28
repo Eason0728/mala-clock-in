@@ -119,6 +119,55 @@ STORE_BREAK = {
 }
 
 import json
+
+
+EXTRA_LOGIC = [   # 有額外打卡點的店，程式碼.js 必須有這兩段（Code.gs handleClock 與 clockExtraPoints_）
+    'function clockExtraPoints_() {',
+    "(typeof clockExtraPoints_ === 'function' ? clockExtraPoints_() : []).forEach(function (p) {",
+]
+
+
+def _same_points(a, b):
+    """兩份額外點清單一樣：點數、順序、name、radius_m 相同，座標差 1e-9 內。"""
+    if not isinstance(a, list) or not isinstance(b, list) or len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        if not isinstance(x, dict) or not isinstance(y, dict):
+            return False
+        if x.get('name') != y.get('name') or x.get('radius_m') != y.get('radius_m'):
+            return False
+        for k in ('lat', 'lng'):
+            if not isinstance(x.get(k), (int, float)) or not isinstance(y.get(k), (int, float)) or abs(x[k] - y[k]) > 1e-9:
+                return False
+    return True
+
+
+def extra_points_problems(src, want):
+    """回傳問題清單（只有說明、不含座標值）。want＝stores.json 那家店的 extra_points（沒有＝None）。"""
+    lines = [m_.group(1) for m_ in re.finditer(r'^\s*EXTRA_POINTS:\s*(.*?)\s*,?\s*(?://.*)?$', src, re.M)]
+    if not want:
+        if lines and lines[0].strip() != '[]':
+            return ['程式碼.js 有 EXTRA_POINTS，tools/stores.json 這家店沒有 extra_points']
+        return []
+    probs = []
+    if not lines:
+        probs.append(f'tools/stores.json 有 {len(want)} 個額外打卡點，程式碼.js 沒有 EXTRA_POINTS（用 tools/set-extra-points.py 加）')
+    elif len(lines) > 1:
+        probs.append('程式碼.js 有兩行以上 EXTRA_POINTS')
+    else:
+        try:
+            got = json.loads(lines[0])
+        except ValueError:
+            got = None
+            probs.append('程式碼.js 的 EXTRA_POINTS 不是單行 JSON（用 tools/set-extra-points.py 重寫）')
+        if got is not None and not _same_points(got, want):
+            probs.append('程式碼.js 的 EXTRA_POINTS 與 tools/stores.json 的 extra_points 不一致')
+    miss = [x for x in EXTRA_LOGIC if x not in src]
+    if miss:
+        probs.append('有額外打卡點但程式碼.js 是舊判定（缺 clockExtraPoints_），要先換新版 程式碼.js')
+    return probs
+
+
 STORES_JSON = {x['gas_dir']: x for x in json.loads(
     (pathlib.Path(__file__).parent / 'stores.json').read_text(encoding='utf-8'))}
 
@@ -155,6 +204,10 @@ for st in STORES:
             got = float(m.group(1)) if m else None
             if got is None or abs(got - float(want)) > 1e-9:
                 msgs.append(f'    ⚠ {key} ＝ {got}，tools/stores.json 是 {want}'); ok = False
+        # 2026-12-03 額外打卡點：CONFIG.EXTRA_POINTS 要與 stores.json 的 extra_points 逐點一致（只說哪裡不一致，不印座標）；
+        # 有額外點的店，程式碼.js 一定要有新判定，不然設定寫了也不會生效（頁面挑到、後端擋）。沒有額外點的店兩邊都不寫＝照舊。
+        for m_ in extra_points_problems(src, sj.get('extra_points')):
+            msgs.append('    ⚠ ' + m_); ok = False
 
     # Requests.js（2026-11-26）：跟 程式碼.js 要同一批換，缺片段＝那家店新規則靜默不啟用
     rf = GAS / st / 'Requests.js'
@@ -190,6 +243,15 @@ if cfg_file.exists():
             for k in ('name', 'api', 'lat', 'lng', 'radius_m'):
                 if hub[code].get(k) != sj_by_code[code].get(k):
                     probs.append(f'{code or "光復"} 的 {k} 不一致')
+            # 2026-12-03 額外打卡點：兩邊都沒有＝照舊；有一邊有就要逐點一致（不印座標）
+            ha, sa = hub[code].get('extra_points'), sj_by_code[code].get('extra_points')
+            if (ha or sa) and not _same_points(ha or [], sa or []):
+                probs.append(f'{code or "光復"} 的 extra_points 不一致')
+        # 有任何一家帶額外打卡點：光復 LineHub.js 要是認得額外點的版本，不然綁定時在額外點會被說「不在範圍」
+        if any(x.get('extra_points') for x in hub.values()):
+            lh = GAS / 'mala-clock-in' / 'LineHub.js'
+            if not lh.exists() or 'function lineHubExtraPoints_(s) {' not in lh.read_text(encoding='utf-8'):
+                probs.append('LineHubConfig.js 有 extra_points，但光復 LineHub.js 是舊版（缺 lineHubExtraPoints_）')
     print(('✓' if not probs else '✗') + ' LineHubConfig.js 店家表與 tools/stores.json')
     for x in probs: print('    ⚠ ' + x)
     if probs: bad += 1
