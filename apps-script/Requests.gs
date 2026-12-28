@@ -3908,6 +3908,14 @@ function reqOtPunchProbs_(date, otRows, segs, okRows, name, peerCards) {
   });
   return probs;
 }
+/** 這筆是不是「認定曠職」的樣子（2026-12-28，滿 8 小時豁免用）：opt.kz 之外再自己看一次內容——核定剛好 0 小時、沒有上班時段、出差剛好 0 小時、假別只有「曠職」。
+ *  任何一項不符（帶了 kz 卻有時數、有時段、還有別的假別）＝不是，滿 8 小時照查。兩個時數都要是數值 0：正式呼叫端（核定）一定算好帶數值；空白、文字、負數、沒帶＝不豁免（Codex 第 1 輪）。
+ *  opt.kz 只由伺服器設：Code.gs handleMgrApprove（通過 kzApprovePre_／Post_）；請求內容帶 kz 不會進來。 */
+function reqKzDay_(opt, approvedHours, periods) {
+  var lv = (opt && opt.leaves) || [];
+  return !!opt && opt.kz === true && approvedHours === 0 && !(periods || []).length && opt.trip_hours === 0 &&
+    lv.length > 0 && lv.every(function (x) { return String((x && x.type) || '').trim() === '曠職'; });
+}
 function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindow, opt) {
   opt = opt || {};
   periods = periods || [];
@@ -3985,7 +3993,8 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   if (strict) reqStrictLeaveProbs_(ok, leavesForReq).forEach(function (t) { add('leave', t); });   // 第 4 批：假別／時數不符照擋（2026-12-02 主管「會影響薪資金額的都要擋」）
   if (strict) reqLeaveOverlapProbs_(date, ok, periods).forEach(function (t) { add('leave_overlap', t); });   // 2026-11-18 Eason：核定上班不能跟已核准假單／出差單時段重疊
   // 正職上班日滿 8 小時＋跨店加班算被支援那家（2026-11-13 Eason，見 reqFt8_ 檔頭）
-  var ft8 = reqFt8_(date, approvedHours, otHave, opt, ok);
+  // 認定曠職（2026-12-28 主管同意）：曠職＝整天沒來、核定 0 小時，不叫人補假單湊滿 8 小時；只拿掉「不滿 8」那一條（同 sched_hol_free 的做法），跨店加班歸屬照舊
+  var ft8 = reqFt8_(date, approvedHours, otHave, reqKzDay_(opt, approvedHours, periods) ? Object.assign({}, opt, { sched_hol_free: true }) : opt, ok);
   if (ft8) {
     if (ft8.drop.length) { probs = probs.filter(function (p) { return ft8.drop.indexOf(p.rule) < 0; }); if (!ft8.otNeed) otBad = false; }   // 跨店：加班單照兩家合計重算（下面）
     if (ft8.otNeed) { otBad = true; otNeed = ft8.otNeed; }
