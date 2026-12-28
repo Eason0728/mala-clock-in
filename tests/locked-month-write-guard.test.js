@@ -174,7 +174,7 @@ function page(status, reply) {
     post: async (action, body) => { log.posts.push(action); return reply(action, body); },
   };
   vm.createContext(ctx);
-  vm.runInContext('const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x};\n' + ['attSendable', 'attForeign', 'bonusForeign', 'dataStop', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'doCalcAfterLoad', 'attBtnIdle', 'saveFX', 'saveAtt', 'clearAtt', 'saveBonus', 'attFw', 'attClearConfirm'].map(fnSrc).join('\n')
+  vm.runInContext('const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x};\nvar ATT0={},CARRY=null,CALC_STALE=false,CALC_PEND={},CALC_PSEQ=0;function renderAtt(){}function renderRun(){}function renderSlipSel(){}\n' + ['attSendable', 'attForeign', 'bonusForeign', 'dataStop', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'doCalcAfterLoad', 'attBtnIdle', 'saveFX', 'saveAtt', 'clearAtt', 'saveBonus', 'attFw', 'attClearConfirm', 'attClone', 'customList', 'customEditMap', 'customCopy', 'carryAfterSave', 'calcPend', 'calcFailed'].map(fnSrc).join('\n')
     + '\nthis.saveAtt=saveAtt;this.clearAtt=clearAtt;this.saveBonus=saveBonus;', ctx);
   return ctx;
 }

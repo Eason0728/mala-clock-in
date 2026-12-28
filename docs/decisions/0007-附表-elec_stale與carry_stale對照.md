@@ -1,7 +1,7 @@
 # 0007 附表：elec_stale 使用點 → carry_stale 是否同等處理（2026-12-28）
 
 「草稿過期」有兩種來源：選舉假名單改過（`elec_stale`）、沿用的自訂加扣改過（`carry_stale`）。規則＝過期的草稿不當成有效薪資。
-下表是 `grep -n "elec_stale\|ELEC_STALE\|elecStale\|payRunElecStale_\|elecChanged\|elec_fp"` 找到的全部使用點。行號以本次改動後為準；`P`＝`apps-script/Payroll.gs`、`H`＝`payroll.html`、⑬⑭⑫＝`tests/custom-carry.test.js` 的節。
+下表是 `grep -n "elec_stale\|ELEC_STALE\|elecStale\|payRunElecStale_\|elecChanged\|elec_fp"` 找到的全部使用點。行號以 7c3ad80 為準（外部審查第 1 輪修正後有位移，找函式名）；`P`＝`apps-script/Payroll.gs`、`H`＝`payroll.html`、⑬⑭⑫＝`tests/custom-carry.test.js` 的節。
 
 | elec_stale 使用點 | 做什麼 | carry_stale | 位置 | 測試 |
 |---|---|---|---|---|
@@ -21,6 +21,7 @@
 | 影子匯出 `elec_fp`（P:13171） | mini 重算比對用 | 同等（上一輪做）：w6 `custom_carry`、`ot_info.carry` 只留金額 | w6 區段 | `payroll-shadow-export-w6` |
 | 頁面旗標、開頁清掉舊結果（H:1096、1807） | 匯出、列印、薪資單都擋 | 同等（上一輪做） | H:1110、1808 | ⑫-14、16 |
 | 重算成功清旗標（H:1292、1866） | 恢復顯示 | 同等（上一輪做） | 同行 | ⑫-15 |
+| （elec 沒有）讀取端點直接不回舊金額 | 舊版頁面不認得過期旗標 | **審查第 1 輪補**：`payroll_month` 過期時 `run.results`＝空、`payroll_get` 整家店不回並標 `carry_stale`。`elec_stale` 的 `payroll_month` 仍會帶舊薪資列（既有行為，2026-11 起逐字不變，沒有動） | `handlePayrollGet`、`handlePayrollMonth` | `custom-carry-r1` R6 |
 | 空表說明字（H:2377） | 請人按重新計算 | 同等（上一輪做） | 同行 | ⑫-14 |
 | 指紋 `RUN_FP`、鎖完不重讀（H:1816、2693、2695） | 過期就不走捷徑 | 不用改：過期時 `RESULTS` 是空的 → `RUN_FP`＝null，而且鎖定鈕已先擋（H:2590） | H:2590 | ⑫-13、14 |
 | 名單存檔後設過期（H:5191、5208） | 存名單的那一頁就是受影響的月份 | 不比照：改的是上個月，畫面不在受影響的月份；切過去時開頁會自動重算 | — | ⑬-5、⑭-6 |

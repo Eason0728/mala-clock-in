@@ -133,6 +133,8 @@ function load({ EMBED, SCOPE, master, perCall, holMode }) {
       vm.runInContext(`let EMBED=${embed}; let SCOPE=${JSON.stringify(scope)}; let ATT_DIRTY=true; let STATUS='draft'; let STORE='SSLGF'; function writeFence(){} function loadingStop(){return false} function wpost(...a){return post(...a)}
         let MASTER=[{emp_id:'T002',name:'測試乙'},{emp_id:3,name:'數字編號'}];
         let ATT={T002:{hours:8},'3':{hours:1},PUNCH9:{hours:5},T001:{hours:2}};
+        const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x}; let ATT0={},CARRY=null,CALC_STALE=false,CALC_PEND={},CALC_PSEQ=0,RESULTS=[]; function renderAtt(){} function renderRun(){} function renderSlipSel(){}
+        ${['attClone','customList','customEditMap','customCopy','carryAfterSave','calcPend','calcFailed'].map(fn).join('\n')}
         ${fn('scopeLimited')}\n${saveSrc}\nthis.go=saveAtt;`, c);
       await c.go();
       return sent.filter(x => x.a === 'payroll_input_set').map(x => Object.keys(x.b.inputs).sort().join());

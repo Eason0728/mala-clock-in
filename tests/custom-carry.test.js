@@ -78,7 +78,7 @@ function page(html, resp) {
   const src = [grabLine(html, 'const n=v=>'), grabLine(html, 'const ATT_PUNCH_COLS='), 'var ATT={},ATT0={},ATT_FMT=0,ATT_VER="",STATUS="draft";', 'function markAttDirty(){} function renderAtt(){} function attForeign(){return false}']
     .concat(['attClone(o)', 'attFmtFrom(r)', 'attFw()', 'attLegacyRow(A)', 'attIsManual(A,k)', 'attFieldEdited(A,A0,k)', 'attHumanSet(A)', 'attSavePayload(att,att0)'].map((f) => grabFn(html, 'function ' + f)))
     .concat([grabFn(html, 'function attAfterSave(sent,ver)')])
-    .concat(isNew ? [grabFn(html, 'function carryOff(id,g)'), grabFn(html, 'function carryAfterSave(carry)')] : []);
+    .concat(isNew ? [grabFn(html, 'function carryOff(id,g)'), grabFn(html, 'function carryAfterSave(carry,sent,ced)'), grabFn(html, 'function customList(A,g)'), grabFn(html, 'function customCopy(to,from,g)')] : []);
   const c = vm.createContext({ JSON, Math, Object, Array, String, Number, parseFloat, isNaN });
   vm.runInContext(src.join('\n'), c);
   c.__r = J(resp);
@@ -522,7 +522,7 @@ const uiDone = (async () => {
     "var STORE='" + ST + "',STATUS='draft',ASOF=null,LOCK_BUSY=false,RESULTS=[{}],CARRY=null,ATT={},MON_UNSURE={};",
     "const nf=x=>Number(x).toLocaleString('en-US'); const esc=s=>String(s).replace(/[&<>\"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[m])); const jsa=s=>\"'\"+esc(String(s))+\"'\";",
     "function ym(){return '2026-12'} function loadingStop(){return false} function monBlocked(){return false} function attQtrStop(){return false} function attCalcBody(){return [{}]} function CALC_INPUTS(){return {}} function costTotals(){return {}} function costStable(){return {}} function costDetail(){return {}} function toast(){} function lockBlockedBox(){} function renderRun(){} function elecBtns(){} function loadMonth(){return Promise.resolve(true)}",
-  ].concat(['function carrySame(A,g)', 'function carryTagHtml(id,A,g)', 'function carryPart(x)', 'function renderCarry()', 'function carryAsk(C)', 'async function toggleLock()'].map((h) => grabFn(NEW_HTML, h))).join('\n'), c);
+  ].concat(['function customList(A,g)', 'function carrySame(A,g)', 'function carryTagHtml(id,A,g)', 'function carryPart(x)', 'function renderCarry()', 'function carryAsk(C)', 'async function toggleLock()'].map((h) => grabFn(NEW_HTML, h))).join('\n'), c);
   c.$ = (id) => (id === 'carryBox' ? box : null);
   c.confirm = (m) => { asks.push(m); return c.__yes !== false; };
   c.wpost = async (act, b) => { sent.push(J(b)); return c.__resp.length ? c.__resp.shift() : { ok: true, status: 'final' }; };

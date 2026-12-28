@@ -225,7 +225,7 @@ function mk(T, o) {
     if (!o.finNoFp) r.run_fp = o.finFp || srv.fp || 'v1:aaa';
     return r;
   };
-  const ctx = { STORE: 'S', _ym: '2026-10', ym: () => ctx._ym, RES_GEN: {}, LOAD_SEQ: 0, LOAD_INFLIGHT: null, LOAD_WAITERS: [], VGEN: 0, MON_UNSURE: {}, ELEC_PEND: {}, HOLEMP: [], HOLEMP_OTHER: [], ELEC_DAYS: null, ELEC_KEY: '', ELEC_STALE: false,
+  const ctx = { STORE: 'S', _ym: '2026-10', ym: () => ctx._ym, RES_GEN: {}, LOAD_SEQ: 0, LOAD_INFLIGHT: null, LOAD_WAITERS: [], VGEN: 0, CARRY: null, CARRY_STALE: false, CALC_STALE: false, CALC_PEND: {}, CALC_PSEQ: 0, CALC_STALE_MSG: 'CS', MON_UNSURE: {}, ELEC_PEND: {}, HOLEMP: [], HOLEMP_OTHER: [], ELEC_DAYS: null, ELEC_KEY: '', ELEC_STALE: false,
     WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, setTimeout, setInterval: () => 1, clearInterval: noop, ONCE: {}, OT_PERIOD: {}, HAS_CLOCK: true, SAME_NAME: [], DIR_WARN: [], NOT_IN_PAY: [], ZERO_RATIO: [], LEAVE_MM: [], DUPX_ON: false, HOL_GAP: [], ANNUAL: {}, SUPA: null, SUP_OPEN: {}, ROSTER_MISS: [],
     ATT_DIRTY: false, CFGSRC: {}, QUOTA: { x: 1 }, QUOTA_KEY: 'S|2026', RESULTS: [], STATUS: 'draft', ASOF: null, COST_SNAP: null, STORES_OK: true, LOCK_BUSY: false, LT_VER: 0, LEV_VER: 0, LT_LIST: [], LT_ST: '', LEV_LIST: [], LEV_ST: '',
     ATT: {}, BONUS: [], MASTER: [], CFG: {}, CFG_DIRTY: {}, STORE_LIST: [], ATT_KEY: '', BONUS_KEY: '', MASTER_ST: '', CFG_ST: '', RUN_FP: null, VCACHE: { x: 1 },

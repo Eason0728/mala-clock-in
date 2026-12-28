@@ -1109,6 +1109,20 @@ let DUPX_ON=false;   // 後端回 dup_xacct_on（跨帳號重複檢查開著）�
 let CARRY=null;   // 本月沿用清單（後端 custom_carry：{from,list,errors,skipped,sig}；2026-12 起、有才帶）
 let CARRY_STALE=false;   // 草稿用的沿用值是舊的、開頁自動重算也沒成功（後端 carry_stale）：同 ELEC_STALE，重算成功前不顯示舊數字、不能匯出、不能鎖定
 const CARRY_STALE_MSG='自訂加薪／扣款沿用上個月的數字還沒算進來，請按「重新計算」，成功後才能匯出或鎖定';
+/* 存檔成功、但存後的重新計算還沒成功（外部審查 2026-12-28 第 4 條；工時、獎金、計薪方式、鎖定前比對過期都用）：
+   CALC_PEND＝{'店|月': 序號}；重算成功（序號相符）、該月已鎖定、或月資料回來說後端已自動重算，才解除。解除前不顯示舊金額（RESULTS 清空＝匯出、列印、薪資單都擋）、不能鎖定。 */
+let CALC_STALE=false, CALC_PEND={}, CALC_PSEQ=0;
+const CALC_STALE_MSG='資料已儲存，但薪資重新計算沒有完成，請按「重新計算」，成功後才能匯出、列印或鎖定';
+function calcPend(key){
+  CALC_PEND[key]=++CALC_PSEQ;
+  if(typeof SNAP!=='undefined') SNAP.delete(key);   // 「上次結果」的複本也是舊金額，一起丟
+  if(STORE+'|'+ym()!==key||STATUS==='final') return;
+  RESULTS=[]; CARRY=null; CALC_STALE=true; renderRun(); renderSlipSel();
+}
+/** seq＝送出重算當下的序號：送出之後又存過一次的，舊的回應不算數 */
+function calcDone(key,seq){ if(CALC_PEND[key]!==seq) return; delete CALC_PEND[key]; if(STORE+'|'+ym()===key) CALC_STALE=false; }
+/** 存後重算到底成功沒有：done＝doCalc 的回傳；切到別的店月時 doCalc 回 false，但後端已算好＝不算失敗 */
+function calcFailed(key,done){ return done===false&&!!CALC_PEND[key]; }
 let DIR_WARN=[];   // 總監名單對不到唯一一位（payroll_month dir_warn，2026-12-01 總監排班第一包；只提示）
 let HOL_GAP=[];   // 班表排了國定假日假、薪資國定假日清單沒有的日子（payroll_month／payroll_calc 的 hol_sched_gap，2026-12 起；只提示）
 let LEAVE_MM=[];   // 請假單和請假登記對不上（payroll_calc 的 leave_mismatch，1113 紅燈 a1）：鎖定前要先處理
@@ -1286,10 +1300,10 @@ async function bootRun(){
 /* 切月份/開啟時自動帶出當月數字：未鎖定且尚未算過就靜默試算一次（未設紅字等失敗則安靜略過，不跳錯誤）*/
 async function autoCalc(){
   if(STATUS==='final' || RESULTS.length) return;
-  const reqStore=STORE;   // 結果是這個單位的：等回應時畫面可能已切走，標題跟著結果走
+  const reqStore=STORE, reqKey=STORE+'|'+ym(), pend=CALC_PEND[reqKey];   // 結果是這個單位的：等回應時畫面可能已切走，標題跟著結果走
   const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(cb[1].length) return;   // 未存的時數不合規則：不自動試算（外部審查第二輪擋項 2）
   const r=await post('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]));
-  if(r&&r.ok){setResults(r.results,reqStore);STATUS='draft';ELEC_STALE=false;CARRY_STALE=false;asofFromCalc(r);CARRY=r.custom_carry||null;CFG=r.config||CFG;NOT_IN_PAY=r.not_in_payroll||[];ZERO_RATIO=r.zero_ratio_with_data||[];LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];renderRun();renderSlipSel()}
+  if(r&&r.ok){setResults(r.results,reqStore);STATUS='draft';ELEC_STALE=false;CARRY_STALE=false;calcDone(reqKey,pend);asofFromCalc(r);CARRY=r.custom_carry||null;CFG=r.config||CFG;NOT_IN_PAY=r.not_in_payroll||[];ZERO_RATIO=r.zero_ratio_with_data||[];LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];renderRun();renderSlipSel()}
 }
 /* ═════ 未儲存提醒（2026-08-23）═════
  * 出勤資料的所有輸入（含跨店支援明細）都只寫在瀏覽器記憶體，按「儲存工時」才進試算表。
@@ -1518,9 +1532,11 @@ function attSupQtrBad(A,A0){
 }
 /** 重算／鎖定要送的未存出勤值（CALC_INPUTS）：新版頁面先用存檔同一條規則擋；回 [送的欄位, 不合規則清單] */
 function attCalcBody(ci){
-  if(!attFw()||!ci||!Object.keys(ci).length) return [{},[]];
+  if(!ci||!Object.keys(ci).length) return [{},[]];
+  const ce=customEditMap(ci);   // 自訂加薪／扣款哪一邊真的改過（跟後端是不是逐欄手填無關，一律帶）
+  if(!attFw()) return [{custom_edit:ce},[]];
   const ed={}; Object.keys(ci).forEach(id=>{ ed[id]=ATT_PUNCH_COLS.filter(k=>attFieldEdited(ci[id],ATT0[id],k)); });
-  return [{att_fmt:2,att_edit:ed}, attQtrList(ci,ATT0)];
+  return [{att_fmt:2,att_edit:ed,custom_edit:ce}, attQtrList(ci,ATT0)];
 }
 function attQtrStop(qb){ if(!qb.length) return false; toast(qb[0]+'：時數只能填整數或 .25、.5、.75（例 8、8.25、8.5、8.75），請改正後再按「儲存工時」',true); return true; }
 function attQtrCell(id,label,v){ const nm=(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id; return nm+'「'+label+'」填 '+v; }
@@ -1588,7 +1604,8 @@ function attRevert(id){
   const A=ATT[id]; if(!A||!A._punch||!attFw()) return;
   ATT_PUNCH_COLS.forEach(k=>{ A[k]=n(A._punch[k]); });
   A._fmt=2; A._hm=[];
-  ATT0[id]=attClone(A);   // 之後再改哪一格、改成跟打卡不一樣才算手填
+  const c0=ATT0[id]; ATT0[id]=attClone(A);   // 之後再改哪一格、改成跟打卡不一樣才算手填
+  customCopy(ATT0[id],c0||{},'add'); customCopy(ATT0[id],c0||{},'ded');   // 自訂加薪／扣款沒有改回：還沒存的修改仍算改過
   markAttDirty(); renderAtt();
   const nm=(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id;
   toast('已把 '+nm+' 的時數改回打卡數字，按「儲存工時」後才會生效（自訂加薪、扣款、時薪、宿舍費、勾選都會保留）');
@@ -1599,10 +1616,10 @@ async function saveAtt(){
   const b=$('saveAttBtn');
   /* 支援時數若讀取失敗（後端解析不了那段 JSON），此時 ATT 裡是空陣列——
      直接存檔會把空值寫回去、原始資料永久消失。擋下來，先修資料再存（2026-08-24 加）。*/
-  const broken=Object.keys(ATT||{}).filter(k=>(ATT[k]||{}).support_error||(ATT[k]||{}).custom_add_more_error);
+  const broken=Object.keys(ATT||{}).filter(k=>(ATT[k]||{}).support_error||(ATT[k]||{}).custom_add_more_error||(ATT[k]||{}).custom_ded_error);
   if(broken.length){
     const names=broken.map(k=>(MASTER.find(m=>String(m.emp_id)===String(k))||{}).name||k);
-    toast('無法儲存：'+names.join('、')+' 的支援時數或自訂加薪在試算表裡格式壞了，存檔會覆蓋掉原始資料。請先修正該欄再存。',true);
+    toast('無法儲存：'+names.join('、')+' 的支援時數或自訂加薪／扣款在試算表裡格式壞了，存檔會覆蓋掉原始資料。請先修正該欄再存。',true);
     return;
   }
   if(supCrossBlock('儲存')) return;
@@ -1615,17 +1632,23 @@ async function saveAtt(){
     Object.keys(ATT||{}).forEach(k=>{ if(own[String(k).trim()]) sendAtt[k]=ATT[k]; }); }
   const fw=attFw();   // 後端看得懂逐欄手填（2026-12-01）：只送有手填東西的人、只把改過的格子存成手填
   if(fw){ const qb=attQtrList(sendAtt,ATT0); if(qb.length){ attBtnIdle(b); toast('無法儲存：時數只能填整數或 .25、.5、.75。請改正這幾格：'+qb.join('、'),true); return; } }   // 時數規則（主管 2026-12-01）：一格不送
+  const cedAll=customEditMap(sendAtt);
   if(fw) sendAtt=attSavePayload(sendAtt,ATT0);
-  else if(ym()>=XSUP_FROM){ const t={}; Object.keys(sendAtt||{}).forEach(k=>{ if(attSendable(sendAtt[k])) t[k]=sendAtt[k]; }); sendAtt=t; }
+  else if(ym()>=XSUP_FROM){ const t={}; Object.keys(sendAtt||{}).forEach(k=>{ if(attSendable(sendAtt[k])||cedAll[k]) t[k]=sendAtt[k]; }); sendAtt=t; }   // cedAll：只按了「本月不沿用」或把沿用的清空，整列沒有數字也要送去記下來（外部審查 2026-12-28 第 2 條）
+  const ced={}; Object.keys(cedAll).forEach(k=>{ if(sendAtt[k]) ced[k]=cedAll[k]; });
+  const sent0=attClone(sendAtt), wm=ym();   // 送出當下的內容（等回應時使用者可能又改）
   const wk=STORE+'|'+ym(); writeFence(wk);   // 寫入柵欄（送出時）：寫入前發出的月資料讀取回來不套用（2026-11-23）
-  const r=await wpost('payroll_input_set',fw?{ym:ym(),inputs:sendAtt,att_fmt:2,att_ver:ATT_VER,att_save:1}:{ym:ym(),inputs:sendAtt,att_save:1});   // att_save：這是「儲存」不是整月清除（inputs 空的也算）
+  const r=await wpost('payroll_input_set',fw?{ym:ym(),inputs:sendAtt,att_fmt:2,att_ver:ATT_VER,att_save:1,custom_edit:ced}:{ym:ym(),inputs:sendAtt,att_save:1,custom_edit:ced});   // att_save：這是「儲存」不是整月清除（inputs 空的也算）
   if(!r.ok){attBtnIdle(b);toast('儲存失敗：'+(r.message||r.error||''),true);return}
   writeFence(wk);   // 寫入柵欄（成功時）   // 沒存成：編輯還在，圓點跟著回來（2026-11-23）
-  if(fw&&STORE+'|'+ym()===wk){ attAfterSave(sendAtt,r.att_ver); carryAfterSave(r.carry); renderAtt(); ATT_DIRTY=false; }   // 畫面標示跟著存好的內容（哪幾格是手填）；試算表已是正本→存後重算送 {}（CALC_INPUTS），沒手填的格子用最新打卡、不拿畫面上開頁時的值蓋掉（外部審查第一輪觀察 2）
-  await doCalc(undefined,true);   // 存完用新工時重算帶出數字（true＝工時已存：這個月讀取失敗時重算後可以重新載入）
+  if(fw&&STORE+'|'+ym()===wk){ attAfterSave(sendAtt,r.att_ver); carryAfterSave(r.carry,sent0,ced); renderAtt(); ATT_DIRTY=false; }   // 畫面標示跟著存好的內容（哪幾格是手填）；試算表已是正本→存後重算送 {}（CALC_INPUTS），沒手填的格子用最新打卡、不拿畫面上開頁時的值蓋掉（外部審查第一輪觀察 2）
+  if(!fw&&STORE+'|'+ym()===wk){ Object.keys(sent0).forEach(k=>{ if(ATT0[k]){ customCopy(ATT0[k],sent0[k],'add'); customCopy(ATT0[k],sent0[k],'ded'); } else ATT0[k]=attClone(sent0[k]); }); carryAfterSave(r.carry,sent0,ced); renderAtt(); }   // 舊存法：自訂項的「讀進來時」換成剛存好的，沿用標示跟著後端
+  calcPend(wk);   // 重算成功前不顯示舊金額
+  const calced=await doCalc(undefined,true);   // 存完用新工時重算帶出數字（true＝工時已存：這個月讀取失敗時重算後可以重新載入）
   ATT_DIRTY=false;   // 存好了，解除未儲存提醒
+  if(calcFailed(wk,calced)){ attBtnIdle(b); toast(wm+' 工時已儲存，但薪資重新計算沒有完成，金額還是舊的所以先不顯示。請按「重新計算」，成功後才能匯出、列印或鎖定',true); return; }
   b.classList.add('done'); b.textContent='✓ 存檔完成';
-  toast(ym()+' 工時已儲存（'+r.count+' 人）');
+  toast(wm+' 工時已儲存（'+r.count+' 人）');
   setTimeout(()=>attBtnIdle(b),1800);
 }
 function attClearConfirm(m){ return '清除 '+m+' 這家門市全部的手填資料？\n\n會一起刪掉：手填的時數與假別、自訂加薪、自訂扣款、本月時薪、本月宿舍費、全勤津貼與餐費勾選、手填的跨店支援。時數會還原成打卡歸集的值。\n\n2026-12 起：清除後，自訂加薪、扣款會回到「沿用上個月」，不是變成 0。要讓某位同仁這個月沒有，請按他那一格的「本月不沿用」。\n\n只想讓某位同仁的時數跟回打卡，請改按該同仁的「改回打卡」。\n（只影響目前門市，其他門市不受影響）'; }
@@ -1806,6 +1829,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     if(r.run){setResults(r.run.results||[],STORE);STATUS=r.run.status||'draft'} else {RESULTS=[];STATUS='draft'}   // 上面已 STORE=r.store：這份結果屬於 STORE
     ELEC_STALE=(!!r.elec_stale||!!ELEC_PEND[reqKey])&&STATUS!=='final'; if(ELEC_STALE) RESULTS=[];   // 這個店月的名單存檔／存後重算還沒確認：一樣不顯示舊數字
     CARRY_STALE=!!r.carry_stale&&STATUS!=='final'; if(CARRY_STALE){RESULTS=[];CARRY=null}   // 沿用值是舊的：不顯示舊數字與舊清單（匯出、列印、薪資單都看 RESULTS；鎖定另擋）
+    CALC_STALE=!!CALC_PEND[reqKey]&&STATUS!=='final'&&!r.carry_recalc; if(CALC_STALE){RESULTS=[];CARRY=null} else delete CALC_PEND[reqKey];   // 存過、還沒重算成功的店月：讀回來的草稿仍是舊金額，不顯示（後端這次已自動重算過就解除）
     // （原本這裡有「後端重算過就丟掉開頁預抓的趨勢」：預抓拿掉後趨勢一律在月資料套用之後才抓，不會比重算舊）
     HOLEMP=Array.isArray(r.hol_emp)?r.hol_emp:[]; HOLEMP_OTHER=Array.isArray(r.hol_emp_other_dates)?r.hol_emp_other_dates:[]; ELEC_DAYS=Array.isArray(r.elec_vote_days)?r.elec_vote_days.map(String):null; ELEC_KEY=STORE+'|'+ym(); renderElec();   // ELEC_DAYS＝本月投票日（後端 PAY_ELEC_VOTE_DAYS，唯一來源）；舊後端沒帶＝null（不顯示說明、不跳確認框）   // 選舉假名單隨門市、月份、鎖定狀態重畫
     ASOF=r.asof||null;
@@ -1850,8 +1874,9 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
   try{
     const reqKey=STORE+'|'+ym();
     const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(attQtrStop(cb[1])) return false;   // 未存的時數不合規則：不重算、不寫草稿（外部審查第二輪擋項 2）
+    const pend=typeof CALC_PEND!=='undefined'?CALC_PEND[reqKey]:0;   // typeof：既有測試只抽 doCalc 出來跑
     const r=await wpost('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]),{noToast:true});
-    if(STORE+'|'+ym()!==reqKey) return false;   // 等回應時切到別家店／別個月：不套用（Codex 複審 S5）
+    if(STORE+'|'+ym()!==reqKey){ if(r&&r.ok&&pend) calcDone(reqKey,pend); return false; }   // 等回應時切到別家店／別個月：不套用（Codex 複審 S5）
     if(ELEC_PEND[reqKey]&&ELEC_PEND[reqKey]!==pendSeq) return false;   // 這個店月的名單存檔／存後重算還沒確認：這份可能是舊名單算的，不套用（Codex 第四、五次）
     if(!r.ok){
       // 紅字天數那格空白／不是數字（F17，2026-11-19）：對話框講清楚哪個月、怎麼補，不只閃一下提示
@@ -1863,7 +1888,7 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
     if(LOAD_INFLIGHT&&LOAD_INFLIGHT.key===reqKey) MON_UNSURE[reqKey]=1;   // 有月資料在路上：重讀套用成功前匯出、鎖定先擋
     if(pendSeq&&ELEC_PEND[reqKey]===pendSeq) delete ELEC_PEND[reqKey];   // 該店月存後重算成功（序號相符）才解除
     elecBtns();
-    setResults(r.results,STORE);STATUS='draft';CFG=r.config||CFG;COST_SNAP=null;ELEC_STALE=false;CARRY_STALE=false;   // 上面已確認 STORE+'|'+ym() 仍是發出時的店月：這份結果屬於 STORE
+    setResults(r.results,STORE);STATUS='draft';CFG=r.config||CFG;COST_SNAP=null;ELEC_STALE=false;CARRY_STALE=false;if(pend) calcDone(reqKey,pend);   // 上面已確認 STORE+'|'+ym() 仍是發出時的店月：這份結果屬於 STORE
     asofFromCalc(r);
     CARRY=r.custom_carry||null;
     NOT_IN_PAY=r.not_in_payroll||[];
@@ -2374,7 +2399,7 @@ function renderRun(){
   if(typeof renderCarry==='function') renderCarry();
   const MANUAL_H=STATUS==='final'?[]:manualHourIds();
   const t=$('runTbl');
-  if(!RESULTS.length){t.innerHTML='<tr><td style="text-align:center;padding:34px;color:#8a817a">'+(ELEC_STALE?'<b class="bad">名單已儲存，但重新計算沒有完成，請再按一次「重新計算」</b>':(typeof CARRY_STALE!=='undefined'&&CARRY_STALE)?'<b class="bad">'+CARRY_STALE_MSG+'</b>':(ASOF&&ASOF.day1)?'今天是 1 號，明天開始有本月的數字':'按「重新計算」產生本月薪資')+'</td></tr>';
+  if(!RESULTS.length){t.innerHTML='<tr><td style="text-align:center;padding:34px;color:#8a817a">'+(ELEC_STALE?'<b class="bad">名單已儲存，但重新計算沒有完成，請再按一次「重新計算」</b>':(typeof CARRY_STALE!=='undefined'&&CARRY_STALE)?'<b class="bad">'+CARRY_STALE_MSG+'</b>':(typeof CALC_STALE!=='undefined'&&CALC_STALE)?'<b class="bad">'+CALC_STALE_MSG+'</b>':(ASOF&&ASOF.day1)?'今天是 1 號，明天開始有本月的數字':'按「重新計算」產生本月薪資')+'</td></tr>';
     { const mb0=$('runMob'); if(mb0) mb0.innerHTML=''; }
     renderOtInfo(t); return}   // 還沒算也要看得到「工號對不到名冊」
   let h=`<thead><tr><th class="l">同仁</th>
@@ -2588,6 +2613,7 @@ async function toggleLock(){
   if(lock&&ASOF){ alert(ym()+' 還沒過完，現在的數字只算到昨天，不能鎖定。\n請等這個月過完、數字變成整月之後再鎖定。'); return; }
   if(lock&&attQtrStop(attCalcBody(CALC_INPUTS())[1])) return;   // 畫面未存的時數不合規則：不鎖（外部審查第二輪擋項 2）
   if(lock&&typeof CARRY_STALE!=='undefined'&&CARRY_STALE){ toast(CARRY_STALE_MSG,true); return; }   // 沿用值是舊的（後端鎖定前重算比對也會擋 stale_run）
+  if(lock&&typeof CALC_STALE!=='undefined'&&CALC_STALE){ toast(CALC_STALE_MSG,true); return; }   // 存過但還沒重算成功：畫面上沒有數字可看，不鎖
   /* 自訂加扣沿用上個月（2026-12-28）：鎖定前先給會計看本月沿用清單，按確定才送出並帶清單指紋；後端指紋對不上會再回一次最新清單（carry_confirm）。
      typeof：既有測試只抽 toggleLock 出來跑，沒有這幾個變數。 */
   const crOk=toggleLock.carry; toggleLock.carry=null;
@@ -2658,7 +2684,7 @@ async function toggleLock(){
     else if(r.ok){STATUS=r.status;COST_SNAP=(lock&&r.cost_snap)||null;vClear();renderRun();renderElec();toast(lock?'已鎖定':'已解鎖'); if(!lock&&STORE+'|'+ym()===lockKey) await loadMonth();}   // 解鎖成功也重讀（跟鎖定一樣以後端為準，2026-11-23）
     // 補休帳是負的不能鎖定（2026-11-01）：名單可能好幾行，用對話框列清楚
     else if(lock&&(r.error==='comp_negative'||r.error==='comp_over'||r.error==='ot_form_missing'||r.error==='sched_missing'||r.error==='unapproved'||r.error==='leave_mismatch'||r.error==='dup_xacct'||r.error==='dup_xacct_check_failed')) alert(r.message);
-    else if(lock&&r.error==='stale_run'){ alert(r.message+'\n\n按確定後系統會自動重新計算，請看過新數字再按一次鎖定。'); await doCalcAfterLoad(lockKey); }
+    else if(lock&&r.error==='stale_run'){ alert(r.message+'\n\n按確定後系統會自動重新計算，請看過新數字再按一次鎖定。'); if(typeof calcPend==='function') calcPend(lockKey); await doCalcAfterLoad(lockKey); }   // calcPend：後端說這份過期了，重算成功前不顯示、不匯出
     // 健保扣款跟上個月已鎖定的不同（Codex 2026-12-11 擋項①：轉換只改一欄會多扣或少扣）：列出每人上月→本月，按確定才帶指紋再鎖一次；取消＝不鎖
     else if(lock&&r.error==='health_changed'){ if(typeof confirm==='function'&&confirm(r.message+'\n\n按「確定」＝這些變動是對的，照這個數字鎖定；按「取消」＝先不鎖。')) again={key:lockKey,sig:String(r.sig||''),carry:crSig}; }
     // 沿用清單跟畫面上那份不同（或畫面沒有清單）：後端回最新的一份，看過按確定再鎖一次；健保已確認過的一起帶回去
@@ -2724,10 +2750,25 @@ const AF=[['hours','本店核定時數'],['extra_ot','額外加班 H'],['persona
    後端是正本（Payroll.gs payCarryMap_）：沒有自己值的那一邊，讀進來就是上個月的值，A._carry＝{from, add?, ded?, err?} 說明哪一邊是沿用的。
    畫面只做三件事：標「沿用上月」、改了就說改了、「本月不沿用」清掉並記 A._own（存檔後之後的月份也不再帶）。 */
 const carryMd=m=>(+String(m).slice(5,7))+' 月';
-function carrySame(A,g){
-  const L=(g==='ded'?[[A.custom_ded_label,A.custom_ded_amt]]:[[A.custom_add_label,A.custom_add_amt]].concat((A.custom_add_more||[]).map(x=>[x.label,x.amt])))
+function customList(A,g){
+  A=A||{};
+  return (g==='ded'?[[A.custom_ded_label,A.custom_ded_amt]]:[[A.custom_add_label,A.custom_add_amt]].concat((A.custom_add_more||[]).map(x=>[(x||{}).label,(x||{}).amt])))
     .map(x=>[String(x[0]==null?'':x[0]),n(x[1])]).filter(x=>x[0].trim()||x[1]);
-  return JSON.stringify(L)===JSON.stringify((A._carry||{})[g]||[]);
+}
+function carrySame(A,g){ return JSON.stringify(customList(A,g))===JSON.stringify((A._carry||{})[g]||[]); }
+/** 自訂加薪（add）／扣款（ded）哪一邊真的改過（跟讀進來時不同，或按過「本月不沿用」）：{工號:['add','ded']}，沒改過的人不列。
+    計算、鎖定、儲存都帶給後端；沒列的那一邊後端一律用它自己現在的值——開著的舊畫面送回來的舊沿用值不會被當成手改（外部審查 2026-12-28 第 1 條） */
+function customEditMap(att){
+  const out={};
+  Object.keys(att||{}).forEach(id=>{
+    const A=att[id]||{}, A0=ATT0[id]||{}, L=['add','ded'].filter(g=>(A._own||[]).indexOf(g)>=0||JSON.stringify(customList(A,g))!==JSON.stringify(customList(A0,g)));
+    if(L.length) out[id]=L;
+  });
+  return out;
+}
+function customCopy(to,from,g){
+  if(g==='ded'){ to.custom_ded_label=from.custom_ded_label||''; to.custom_ded_amt=n(from.custom_ded_amt); }
+  else { to.custom_add_label=from.custom_add_label||''; to.custom_add_amt=n(from.custom_add_amt); to.custom_add_more=attClone(from.custom_add_more||[]); }
 }
 function carryTagHtml(id,A,g){
   const K=A._carry||{}, own=(A._own||[]).indexOf(g)>=0;
@@ -2748,8 +2789,18 @@ function carryOff(id,g){
   markAttDirty(); renderAtt();
 }
 /** 存完之後哪幾邊還是沿用上個月（後端回的 carry；沒有＝都不是了） */
-function carryAfterSave(carry){
-  [ATT,ATT0].forEach(T=>Object.keys(T).forEach(id=>{ const o=T[id]; if(!o) return; delete o._own; if(carry&&carry[id]) o._carry=attClone(carry[id]); else delete o._carry; }));
+function carryAfterSave(carry,sent,ced){   // sent＝送出當下的內容、ced＝這次送出時改過哪一邊；都沒給＝只換標示
+  Object.keys(Object.assign({},ATT,ATT0)).forEach(id=>{
+    const A=ATT[id], A0=ATT0[id], K=(carry||{})[id], was=((A0||A||{})._carry)||{}, own=((sent||{})[id]||{})._own||[];
+    // 這次沒改過的那一邊：上個月的數字在開頁後改過 → 格子換成後端現在沿用的值（還在編輯的不動）
+    if(sent&&A&&A0) ['add','ded'].forEach(g=>{
+      if(((ced||{})[id]||[]).indexOf(g)>=0||(!was[g]&&!(K&&K[g]))) return;
+      const L=(K&&K[g])||[], S=JSON.stringify; if(S(customList(A0,g))===S(L)||S(customList(A,g))!==S(customList(A0,g))) return;
+      const v=g==='ded'?{custom_ded_label:(L[0]||[''])[0],custom_ded_amt:(L[0]||['',0])[1]}:{custom_add_label:(L[0]||[''])[0],custom_add_amt:(L[0]||['',0])[1],custom_add_more:L.slice(1).map(x=>({label:x[0],amt:x[1]}))};
+      customCopy(A,v,g); customCopy(A0,v,g);
+    });
+    [A,A0].forEach(o=>{ if(!o) return; const left=o===A&&sent?(o._own||[]).filter(g=>own.indexOf(g)<0):[]; if(left.length) o._own=left; else delete o._own; if(K) o._carry=attClone(K); else delete o._carry; });
+  });
 }
 /** 薪資計算頁「本月沿用清單」：誰、哪些項目、金額（鎖定前要看過） */
 function carryPart(x){
@@ -2760,7 +2811,7 @@ function renderCarry(){
   const el=$('carryBox'); if(!el) return;
   const C=CARRY; if(!C||!RESULTS.length){ el.innerHTML=''; return; }
   const out=[];
-  if((C.errors||[]).length) out.push(`<div class="asof-w"><b>自訂加薪讀不出來，金額沒有算進去，不能鎖定：</b><ul style="margin:4px 0 0;padding-left:20px">${C.errors.map(x=>`<li>${esc(x.name)}：${esc(x.message)}</li>`).join('')}</ul>請到「出勤資料」填這個月的自訂加薪，沒有就按「本月不沿用」，再儲存。</div>`);
+  if((C.errors||[]).length) out.push(`<div class="asof-w"><b>自訂加薪／扣款讀不出來，金額沒有算進去，不能鎖定：</b><ul style="margin:4px 0 0;padding-left:20px">${C.errors.map(x=>`<li>${esc(x.name)}：${esc(x.message)}</li>`).join('')}</ul>上個月壞掉的：請到「出勤資料」填這個月的，沒有就按「本月不沿用」，再儲存。這個月自己壞掉的：請資訊部修好試算表那一格。</div>`);
   if((C.list||[]).length) out.push(`<div class="asof-b"><div class="asof-row"><b>本月沿用清單：</b><span class="asof-s">${C.list.length} 位同仁的自訂加薪／扣款沿用上個月（${carryMd(C.from)}），已算進下面的金額。要改請到「出勤資料」。</span><button type="button" class="hint-btn" aria-expanded="false" onclick="carryToggle(this)">看清單 ›</button></div>`
     +`<div class="asof-full" hidden><ul style="margin:4px 0 0;padding-left:20px;line-height:1.8">${C.list.map(x=>`<li><b>${esc(x.name)}</b>：${carryPart(x)}</li>`).join('')}</ul></div></div>`);
   if((C.skipped||[]).length) out.push(`<div class="asof-b"><b>上個月有自訂加扣、這個月沒有帶</b>（到職日晚於上個月底，當成不是同一個人的）：${C.skipped.map(x=>esc(x.name)+'（到職 '+esc(x.hire_date)+'；'+carryPart(x)+'）').join('、')}。如果要給，請到「出勤資料」自己填。</div>`);
@@ -2871,7 +2922,7 @@ function renderAtt(){
     // 自訂加薪／扣款：名稱自填＋金額，逐月存於 payroll_input
     // 2026-10-10 起可多筆：第一筆照舊存 custom_add_label/amt，第二筆以後存 custom_add_more（JSON）
     h+=`<td>${customAddCell(e.emp_id,A)}</td>`;
-    h+=`<td>${carryCell(e.emp_id,A,'ded')}<div style="display:flex;gap:5px;min-width:190px">
+    h+=A.custom_ded_error?`<td><span style="color:#c0392b;font-weight:800" title="試算表裡的自訂扣款格式壞了（${esc(A.custom_ded_error)}），請聯絡資訊部修正後再儲存">⚠ 讀取失敗</span></td>`:`<td>${carryCell(e.emp_id,A,'ded')}<div style="display:flex;gap:5px;min-width:190px">
       <input type="text" placeholder="名稱" value="${esc(A.custom_ded_label||'')}" style="min-width:calc(90px * var(--fz))"
         onchange="ATT[${jsa(e.emp_id)}].custom_ded_label=this.value;carryTag(${jsa(e.emp_id)},'ded')">
       <input type="number" placeholder="金額" value="${esc(n(A.custom_ded_amt)||'')}" style="min-width:calc(80px * var(--fz))"
@@ -3567,7 +3618,8 @@ async function saveBonus(btn){
     const r=await wpost('payroll_bonus_set',{ym:ym(),store:STORE,bonuses:BONUS});
     if(!r.ok){toast('儲存失敗：'+(r.message||r.error||''),true);return false}
     writeFence(bKey);   // 寫入柵欄（成功時）
-    await doCalcAfterLoad(bKey);   // 背景讀取在跑時等它結束再算（2026-11-23）
+    calcPend(bKey);   // 重算成功前不顯示舊金額（同儲存工時）
+    if(calcFailed(bKey,await doCalcAfterLoad(bKey))){ toast('獎金已儲存，但薪資重新計算沒有完成，金額還是舊的所以先不顯示。請按「重新計算」，成功後才能匯出、列印或鎖定',true); return false; }   // 背景讀取在跑時等它結束再算（2026-11-23）
     toast('獎金已儲存（'+r.count+' 筆）');return true;
   });
 }
@@ -3912,12 +3964,15 @@ async function supDecide(emp,code,choice,autoH,btn){
   if(dataStop(attForeign(),ATT_FOREIGN_MSG)) return;   // 差異清單是別的店月讀來的（這個月讀取失敗）：不送（2026-11-23）
   if(!confirmLeaveAtt(choice==='auto'?'改成打卡值':'保留手填')) return;
   if(btn) btn.disabled=true;
+  const dk=STORE+'|'+ym();
   const r=await wpost('payroll_support_decide',{ym:ym(),emp_id:emp,code,choice,auto_h:autoH});
   if(!r.ok&&r.error==='no_row'){ toast(supEmpName(emp)+' 這位同仁沒有手填資料，不用決定'); await loadMonth(); return; }
   if(!r.ok){ if(btn) btn.disabled=false; if(!r.message) toast('處理失敗：'+(r.error||''),true); return; }
   ATT_KEY='';   // 規則三：後端剛改了手填列；重讀成功前出勤表單視同沒讀到
   toast(supEmpName(emp)+' '+supStoreName(code)+'：'+(choice==='auto'?'已改成打卡值':'已保留手填'));
+  if(r.recalc===false) calcPend(dk);   // 已存、但後端存後重算沒成功：重讀回來的草稿是舊金額，不顯示（同儲存工時）
   await loadMonth();
+  if(r.recalc===false&&CALC_PEND[dk]) toast(CALC_STALE_MSG,true);
 }
 function supToggleDays(emp,code){ const k=emp+'|'+code; SUP_OPEN[k]=!SUP_OPEN[k]; renderSup(); }
 function supDaysHtml(emp,code){
@@ -4917,7 +4972,7 @@ function renderCfg(){
    四顆儲存按鈕全部報錯（2026-09-19 修）。它們跟紅字天數無關，所以放在紅字天數區塊外面；
    tests/page-handlers.test.js 會檢查頁面上每一個按鈕呼叫的函式都還存在。 */
 async function setMode(k,v){if(loadingStop()) return;if(dataStop(CFG_ST!==STORE,SAVE_UNSURE_MSG)) return;const mKey=STORE+'|'+ym();CFG[k]=v;writeFence(mKey);const r=await wpost('payroll_config_set',{config:CFG});
-  if(r.ok){writeFence(mKey);CFG=r.config||CFG;renderCfg();if(RESULTS.length)doCalcAfterLoad(mKey)}}
+  if(r.ok){writeFence(mKey);CFG=r.config||CFG;renderCfg();if(RESULTS.length||CALC_STALE){calcPend(mKey);if(calcFailed(mKey,await doCalcAfterLoad(mKey)))toast(CALC_STALE_MSG,true)}}}
 /* 每張卡的欄位與範圍勾選（各卡獨立，不互相連動） */
 const CFG_CARDS={cfg:{own:'cfgOwn',scope:'cfgScope',keys:()=>CF.map(x=>x[0])},
   att:{own:'attOwn',scope:'attScope',keys:()=>CF_ATTEND.concat(CF_ATTEND_SELECT,CF_ATTEND_TEXT).map(x=>x[0])},
