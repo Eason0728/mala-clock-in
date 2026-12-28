@@ -1,6 +1,8 @@
 /**
  * 自訂加薪／扣款每月沿用——外部審查（Codex 2026-12-28 第 1 輪）7 條的重現與回歸（設計 docs/decisions/0007）。
  *   R1 開著的舊畫面：上個月被改過之後，原樣送回的舊沿用值不可當成「當月手改」（計算、鎖定、不帶版本的存檔三條路都測）
+ *      （第 2 輪起改成比指紋：來源變過就整包不收、請人重新整理。R1-1～3、7、8、13、14 原本驗「自動換成新的來源值」，
+ *        現在驗「舊畫面不收、舊金額不算不鎖 → 重新開頁後是新的來源值」，要防的事情一樣）
  *   R2 PAY_ATT_FW_FROM 任何允許值：按「本月不沿用」都存得進去
  *   R3 金額壞值（"900oops"、"oops"、缺金額、元素不是物件…）：不歸零、不沿用、報錯、擋鎖定；送進來的壞值不寫
  *   R4 存檔成功、重算失敗：不說完成、舊金額不留在畫面（匯出、列印、鎖定都擋）
@@ -22,59 +24,10 @@ const ROOT = path.join(__dirname, '..');
 const HTML = fs.readFileSync(path.join(ROOT, 'payroll.html'), 'utf8');
 const BASE = '8710df3';   // 上線中的版本（沒有沿用功能）＝整版退回會回到的程式
 const ST = 'SSLGF';
-const E = (id, o) => ftEmp(Object.assign({ emp_id: id, name: '代號' + id }, o || {}));
-const row = (ym, emp, o) => Object.assign({ ym, emp_id: emp, store: ST, hours: '', extra_ot: 0, personal_h: '', sick_h: '', menstrual_h: '', disaster_h: '', annual_h: '', deduct_days: '', work_days: '', holiday_h: '',
-  wage_override: 0, dorm_override: '', meal_on: 0, full_attend: 0, support: '[]', updated_at: 't', hours_manual: '2', custom_add_label: '', custom_add_amt: 0, custom_add_more: '[]', custom_ded_label: '', custom_ded_amt: 0 }, o || {});
-const ADD = { custom_add_label: '津貼', custom_add_amt: 1000 };
-const HOL = ['2026-10', '2026-11', '2026-12', '2027-01', '2027-02'].map((ym) => ({ ym, red_days: 9, dates: '', note: '', store: '' }));
-function env(o) {
-  o = o || {};
-  const s = load({ today: '2027-01-05', payrollSrc: o.src, data: { master: J(o.master || [E('E1'), E('E2')]), input: J(o.input || []), run: J(o.run || []), item: J(o.item || []), holiday: J(HOL), config: [], bonus: [], audit: [], leave_type: [], leave_span: [], leave_event: [], xmap: [], cost_snapshot: [],
-    store: [{ code: ST, name: '甲店', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: 'sxl' }, { code: 'SSLHQ', name: '乙店', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: 'sxl' }] }, clock: o.clock || {} });
-  vm.runInContext("CONFIG.ADMIN_KEY='k'; currentYmTaipei = function () { return __TODAY.slice(0,7); }; payHolidaySync = function () { return {}; }; payReadNoCreate_ = function (k) { return payRead(k); };", s);
-  if ('fw' in o) vm.runInContext('PAY_ATT_FW_FROM = ' + JSON.stringify(o.fw) + ';', s);
-  s.post = (act, b) => { vm.runInContext('PAY_SF_READ_BAD = {};', s); 
-    try { return J(s.call('PAYROLL_HANDLERS.' + act, Object.assign({ admin_key: 'k', store: ST }, J(b || {})))); } catch (e) { return { ok: false, error: 'THROW ' + e.message }; } };
-  s.rows = (ym, emp) => s.__DATA.input.filter((r) => r.ym === ym && (!emp || r.emp_id === emp));
-  s.nov = (emp) => s.rows('2026-11', emp || 'E1')[0];
-  return s;
-}
-const lines = (r) => r.earn.filter((x) => x.item_key === 'custom_add').map((x) => [x.item_label, x.amount]).concat(r.ded.filter((x) => x.item_key === 'custom_ded').map((x) => ['扣' + x.item_label, x.amount]));
-const draft = (s, emp, ym) => s.__DATA.item.filter((x) => x.ym === (ym || '2026-12') && x.emp_id === (emp || 'E1') && /^custom_/.test(x.item_key)).map((x) => [(x.item_key === 'custom_ded' ? '扣' : '') + x.item_label, x.amount]);
-
-/* ── 瀏覽器：payroll.html 真的函式 ── */
-function fnSrc(name, html) {
-  const m = new RegExp('(?:async\\s+)?function\\s+' + name + '\\s*\\(').exec(html || HTML);
-  if (!m) return '';
-  let d = 0, h = html || HTML, j = h.indexOf('{', m.index);
-  for (; j < h.length; j++) { if (h[j] === '{') d++; else if (h[j] === '}' && --d === 0) break; }
-  return h.slice(m.index, j + 1);
-}
-const line = (head) => { const i = HTML.indexOf(head); if (i < 0) return ''; return HTML.slice(i, HTML.indexOf('\n', i)).replace(/^(const|let) /, 'var '); };
-function browser(s, ym) {
-  const log = { toasts: [], posts: [], alerts: [], bad: [] };
-  const btn = () => ({ disabled: false, textContent: '', title: '', classList: { add(x) { log.done = x; }, remove() { log.done = ''; } } });
-  const els = { saveAttBtn: btn(), lockBtn: btn() };
-  const c = vm.createContext({ console: { warn() {} }, setTimeout: () => 0, setInterval: () => 1, clearInterval() {}, log, $: (id) => els[id] || null, ym: () => c.__ym, __ym: ym || '2026-12', STORE: ST, XSUP_FROM: '2026-11',
-    STATUS: 'draft', RESULTS: [], ATT: {}, ATT0: {}, ATT_FMT: 0, ATT_VER: '', ATT_DIRTY: false, ATT_KEY: '', MASTER: [], CARRY: null, CARRY_STALE: false, ELEC_STALE: false, CFG: {}, CFG_ST: '', renderCfg() {}, confirmLeaveAtt: () => true, supEmpName: (x) => x, supStoreName: (x) => x, ASOF: null, COST_SNAP: null, STORE_LIST: [], BONUS: [], BONUS_KEY: '',
-    RES_GEN: {}, ELEC_PEND: {}, MON_UNSURE: {}, LOAD_INFLIGHT: null, LOCK_BUSY: false, BOOT_BUSY: 0, WRITING: 0, WRITE_WAITERS: [], LOAD_WAITERS: [], NOT_IN_PAY: [], ZERO_RATIO: [], LEAVE_MM: [], DUPX_ON: false, HOL_GAP: [], ATT_FOREIGN_MSG: 'F', SAVE_UNSURE_MSG: 'S',
-    toast: (t, bad) => { log.toasts.push([String(t), !!bad]); }, alert: (t) => log.alerts.push(String(t)), confirm: () => true, prompt: () => 'x',
-    markAttDirty() { c.ATT_DIRTY = true; }, setBusy() {}, renderAtt() {}, renderRun() {}, renderSlipSel() {}, renderElec() {}, elecBtns() {}, vClear() {}, vDrop() {}, scopeLimited: () => false, supCrossBlock: () => false, asofFromCalc() {}, lockBlockedBox: (e, m) => log.alerts.push(m), costTotals: () => ({}), costStable: () => ({}), costDetail: () => ({}),
-    setResults: (a) => { c.RESULTS = a || []; }, post: async (act, b) => { log.posts.push([act, J(b)]); if (c.__fail && c.__fail[act]) return J(c.__fail[act]); return s.post(act, b); } });
-  vm.runInContext([line('const n=v=>'), line('const supIsAuto='), line('const ATT_PUNCH_COLS='), line('const ATT_QTR_COLS='), line('const ATT_QTR_MAX='), line('const ATT_SUP_ALIAS='), line('const CALC_INPUTS '), line('const CARRY_STALE_MSG='), line('const CALC_STALE_MSG='), line('const CARRY_OK='), line('const carryMd='), line('let CALC_STALE='), "var nf=x=>String(x);"]
-    .concat(['writeFence', 'attBtnIdle', 'attForeign', 'bonusForeign', 'dataStop', 'readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeIdle', 'elecPending', 'monUnsure', 'monBlocked', 'attSendable', 'attClone', 'attFmtFrom', 'attFw', 'attLegacyRow', 'attIsManual', 'attFieldEdited', 'attQtrOk', 'attQtrBad', 'attSupKey', 'attSupQtrBad', 'attCalcBody', 'attQtrStop', 'attQtrCell', 'attQtrMsgCell', 'attQtrList', 'attHumanSet',
-      'attSavePayload', 'attAfterSave', 'attRevert', 'saveAtt', 'doCalc', 'doCalcAfterLoad', 'saveFX', 'saveBonus', 'toggleLock', 'carrySame', 'carryOff', 'carryAfterSave', 'carryAsk', 'customList', 'customEditMap', 'customCopy', 'supDecide', 'setMode', 'calcPend', 'calcDone', 'calcFailed'].map((f) => fnSrc(f))).join('\n'), c);
-  c.log = log; c.els = els;
-  /** 開頁：跟 loadMonth 套用回應的方式一樣（那幾行直接從 payroll.html 抓） */
-  const applyLines = ["if(r.run){setResults(r.run.results||[],STORE)", 'ELEC_STALE=(!!r.elec_stale', 'CARRY_STALE=!!r.carry_stale', 'CALC_STALE=!!CALC_PEND'].map((h) => { const i = HTML.indexOf(h); return i < 0 ? '' : HTML.slice(i, HTML.indexOf('\n', i)); }).join('\n');
-  c.loadMonth = async () => { const r = c.__r = s.post('payroll_month', { ym: c.__ym, att_fmt: 2 }); if (!r.ok) return false; c.CARRY = r.custom_carry || null; c.ATT = r.inputs || {}; c.attFmtFrom(r); c.ATT_DIRTY = false; c.MASTER = r.master; c.ATT_KEY = c.BONUS_KEY = ST + '|' + c.__ym;
-    vm.runInContext("(function(r,reqKey){" + applyLines + "\n})(__r,STORE+'|'+ym())", c); return true; };
-  c.edit = (emp, o) => { Object.assign(c.ATT[emp] = c.ATT[emp] || {}, o); c.ATT_DIRTY = true; };
-  c.last = () => log.toasts[log.toasts.length - 1] || ['', false];
-  c.shown = (emp) => { const r = c.RESULTS.find((x) => x.emp_id === (emp || 'E1')); return r ? lines(r) : null; };
-  return c;
-}
+const { E, row, ADD, HOL, env, lines, draft, browser, withCustom } = require('./helpers/custom-carry-page');
 const RE_RELOAD = /重新整理/;
+/** 剛開頁的現行薪資頁送的格式 */
+const pg = (s, act, b) => s.post(act, withCustom(s.post, act, b));
 
 (async () => {
 console.log('── R1 開著的舊畫面：上個月已經被改過 ──');
@@ -84,16 +37,19 @@ for (const fw of ['2026-11', '2027-01']) {
     const s = env({ fw, input: [row('2026-11', 'E1', ADD)] }), p = browser(s); await p.loadMonth();
     s.nov().custom_add_amt = 2000;
     p.edit('E1', { custom_ded_label: '制服', custom_ded_amt: 20 });
-    await p.doCalc();
-    eq([draft(s), p.shown()], [[['津貼', 2000], ['扣制服', 20]], [['津貼', 2000], ['扣制服', 20]]], 'R1-1 ' + lab + '沒動過的加薪照現在的上個月（2000）算，只有改過的扣款用畫面的');
+    const r1 = await p.doCalc();
+    eq([r1, draft(s), s.post('payroll_status', { ym: '2026-12' }).carry_stale, p.shown(), RE_RELOAD.test(p.last()[0])], [false, [['津貼', 1000]], true, null, true], 'R1-1 ' + lab + '舊畫面按重新計算 → 不算（開頁時的草稿標過期、不顯示），請人重新整理');
     const L = s.post('payroll_finalize', Object.assign({ ym: '2026-12', lock: true, inputs: p.ATT }, p.attCalcBody(p.ATT)[0]));
-    eq([L.error, (L.list || [])[0] && L.list[0].add], ['carry_confirm', [['津貼', 2000]]], 'R1-2 ' + lab + '直接鎖定 → 沿用清單是 2000，不會鎖進 1000');
+    eq([L.ok, RE_RELOAD.test(L.message)], [false, true], 'R1-2 ' + lab + '舊畫面直接鎖定 → 不鎖，不會鎖進 1000');
+    await p.loadMonth(); p.edit('E1', { custom_ded_label: '制服', custom_ded_amt: 20 }); await p.saveAtt();
+    eq([draft(s), p.shown(), pg(s, 'payroll_finalize', { ym: '2026-12', lock: true }).list[0].add], [[['津貼', 2000], ['扣制服', 20]], [['津貼', 2000], ['扣制服', 20]], [['津貼', 2000]]], 'R1-2 ' + lab + '重新整理、再改扣款 → 加薪 2000、扣款 20，沿用清單也是 2000');
   }
   { // 來源改成 0
     const s = env({ fw, input: [row('2026-11', 'E1', ADD)] }), p = browser(s); await p.loadMonth();
     Object.assign(s.nov(), { custom_add_label: '', custom_add_amt: 0 });
-    p.edit('E1', { custom_ded_label: '制服', custom_ded_amt: 20 }); await p.doCalc();
-    eq(draft(s), [['扣制服', 20]], 'R1-3 ' + lab + '上個月改成 0 → 沒動過的舊 1000 不可以算進去');
+    p.edit('E1', { custom_ded_label: '制服', custom_ded_amt: 20 }); const r3 = await p.doCalc(), d3 = draft(s);
+    await p.loadMonth(); p.edit('E1', { custom_ded_label: '制服', custom_ded_amt: 20 }); await p.doCalc();
+    eq([r3, d3, draft(s)], [false, [['津貼', 1000]], [['扣制服', 20]]], 'R1-3 ' + lab + '上個月改成 0 → 舊畫面不算（草稿沒動）；重新整理後舊 1000 不可以算進去');
   }
   { // 真的手改、而來源也變了：不猜，請人重新整理；草稿不動
     const s = env({ fw, input: [row('2026-11', 'E1', Object.assign({}, ADD, { custom_add_more: '[{"label":"計畫","amt":500}]' }))] }), p = browser(s); await p.loadMonth(); await p.doCalc();
@@ -108,9 +64,11 @@ for (const fw of ['2026-11', '2027-01']) {
   }
   { // 開頁時沒有沿用、之後上個月才補填：別的欄位有改也不可以把空白當成「清掉」
     const s = env({ fw, input: [row('2026-11', 'E1', { custom_ded_label: '制服', custom_ded_amt: 200 })] }), p = browser(s); await p.loadMonth();
-    Object.assign(s.nov(), ADD); p.edit('E1', { extra_ot: 1 }); await p.doCalc();
-    eq(draft(s), [['津貼', 1000], ['扣制服', 200]], 'R1-7 ' + lab + '開頁後上個月才補填加薪 → 照樣沿用（空白不是清掉）');
-    s.post('payroll_input_set', { ym: '2026-12', inputs: J(p.ATT), att_save: 1, custom_edit: p.customEditMap ? p.customEditMap(p.ATT) : undefined });
+    Object.assign(s.nov(), ADD); p.edit('E1', { extra_ot: 1 }); const r7 = await p.doCalc(), c7 = JSON.stringify(s.__DATA.input); await p.saveAtt();
+    eq([r7, JSON.stringify(s.__DATA.input) === c7], [false, true], 'R1-7 ' + lab + '開頁後上個月才補填加薪 → 舊畫面的空白不會被當成「清掉」：不算、不存');
+    await p.loadMonth(); p.edit('E1', { extra_ot: 1 }); await p.doCalc();
+    eq(draft(s), [['津貼', 1000], ['扣制服', 200]], 'R1-7 ' + lab + '重新整理後 → 照樣沿用');
+    eq(s.post('payroll_input_set', { ym: '2026-12', inputs: p.attStrip(p.ATT), att_save: 1, custom: p.customBody() }).ok, true, 'R1-8 ' + lab + '（前提）不帶版本的存檔有收');
     eq([(s.rows('2026-12', 'E1')[0] || {}).custom_own || '', lines(s.post('payroll_calc', { ym: '2026-12' }).results[0])], ['', [['津貼', 1000], ['扣制服', 200]]], 'R1-8 ' + lab + '不帶版本的存檔也一樣：沒動過的那一邊不記成當月作主');
   }
   { // 真的手改、來源沒變 → 照改的算（原本的行為不可以壞）
@@ -126,17 +84,18 @@ for (const fw of ['2026-11', '2027-01']) {
 }
 { // 自訂扣款改了還沒存、再按「改回打卡」：那個修改仍算改過
   const s = env({ input: [row('2026-11', 'E1', ADD), row('2026-12', 'E1', { hours: 10, hours_manual: '1' })] }), p = browser(s); await p.loadMonth();
-  p.edit('E1', { custom_add_amt: 700 }); p.ATT.E1._punch = p.ATT.E1._punch || {}; p.attRevert('E1');
-  eq(p.attCalcBody(p.ATT)[0].custom_edit, { E1: ['add'] }, 'R1-16 改了自訂加薪後按「改回打卡」→ 自訂加薪仍算改過，不會被丟掉');
+  p.edit('E1', { custom_add_amt: 700 }); const v16 = JSON.stringify(p.attCalcBody(p.ATT)[0].custom.by.E1.add); p.ATT.E1._punch = p.ATT.E1._punch || {}; p.attRevert('E1');
+  eq([JSON.stringify(p.attCalcBody(p.ATT)[0].custom.by.E1.add) === v16, /700/.test(v16)], [true, true], 'R1-16 改了自訂加薪後按「改回打卡」→ 自訂加薪仍算改過，不會被丟掉');
 }
-{ // 舊版頁面（不會送「我改過哪一邊」）：靠它送回來的沿用基準值 _carry 判
+{ // 舊版頁面（不送指紋）：第 2 輪起一律不收，不再靠它送回來的 _carry 猜
   const s = env({ input: [row('2026-11', 'E1', ADD)] }), i = s.post('payroll_inputs', { ym: '2026-12', att_fmt: 2 }).inputs;
-  s.nov().custom_add_amt = 2000; i.E1.custom_ded_label = '制服'; i.E1.custom_ded_amt = 20;
-  eq([s.post('payroll_calc', { ym: '2026-12', inputs: i }).ok, draft(s)], [true, [['津貼', 2000], ['扣制服', 20]]], 'R1-13 舊版頁面原樣送回舊的 1000 → 不當成手改');
-  s.post('payroll_input_set', { ym: '2026-12', inputs: i });
-  eq([s.rows('2026-12', 'E1')[0].custom_add_amt, s.rows('2026-12', 'E1')[0].custom_own], [0, '2026-12|E1|D'], 'R1-14 舊版頁面不帶版本的存檔 → 1000 不會被存成當月自己的');
-  i.E1.custom_add_amt = 1500; const c0 = JSON.stringify(s.__DATA.input), r = s.post('payroll_input_set', { ym: '2026-12', inputs: i });
-  eq([r.ok, r.error, JSON.stringify(s.__DATA.input) === c0], [false, 'att_conflict', true], 'R1-15 舊版頁面真的改過、來源也變了 → 不寫、請人重新整理');
+  s.nov().custom_add_amt = 2000; i.E1.custom_ded_label = '制服'; i.E1.custom_ded_amt = 20; const b4 = JSON.stringify(s.__DATA);
+  const a = s.post('payroll_calc', { ym: '2026-12', inputs: i });
+  eq([a.ok, RE_RELOAD.test(a.message), JSON.stringify(s.__DATA) === b4], [false, true, true], 'R1-13 舊版頁面原樣送回舊的 1000 → 不收、不寫草稿（不當成手改）');
+  const b = s.post('payroll_input_set', { ym: '2026-12', inputs: i });
+  eq([b.ok, RE_RELOAD.test(b.message), JSON.stringify(s.__DATA) === b4], [false, true, true], 'R1-14 舊版頁面不帶版本的存檔 → 不收，1000 不會被存成當月自己的');
+  i.E1.custom_add_amt = 1500; const r = s.post('payroll_input_set', { ym: '2026-12', inputs: i });
+  eq([r.ok, RE_RELOAD.test(r.message), JSON.stringify(s.__DATA) === b4], [false, true, true], 'R1-15 舊版頁面真的改過、來源也變了 → 不寫、請人重新整理');
 }
 
 console.log('── R2 PAY_ATT_FW_FROM 任何值：按「本月不沿用」都記得住 ──');
@@ -161,33 +120,34 @@ const BAD = { '900oops': { custom_add_more: '[{"label":"津貼","amt":"900oops"}
 for (const k of Object.keys(BAD)) {
   const s = env({ input: [row('2026-11', 'E1', Object.assign({ custom_ded_label: '制服', custom_ded_amt: 200 }, BAD[k]))] }), i = s.post('payroll_inputs', { ym: '2026-12', att_fmt: 2 });
   s.post('payroll_calc', { ym: '2026-12' });
-  const L = s.post('payroll_finalize', { ym: '2026-12', lock: true });
+  const L = pg(s, 'payroll_finalize', { ym: '2026-12', lock: true });
   eq([draft(s), !!((i.inputs.E1._carry || {}).err || {}).add, ((i.custom_carry || {}).errors || []).length, L.error], [[['扣制服', 200]], true, 1, 'custom_add_broken'], 'R3-1 上個月加薪壞值「' + k + '」→ 不沿用、有錯誤、擋鎖定；扣款照帶');
   const d = env({ input: [row('2026-12', 'E1', Object.assign({ custom_ded_label: '制服', custom_ded_amt: 200 }, BAD[k]))] }), i2 = d.post('payroll_inputs', { ym: '2026-12', att_fmt: 2 });
   d.post('payroll_calc', { ym: '2026-12' });
-  eq([draft(d), !!i2.inputs.E1.custom_add_more_error, d.post('payroll_finalize', { ym: '2026-12', lock: true }).error], [[['扣制服', 200]], true, 'custom_add_broken'], 'R3-2 當月自己的壞值「' + k + '」→ 不算 900、標錯、擋鎖定');
+  eq([draft(d), !!i2.inputs.E1.custom_add_more_error, pg(d, 'payroll_finalize', { ym: '2026-12', lock: true }).error], [[['扣制服', 200]], true, 'custom_add_broken'], 'R3-2 當月自己的壞值「' + k + '」→ 不算 900、標錯、擋鎖定');
 }
 for (const v of ['200oops', 'oops', true]) {
   const s = env({ input: [row('2026-11', 'E1', Object.assign({}, ADD, { custom_ded_label: '制服', custom_ded_amt: v }))] });
   s.post('payroll_calc', { ym: '2026-12' });
-  eq([draft(s), s.post('payroll_finalize', { ym: '2026-12', lock: true }).error], [[['津貼', 1000]], 'custom_add_broken'], 'R3-3 上個月扣款壞值 ' + JSON.stringify(v) + ' → 不沿用、擋鎖定；加薪照帶');
+  eq([draft(s), pg(s, 'payroll_finalize', { ym: '2026-12', lock: true }).error], [[['津貼', 1000]], 'custom_add_broken'], 'R3-3 上個月扣款壞值 ' + JSON.stringify(v) + ' → 不沿用、擋鎖定；加薪照帶');
   const d = env({ input: [row('2026-12', 'E1', { custom_ded_label: '制服', custom_ded_amt: v })] }), i = d.post('payroll_inputs', { ym: '2026-12', att_fmt: 2 }).inputs;
   d.post('payroll_calc', { ym: '2026-12' });
-  eq([draft(d), !!i.E1.custom_ded_error, d.post('payroll_finalize', { ym: '2026-12', lock: true }).error], [[], true, 'custom_add_broken'], 'R3-4 當月扣款壞值 ' + JSON.stringify(v) + ' → 標錯、擋鎖定');
+  eq([draft(d), !!i.E1.custom_ded_error, pg(d, 'payroll_finalize', { ym: '2026-12', lock: true }).error], [[], true, 'custom_add_broken'], 'R3-4 當月扣款壞值 ' + JSON.stringify(v) + ' → 標錯、擋鎖定');
   const p = browser(d); await p.loadMonth(); p.edit('E2', { extra_ot: 1 }); const b4 = JSON.stringify(d.__DATA.input); await p.saveAtt();
   eq([p.last()[1], JSON.stringify(d.__DATA.input) === b4], [true, true], 'R3-5 　畫面不讓存（不可以用 0 蓋掉原始資料）');
-  d.post('payroll_input_set', { ym: '2026-12', inputs: Object.assign({}, i, { E2: { extra_ot: 1 } }) });
-  eq(d.rows('2026-12', 'E1')[0].custom_ded_amt, v, 'R3-6 　不認得這個錯誤的舊頁面硬存 → 壞掉的原始資料留著，不變成 0');
+  const r6 = d.post('payroll_input_set', { ym: '2026-12', inputs: Object.assign({}, i, { E2: { extra_ot: 1 } }) }), r6b = pg(d, 'payroll_input_set', { ym: '2026-12', inputs: { E2: { extra_ot: 1 } } });
+  eq([r6.ok, r6b.ok, d.rows('2026-12', 'E1')[0].custom_ded_amt], [false, true, v], 'R3-6 　不認得這個錯誤的舊頁面硬存 → 不收；沒動到那一格的存檔 → 壞掉的原始資料留著，不變成 0');
 }
 { // 已鎖定的上個月：明細金額壞掉
   const s = env({ run: [{ ym: '2026-11', emp_id: 'E1', name: '代號E1', store: ST, status: 'final', gross: 1, deduction: 1, net: 1 }], item: [{ ym: '2026-11', emp_id: 'E1', store: ST, item_type: 'earning', item_key: 'custom_add', item_label: '津貼', qty: '', rate: '', amount: '900oops', source: 'auto' }] });
   s.post('payroll_calc', { ym: '2026-12' });
-  eq([draft(s), s.post('payroll_finalize', { ym: '2026-12', lock: true }).error], [[], 'custom_add_broken'], 'R3-7 上個月已鎖定、明細金額壞掉 → 不沿用 900、擋鎖定');
+  eq([draft(s), pg(s, 'payroll_finalize', { ym: '2026-12', lock: true }).error], [[], 'custom_add_broken'], 'R3-7 上個月已鎖定、明細金額壞掉 → 不沿用 900、擋鎖定');
 }
 { // 送進來的壞值：存檔、計算都不收
   const s = env({ input: [] }), b4 = JSON.stringify(s.__DATA);
   for (const x of [{ custom_add_amt: '900oops' }, { custom_ded_amt: 'oops' }, { custom_add_more: [{ label: 'a', amt: '900oops' }] }, { custom_add_more: 'x' }, { custom_add_more: [5] }]) {
-    const a = s.post('payroll_input_set', { ym: '2026-12', inputs: { E1: x } }), c = s.post('payroll_calc', { ym: '2026-12', inputs: { E1: x } });
+    const W = (act) => { const b = withCustom(s.post, act, { ym: '2026-12', inputs: { E1: Array.isArray(x.custom_add_more) && x.custom_add_more[0] !== 5 || !x.custom_add_more ? x : { custom_add_amt: 0 } } }); if (x.custom_add_more === 'x') b.custom.by.E1.add.v = 'x'; else if (x.custom_add_more && x.custom_add_more[0] === 5) b.custom.by.E1.add.v = [5]; return s.post(act, b); };
+    const a = W('payroll_input_set'), c = W('payroll_calc');
     eq([a.ok, a.error, c.ok, c.error, JSON.stringify(s.__DATA) === b4], [false, 'custom_bad', false, 'custom_bad', true], 'R3-8 送來 ' + JSON.stringify(x) + ' → 存檔、計算都拒絕、一格不寫');
   }
   const N = env({ input: [row('2026-11', 'E1', { custom_add_label: '津貼', custom_add_amt: '1,200', custom_add_more: '[{"label":"b","amt":"３００"},{"label":"c","amt":-50}]' })] });

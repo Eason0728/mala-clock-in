@@ -306,11 +306,11 @@ console.log('══ 3) 唯讀 ══');
   const BUILTIN = new Set(['String', 'Number', 'Object', 'Array', 'JSON', 'isFinite', 'Boolean', 'Date', 'isNaN']);
   const called = new Set();
   code.replace(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g, (m, id) => { if (!KW.has(id) && !BUILTIN.has(id) && !own.has(id)) called.add(id); return m; });
-  chk('  靜態：呼叫到的外部函式只有這幾支唯讀的', [...called].sort(), ['checkAdmin', 'getSS', 'nowTaipeiIso', 'payCarryMoreErr_', 'payCarryNow_', 'payCarryOn_', 'payDateStr', 'payNum', 'payStore', 'payTaipeiYmd_', 'todayTaipeiStr']);   // payStore：w3 的 emp_stores；payDateStr：w3 的 marriage_event（同 payLeaveEventMap 的日期讀法，純函式）   // r2 起不再用整張讀的 readSheetAsObjects（擋項三）
+  chk('  靜態：呼叫到的外部函式只有這幾支唯讀的', [...called].sort(), ['checkAdmin', 'getSS', 'nowTaipeiIso', 'payCarryErr_', 'payCarryMoreErr_', 'payCarryNow_', 'payCarryOn_', 'payDateStr', 'payNum', 'payStore', 'payTaipeiYmd_', 'todayTaipeiStr']);   // payStore：w3 的 emp_stores；payDateStr：w3 的 marriage_event（同 payLeaveEventMap 的日期讀法，純函式）   // r2 起不再用整張讀的 readSheetAsObjects（擋項三）
   /* w6（2026-12-28）：沿用判定跟計算端共用 payCarryNow_ 那幾支。它們只准從匯出傳進去的 rd 拿資料，本體也不准有寫入類呼叫 */
   const cA = GS.indexOf('function payCarryOn_('), cB = GS.indexOf('function payCarryApply_(', cA);   // 判定那一整段：payCarryOn_ 到 payCarryNow_（payCarryApply_ 之前）
   const carryCode = (cA > 0 && cB > cA ? GS.slice(cA, cB) : '找不到').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/'(?:[^'\\]|\\.)*'/g, "''");
-  chk('  靜態：匯出用的壞值判斷 payCarryMoreErr_ 也在這一段裡（下一條一起守：沒有寫入、不讀分頁）', /function payCarryMoreErr_\(/.test(carryCode), true);
+  chk('  靜態：匯出用的壞值判斷 payCarryMoreErr_、payCarryErr_ 也在這一段裡（下一條一起守：沒有寫入、不讀分頁）', /function payCarryMoreErr_\(/.test(carryCode) && /function payCarryErr_\(/.test(carryCode), true);
   chk('  靜態：w6 共用的沿用判定函式都在、沒有寫入類呼叫、不直接讀分頁（只有「沒傳 rd 才用 payRead」兩處）', [!/function payCarryMap_\(/.test(carryCode) || !/function payCarryNow_\(/.test(carryCode), (carryCode.match(BAD) || [null])[0], (carryCode.match(/payRead\b/g) || []).length, (carryCode.match(/rd \|\| payRead\b/g) || []).length], [false, null, 2, 2]);
 }
 

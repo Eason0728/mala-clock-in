@@ -123,7 +123,7 @@ function front(html, isNew) {
     parts.push(grabLine(html, 'const ATT_PUNCH_COLS='), 'var ATT0={}, ATT_FMT=0, ATT_VER="";', grabFn(html, 'function attClone(o)'),
       grabFn(html, 'function attFmtFrom(r)'), grabFn(html, 'function attFw()'), grabFn(html, 'function attLegacyRow(A)'),
       grabFn(html, 'function attIsManual(A,k)'), grabFn(html, 'function attFieldEdited(A,A0,k)'), grabFn(html, 'function attHumanSet(A)'),
-      grabFn(html, 'function attSavePayload(att,att0)'), grabFn(html, 'function attAfterSave(sent,ver)'), grabFn(html, 'function attRevert(id)'), grabFn(html, 'function customList(A,g)'), grabFn(html, 'function customEditMap(att)'), grabFn(html, 'function customCopy(to,from,g)'));
+      grabFn(html, 'function attSavePayload(att,att0)'), grabFn(html, 'function attAfterSave(sent,ver)'), grabFn(html, 'function attRevert(id)'), grabFn(html, 'function customOn()'), 'var CUST0=null, CUST={};');
     if (html.indexOf('function attQtrOk(v)') >= 0) parts.push(grabLine(html, 'const supIsAuto='), grabLine(html, 'const ATT_QTR_COLS='), grabLine(html, 'const ATT_QTR_MAX='), grabFn(html, 'function attQtrOk(v)'), grabFn(html, 'function attQtrBad(A,A0,k)'),
       (html.indexOf('const ATT_SUP_ALIAS=') >= 0 ? grabLine(html, 'const ATT_SUP_ALIAS=') : ''), grabFn(html, 'function attSupKey(x)'), grabFn(html, 'function attSupQtrBad(A,A0)'), grabFn(html, 'function attCalcBody(ci)'), grabFn(html, 'function attQtrStop(qb)'), grabFn(html, 'function attQtrCell(id,label,v)'),
       grabFn(html, 'function attQtrMsgCell(id,k)'), grabFn(html, 'function attQtrHint(id,k)'), grabFn(html, 'function attQtrList(att,att0)'));

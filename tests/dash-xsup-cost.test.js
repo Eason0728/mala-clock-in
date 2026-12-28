@@ -201,7 +201,7 @@ const ELEC = (st, ids) => (ids || ['E-' + st]).map((id) => ({ ym: M, date: '2026
   const D12 = '2026-12', K = { from: '2026-11', add: [['開店加給', 1000]] };
   const w = (carry, lock) => load(world({ [D12]: { AAA: { lock: 1, sup: [X('AAA', 'BBB', 4)] }, BBB: { lock, sup: [X('BBB', 'AAA', 10)] }, CCC: { lock: 1, sup: [X('CCC', 'BBB', 7.6)] }, HQ: { lock: 1 } } }, { patch: (D) => {
     D.input = [{ ym: '2026-11', store: 'BBB', emp_id: 'E-BBB', custom_add_label: '開店加給', custom_add_amt: 1000 }];
-    const r = D.run.find((x) => x.store === 'BBB'), o = JSON.parse(r.ot_info); if (carry) o.carry = carry; r.ot_info = S(o); } }));
+    const r = D.run.find((x) => x.store === 'BBB'), o = JSON.parse(r.ot_info); if (carry) { o.carry = carry; D.item = (D.item || []).concat([{ ym: D12, store: 'BBB', emp_id: r.emp_id, item_type: 'earning', item_key: 'custom_add', item_label: '開店加給', amount: 1000, source: 'auto' }]); } r.ot_info = S(o); } }));   // 真的草稿一定有對應的明細列
   const good = w(K), bad = w(null), fin = w(null, 1);
   chk('沿用值是新的：乙的 2,500 照加、沒有 nodata', [good.row('AAA', D12).xsup.in, good.row('AAA', D12).xsup.nodata, good.row('BBB', D12).has], [2500, [], true]);
   chk('沿用值過期：甲不加乙的 2,500、列 carry、本店請款 1,000 已扣', [bad.row('AAA', D12).xsup.in, bad.row('AAA', D12).xsup.out, bad.row('AAA', D12).xsup.nodata], [0, 1000, [nod('BBB', 'carry', 1000)]]);
