@@ -1562,7 +1562,7 @@ function attSavePayload(att,att0){
 }
 /** 存好之後畫面跟著改：送了 _edit 的人變逐欄手填列、沒送的人（改回打卡後什麼都沒填）不再是手填。
     「讀進來時」的底（ATT0）換成這次送出去的內容——存檔途中又改的格子仍算改過（跟存出去的不一樣）。 */
-function attAfterSave(sent,ver,carry){
+function attAfterSave(sent,ver){
   const flag=(o,f)=>{ if(o) Object.assign(o,f); };
   Object.keys(Object.assign({},ATT,sent)).forEach(id=>{
     const A=ATT[id], A0=ATT0[id]||{}, s=sent[id];
@@ -1574,7 +1574,6 @@ function attAfterSave(sent,ver,carry){
       flag(A,f);
     } else if(s){ ATT0[id]=attClone(s); }
     else if(A&&A._manual){ const f={_manual:false,_fmt:2,_hm:[]}; flag(A,f); flag(ATT0[id],attClone(f)); }
-    [A,ATT0[id]].forEach(o=>{ if(!o) return; delete o._own; if(carry&&carry[id]) o._carry=attClone(carry[id]); else delete o._carry; });   // 存完之後哪幾邊還是沿用上個月（後端回的）
   });
   if(ver) ATT_VER=ver;
 }
@@ -1618,7 +1617,7 @@ async function saveAtt(){
   const r=await wpost('payroll_input_set',fw?{ym:ym(),inputs:sendAtt,att_fmt:2,att_ver:ATT_VER,att_save:1}:{ym:ym(),inputs:sendAtt,att_save:1});   // att_save：這是「儲存」不是整月清除（inputs 空的也算）
   if(!r.ok){attBtnIdle(b);toast('儲存失敗：'+(r.message||r.error||''),true);return}
   writeFence(wk);   // 寫入柵欄（成功時）   // 沒存成：編輯還在，圓點跟著回來（2026-11-23）
-  if(fw&&STORE+'|'+ym()===wk){ attAfterSave(sendAtt,r.att_ver,r.carry); renderAtt(); ATT_DIRTY=false; }   // 畫面標示跟著存好的內容（哪幾格是手填）；試算表已是正本→存後重算送 {}（CALC_INPUTS），沒手填的格子用最新打卡、不拿畫面上開頁時的值蓋掉（外部審查第一輪觀察 2）
+  if(fw&&STORE+'|'+ym()===wk){ attAfterSave(sendAtt,r.att_ver); carryAfterSave(r.carry); renderAtt(); ATT_DIRTY=false; }   // 畫面標示跟著存好的內容（哪幾格是手填）；試算表已是正本→存後重算送 {}（CALC_INPUTS），沒手填的格子用最新打卡、不拿畫面上開頁時的值蓋掉（外部審查第一輪觀察 2）
   await doCalc(undefined,true);   // 存完用新工時重算帶出數字（true＝工時已存：這個月讀取失敗時重算後可以重新載入）
   ATT_DIRTY=false;   // 存好了，解除未儲存提醒
   b.classList.add('done'); b.textContent='✓ 存檔完成';
@@ -2741,6 +2740,10 @@ function carryOff(id,g){
   if(g==='ded'){ A.custom_ded_label=''; A.custom_ded_amt=0; } else { A.custom_add_label=''; A.custom_add_amt=0; A.custom_add_more=[]; }
   A._own=(A._own||[]).filter(x=>x!==g).concat([g]);
   markAttDirty(); renderAtt();
+}
+/** 存完之後哪幾邊還是沿用上個月（後端回的 carry；沒有＝都不是了） */
+function carryAfterSave(carry){
+  [ATT,ATT0].forEach(T=>Object.keys(T).forEach(id=>{ const o=T[id]; if(!o) return; delete o._own; if(carry&&carry[id]) o._carry=attClone(carry[id]); else delete o._carry; }));
 }
 /** 薪資計算頁「本月沿用清單」：誰、哪些項目、金額（鎖定前要看過） */
 function carryPart(x){

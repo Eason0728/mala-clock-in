@@ -77,8 +77,8 @@ function page(html, resp) {
   const isNew = html.includes('function carryOff(');
   const src = [grabLine(html, 'const n=v=>'), grabLine(html, 'const ATT_PUNCH_COLS='), 'var ATT={},ATT0={},ATT_FMT=0,ATT_VER="",STATUS="draft";', 'function markAttDirty(){} function renderAtt(){} function attForeign(){return false}']
     .concat(['attClone(o)', 'attFmtFrom(r)', 'attFw()', 'attLegacyRow(A)', 'attIsManual(A,k)', 'attFieldEdited(A,A0,k)', 'attHumanSet(A)', 'attSavePayload(att,att0)'].map((f) => grabFn(html, 'function ' + f)))
-    .concat([grabFn(html, isNew ? 'function attAfterSave(sent,ver,carry)' : 'function attAfterSave(sent,ver)')])
-    .concat(isNew ? [grabFn(html, 'function carryOff(id,g)')] : []);
+    .concat([grabFn(html, 'function attAfterSave(sent,ver)')])
+    .concat(isNew ? [grabFn(html, 'function carryOff(id,g)'), grabFn(html, 'function carryAfterSave(carry)')] : []);
   const c = vm.createContext({ JSON, Math, Object, Array, String, Number, parseFloat, isNaN });
   vm.runInContext(src.join('\n'), c);
   c.__r = J(resp);
@@ -86,7 +86,7 @@ function page(html, resp) {
   return { c, isNew, get ATT() { return vm.runInContext('ATT', c); },
     body() { return Object.assign({ inputs: J(vm.runInContext('attSavePayload(ATT,ATT0)', c)), att_fmt: 2, att_ver: vm.runInContext('ATT_VER', c) }, isNew ? { att_save: 1 } : {}); },
     calcBody() { return { inputs: J(this.ATT), att_fmt: 2, att_edit: {} }; },
-    after(sent, r) { c.__s = sent; c.__v = r; vm.runInContext('attAfterSave(__s,__v.att_ver,__v.carry)', c); },
+    after(sent, r) { c.__s = sent; c.__v = r; vm.runInContext('attAfterSave(__s,__v.att_ver); carryAfterSave(__v.carry)', c); },
     off(id, g) { c.__a = [id, g]; vm.runInContext('carryOff(__a[0],__a[1])', c); } };
 }
 const setAdd = (A, l, a, more) => { A.custom_add_label = l; A.custom_add_amt = a; A.custom_add_more = more || []; };
@@ -367,6 +367,48 @@ console.log('\n── ⑪ 真的寫試算表（gs-sandbox）：沒人需要記�
   eq([r.ok, /payroll_input/.test(r.message || ''), JSON.stringify(x.sh()) === b4], [false, true, true], '⑪-4 表頭有兩個 custom_own → 不寫、說明是工時分頁');
 }
 
+console.log('\n── ⑫ 薪資頁：標示、清單、鎖定前看清單（從 payroll.html 抓真的函式） ──');
+const uiDone = (async () => {
+  const box = { innerHTML: '' }, asks = [], sent = [];
+  const c = vm.createContext({ JSON, Math, Object, Array, String, Number, Promise, NaN, Date, console: { warn() {} }, setInterval: () => 1, clearInterval() {}, alert() {}, prompt: () => 'x' });
+  vm.runInContext([grabLine(NEW_HTML, 'const n=v=>'), grabLine(NEW_HTML, 'const carryMd='), grabLine(NEW_HTML, 'const CARRY_OK='),
+    "var STORE='" + ST + "',STATUS='draft',ASOF=null,LOCK_BUSY=false,RESULTS=[{}],CARRY=null,ATT={},MON_UNSURE={};",
+    "const nf=x=>Number(x).toLocaleString('en-US'); const esc=s=>String(s).replace(/[&<>\"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[m])); const jsa=s=>\"'\"+esc(String(s))+\"'\";",
+    "function ym(){return '2026-12'} function loadingStop(){return false} function monBlocked(){return false} function attQtrStop(){return false} function attCalcBody(){return [{}]} function CALC_INPUTS(){return {}} function costTotals(){return {}} function costStable(){return {}} function costDetail(){return {}} function toast(){} function lockBlockedBox(){} function renderRun(){} function elecBtns(){} function loadMonth(){return Promise.resolve(true)}",
+  ].concat(['function carrySame(A,g)', 'function carryTagHtml(id,A,g)', 'function carryPart(x)', 'function renderCarry()', 'function carryAsk(C)', 'async function toggleLock()'].map((h) => grabFn(NEW_HTML, h))).join('\n'), c);
+  c.$ = (id) => (id === 'carryBox' ? box : null);
+  c.confirm = (m) => { asks.push(m); return c.__yes !== false; };
+  c.wpost = async (act, b) => { sent.push(J(b)); return c.__resp.length ? c.__resp.shift() : { ok: true, status: 'final' }; };
+  const LIST = { from: '2026-11', list: [{ emp_id: 'E1', name: '甲<b>', add: A2, ded: D1 }], errors: [], sig: 'S1' };
+  const lock = async (carry, resp, yes) => { asks.length = 0; sent.length = 0; c.CARRY = carry; c.__resp = resp || []; c.__yes = yes; c.STATUS = 'draft'; vm.runInContext("STATUS='draft'; toggleLock.carry=null; toggleLock.hchg=null;", c); await vm.runInContext('toggleLock()', c); await new Promise((r) => setTimeout(r, 0)); };
+
+  const tag = (A, g) => { c.__A = A; return vm.runInContext("carryTagHtml('E1',__A,'" + g + "')", c); };
+  const K = { from: '2026-11', add: A2, ded: D1 }, same = { _carry: K, custom_add_label: '開店加給', custom_add_amt: 1000, custom_add_more: [{ label: '種子計畫', amt: 500 }], custom_ded_label: '制服', custom_ded_amt: 200 };
+  ok(/沿用上月.*11 月.*本月不沿用/.test(tag(same, 'add')) && /沿用上月/.test(tag(same, 'ded')), '⑫-1 沒動過 → 標「沿用上月（11 月）」＋「本月不沿用」');
+  ok(/已改成這個月自己的/.test(tag(Object.assign({}, same, { custom_add_amt: 900 }), 'add')), '⑫-2 改了金額 → 標示跟著變');
+  ok(/讀不出來/.test(tag({ _carry: { from: '2026-11', err: { add: 'x' } } }, 'add')), '⑫-3 上個月壞掉 → 紅字說沒有算進去');
+  eq([tag({}, 'add'), tag({ _carry: { from: '2026-11', ded: D1 } }, 'add')], ['', ''], '⑫-4 沒有沿用 → 什麼都不多');
+  c.CARRY = LIST; vm.runInContext('renderCarry()', c);
+  ok(/本月沿用清單/.test(box.innerHTML) && /甲&lt;b&gt;<\/b>：開店加給 \+1,000、種子計畫 \+500；扣 制服 200/.test(box.innerHTML), '⑫-5 薪資計算頁列出誰、項目、金額（名字有跳脫）', box.innerHTML);
+  c.CARRY = null; vm.runInContext('renderCarry()', c);
+  eq(box.innerHTML, '', '⑫-6 沒有沿用（含 2026-11 以前）→ 不顯示');
+
+  await lock(null);
+  eq([asks.length, sent.length, 'confirm_carry' in (sent[0] || {})], [0, 1, false], '⑫-7 沒有沿用 → 鎖定照舊，不多問、不多送欄位');
+  await lock(LIST, [], true);
+  eq([asks.length, sent.length, sent[0].confirm_carry, /種子計畫 \+500/.test(asks[0])], [1, 1, 'S1', true], '⑫-8 有沿用 → 先看清單、按確定才送並帶指紋');
+  await lock(LIST, [], false);
+  eq([asks.length, sent.length], [1, 0], '⑫-9 按取消 → 不鎖');
+  await lock(LIST, [{ ok: false, error: 'carry_confirm', sig: 'S2', message: '新清單' }], true);
+  eq([asks.length, sent.map((x) => x.confirm_carry), /^新清單/.test(asks[1])], [2, ['S1', 'S2'], true], '⑫-10 後端清單不同 → 看最新的再鎖一次');
+  await lock(LIST, [{ ok: false, error: 'health_changed', sig: 'H1', message: '健保' }], true);
+  eq(sent.map((x) => [x.confirm_carry, x.confirm_health]), [['S1', null], ['S1', 'H1']].map((x) => [x[0], x[1] === null ? undefined : x[1]]), '⑫-11 健保也要確認 → 兩個確認都帶著，不會來回問');
+  await lock(null, [{ ok: false, error: 'health_changed', sig: 'H1', message: '健保' }, { ok: false, error: 'carry_confirm', sig: 'S2', message: '新清單' }], true);
+  eq(sent.map((x) => [x.confirm_carry || '', x.confirm_health || '']), [['', ''], ['', 'H1'], ['S2', 'H1']], '⑫-12 先健保、再沿用 → 第三次兩個都帶');
+})();
+
+uiDone.then(() => {
 finished = true;
 console.log('\n' + pass + ' 通過，' + fail + ' 失敗');
 if (fail) process.exitCode = 1;
+}).catch((e) => { console.error(e); process.exitCode = 1; });
