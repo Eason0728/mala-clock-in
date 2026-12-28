@@ -1920,6 +1920,7 @@ var LINE_HUB_HANDLERS = {
   line_hub_req_join: function (b) { return handleLineHubReqJoin_(b); },     // 總部同仁選了其他單位→請管理系統確認後加入（HqJoin.gs）
   line_hub_warm: function () { return handleLineHubWarm_(); },               // Mac mini 先建好共用對照表（2026-11-18，申請頁第一次開頁加快）
   line_hub_pay_lock: function (b) { return handleLineHubPayLock_(b); },     // 各店後端問「這家店這個月薪資鎖了沒」（2026-11-16）
+  line_hub_hol_leave: function (b) { return handleLineHubHolLeave_(b); },   // 各店後端問「這天是不是國定假日、這個人是不是正職」（2026-12-26）
   line_hub_attach_put: function (b) { return handleLineHubAttachPut_(b); },
   line_hub_attach_get: function (b) { return handleLineHubAttachGet_(b); },
   line_hub_sched: function (b) { return handleLineHubSched_(b); },   // 出勤班表（Sched.gs）
@@ -2140,6 +2141,38 @@ function handleLineHubReqQuota_(body) {
   if (!lineHubMineFast_(userId, false).length) return { ok: false, error: 'not_bound' };
   var qc = lineHubReqQuota_(userId);
   return { ok: true, quota: lineHubQuotaOut_(qc.quota), comp: qc.comp, annual_from: qc.annual_from || '', ft: qc.ft === true || qc.ft === false ? qc.ft : null };
+}
+
+/** {action:'line_hub_hol_leave', store, date, id_token｜mgr_key＋emp_id＋name（支援帳號另帶 src_store）}
+ *  → {ok, date, dates:[這家店這個月的正職國定假日], ft?:true|false|null（只有 date 是國定假日才查）}。各店後端擋「國定假日當天請假」用（Requests.gs reqHolAsk_）。
+ *  同仁用 LINE 身分；代開、沒有 token 的簽名寫回用那家店的主管金鑰。 */
+function handleLineHubHolLeave_(body) {
+  var date = String(body.date == null ? '' : body.date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: 'bad_date' };
+  if (typeof payStore !== 'function') return { ok: false, error: 'hol_unavailable' };
+  var st = reqHolStore_(body.store), userId = '';
+  if (body.id_token) {
+    userId = verifyLineIdToken_(body.id_token);
+    if (!userId) return { ok: false, error: 'invalid_id_token' };
+    if (lineHubThrottled_('rhl', userId, 30, 60)) return { ok: false, error: 'too_many' };
+  } else {
+    var deny = payLeaveAuth_(body, st);
+    if (deny) return deny;
+  }
+  var dates = reqHolDatesOf_(date.slice(0, 7), st);
+  if (!dates) return { ok: false, error: 'hol_unavailable' };
+  var out = { ok: true, date: date, dates: dates };
+  if (dates.indexOf(date) >= 0) out.ft = userId ? lineHubHolFt_(userId, st, body.emp_id) : reqHolFtOfRow_({ emp_id: body.emp_id, name: body.name }, body.src_store || st);
+  return out;
+}
+/** 同仁用 LINE 身分問：身分以「送單那家店」名冊上綁這支 LINE 的在職帳號為準（支援帳號看原單位），不挑這支 LINE 在別家的帳號。
+ *  empId 只用來在這支 LINE 綁的帳號裡指出是哪一個（別人的工號對不到）。對不到唯一一個＝null，不擋。 */
+function lineHubHolFt_(userId, st, empId) {
+  var rows = payClockRead(st, 'roster').filter(function (r) {
+    return r.line_user_id && String(r.line_user_id) === String(userId) && lineHubActive_(r) && (!empId || String(r.emp_id) === String(empId));
+  });
+  if (rows.length !== 1) { console.warn('國定假日檢查：' + st + ' 名冊對不到唯一一個帳號，不擋'); return null; }
+  return reqHolFtOfRow_(rows[0], st);
 }
 
 /** {action:'line_hub_pay_lock', id_token, store, ym} → {ok, store, ym, locked?}（Eason 2026-11-16 回「要補」）
