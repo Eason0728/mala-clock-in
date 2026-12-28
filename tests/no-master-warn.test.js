@@ -36,7 +36,9 @@ function world(o) {
   const sheets = (x) => Object.assign({ roster: [], approved: [], events: [], leave: [], requests: [] }, x || {});
   const clock = { SSLGF: sheets(o.gf), CF: sheets(o.cf), HQ: sheets(o.cf), MZTJS: sheets(o.js) };
   const S = load({ data: data, clock: clock, today: o.today || '2026-12-05', payrollSrc: o.src });
-  vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)}; currentYmTaipei = function () { return __TODAY.slice(0, 7); };`, S);
+  // 班表查不到會擋 11 月的鎖定；班表不是這支測試的主題，新舊版一律代掉，讓鎖定那條路真的走完
+  vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)}; currentYmTaipei = function () { return __TODAY.slice(0, 7); };
+    paySchedMissingAll_ = function () { return []; };`, S);
   S.post = (fn, body) => J(S.call(fn, Object.assign({ admin_key: KEY }, body)));
   return S;
 }
@@ -151,6 +153,15 @@ new Function('exports', 'const esc=s=>String(s);\n'
         ap('2026-11-03', 'E01', '代號甲', 10), ap('2026-11-04', 'P01', '代號丙', 8), ap('2026-11-05', 'E02', '代號缺', 8), ap('2026-11-06', 'E09', '代號援', 8)] },
     xmap: [X('D2', 'CF', 'CF', 'CF09'), X('D2', 'CF', 'SSLGF', 'E09')],
   });
+  const strip = require('./helpers/strip-no-master');
+  const NOW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
+  eq(strip(NOW) === OLD, true, '3 扣掉本功能後 Payroll.gs 跟 ' + BASE_COMMIT + ' 逐位元組相同');
+  eq(strip(OLD) === OLD, true, '3 本來就沒有本功能的原始碼原樣回傳');
+  const throws = (src) => { try { strip(src); return false; } catch (e) { return /strip-no-master/.test(e.message); } };
+  const END = '/* ═════ 沒有薪資主檔的提醒 END ═════ */\n\n';
+  eq([throws(NOW.replace(END, '')), throws(NOW + END), throws(NOW + '\n// 別的改動\n'),
+      throws(NOW.replace('no_master_error: noMasterErr || undefined };', 'no_master_error: noMasterErr };'))],
+    [true, true, true, true], '3 起訖註解少了／多了、本功能以外有改動、片段對不上 → strip 一律丟錯');
   ['2026-10', '2026-11'].forEach((ym) => {
     const run = (src) => {
       const S = world(Object.assign(scene(), { src: src }));
@@ -162,7 +173,7 @@ new Function('exports', 'const esc=s=>String(s);\n'
       return { calc, before, lock, after, run: S.__DATA.run, item: S.__DATA.item };
     };
     const a = run(OLD), b = run(undefined);
-    eq([b.calc.ok, (b.calc.results || []).length > 0], [true, true], '3 ' + ym + ' 有算出結果');
+    eq([b.calc.ok, (b.calc.results || []).length > 0, b.lock.ok], [true, true, true], '3 ' + ym + ' 有算出結果、鎖得成');
     ['calc', 'before', 'lock', 'after', 'run', 'item'].forEach((k) => eq(JSON.stringify(b[k]) === JSON.stringify(a[k]), true, '3 ' + ym + ' ' + k + ' 與改版前逐字相同'));
   });
 }

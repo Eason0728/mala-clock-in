@@ -5,7 +5,7 @@
 'use strict';
 const OLD_FN = "function handlePayrollAttachGet(body) {\n  if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };\n  const st = payStore(body.store), id = String(body.attach_id || '');\n  if (!id || !payHasClock(st)) return { ok: false, error: 'not_found' };\n  if (!payClockRead(st, 'requests').some(function (q) { return String(q.attach_id || '') === id && String(q.status) === 'approved'; }))\n    return { ok: false, error: 'not_found' };\n  const file = reqAttachFile_(id);\n  if (!file) return { ok: false, error: 'not_found' };\n  const blob = file.getBlob();\n  return { ok: true, mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };\n}\n";
 module.exports = function stripAttachOwner(src) {
-  const s = String(src);
+  const s = require('./strip-no-master')(src);   // 缺主檔提醒（2026-12-28）：比本功能晚，先扣掉
   const a = s.indexOf('\nfunction handlePayrollAttachGet(body) {');
   if (a < 0) return s;
   const b = s.indexOf('\n}\n', a + 1);

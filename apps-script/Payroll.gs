@@ -8207,6 +8207,7 @@ function payRosterMismatch_(st, master) {
   return out;
 }
 
+/* ═════ 沒有薪資主檔的提醒（2026-12-28）：唯讀，只有 handlePayrollMonth 呼叫 ═════ */
 /** 這個月在本店打卡（有核定時數，或有打卡紀錄）、卻沒有任何一份薪資主檔的打卡帳號（2026-12-28：薪資只算主檔裡的人，沒主檔＝靜默漏發）。
  *  只給畫面提醒：不寫任何東西、不影響金額、名單與鎖定。cut＝月中草稿算到哪一天（空白＝整月），跟畫面的時數同一個範圍。
  *  「有主檔」＝①本店主檔有這個編號（停用的另由 not_in_payroll 提醒）②共用同一份打卡表的門市有、本月在名單
@@ -8303,6 +8304,7 @@ function payNoMaster_(st, ym, cut, masterAll) {
   });
   return out;
 }
+/* ═════ 沒有薪資主檔的提醒 END ═════ */
 
 /** 從 run 列＋item 列重建 {results, status}（每人用 payRunItemsToResult 還原 earn/ded）；無資料回 null。 */
 function payBuildRunResults(ym, store) {
