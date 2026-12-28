@@ -208,7 +208,7 @@ console.log('\n── ⑤ 上線前就開著的舊分頁（沒看過沿用值）
   const s = env({ input: src });
   tab.ATT.E2.extra_ot = 3; tab.ATT.E1 = Object.assign({ custom_add_label: '', custom_add_amt: 0, custom_add_more: [], custom_ded_label: '', custom_ded_amt: 0 }, tab.ATT.E1, { extra_ot: 2 });
   const r = s.post('payroll_input_set', Object.assign({ ym: '2026-12' }, tab.body()));
-  eq([r.ok, s.rows('2026-12').length], [false, 1], '⑤-1 舊分頁存檔 → 請人重新整理、一格不寫（不會誤清沿用值）');
+  eq([r.ok, r.error, s.rows('2026-12').length], [false, 'att_ver_bad', 1], '⑤-1 舊分頁存檔 → 請人重新整理、一格不寫（不會誤清沿用值）');
   ok(/重新整理/.test(r.message), '⑤-2 訊息叫人重新整理', r.message);
   s.calc('2026-12'); const b4 = JSON.stringify(s.__DATA), no = (act, b, m) => { const x = s.post(act, Object.assign({ ym: '2026-12' }, b)); eq([x.ok, /重新整理/.test(x.message), JSON.stringify(s.__DATA) === b4], [false, true, true], m); };
   no('payroll_calc', tab.calcBody(), '⑤-3 舊分頁按「重新計算」（送空白自訂欄）→ 不算、草稿不動，不會被空白蓋掉');

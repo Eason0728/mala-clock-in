@@ -1659,7 +1659,7 @@ async function saveAtt(){
   if(calcFailed(wk,calced)){ attBtnIdle(b); toast(wm+' 工時已儲存，但薪資重新計算沒有完成，金額還是舊的所以先不顯示。請按「重新計算」，成功後才能匯出、列印或鎖定',true); return; }
   b.classList.add('done'); b.textContent='✓ 存檔完成';
   if(late.length) toast(wm+' 工時已儲存。但 '+late.join('、')+' 的自訂加薪／扣款在儲存途中又改過，那次修改沒有存到，請看過畫面上的數字，要改再改一次',true);
-  else toast(wm+' 工時已儲存（'+r.count+' 人）');
+  else toast(wm+' 工時已儲存'+(cu&&!r.count?'':'（'+r.count+' 人）'));   // 只按「本月不沿用」這類：沒有工時列要算人數
   setTimeout(()=>attBtnIdle(b),1800);
 }
 function attClearConfirm(m){ return '清除 '+m+' 這家門市全部的手填資料？\n\n會一起刪掉：手填的時數與假別、自訂加薪、自訂扣款、本月時薪、本月宿舍費、全勤津貼與餐費勾選、手填的跨店支援。時數會還原成打卡歸集的值。\n\n2026-12 起：清除後，自訂加薪、扣款會回到「沿用上個月」，不是變成 0。要讓某位同仁這個月沒有，請按他那一格的「本月不沿用」。\n\n只想讓某位同仁的時數跟回打卡，請改按該同仁的「改回打卡」。\n（只影響目前門市，其他門市不受影響）'; }
@@ -2814,7 +2814,8 @@ function customSet(id,g,i,k,el){
   const c=CUST[id]||(CUST[id]={}); let L=customVal(id,g); c[g]=L=L?JSON.parse(JSON.stringify(L)):[];
   while(L.length<=i) L.push(['','']);
   const v=String(el.value);
-  L[i][k]=k===0?v:(el.validity&&el.validity.badInput)?'?':v.trim()===''?'':isFinite(Number(v))?Number(v):v;
+  L[i][k]=k===0?v:(el.validity&&el.validity.badInput)?'?':v.trim()===''?'':isFinite(Number(v))?Math.round(Number(v)):v;   // 金額取整同後端 payR0：格子看到的就是計薪用的
+  if(k===1&&typeof L[i][k]==='number'&&L[i][k]!==Number(v)) el.value=String(L[i][k]);
   carryTag(id,g);
 }
 /** 送出的出勤值拿掉自訂項（自訂項只走 customBody 一條路） */

@@ -6125,7 +6125,7 @@ function payPrevYm_(ym) {
 }
 /** 一邊的自訂項 → [[名稱, 金額], …]（有名稱或有金額的才算一筆；g＝'add'|'ded'）。o 可以是工時列，也可以是 paySavedInputs／前端送來的物件。 */
 function payCarryList_(o, g) {
-  const one = function (l, a) { return [String(l == null ? '' : l), payNum(a)]; };
+  const one = function (l, a) { return [String(l == null ? '' : l), payR0(payNum(a))]; };
   let L = g === 'ded' ? [one(o.custom_ded_label, o.custom_ded_amt)] : [one(o.custom_add_label, o.custom_add_amt)];
   if (g === 'add') {
     let more = o.custom_add_more;
@@ -6140,7 +6140,8 @@ function payCarryNorm_(list, g) {
 }
 /* 自訂項的唯一一條檢查規則（外部審查 2026-12-28 第 2 輪；存檔與計算送入、試算表來源、已鎖定明細、影子匯出都用 payCustomOne_）：
  *   一筆＝名稱＋金額。名稱空白而且金額空白（或 0）＝空筆，忽略；其他情況金額必須是有限數字（字串要整串看得懂，千分位、全形可以）。
- *   只有空格、null、沒有金額、true、「900oops」一律是壞值，不可以當 0、也不可以取前面的數字。 */
+ *   只有空格、null、沒有金額、true、「900oops」一律是壞值，不可以當 0、也不可以取前面的數字。
+ *   回出去的金額一律是計薪端同一支 payR0 取整後的整數（2026-12-28：畫面、指紋、存檔寫入、薪資同一個數）；沒有名稱而取整後是 0 的也是空筆。 */
 function payCustomAmt_(v) {
   if (typeof v === 'number') return isFinite(v) ? v : null;
   if (typeof v !== 'string') return null;
@@ -6154,7 +6155,21 @@ function payCustomOne_(label, amt, cell) {
   if (amt === '' || (cell && amt == null)) return named ? false : null;
   const a = payCustomAmt_(amt);
   if (a === null) return false;
-  return !named && a === 0 ? null : [l, a];
+  const n = payR0(a);
+  return !named && n === 0 ? null : [l, n];
+}
+/** 工時列的複本，自訂項裡看得懂的金額換成 payR0 取整後的整數（空白、讀不懂、本來就是整數的原樣）；沒有要換的回原物件。2026-12 起的月份才用。 */
+function payRoundCustom_(r) {
+  const int = function (v) { const a = payCustomAmt_(v); return a === null || payR0(a) === a ? v : payR0(a); };
+  let o = r, more = r.custom_add_more, hit = false;
+  const set = function (k, v) { if (o === r) o = Object.assign({}, r); o[k] = v; };
+  ['custom_add_amt', 'custom_ded_amt'].forEach(function (k) { const v = int(r[k]); if (v !== r[k]) set(k, v); });
+  if (typeof more === 'string') { try { more = JSON.parse(more || '[]'); } catch (e) { more = null; } }
+  if (Array.isArray(more)) {
+    const L = more.map(function (x) { if (!x || int(x.amt) === x.amt) return x; hit = true; return Object.assign({}, x, { amt: int(x.amt) }); });
+    if (hit) set('custom_add_more', typeof r.custom_add_more === 'string' ? JSON.stringify(L) : L);
+  }
+  return o;
 }
 /** 第二筆以後的自訂加薪（試算表那一格）讀不出來 → 說明字；正常或空白 → ''。
  *  說明字會進 ot_info、會被匯出：只能是固定文字加筆數，不可以帶原值。 */
@@ -6166,15 +6181,16 @@ function payCarryMoreErr_(v) {
   for (let i = 0; i < L.length; i++) {
     const x = L[i], at = '第 ' + (i + 2) + ' 筆';
     if (!x || typeof x !== 'object' || Array.isArray(x)) return at + '格式不對';
-    if (payCustomOne_(x.label, x.amt) === false) return at + '金額不是數字';
+    if (payCustomOne_(x.label, x.amt) === false) return at + (x.amt == null || (typeof x.amt === 'string' && !x.amt.trim()) ? '沒有填金額' : '金額不是數字');
   }
   return '';
 }
 /** 工時列的一邊（g＝'add'|'ded'）讀不出來 → 說明字；正常或空白 → ''。計薪、沿用、匯出共用這一支（2026-12 起的月份才看；更早的月份只在被沿用時看）。 */
 function payCarryErr_(r, g) {
   if (!r) return '';
-  if (g === 'ded') return payCustomOne_(r.custom_ded_label, r.custom_ded_amt, true) === false ? '金額不是數字' : '';
-  return payCarryMoreErr_(r.custom_add_more) || (payCustomOne_(r.custom_add_label, r.custom_add_amt, true) === false ? '第 1 筆金額不是數字' : '');
+  const why = function (v) { return v == null || (typeof v === 'string' && !v.trim()) ? '沒有填金額' : '金額不是數字'; };
+  if (g === 'ded') return payCustomOne_(r.custom_ded_label, r.custom_ded_amt, true) === false ? why(r.custom_ded_amt) : '';
+  return payCarryMoreErr_(r.custom_add_more) || (payCustomOne_(r.custom_add_label, r.custom_add_amt, true) === false ? '第 1 筆' + why(r.custom_add_amt) : '');
 }
 /** 工時列的 custom_own（「這一邊由當月作主」的記號）：'月|工號|A'、'D' 或 'AD'。月與工號要跟這一列相同才認——
  *  萬一退回舊版程式存過檔（舊版不會搬這一欄，記號會留在別人的列上），對不上的記號就當沒有。 */
@@ -6236,7 +6252,7 @@ function payCarryMap_(ym, st, rd) {
         const fail = function (why) { if (!late) (K.err = K.err || {})[g] = pv + ' 的' + PAY_CARRY_LABEL_[g] + '在試算表裡格式壞了（' + why + '）'; };
         const why = own ? payCarryErr_(r, g) : '';
         if (why) { fail(why); return; }
-        if (isLocked(pv)) { L = paidOf(pv, emp, g); if (L === null) { fail('已鎖定的明細金額不是數字'); return; } }
+        if (isLocked(pv)) { L = paidOf(pv, emp, g); if (L === null) { fail('已鎖定的明細金額讀不出來'); return; } }
         else if (own) L = payCarryNorm_(payCarryList_(r, g), g);
         else if (!payCarryOn_(pv)) return;                                    // 起算月的前一個月也沒有：到底了
         if (L) { if (L.length) (late ? S : K)[g] = L; return; }
@@ -6260,10 +6276,24 @@ function payCarryBare_(oi) {
   PAY_CARRY_G_.forEach(function (g) { if (Array.isArray(k[g])) k[g] = k[g].map(function (x) { return ['', payNum(x && x[1])]; }); });
   return Object.assign({}, oi, { carry: k });
 }
-function payCarryNamesStr_(ym, st, emp, K) {
+function payCarryNamesStr_(ym, st, emp, K, used) {   // used＝payCustomNamesSig_（這份草稿的自訂項實際用的名稱指紋）
   const o = {};
   PAY_CARRY_G_.forEach(function (g) { if (Array.isArray(K[g])) o[g] = K[g].map(function (x) { return String(x[0]); }); });
+  if (used) o.used = used;
   return ym + '|' + st + '|' + emp + '|' + JSON.stringify(o);
+}
+/** 自訂項名稱的指紋（add、ded＝名稱清單；空白名稱當預設字，同 payCarryNorm_）。兩邊都空＝''。
+ *  用指紋、不拿明細分頁讀回的名稱比：名稱寫進試算表可能被轉型（日期、數字），那樣比會永遠判過期、鎖不了。 */
+function payCustomNamesSig_(add, ded) {
+  if (!add.length && !ded.length) return '';
+  const f = function (L, g) { return L.map(function (n) { const s = String(n == null ? '' : n); return s.trim() ? s : PAY_CARRY_LABEL_[g]; }); };
+  return payCustomHash_(JSON.stringify([f(add, 'add'), f(ded, 'ded')]));
+}
+/** 草稿彙總列記的名稱指紋；沒有（舊程式算的、影子沙盒沒有這一欄、列錯位）→ ''。 */
+function payRunNamesUsed_(row) {
+  const head = String(row.ym) + '|' + payStore(row.store) + '|' + String(row.emp_id) + '|', v = String(row.carry_names == null ? '' : row.carry_names);
+  if (v.indexOf(head) !== 0) return '';
+  try { return String((JSON.parse(v.slice(head.length)) || {}).used || ''); } catch (e) { return ''; }
 }
 /** 一列 payroll_run 的 ot_info（物件；沒有回 null），carry 裡的名稱從 carry_names 補回來。所有要看 ot_info.carry 的地方都走這支。 */
 function payRunOtInfo_(row) {
@@ -6402,7 +6432,10 @@ function payCustomIn_(body, base, conflictErr, fpOnly) {
       let ng = false;
       s.v.forEach(function (y, i) {
         const z = Array.isArray(y) && y.length === 2 ? payCustomOne_(y[0], y[1]) : false;
-        if (z === false) { ng = true; bad.push(what + '第 ' + (i + 1) + ' 筆' + (Array.isArray(y) && String(y[0] == null ? '' : y[0]).trim() ? '「' + String(y[0]).trim().slice(0, 20) + '」' : '')); }
+        if (z === false) {
+          const amt = Array.isArray(y) ? y[1] : null, why = amt == null || (typeof amt === 'string' && !amt.trim()) ? '沒有填金額' : '金額不是數字';
+          ng = true; bad.push(what + '第 ' + (i + 1) + ' 筆' + (Array.isArray(y) && String(y[0] == null ? '' : y[0]).trim() ? '「' + String(y[0]).trim().slice(0, 20) + '」' : '') + why);
+        }
         else if (z) L.push(z);
       });
       if (ng) return;
@@ -6416,7 +6449,7 @@ function payCustomIn_(body, base, conflictErr, fpOnly) {
   });
   if (shape) return { err: PAY_CUSTOM_OLD_ };
   if (conf.length) return { err: { ok: false, error: conflictErr, message: (conflictErr === 'att_conflict' ? PAY_ATT_CONFLICT_MSG + '有差的同仁：' : PAY_CARRY_CONFLICT_MSG_) + conf.slice(0, 20).join('、') } };
-  if (bad.length) return { err: { ok: false, error: 'custom_bad', message: '自訂加薪／扣款的金額沒填、或不是數字，這次沒有儲存、沒有重新計算、也沒有鎖定（要給 0 元請填 0；不要了就把名稱也清掉）。請改正：' + bad.join('、') } };
+  if (bad.length) return { err: { ok: false, error: 'custom_bad', message: '自訂加薪／扣款有填得不對的地方，這次沒有儲存、沒有重新計算、也沒有鎖定（要給 0 元請填 0；不要了就把名稱也清掉）。請改正：' + bad.join('、') } };
   return { ed: ed };
 }
 /** 鎖定前：畫面上的自訂項要跟現況一致，而且都存好了（只存在畫面上的金額不可以鎖進去：解鎖重算就不見）。沒問題回 null。
@@ -6446,7 +6479,8 @@ function payCustomSave_(r, old, ed) {
     if (!old) return;
     const k = payCustomSide_(old, null, g).k;
     if (k === 'own' || k === 'bad') {
-      (g === 'ded' ? ['custom_ded_label', 'custom_ded_amt'] : ['custom_add_label', 'custom_add_amt', 'custom_add_more']).forEach(function (c) { r[c] = old[c]; });
+      const src = k === 'own' ? payRoundCustom_(old) : old;   // 自己的那一邊：寫回去的也是取整後的數；讀不出來的原樣不動
+      (g === 'ded' ? ['custom_ded_label', 'custom_ded_amt'] : ['custom_add_label', 'custom_add_amt', 'custom_add_more']).forEach(function (c) { r[c] = src[c]; });
       has = true;
     }
     own[g] = payCarryMark_(old)[g];
@@ -6525,15 +6559,20 @@ function payRunCarryStale_(runRows, ym, st, rd) {
   if (had.some(function (r) { const c = r.ot_info && r.ot_info.carry; return !!(c && (c.off || []).length); })) return true;   // 這份草稿是拿「改了沒存」的畫面算的：照現在存著的資料重算
   return payCustomDraftDiff_(ym, st, mine, map, rd);
 }
-/** 草稿明細裡的自訂項金額，跟現在生效的（當月自己的＋沿用的）逐人逐筆比；有一筆不同 → true。
- *  抓「存了當月自己的、還沒重算」「拿沒存的畫面算過草稿」。只比金額不比名稱：名稱經過試算表可能被轉成別的寫法，比了會永遠判過期、鎖不了。 */
+/** 草稿明細裡的自訂項金額與名稱，跟現在生效的（當月自己的＋沿用的）逐人逐筆比；有一筆不同 → true。
+ *  抓「存了當月自己的、還沒重算」「拿沒存的畫面算過草稿」。金額比明細；名稱比彙總列記的指紋（payRunNamesUsed_，沒有指紋就只比金額）。 */
 function payCustomDraftDiff_(ym, st, mine, map, rd) {
   const R = rd || payRead, base = payCustomBase_(ym, st, map, rd).by, paid = payCustomPaid_(R('item'), ym, st), ids = {}, in_ = {};
-  mine.forEach(function (r) { ids[String(r.emp_id)] = true; });
+  const used = {};
+  mine.forEach(function (r) { ids[String(r.emp_id)] = true; used[String(r.emp_id)] = payRunNamesUsed_(r); });
   R('master').forEach(function (m) { if (base[String(m.emp_id)] && payInRoster_(m, st, ym)) in_[String(m.emp_id)] = true; });
   const amt = function (L) { return JSON.stringify((L || []).map(function (x) { return x[1]; })); };
   return Object.keys(Object.assign({}, ids, in_)).some(function (emp) {
-    return PAY_CARRY_G_.some(function (g) { return amt((paid[emp] || {})[g]) !== amt(payCarryNorm_(((base[emp] || {})[g] || {}).v || [], g)); });
+    const now = {};
+    PAY_CARRY_G_.forEach(function (g) { now[g] = payCarryNorm_(((base[emp] || {})[g] || {}).v || [], g); });
+    if (PAY_CARRY_G_.some(function (g) { return amt((paid[emp] || {})[g]) !== amt(now[g]); })) return true;
+    const nm = function (L) { return L.map(function (x) { return x[0]; }); };
+    return !!used[emp] && used[emp] !== payCustomNamesSig_(nm(now.add), nm(now.ded));
   });
 }
 /** 重算寫回前（寫鎖內）：剛算好的這批列用的沿用值，跟現在推算的還一不一樣（只看沿用；當月未存的修改本來就會跟試算表不同） */
@@ -6578,6 +6617,7 @@ function paySavedInputs(ym, store) {
     if (payStore(r.store) !== st) return;
     const errA = strict ? payCarryErr_(r, 'add') : '', errD = strict ? payCarryErr_(r, 'ded') : '';
     if (errA || errD) r = paySaneCustom_(r);
+    if (strict) r = payRoundCustom_(r);   // 有效值＝取整後的整數（讀取回傳、畫面、計薪同一個數）
     /* 跨店支援是 JSON 字串存在儲存格裡。原本寫 `catch(e){ sup=[] }` **靜默吞掉**——
        只要字串壞掉（手動編輯、貼上智慧引號、被 Sheets 自動判型、截斷），支援時數就無聲無息
        變成 0，薪水少算幾萬也沒有任何提示；更糟的是下一次「儲存工時」會把這個空值寫回去，
@@ -6607,15 +6647,18 @@ function paySavedInputs(ym, store) {
         try { Logger.log('⚠ payroll_input 自訂加薪解析失敗 ym=' + r.ym + ' emp=' + r.emp_id + ' 原值=' + String(r.custom_add_more).slice(0, 200)); } catch (e2) {}
       }
     }
+    // 名稱：2026-12 起照字串看（名稱打 0、false 被試算表轉型後，格子與薪資單要是同一個字）；更早的月份照舊
+    const text = function (v) { return strict ? String(v == null ? '' : v) : String(v || ''); };
+    if (strict) addMore = addMore.map(function (x) { return x && x.label != null && typeof x.label !== 'string' ? Object.assign({}, x, { label: String(x.label) }) : x; });
     out[String(r.emp_id)] = {
       hours: payNum(r.hours), extra_ot: payNum(r.extra_ot),
       personal_h: payNum(r.personal_h), sick_h: payNum(r.sick_h), menstrual_h: payNum(r.menstrual_h), disaster_h: payNum(r.disaster_h), annual_h: payNum(r.annual_h),
       deduct_days: payNum(r.deduct_days), support: sup, support_error: supErr, full_attend: payBool(r.full_attend),
       work_days: payNum(r.work_days), wage_override: payNum(r.wage_override), meal_on: payBool(r.meal_on),
       holiday_h: (r.holiday_h === '' || r.holiday_h == null) ? '' : payNum(r.holiday_h),
-      custom_add_label: String(r.custom_add_label||''), custom_add_amt: payNum(r.custom_add_amt),
+      custom_add_label: text(r.custom_add_label), custom_add_amt: payNum(r.custom_add_amt),
       custom_add_more: addMore, custom_add_more_error: errA || addMoreErr,
-      custom_ded_label: String(r.custom_ded_label||''), custom_ded_amt: payNum(r.custom_ded_amt),
+      custom_ded_label: text(r.custom_ded_label), custom_ded_amt: payNum(r.custom_ded_amt),
       dorm_override: (r.dorm_override === '' || r.dorm_override == null) ? '' : payNum(r.dorm_override),
     };
     if (errD) out[String(r.emp_id)].custom_ded_error = errD;
@@ -8616,7 +8659,11 @@ function handlePayrollCalc(body) {
     });
     if (XSUP && !XSUP.empty) runRows[runRows.length - 1].support_auto_h = XAUTO_H[String(r.emp_id)] || 0;
     if (r.ot_info) runRows[runRows.length - 1].ot_info = JSON.stringify(payCarryBare_(r.ot_info));   // 沿用的名稱不寫進 ot_info（會被匯出）
-    if (r.ot_info && r.ot_info.carry) runRows[runRows.length - 1].carry_names = payCarryNamesStr_(ym, st, String(r.emp_id), r.ot_info.carry);
+    // 沿用的名稱、以及這份草稿自訂項實際用的名稱指紋（改了沒存就重算的名稱，靠它判過期）
+    const names = function (L, k) { return L.filter(function (x) { return x.item_key === k && x.amount; }).map(function (x) { return x.item_label; }); };
+    const used = CARRY ? payCustomNamesSig_(names(r.earn, 'custom_add'), names(r.ded, 'custom_ded')) : '';
+    const kept = r.ot_info && r.ot_info.carry;
+    if (kept || used) runRows[runRows.length - 1].carry_names = payCarryNamesStr_(ym, st, String(r.emp_id), kept || {}, used);
     if (ASOF) runRows[runRows.length - 1].as_of = ASOF;
     if (ELEC_FP) runRows[runRows.length - 1].elec_fp = ELEC_FP;   // 這份草稿用的名單（沒有名單不寫，跟改版前同一列）
   });

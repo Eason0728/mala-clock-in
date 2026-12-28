@@ -64,7 +64,7 @@ console.log('══ ② 儲存工時 ● ══');
   ctx.ATT_DIRTY = false; ctx.attBtnIdle(btn);
   ok(btn.textContent === '儲存工時' && btn.title === '', 'attBtnIdle：沒有未存 → 不帶圓點');
   const sa = fnSrc('saveAtt');
-  ok(/if\(!r\.ok\)\{attBtnIdle\(b\);(?:if\(cu&&[^;]*\) customConflict\(wk\);)?toast\('儲存失敗：'/.test(sa) && /setTimeout\(\(\)=>attBtnIdle\(b\),1800\)/.test(sa), 'saveAtt：存檔失敗與存好 1.8 秒後都走 attBtnIdle');
+  ok(/if\(!r\.ok\)\{attBtnIdle\(b\);if\(cu&&\(r\.error==='att_conflict'\|\|r\.error==='page_old'\)\) customConflict\(wk\);toast\('儲存失敗：'/.test(sa) && /setTimeout\(\(\)=>attBtnIdle\(b\),1800\)/.test(sa), 'saveAtt：存檔失敗與存好 1.8 秒後都走 attBtnIdle');
 }
 
 console.log('══ ③ 待辦 17（5A）鎖定被擋的視窗 ══');
