@@ -3908,12 +3908,12 @@ function reqOtPunchProbs_(date, otRows, segs, okRows, name, peerCards) {
   });
   return probs;
 }
-/** 這筆是不是「認定曠職」的樣子（2026-12-28，滿 8 小時豁免用）：opt.kz 之外再自己看一次內容——核定剛好 0 小時、沒有上班時段、沒有出差時數、假別只有「曠職」。
- *  任何一項不符（帶了 kz 卻有時數、有時段、還有別的假別）＝不是，滿 8 小時照查。
- *  opt.kz 只由伺服器設：Code.gs handleMgrApprove（通過 kzApprovePre_／Post_）、bindRevokeScan_（請假登記是曠職）；請求內容帶 kz 不會進來。 */
+/** 這筆是不是「認定曠職」的樣子（2026-12-28，滿 8 小時豁免用）：opt.kz 之外再自己看一次內容——核定剛好 0 小時、沒有上班時段、出差剛好 0 小時、假別只有「曠職」。
+ *  任何一項不符（帶了 kz 卻有時數、有時段、還有別的假別）＝不是，滿 8 小時照查。兩個時數都要是數值 0：正式呼叫端（核定、掃描）一定算好帶數值；空白、文字、負數、沒帶＝不豁免（Codex 第 1 輪）。
+ *  opt.kz 只由伺服器設：Code.gs handleMgrApprove（通過 kzApprovePre_／Post_）、bindRevokeScan_（請假登記是曠職、而且那筆登記算這個工號的）；請求內容帶 kz 不會進來。 */
 function reqKzDay_(opt, approvedHours, periods) {
   var lv = (opt && opt.leaves) || [];
-  return !!opt && opt.kz === true && Number(approvedHours) === 0 && !(periods || []).length && !(Number(opt.trip_hours) > 0) &&
+  return !!opt && opt.kz === true && approvedHours === 0 && !(periods || []).length && opt.trip_hours === 0 &&
     lv.length > 0 && lv.every(function (x) { return String((x && x.type) || '').trim() === '曠職'; });
 }
 function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindow, opt) {
@@ -4222,7 +4222,9 @@ function bindRevokeScan_(ss, from, to, cand) {
       scanned++;
       var r = reqBindCheck_(ss, emp, date, Number(rec.approved_hours) || 0, periods, segs, noPunchBreakWindow(date),
         cand ? { leaves: leaves, trip_hours: trip, rows: rows, preview: true, name: name, sched_ft: true, sched_day: 'W', sched_support: typeof cd.support === 'boolean' ? cd.support : null,
-                 kz: leaves.some(function (x) { return x.type.trim() === '曠職'; }) }   // 曠職日不算「不滿 8」，不打回（2026-12-28；條件見 reqKzDay_）
+                 kz: leaves.some(function (x) { return x.type.trim() === '曠職'; }) &&   // 曠職日不算「不滿 8」，不打回（2026-12-28；條件見 reqKzDay_）
+                     /^0(\.0+)?$/.test(String(rec.approved_hours).trim()) &&         // 核定那格真的是 0（上面 || 0 會把空白、壞值也變 0）
+                     reqLeaveOwner_(ss, String(emp), name) }                         // 請假登記只有姓名：同名時算名冊最後一位的（同撤銷認定、薪資），不是他的曠職不豁免
              : { leaves: leaves, trip_hours: trip, rows: rows, preview: true });
       var probs = r ? r.probs.filter(function (p) { return cand ? p.rule === 'ft8' : (p.rule === 'ot_hours' || p.rule === 'miss'); }) : [];
       if (probs.length) items.push({ date: date, emp_id: emp, name: name, hours: Number(rec.approved_hours) || 0,

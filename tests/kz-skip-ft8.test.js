@@ -20,7 +20,8 @@ const swap = (s, a, b) => { if (s.split(a).length !== 2) die(a); return s.replac
 let OLD = cut(CUR, '/** 這筆是不是「認定曠職」的樣子', 'function reqBindCheck_(');
 OLD = cut(OLD, '  // 認定曠職（2026-12-28 主管同意）', '  var ft8 = reqFt8_(date, ');
 OLD = swap(OLD, 'reqKzDay_(opt, approvedHours, periods) ? Object.assign({}, opt, { sched_hol_free: true }) : opt, ok);', 'opt, ok);');
-OLD = swap(OLD, ",\n                 kz: leaves.some(function (x) { return x.type.trim() === '曠職'; }) }   // 曠職日不算「不滿 8」，不打回（2026-12-28；條件見 reqKzDay_）\n", ' }\n');
+OLD = cut(OLD, ",\n                 kz: leaves.some(", "\n             : { leaves: leaves, trip_hours: trip, rows: rows, preview: true });");
+OLD = swap(OLD, "typeof cd.support === 'boolean' ? cd.support : null\n             : {", "typeof cd.support === 'boolean' ? cd.support : null }\n             : {");
 
 console.log('══ 零、改動前的版本 ══');
 try {
@@ -34,7 +35,7 @@ const ROSTER = [P(1, '測試一'), P(2, '測試二'), P(3, '測試三'), P(4, '�
 function env(old, o) {
   o = o || {};
   const m = make({ now: T(o.now || '2026-12-08T10:00:00'), props: Object.assign({ REQ_STRICT_FROM: '2026-11-01', KUANGZHI_FROM: '2026-11-01' }, o.props || {}), config: o.config,
-    self: { roster: ROSTER, events: o.events || [], approved: o.approved || [], leave: o.leave || [] }, peers: o.peers });
+    self: { roster: o.roster || ROSTER, events: o.events || [], approved: o.approved || [], leave: o.leave || [] }, peers: o.peers });
   if (old) vm.runInContext(OLD, m.sb, { filename: 'Requests.gs（改動前）' });
   const sh = m.sb.reqSheet_(m.self, true);
   (o.reqs || []).forEach((r, i) => {
@@ -116,6 +117,27 @@ const W5 = { events: EV('E01', '10:00', '15:00') };
   check('C5', 'kz＋假別沒有曠職／混病假／空的＝照查', [call(0, [], { leaves: [{ type: '病假', hours: 8 }] }), call(0, [], { leaves: kl.concat([{ type: '病假', hours: 4 }]) }), call(0, [], { leaves: [] })], [true, true, true]);
   check('C6', 'kz 不是真的 true（字串、1、沒帶）＝照查', [call(0, [], { kz: 'true' }), call(0, [], { kz: 1 }), call(0, [], { kz: undefined })], [true, true, true]);
   check('C7', 'kz＋出差時數＝照查', call(0, [], { trip_hours: 4 }), true);
+  // Codex 第 1 輪第 2 項：異常數值一律不豁免＝回傳跟改動前逐字相同（NaN、undefined 是滿 8 小時算法原本就不擋的，也一樣照原本）
+  const o = env(true), raw = (e, h, trip, del) => {
+    const x = { kz: true, leaves: [{ type: '曠職' }], trip_hours: trip, rows: [], name: '測試一', sched_ft: true, sched_day: 'W', preview: false };
+    if (del) delete x.trip_hours;
+    return e.sb.reqBindCheck_(e.self, 'E01', D, h, null, [], null, x);
+  };
+  [['0／-1', 0, -1], ['0／bad', 0, 'bad'], ['null／0', null, 0], ["''／0", '', 0], ["'0'／0", '0', 0], ["0／'4'", 0, '4'], ['-1／0', -1, 0], ['1e-10／0', 1e-10, 0], ["0／'0'", 0, '0'], ["0／''", 0, ''], ['0／null', 0, null], ['0／NaN', 0, NaN], ['0／undefined', 0, undefined], ['0／沒帶', 0, 0, true], ['false／0', false, 0], ['[]／0', [], 0]].forEach(([nm, h, tr, del], i) => {
+    const a = raw(m, h, tr, del), b = raw(o, h, tr, del);
+    check('C8-' + i, '核定／出差＝' + nm + '：照擋（ft8），跟改動前逐字相同', [rules(a).indexOf('ft8') >= 0, JSON.stringify(a) === JSON.stringify(b)], [true, true]);
+  });
+  [['NaN／0', NaN], ['undefined／0', undefined]].forEach(([nm, h], i) => check('C9-' + i, '核定／出差＝' + nm + '：跟改動前相同（原本就不擋）', [raw(m, h, 0), raw(o, h, 0)], [null, null]));
+  check('C10', '對照組：數值 0／數值 0＝放行、改動前擋', [raw(m, 0, 0), rules(raw(o, 0, 0))], [null, ['ft8']]);
+}
+// 正式呼叫端實際帶進來的值：核定（試算、只檢查、真送出）與掃描都是數值 0
+{
+  const e = env(false), seen = [], orig = e.sb.reqBindCheck_;
+  e.sb.reqBindCheck_ = function () { const x = arguments[7]; seen.push([x.kz, typeof arguments[3], arguments[3], typeof x.trip_hours, x.trip_hours]); return orig.apply(this, arguments); };
+  const b = kz(8, FT);
+  e.post(Object.assign({}, b, { dry_run: true })); e.post(chk(b)); e.post(b);
+  e.post({ action: 'ft8_revoke', admin_key: 'ADM', items: [{ emp_id: 'E01', date: D }] });
+  check('C11', '試算、只檢查、真送出、掃描：kz＝true、核定與出差都是數值 0', seen, [1, 2, 3, 4].map(() => [true, 'number', 0, 'number', 0]));
 }
 
 console.log('\n══ 三、ft8_revoke 掃描：曠職日不列、真的不滿 8 的照列 ══');
@@ -136,6 +158,28 @@ console.log('\n══ 三、ft8_revoke 掃描：曠職日不列、真的不滿 8
   check('D5', '套用：曠職兩筆留著（改動前會被搬走）、請假登記不動', [ap.moved, c.snap().ap.map((r) => r[1]), JSON.stringify(c.snap().lv) === JSON.stringify(before.lv), ap0.moved, p.snap().ap.map((r) => r[1])], [4, ['E01', 'E02', 'E07'], true, 6, ['E07']]);
   const f = env(false); f.post(kz(8, FT));
   check('D6', '走真流程剛認定完的曠職日：掃描不列', [f.snap().ap.length, ids(rv(f, { items: [{ emp_id: 'E01', date: D }] }))], [1, []]);
+}
+
+// 同名（Codex 第 1 輪第 1 項）：請假登記只有姓名，算名冊最後一位同名的；不是他的曠職不豁免
+{
+  const who = (id, on) => ({ emp_id: id, name: '同名甲', key: 'K' + id, device_id: 'D' + id, active: on ? 'TRUE' : 'FALSE' });
+  const A = (id, h) => [D, id, '同名甲', '', h === undefined ? 0 : h, '全天請假', '店長甲', D + 'T21:00:00+08:00', '', ''];
+  const run = (old, roster, emp, h) => {
+    const m = env(old, { roster, approved: [A(emp, h)], leave: [[D, '同名甲', '曠職', 8]] });
+    const rv = (x) => m.post(Object.assign({ action: 'ft8_revoke', admin_key: 'ADM', items: [{ emp_id: emp, date: D }] }, x || {}));
+    const pv = rv(), ap = rv({ apply: true });
+    return { owner: m.sb.reqLeaveOwner_(m.self, emp, '同名甲'), ids: pv.items.map((x) => x.emp_id), moved: ap.moved, left: m.snap().ap.length, all: JSON.stringify([pv, ap, m.snap()]) };
+  };
+  const R1 = [who('E11', true), who('E12', false)], R2 = [who('E11', false), who('E12', true)];
+  const pick4 = (r) => [r.owner, r.ids, r.moved, r.left];
+  [['在職 E11 在前、離職 E12 在後', R1], ['離職 E11 在前、在職 E12 在後', R2]].forEach(([nm, R], i) => {
+    const a = run(false, R, 'E11'), b = run(true, R, 'E11');
+    check('D7-' + i, nm + '：E11 不是登記的主人＝照列、照搬（試算、套用、表都跟改動前逐字相同）', [pick4(a), a.all === b.all], [[false, ['E11'], 1, 0], true]);
+    check('D8-' + i, nm + '：E12 是主人＝純曠職日不列、核定留著（改動前會被搬走）', [pick4(run(false, R, 'E12')), pick4(run(true, R, 'E12'))], [[true, [], 0, 1], [true, ['E12'], 1, 0]]);
+  });
+  check('D9', '名冊只有一位＝不列', pick4(run(false, [who('E11', true)], 'E11')), [true, [], 0, 1]);
+  ['', 'bad', -1].forEach((h, i) => { const a = run(false, R2, 'E12', h), b = run(true, R2, 'E12', h); check('D10-' + i, '核定那格是「' + h + '」（不是 0）＝照列，跟改動前逐字相同', [a.ids, a.all === b.all], [['E12'], true]); });
+  check('D11', "核定那格是文字 '0'＝當 0，不列", run(false, R2, 'E12', '0').ids, []);
 }
 
 console.log('\n══ 四、計時、滿 8 開關關、國定假日放行：跟改動前逐字相同 ══');
