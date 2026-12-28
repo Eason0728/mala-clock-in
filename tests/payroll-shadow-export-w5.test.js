@@ -192,11 +192,11 @@ console.log('══ 1) 舊版請求與改版前（' + BASE.slice(0, 7) + '）逐
   /* 計算、寫入、鎖定、權限的函式本體逐字相同（只動匯出那一小段） */
   const same = ['payCalcOne', 'handlePayrollCalc', 'handlePayrollFinalize', 'handlePayrollMonth', 'handlePayrollGet', 'payHealthDed_', 'handlePayrollItemUpsert', 'handlePayrollInputSet', 'payRunFp_',
     'payReplaceMany_', 'payWriteLocked_', 'payBuildRunResults', 'payItemRow', 'checkAdmin', 'payScopeWrap_', 'payShadowPick_', 'payShadowReadBounded_', 'payShadowVal_', 'handlePayrollShadowExport'];
-  const odd = [];
+  const odd = [], GS_CC = require('./helpers/strip-custom-carry')(GS);   // 自訂加扣每月沿用（2026-12-28）動了計算、存檔、開頁、鎖定四支：先拿掉那個功能再比（本功能由 custom-carry.test.js 守）
   for (const n of same) {
     let x, y;
     try { x = b.F('String(' + n + ')'); y = a.F('String(' + n + ')'); } catch (e) { odd.push(n + '(不存在:' + String(e && e.message).slice(0, 30) + ')'); continue; }
-    if (x !== y && n !== 'handlePayrollShadowExport') odd.push(n);
+    if (x !== y && fnSrc(GS_CC, n) + '\n}' !== y && n !== 'handlePayrollShadowExport') odd.push(n);
   }
   chk('  計算、寫入、鎖定、權限、讀取共用函式本體與改版前逐字相同（handlePayrollShadowExport 例外，下一行單獨驗）', odd, []);
   const hs = fnSrc(GS, 'handlePayrollShadowExport').split('\n'), ho = fnSrc(OLD.P, 'handlePayrollShadowExport').split('\n');
@@ -290,7 +290,8 @@ console.log('══ 4) 白名單守門：日後多出來的新欄預設不匯出
     store: ['clock_ss_id', 'dzy_node', 'brand'],   // clock_ss_id 只出雜湊 clock_h
     run: ['name'],
     item: [],
-    leave_type: ['note'], input: ['updated_at', 'custom_add_label', 'custom_ded_label'], bonus: ['label', 'memo', 'updated_at'],
+    leave_type: ['note'], input: ['updated_at', 'custom_add_label', 'custom_ded_label', 'custom_own'],   // custom_own：影子那台還不認得每月沿用，要出的話另開白名單版本（decisions/0007）
+    bonus: ['label', 'memo', 'updated_at'],
     leave_span: ['name', 'memo', 'updated_at'], xmap: ['synced_at'], hol_emp: ['name', 'note', 'updated_at'],
   };
   const unlisted = {}, drift = {};
