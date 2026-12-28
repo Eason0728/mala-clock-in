@@ -159,7 +159,7 @@ const tick = () => new Promise(r => setImmediate(r));
       ok(t3.log.posts.indexOf('payroll_calc') >= 0, '對照：沒有讀取在進行 → 重新計算照送 payroll_calc', t3.log);
     }
     ok(/async function toggleLock\(\)\{\n  if\(loadingStop\(\)\) return;/.test(H), 'toggleLock 第一行就看 loadingStop（在 monBlocked 與任何 prompt 之前）');
-    ok(/function loadingStop\(\)\{ if\(readBusy\(\)\)\{ toast\('讀取中…',true\); return true; \} if\(WRITING>0\)\{ toast\('存取中…',true\); return true; \} return false; \}/.test(H), 'loadingStop 只用既有字串「讀取中…」「存取中…」');
+    ok(/function loadingStop\(\)\{ if\(readBusy\(\)\)\{ toast\(\(typeof PV!=='undefined'&&PV\)\?PV_MSG:'讀取中…',true\); return true; \} if\(WRITING>0\)\{ toast\('存取中…',true\); return true; \} return false; \}/.test(H), 'loadingStop 只用既有字串「讀取中…」「存取中…」（先算的數字還沒被 Google 確認時＝PV_MSG，2026-12-17 先算先顯示）');
   }
 
   /* ═════ ⑥ loadMonth 的 finally：前面的步驟丟例外，排隊的重算一定被喚醒 ═════ */
