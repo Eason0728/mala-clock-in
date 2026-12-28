@@ -6600,14 +6600,13 @@ function payCustomDraftDiff_(ym, st, mine, map, rd) {
  *  payroll_month、payroll_calc、payroll_status 都回 run_ver（2026-12 起）；畫面跟著那份結果留著，鎖定時送回 body.run_ver 由後端比（鎖外一次、寫鎖內重讀再一次），
  *  匯出、列印前先問 payroll_status 最新的來比。不看是誰、哪個分頁、哪一次重算的：內容不同就擋，內容相同（例：每日重算算出一樣的）不擋。
  *  從內容算、不另外存：舊版程式重算過、有人手改試算表也比得出來。
- *  試算表會轉型的字（名稱像數字、日期、公式）不能逐字比，否則剛算好的跟讀回來的會不同、永遠鎖不了：那種字當「?」；自訂項的名稱另有 carry_names 的指紋（一定是文字）。
- *  每個值都先換成「寫進試算表（payCellSafe_＋轉型）再讀回來會變成的樣子」再算（payVerStr_、payVerNum_、text），剛重算的跟讀回來的才是同一個版本。 */
+ *  試算表會轉型的字（名稱像數字、日期）不能逐字比，否則剛算好的跟讀回來的會不同、永遠鎖不了：那種字當「?」；自訂項的名稱另有 carry_names 的指紋（一定是文字）。
+ *  每個值都先換成「寫進試算表（payCellSafe_＋轉型）再讀回來會變成的樣子」再算（payVerStr_、payVerNum_、payVerName_），剛重算的跟讀回來的才是同一個版本。 */
 function payRunVer_(ym, st, runRows, itemRows) {
   st = payStore(st); ym = String(ym);
   const mine = function (x) { return String(x.ym) === ym && payStore(x.store) === st; };
   const num = payVerNum_, str = payVerStr_;
-  /* 全形的 ＝＋－＠ 開頭也當公式樣式：手打的半形開頭寫回去會變全形（payCellSafe_），兩邊要一樣。全形數字試算表轉不轉型都落在「?」。 */
-  const text = function (v) { const t = typeof v === 'string' ? v.replace(/^[\s']+/, '').trim() : ''; return !/^[=+\-@#＝＋－＠]/.test(t) && /[^\d\sA-Za-z年月日上下午時分秒:\/.\-+,%$＄元()¥￥€£]/.test(payNumNorm_(t)) ? t : '?'; };
+  const text = payVerName_;
   const R = (runRows || []).filter(mine).map(function (r) {
     return JSON.stringify([str(r.emp_id), text(r.name), payBool(str(r.is_full_time)), ['ratio', 'total_hours', 'support_hours', 'base_hours', 'surplus_hours', 'ot_paid_hours', 'gross', 'deduction', 'net', 'support_auto_h'].map(function (k) { return num(r[k]); }),
       payDateStr(r.as_of), str(r.ot_info), str(r.carry_names)]);
@@ -6639,6 +6638,17 @@ function payVerStr_(v) {
   if (/^(true|false)$/i.test(h)) return h.toUpperCase();
   if (PAY_VER_DATE_RE_.test(h)) return '?';
   return PAY_NUMERIC_TEXT_.test(h.replace(/^([+-]?)\$/, '$1')) ? String(payVerNum_(h)) : t;
+}
+/* 名稱欄（姓名、明細名稱）：用「寫進試算表後的字」（同一支 payCellSafe_）逐字比，全形 ＝＋－＠ 開頭的也逐字比。
+ * 只有數字、日期樣式（試算表會自動轉型、讀回來不是原字）當「?」，理由見 docs/decisions/0007。 */
+const PAY_VER_NAME_DATE_RE_ = /^((\d{1,4}[\/\-]\d{1,2}([\/\-]\d{1,4})?|(\d{2,4}年)?\d{1,2}月\d{1,2}日)(\s+\d{1,2}:\d{2}(:\d{2})?)?|\d{1,2}:\d{2}(:\d{2})?)(\s*[AP]M)?$/i;
+function payVerName_(v) {
+  if (typeof v !== 'string') return '?';
+  const t = payCellSafe_(v.replace(/^[\s']+/, '').trim()), h = payNumNorm_(t).trim();
+  if (!/[^\d\sA-Za-z年月日上下午時分秒:\/.\-+,%$＄元]/.test(t)) return '?';   // 原本就不比的數字、日期、英數樣式
+  // 全形寫的數字、日期、true／false（試算表會不會照半形轉型未確認，兩種都要對得上），以及會計式負數 (100)
+  const n = payNumNorm_(h.replace(/^\(\s*(.*?)\s*\)$/, '$1').replace(/^([+-]?)(NT)?\$/i, '$1'));
+  return PAY_NUMERIC_TEXT_.test(n) || PAY_VER_NAME_DATE_RE_.test(h) || /^(true|false)$/i.test(h) ? '?' : t;
 }
 var PAY_RUN_VER_LAST_ = '';   // 這次執行裡最後一次重算寫進去的那份的版本（payroll_month 開頁自動重算後，畫面拿到的就是那份）
 /** 鎖定用：畫面送來的 run_ver 跟現在的草稿比；一樣回 null。沒送 run_ver：連 custom 也沒送＝舊頁面、而且整家店沒有自訂項（payCustomLockGate_ 已擋其他的）才放行。 */

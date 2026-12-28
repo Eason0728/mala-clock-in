@@ -75,8 +75,10 @@ if (!OLDRUN) {
     const run = [{ ym: '2026-12', emp_id: 'E1', store: ST, name: '代號E1', is_full_time: true, ratio: 1, gross: 100.1 + 0.2, deduction: 0, net: 100.3, ot_info: '{"a":1}', carry_names: '2026-12|SSLGF|E1|{}' }];
     const item = (l, a) => [{ ym: '2026-12', emp_id: 'E1', store: ST, item_type: 'earning', item_key: 'bonus_x', item_label: l, qty: '', rate: null, amount: a, source: 'auto' }];
     const s = env({}), v = (r, i) => s.call('payRunVer_', '2026-12', ST, r, i), back = [Object.assign({}, run[0], { is_full_time: 'TRUE', deduction: '', as_of: '', support_auto_h: '', status: 'final', run_at: 'x' })];
-    const cast = [['12/1', new Date(2026, 11, 1)], ['2026年12月1日', new Date(2026, 11, 1)], ['001', 1], ['TRUE', true], ['=cmd', '#NAME?'], ["'獎金", '獎金'], ['+獎金', '#ERROR!'], [' 獎金 ', '獎金'], ['業績獎金', '業績獎金']];
-    eq(cast.filter(([a, b]) => v(run, item(a, 5)) !== v(back, item(b, '5'))).map((x) => x[0]), [], 'V6 名稱被轉成日期、數字、布林、公式錯誤，欄位空白或變字串 → 版本相同');
+    /* = + 開頭：寫入前一定過 payCellSafe_ 轉成全形，讀回來的是全形字、不會是公式錯誤（2026-12-29 起名稱逐字比「寫進試算表後的字」）。 */
+    const cast = [['12/1', new Date(2026, 11, 1)], ['2026年12月1日', new Date(2026, 11, 1)], ['001', 1], ['TRUE', true], ['=cmd', '＝cmd'], ["'獎金", '獎金'], ['+獎金', '＋獎金'], [' 獎金 ', '獎金'], ['業績獎金', '業績獎金']];
+    eq(cast.filter(([a, b]) => v(run, item(a, 5)) !== v(back, item(b, '5'))).map((x) => x[0]), [], 'V6 名稱被轉成日期、數字、布林、全形，欄位空白或變字串 → 版本相同');
+    eq([['=cmd', '#NAME?'], ['+獎金', '#ERROR!']].filter(([a, b]) => v(run, item(a, 5)) === v(back, item(b, '5'))).map((x) => x[0]), [], 'V6 名稱格真的變成公式錯誤 → 版本不同');
     eq([v(run, item('業績獎金', 5)) === v(run, item('年節獎金', 5)), v(run, item('業績獎金', 5)) === v(run, item('業績獎金', 6)), v(run, []) === v(run, item('業績獎金', 5)), v([], [])], [false, false, false, ''], 'V6 名稱、金額、筆數真的不同 → 版本不同；沒有草稿＝空的');
   }
   { // 窮舉：兩分頁 ×｛打 900、打回 500、存、重算、開頁｝＋每日重算；每一種順序之後兩個分頁各試匯出、鎖定

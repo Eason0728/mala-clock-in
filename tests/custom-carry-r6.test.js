@@ -103,6 +103,45 @@ console.log('\n── W3 整條路：重算 → 第一次就鎖得了 ──');
   eq(s.__DATA.run.some((r) => r.status === 'final'), true, 'W5 　第一次就鎖得了');
 }
 
+console.log('\n── N 名稱照「寫進試算表後的字」逐字比（全形開頭不可放寬）──');
+{
+  const s = env({}), v = (r, i) => s.call('payRunVer_', '2026-12', ST, r, i);
+  const ver = (kind, f, x) => { const r = [RUN()], i = [ITEM()]; (kind === 'run' ? r : i)[0][f] = x; return v(write(s, r), write(s, i)); };
+  const PAIRS = [['－借支', '－借款'], ['＝獎', '＋獎'], ['＝借支', '＝借款'], ['＠扣甲', '＠扣乙'], ['(津貼)', '(津帖)'], ['¥100', '¥200'], ['￥100', '￥200'], ['€100', '€200'], ['£100', '£200'], ['ＡＢ', 'ＡＣ'], ['#1津貼', '#2津貼'], ['12/1 獎金', '12/2 獎金']];
+  for (const [kind, f] of [['item', 'item_label'], ['run', 'name']]) {
+    const same = [];
+    for (WIDE of [false, true]) for (const [a, b] of PAIRS) if (ver(kind, f, a) === ver(kind, f, b)) same.push([WIDE ? '全形也轉' : '全形不轉', a, b]);
+    eq(same, [], 'N1 ' + kind + '.' + f + '：' + PAIRS.length + ' 組只差名稱 → 版本不同');
+  }
+  WIDE = false;
+  { // 試算表把名稱轉成數字（(100) 會計式負數、全形金額）：剛算好的＝讀回來的
+    const bad = [];
+    for (const [raw, back] of [['(100)', -100], ['（１００）', -100], ['(NT$1,000)', -1000], ['＄１，０００', 1000], ['１２：３０', new s.VmDate(1899, 11, 30, 12, 30)]]) {
+      const r = [RUN()], i = [ITEM()];
+      if (v(r, [Object.assign(ITEM(), { item_label: raw })]) !== v(r, [Object.assign(ITEM(), { item_label: back })])) bad.push([raw, 'item']);
+      if (v([Object.assign(RUN(), { name: raw })], i) !== v([Object.assign(RUN(), { name: back })], i)) bad.push([raw, 'run']);
+    }
+    eq(bad, [], 'N2 會被轉成數字／時間的名稱：轉型前後版本相同');
+  }
+}
+for (const [label, a, b] of [['－借支→－借款', '－借支', '－借款'], ['＝獎→＋獎', '＝獎', '＋獎']]) { // 重算後直接在試算表明細分頁手改
+  WIDE = false;
+  const s = sheety(env({ item: [{ ym: '2026-12', emp_id: 'E1', store: ST, item_type: 'earning', item_key: 'man1', item_label: a, qty: '', rate: '', amount: 100, source: 'manual', memo: '' }] }));
+  const p = browser(s, '2026-12'); await p.loadMonth(); await p.doCalc();
+  const before = s.post('payroll_status', { ym: '2026-12' }).run_ver;
+  s.__DATA.item.filter((x) => x.item_key === 'man1')[0].item_label = b;
+  const after = s.post('payroll_status', { ym: '2026-12' }).run_ver;
+  await p.toggleLock();
+  eq([String(before) !== '', before !== after, s.__DATA.run.some((r) => r.status === 'final')], [true, true, false], 'N3 明細名稱手改 ' + label + ' → 版本改變，舊畫面鎖不了');
+}
+{ // 半形開頭手打在明細分頁 → 重算 → 第一次就鎖得了
+  WIDE = false;
+  const s = sheety(env({ item: [{ ym: '2026-12', emp_id: 'E1', store: ST, item_type: 'earning', item_key: 'man1', item_label: '-借支', qty: '', rate: '', amount: 100, source: 'manual', memo: '' }] }));
+  const c = s.post('payroll_calc', { ym: '2026-12' }), st = s.post('payroll_status', { ym: '2026-12' });
+  const p = browser(s, '2026-12'); await p.loadMonth(); await p.doCalc(); await p.toggleLock();
+  eq([c.run_ver === st.run_ver, s.__DATA.run.some((r) => r.status === 'final')], [true, true], 'N4 手打半形「-借支」→ 重算後第一次鎖定不誤擋');
+}
+
 /* ── S 切月份、切門市 ── 用 payroll.html 真的 loadMonth */
 const HQ = 'SSLHQ';
 function page(o) {
