@@ -2533,6 +2533,7 @@ function handleMgrApprove(body) {
         rows: reqRowsAll || undefined,   // 上面待審檢查讀過的申請表，不再讀一次（2026-11-20）
         // 正職上班日滿 8 小時（2026-11-13）：正職與否、是不是支援帳號只信營運系統個人帳號代轉帶來的（伺服器讀排班與管理系統身分填）
         sched_ft: acting && body.sched_ft === true, sched_support: acting && typeof body.sched_support === 'boolean' ? body.sched_support : null,
+        sched_hol_free: acting && body.sched_hol_free === true,   // 正職國定假日當天、假沒移走（2026-12-26，營運系統讀班表算好）：只跳過「不滿 8 小時要補假單」
         // 跨店加班歸屬（2026-11-18）：原單位打卡店代碼（營運系統讀排班帶入）、這家核定最早開始（支援兩家時數一樣算後上班那家）
         sched_home: acting && typeof body.sched_home === 'string' && /^[a-z]{1,8}$/.test(body.sched_home) ? body.sched_home : '',
         own_fs: rawPeriods && rawPeriods.length ? rawPeriods.reduce(function (m, p) { var x = /^(\d{1,2}):(\d{2})/.exec(String(p.start || '')); var v = x ? Number(x[1]) * 60 + Number(x[2]) : null; return v == null ? m : (m == null || v < m ? v : m); }, null) : null,
