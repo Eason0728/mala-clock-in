@@ -718,6 +718,7 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
 <section class="panel" id="p-run">
   <div class="runsum" id="runStats"></div>
   <div id="asofBox"></div>
+  <div id="noMasterBox" class="noprint"></div>
   <div class="card run-card" id="runCard">
     <div class="rc-head">
       <h2>當月薪資總覽 <span id="baseHint" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
@@ -1098,6 +1099,7 @@ let COST_SNAP=null;
 let SAME_NAME=[];   // 本月有請假、名冊同名的人（payroll_month same_name，2026-11-09）
 let ASOF=null;   // 本月草稿算到哪一天（後端 asof：{as_of,days_elapsed,days_in_month,run_at,unapproved} 或 {day1:true}）；其他月份 null
 let ROSTER_MISS=[];   // 主檔工號在打卡名冊找不到的人（payroll_month roster_mismatch，2026-11-06）
+let NO_MASTER=[], NO_MASTER_ERR=false, NO_MASTER_KEY='';   // 本月在本店打卡、沒有薪資主檔的人（payroll_month no_master／no_master_error）；KEY＝讀到它的店月
 let ZERO_RATIO=[];   // 本月在職天數 0 卻有一列薪資的人（payroll_month／payroll_calc 的 zero_ratio_with_data，2026-11-11）
 let DUPX_ON=false;   // 後端回 dup_xacct_on（跨帳號重複檢查開著）才顯示那類提醒；關著時草稿留著的舊提醒不顯示
 let DIR_WARN=[];   // 總監名單對不到唯一一位（payroll_month dir_warn，2026-12-01 總監排班第一包；只提示）
@@ -1769,6 +1771,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     ATT=r.inputs||{}; attFmtFrom(r); ANNUAL=r.annual||{}; BONUS=(r.bonuses||[]).map(b=>Object.assign({},b));
     SUPA=r.support_auto||null; SUP_OPEN={};
     ROSTER_MISS=r.roster_mismatch||[];
+    NO_MASTER=r.no_master||[]; NO_MASTER_ERR=!!r.no_master_error; NO_MASTER_KEY=(r.store||STORE)+'|'+ym();
     if(SUPA&&SUPA.recalc) toast('別家門市的核定時數有變動，已自動重新計算');
     /* ⚠ 這裡把 ATT 換成試算表的內容了，旗標一定要跟著清（與 loadAtt 同一個道理）。
        2026-09-03 起 ATT_DIRTY 決定「重算要不要送影本」，殘留 true 會讓保護失效：
@@ -2342,8 +2345,76 @@ function ptTenurePlus(m){
   const due=new Date(h.getFullYear(), mo, Math.min(h.getDate(), last));
   return (new Date(ym()+'-01T00:00:00') > due) ? plus : 0;
 }
+/* ═════ 沒有薪資主檔的提醒（2026-12-28）：薪資只算主檔裡的人，沒主檔的人不會出現、也不報錯 ═════
+   兩個來源併成一份：打卡（後端 no_master：本月有核定時數或打卡紀錄）＋同仁名單在職（staffDiff 的 new）。只提醒，不改金額、不擋鎖定。
+   純函式（tests/no-master-warn.test.js 抽出來跑）。o＝{ master, punch, items, final, ym, store, flags }。回 { sure:[…], maybe:[…] }。 */
+function noMasterItems(o){
+  const id=v=>String(v==null?'':v).trim(), norm=v=>id(v).replace(/[\s　]+/g,'');
+  const master=o.master||[], pre=id(o.prefix);
+  const has=eid=>!!eid&&master.some(m=>{ const k=id(m.emp_id); return k===eid||(pre&&k===pre+eid); });
+  const act=master.filter(m=>String(m.active)==='true'||m.active===true);
+  const sure=[], maybe=[], byId={};
+  (o.punch||[]).forEach(x=>{
+    if(has(id(x.emp_id))) return;   // 剛在員工設定補建了
+    const r=Object.assign({},x,{emp_id:id(x.emp_id),punch:true});
+    byId[r.emp_id]=r;
+    (r.same_name&&!r.cross?maybe:sure).push(r);
+  });
+  if(!o.final) (o.items||[]).forEach(it=>{   // 同仁名單是「現在」的名單，沒有打卡佐證的人不拿來講已鎖定的月份
+    if(it.kind!=='new') return;
+    const p=it.p, eid=id(p.emp_id), hire=id(p.hire_date).slice(0,7);
+    if(hire&&hire>String(o.ym)) return;   // 這個月還沒到職
+    if(!eid&&act.some(m=>norm(m.name)&&norm(m.name)===norm(p.name))) return;   // 本店沒打卡帳號、主檔已有同名（例：別處打卡、本店發薪）
+    const flag=(o.flags||[]).find(f=>f.code==='new_blocked'&&((eid&&id(f.emp_id)===eid)||(p.emp_no&&id(f.emp_no)===id(p.emp_no))));
+    const staff={name:p.name,unit:p.unit_name||'',block:it.block||(flag&&flag.msg)||''};
+    const hit=eid&&byId[eid];
+    if(hit){
+      Object.assign(hit,{staff:true,unit:staff.unit,block:staff.block,name:hit.name||p.name});
+      const at=maybe.indexOf(hit); if(at>=0){ maybe.splice(at,1); sure.push(hit); }   // 同仁名單也寫他是本店在職＝確定缺
+    } else sure.push(Object.assign({emp_id:eid,staff:true},staff));
+  });
+  return {sure,maybe};
+}
+/** 畫面文字（純函式，同上一起測）。storeName＝代碼→店名。沒有缺漏回 ''。 */
+function noMasterHtml(d,o){
+  const name=o.storeName||(c=>c);
+  if(!d.sure.length&&!d.maybe.length)
+    return o.error?'<div class="note warn" style="margin:0 0 12px">⚠ 這次沒辦法檢查「有打卡卻沒有薪資主檔」的人，請重新整理再看一次，確認後才鎖定。</div>':'';
+  const basis=x=>[x.punch?(x.hours>0?'本月核定工時 '+Number(x.hours)+' 小時':'本月有打卡 '+Number(x.days)+' 天（還沒核定）'):'', x.staff?'同仁名單在職':''].filter(Boolean).join('、');
+  const todo=x=>{
+    if(x.block) return '還不能帶入：'+x.block;
+    if(x.cross) return '跨品牌支援，由打卡這家店發薪（原店 '+name(x.pay_store)+'）：到「員工設定」按「＋ 新增同仁」，工號填 '+x.emp_id;
+    if(x.pay_store) return '打卡對照寫的發薪店是 '+name(x.pay_store)+'：請到那家店的薪酬頁建主檔，不要兩邊各建一份';
+    if(x.staff) return '到「員工設定」最上面的同仁名單比對按「看清單」，按他的「帶入」';
+    return (x.shared?'這家店和 '+x.shared.map(name).join('、')+' 共用打卡系統，先確認由哪一家發薪。':'')
+      +'先確認是不是本店發薪（同仁名單比對清單裡沒有他）；是的話到「員工設定」按「＋ 新增同仁」，工號填 '+x.emp_id;
+  };
+  const li=(x,tail)=>'<li><b>'+esc(x.name||'（沒有姓名）')+'</b>'+(x.emp_id?'（打卡編號 '+esc(x.emp_id)+'）':'')+'・'+esc(x.unit||o.unit||'')
+    +'：'+esc(basis(x))+'<div style="font-size:calc(12.5px * var(--fz));color:var(--muted)">'+esc(tail)+'</div></li>';
+  let h='<div class="card" style="border-left:6px solid #c0392b">';
+  if(d.sure.length) h+='<h3 class="bad" style="margin:0 0 6px">⛔ '+d.sure.length+' 位沒有薪資主檔，'
+    +(o.final?'本月已鎖定的薪資沒有算到':'本月薪資不會算到')+'</h3><ul style="margin:0;padding-left:20px">'+d.sure.map(x=>li(x,todo(x))).join('')+'</ul>';
+  if(d.maybe.length) h+='<div style="margin-top:'+(d.sure.length?10:0)+'px;font-weight:800;color:#b4762a">⚠ '+d.maybe.length+' 位在本店打卡、別家店主檔有同名的人（請確認是不是跨店支援）</div>'
+    +'<ul style="margin:4px 0 0;padding-left:20px">'+d.maybe.map(x=>li(x,'同名主檔在 '+x.same_name.map(name).join('、')+'。是同一人就不要在本店建（兩家會各發一次）；不是同一人才建')).join('')+'</ul>';
+  h+='<div style="margin-top:8px;font-size:calc(13px * var(--fz))">'+(o.final
+      ?'要補發：解鎖本月 → 建主檔並填底薪／時薪、儲存 → 按「重新計算」→ 再鎖定。'
+      :'建好後填底薪／時薪、儲存，回這裡按「重新計算」，名單裡有他才鎖定。')+'不要用「從打卡名冊建立」。</div>';
+  if(o.error) h+='<div style="margin-top:6px;font-size:calc(13px * var(--fz))">打卡紀錄這次沒檢查到，名單可能不完整，請重新整理再看一次。</div>';
+  return h+'</div>';
+}
+function renderNoMaster(){
+  const box=$('noMasterBox'); if(!box) return;
+  if(MASTER_ST!==STORE||NO_MASTER_KEY!==STORE+'|'+ym()){ box.innerHTML=''; return; }   // 主檔或清單不是畫面上這個店月：不猜
+  const st=STORE_LIST.find(x=>String(x.code)===String(STORE))||{};
+  const synced=SYNC_ROSTER&&SYNC_KEY===syncCurStore();
+  const items=synced?staffDiff(MASTER,SYNC_ROSTER,String(SYNC_ROSTER.store||SYNC_KEY).toUpperCase()).items:[];
+  const final=STATUS==='final';
+  const d=noMasterItems({master:MASTER,prefix:st.emp_prefix,punch:NO_MASTER,items,final,ym:ym(),flags:(synced&&MSYNC&&MSYNC.flags)||[]});
+  box.innerHTML=noMasterHtml(d,{final,error:NO_MASTER_ERR,unit:st.name||STORE,storeName:supStoreName});
+}
 function renderRun(){
   if(typeof topUiSoon==='function') topUiSoon();   // 進度條「薪資計算」「出勤資料」等狀態字
+  if(typeof renderNoMaster==='function') renderNoMaster();
   renderStats();
   renderCost();
   renderExport();
@@ -4488,7 +4559,7 @@ async function saveMaster(btn){
     if(r.ok) sentM.forEach((e,i)=>{ if(!e) return; const t=r.hdep_v&&r.hdep_v[String(e.emp_id==null?'':e.emp_id).trim()], c=sent[i]; if(t) e.hdep_v=t; else delete e.hdep_v; if(c&&typeof c==='object'){ if(t) c.hdep_v=t; else delete c.hdep_v; } if(typeof HORIG!=='undefined') HORIG.delete(e); });   // 存好＝新的「讀出時的值」，下面 renderEmp 重記
     if(!r.ok){toast('儲存失敗：'+(r.message||r.error||''),true);return false}
     writeFence();   // 寫入柵欄（成功時）
-    renderEmp();toast('主檔已儲存');return true;
+    renderEmp();if(typeof renderNoMaster==='function') renderNoMaster();toast('主檔已儲存');return true;
   });
 }
 
@@ -4631,6 +4702,7 @@ function renderStaffSync(){
   if(SYNC_KEY!==syncCurStore()){ SYNC_ITEMS=[]; return; }   // 名單是別家店的：不畫按鈕
   const d=staffDiff(MASTER,SYNC_ROSTER,String(SYNC_ROSTER.store||SYNC_KEY).toUpperCase());
   SYNC_ITEMS=d.items;
+  if(typeof renderNoMaster==='function') renderNoMaster();   // 「薪資計算」頁的缺主檔提醒跟著換
   const cnt={new:0,stop:0,check:0,nm:0}; d.items.forEach(it=>{cnt[it.kind==="reactivate"?"new":(it.kind==="name"?"nm":it.kind)]++});
   box.style.display='';
   SYNC_CNT={key:SYNC_KEY,check:cnt.check,nw:cnt.new,stop:cnt.stop,nm:cnt.nm}; if(typeof topUiSoon==='function') topUiSoon(); if(typeof empWarnMark==='function') empWarnMark();   // 進度條「員工設定」那格要用的比對數字
