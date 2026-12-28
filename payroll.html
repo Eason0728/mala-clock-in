@@ -1769,6 +1769,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
   const seq=(pre&&preSeq)?preSeq:++LOAD_SEQ;
   if(seq!==LOAD_SEQ) return true;   // 預抓發出後使用者已經切過店／月：那次切換自己會載入，這份舊的不套用（Codex 第三次 S5）
   const reqKey=STORE+'|'+ym();
+  if(typeof custDrop==='function') custDrop(reqKey);   // 切月份／切門市：還沒讀到之前就丟掉上一個店月的自訂項基準與版本狀態。typeof：既有測試只抽 loadMonth 出來跑
   let g0=(pre&&preGen!=null)?preGen:(RES_GEN[reqKey]||0);   // 發出時這個店月的重算結果版本（Codex 第六次 13a）
   /* 忙碌計數（2026-12-07 切換順暢包 A）：月資料讀取只佔 1 格、只算最新那支——前面已有讀取在途（被這次取代）就沿用它那格、不再加；
      結束時只有清掉 LOAD_INFLIGHT 的那支（＝最新那支）才放開。以前每支各加一格，被取代的舊讀取卡在 Google 117 秒，整頁就灰 117 秒。 */
@@ -2795,6 +2796,12 @@ function customOn(){ return !!CUST0; }
 function customApply(r){
   const b=r&&r.custom_base; CUST0=b&&b.by?b:null; CUST={}; CUST_VER=String((r&&r.custom_ver)||'');
   if(CUST0) Object.keys(b.by).forEach(id=>{ CUST[id]={add:JSON.parse(JSON.stringify(b.by[id].add.v)),ded:JSON.parse(JSON.stringify(b.by[id].ded.v))}; });
+}
+/** 換店月時（loadMonth 一開始）：上一個店月的基準與版本狀態不帶過去，讀取失敗時才不會拿它送出、誤報「系統剛換過版本」。同一個店月重讀不丟（沒存的修改留著） */
+function custDrop(key){
+  if(ATT_KEY===key) return;
+  if(CUST0) ATT_KEY='';   // 丟了基準的出勤表單不能再存：切回原月份也要讀成功才算
+  CUST0=null; CUST={}; CUST_VER=''; CARRY=null; CARRY_STALE=false; CALC_STALE=!!CALC_PEND[key]; if(RESULTS) RESULTS.ver='';
 }
 function customBase(id,g){ return ((CUST0&&CUST0.by[id])||{})[g]||{fp:CUST0?CUST0.none:'',k:'none',v:[]}; }
 function customVal(id,g){ const c=CUST[id]; return c&&c[g]!==undefined?c[g]:customBase(id,g).v; }

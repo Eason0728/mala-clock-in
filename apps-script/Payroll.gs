@@ -6600,14 +6600,16 @@ function payCustomDraftDiff_(ym, st, mine, map, rd) {
  *  payroll_month、payroll_calc、payroll_status 都回 run_ver（2026-12 起）；畫面跟著那份結果留著，鎖定時送回 body.run_ver 由後端比（鎖外一次、寫鎖內重讀再一次），
  *  匯出、列印前先問 payroll_status 最新的來比。不看是誰、哪個分頁、哪一次重算的：內容不同就擋，內容相同（例：每日重算算出一樣的）不擋。
  *  從內容算、不另外存：舊版程式重算過、有人手改試算表也比得出來。
- *  試算表會轉型的字（名稱像數字、日期、公式）不能逐字比，否則剛算好的跟讀回來的會不同、永遠鎖不了：那種字當「?」；自訂項的名稱另有 carry_names 的指紋（一定是文字）。 */
+ *  試算表會轉型的字（名稱像數字、日期、公式）不能逐字比，否則剛算好的跟讀回來的會不同、永遠鎖不了：那種字當「?」；自訂項的名稱另有 carry_names 的指紋（一定是文字）。
+ *  每個值都先換成「寫進試算表（payCellSafe_＋轉型）再讀回來會變成的樣子」再算（payVerStr_、payVerNum_、text），剛重算的跟讀回來的才是同一個版本。 */
 function payRunVer_(ym, st, runRows, itemRows) {
   st = payStore(st); ym = String(ym);
   const mine = function (x) { return String(x.ym) === ym && payStore(x.store) === st; };
-  const num = function (v) { return Math.round(payNum(v) * 10000) / 10000 || 0; }, str = function (v) { return v == null ? '' : String(v); };
-  const text = function (v) { const t = typeof v === 'string' ? v.replace(/^'/, '').trim() : ''; return !/^[=+\-@#]/.test(t) && /[^\d\sA-Za-z年月日上下午時分秒:\/.\-+,%$＄元]/.test(t) ? t : '?'; };
+  const num = payVerNum_, str = payVerStr_;
+  /* 全形的 ＝＋－＠ 開頭也當公式樣式：手打的半形開頭寫回去會變全形（payCellSafe_），兩邊要一樣。全形數字試算表轉不轉型都落在「?」。 */
+  const text = function (v) { const t = typeof v === 'string' ? v.replace(/^[\s']+/, '').trim() : ''; return !/^[=+\-@#＝＋－＠]/.test(t) && /[^\d\sA-Za-z年月日上下午時分秒:\/.\-+,%$＄元()¥￥€£]/.test(payNumNorm_(t)) ? t : '?'; };
   const R = (runRows || []).filter(mine).map(function (r) {
-    return JSON.stringify([str(r.emp_id), text(r.name), payBool(r.is_full_time), ['ratio', 'total_hours', 'support_hours', 'base_hours', 'surplus_hours', 'ot_paid_hours', 'gross', 'deduction', 'net', 'support_auto_h'].map(function (k) { return num(r[k]); }),
+    return JSON.stringify([str(r.emp_id), text(r.name), payBool(str(r.is_full_time)), ['ratio', 'total_hours', 'support_hours', 'base_hours', 'surplus_hours', 'ot_paid_hours', 'gross', 'deduction', 'net', 'support_auto_h'].map(function (k) { return num(r[k]); }),
       payDateStr(r.as_of), str(r.ot_info), str(r.carry_names)]);
   });
   if (!R.length) return '';
@@ -6615,6 +6617,28 @@ function payRunVer_(ym, st, runRows, itemRows) {
     return JSON.stringify([str(i.emp_id), str(i.item_type), str(i.item_key), text(i.item_label), num(i.qty), num(i.rate), num(i.amount), str(i.source)]);
   });
   return 'r1-' + R.length + '-' + I.length + '-' + payCustomHash_(R.sort().join('\n') + '\n\n' + I.sort().join('\n'));
+}
+/* 版本用的值正規化（2026-12-29）：同一格「記憶體裡剛算好的」跟「寫進試算表讀回來的」要得到同一個結果。 */
+const PAY_VER_DATE_RE_ = /^(\d{1,4}[\/\-]\d{1,2}([\/\-]\d{1,4})?|(\d{2,4}年)?\d{1,2}月\d{1,2}日|\d{1,2}:\d{2}(:\d{2})?)(\s.*)?$/;
+/** 數字欄：千分位、全形照 payNum；$、% 照試算表轉型後的值；日期樣式、日期格＝0。 */
+function payVerNum_(v) {
+  let x;
+  if (typeof v === 'string') {
+    const h = payNumNorm_(v).replace(/^[\s']+/, '').trim();
+    x = PAY_VER_DATE_RE_.test(h) ? 0 : payNum(h.replace(/^([+-]?)\$/, '$1'));
+    if (/%$/.test(h)) x /= 100;
+  } else x = payNum(v);
+  return Math.round(x * 10000) / 10000 || 0;
+}
+/** 文字欄（工號、項目代號、來源、提醒、名稱指紋）：公式開頭轉全形、像數字的當數字、像日期的當「?」、true／false 轉大寫、頭尾空白與開頭的 ' 去掉。 */
+function payVerStr_(v) {
+  if (v == null) return '';
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (typeof v === 'object') return '?';   // 日期格
+  const t = payCellSafe_(String(v).replace(/^[\s']+/, '').trim()), h = payNumNorm_(t).trim();
+  if (/^(true|false)$/i.test(h)) return h.toUpperCase();
+  if (PAY_VER_DATE_RE_.test(h)) return '?';
+  return PAY_NUMERIC_TEXT_.test(h.replace(/^([+-]?)\$/, '$1')) ? String(payVerNum_(h)) : t;
 }
 var PAY_RUN_VER_LAST_ = '';   // 這次執行裡最後一次重算寫進去的那份的版本（payroll_month 開頁自動重算後，畫面拿到的就是那份）
 /** 鎖定用：畫面送來的 run_ver 跟現在的草稿比；一樣回 null。沒送 run_ver：連 custom 也沒送＝舊頁面、而且整家店沒有自訂項（payCustomLockGate_ 已擋其他的）才放行。 */
