@@ -33,6 +33,7 @@ const KEY = 'test-admin-key';
 const J = (x) => JSON.parse(JSON.stringify(x));
 const ROOT = path.join(__dirname, '..');
 const BASE = process.env.HRG_BASE || 'cdeeb63';
+const bareRunVer = require('./helpers/bare-run-ver');   // 本版 2026-12 起 payroll_calc 多的 run_ver：驗過格式才拿掉
 let MAIN_GS = null;
 try { MAIN_GS = cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { MAIN_GS = null; }
 if (!MAIN_GS) { console.log('✗ 讀不到 ' + BASE + ' 的 Payroll.gs（不跳過，跳過會假綠燈）'); console.log('\n❌ hdep-redo-gates：0 過、1 錯'); process.exit(1); }
@@ -139,7 +140,7 @@ console.log('\n══ 只中一道 ══');
 {
   const run = (src) => {
     const s = env(scene('2026-12', { redo: true, prevHealth: 1000 }), { src });
-    const r1 = calc(s, '2026-12'), r2 = lock(s, '2026-12'), r3 = lock(s, '2026-12', src ? {} : { confirm_health: 'x' });
+    const r1 = src ? calc(s, '2026-12') : bareRunVer(calc(s, '2026-12'), '2026-12'), r2 = lock(s, '2026-12'), r3 = lock(s, '2026-12', src ? {} : { confirm_health: 'x' });
     redo(s);
     const r4 = calc(s, '2026-12'), r5 = lock(s, '2026-12');
     return { s, r: [r1, r2, r3, r4, r5] };
@@ -164,7 +165,7 @@ console.log('\n══ 都沒中：跟 ' + BASE + ' 逐位元組相同 ══');
 for (const [ym, today, prev] of [['2026-12', '2027-01-03', 1000], ['2026-11', '2026-12-03', 1000], ['2026-12', '2027-01-03', undefined]]) {
   const run = (src) => {
     const s = env(scene(ym, { prevHealth: prev }), { today, src });
-    const r1 = calc(s, ym), r2 = lock(s, ym), r3 = lock(s, ym);
+    const r1 = src ? calc(s, ym) : bareRunVer(calc(s, ym), ym), r2 = lock(s, ym), r3 = lock(s, ym);
     const r4 = s.post('handlePayrollFinalize', { ym, store: 'MZTMC', lock: false, reason: '測試' });
     return [r1, r2, r3, r4, s.__DATA.run, s.__DATA.audit, s.__DATA.item];
   };

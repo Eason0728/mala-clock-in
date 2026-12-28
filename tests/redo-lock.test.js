@@ -324,7 +324,8 @@ function loadBase() {
   for (const [ym, today] of [['2026-12', '2027-01-03'], ['2026-11', '2026-12-03']]) {
     const run = (src) => {
       const s = env(quiet(ym), { today, src });
-      const r1 = calc(s, ym), r2 = lock(s, ym), r3 = lock(s, ym);
+      const r1 = src === OLD ? calc(s, ym) : require('./helpers/bare-run-ver')(calc(s, ym), ym),   // 本版 2026-12 起多的 run_ver：驗過格式才拿掉
+        r2 = lock(s, ym), r3 = lock(s, ym);
       const r4 = s.post('handlePayrollFinalize', { ym, store: 'MZTMC', lock: false, reason: '測試' });
       return JSON.stringify([r1, r2, r3, r4, s.__DATA.run, s.__DATA.audit, s.__DATA.item]);
     };
