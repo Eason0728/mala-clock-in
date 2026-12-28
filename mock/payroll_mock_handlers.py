@@ -383,6 +383,11 @@ def h_status(data, body):
             'run_at': max([str(r.get('run_at', '')) for r in mine] or ['']), 'elec_stale': False}
 
 
+def h_no_master(data, body):
+    """有打卡沒薪資主檔的人（同正式版 handlePayrollNoMaster 的回應形狀）：本機假資料不模擬，回沒有缺漏。"""
+    return {'ok': True, 'ym': str(body.get('ym', '')), 'store': body.get('store', ''), 'no_master': []}
+
+
 def h_punch(data, body):
     """某人的當月打卡明細——直接從打卡系統那邊的 approved/events 拼出來。"""
     ym, emp = str(body.get('ym', '')), str(body.get('emp_id', ''))
@@ -899,6 +904,7 @@ PAYROLL_ACTIONS = {
     'payroll_get': h_get,
     'payroll_month': h_month,
     'payroll_status': h_status,
+    'payroll_no_master': h_no_master,
     'payroll_hol_emp_set': h_hol_emp_set,
     'payroll_finalize': h_finalize,
     'payroll_punch': h_punch,

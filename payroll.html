@@ -1099,7 +1099,7 @@ let COST_SNAP=null;
 let SAME_NAME=[];   // 本月有請假、名冊同名的人（payroll_month same_name，2026-11-09）
 let ASOF=null;   // 本月草稿算到哪一天（後端 asof：{as_of,days_elapsed,days_in_month,run_at,unapproved} 或 {day1:true}）；其他月份 null
 let ROSTER_MISS=[];   // 主檔工號在打卡名冊找不到的人（payroll_month roster_mismatch，2026-11-06）
-let NO_MASTER=[], NO_MASTER_ERR=false, NO_MASTER_KEY='';   // 本月在本店打卡、沒有薪資主檔的人（payroll_month no_master／no_master_error）；KEY＝讀到它的店月
+let NO_MASTER=[], NO_MASTER_ERR=false, NO_MASTER_KEY='', NO_MASTER_SEQ=0;   // 本月在本店打卡、沒有薪資主檔的人（payroll_no_master）；KEY＝讀到它的店月、ERR＝那個店月沒讀到
 let ZERO_RATIO=[];   // 本月在職天數 0 卻有一列薪資的人（payroll_month／payroll_calc 的 zero_ratio_with_data，2026-11-11）
 let DUPX_ON=false;   // 後端回 dup_xacct_on（跨帳號重複檢查開著）才顯示那類提醒；關著時草稿留著的舊提醒不顯示
 let DIR_WARN=[];   // 總監名單對不到唯一一位（payroll_month dir_warn，2026-12-01 總監排班第一包；只提示）
@@ -1724,6 +1724,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
   if(seq!==LOAD_SEQ) return true;   // 預抓發出後使用者已經切過店／月：那次切換自己會載入，這份舊的不套用（Codex 第三次 S5）
   const reqKey=STORE+'|'+ym();
   let g0=(pre&&preGen!=null)?preGen:(RES_GEN[reqKey]||0);   // 發出時這個店月的重算結果版本（Codex 第六次 13a）
+  if(typeof renderNoMaster==='function') renderNoMaster();   // 換店月就先收掉上一個店月的缺主檔提醒
   /* 忙碌計數（2026-12-07 切換順暢包 A）：月資料讀取只佔 1 格、只算最新那支——前面已有讀取在途（被這次取代）就沿用它那格、不再加；
      結束時只有清掉 LOAD_INFLIGHT 的那支（＝最新那支）才放開。以前每支各加一格，被取代的舊讀取卡在 Google 117 秒，整頁就灰 117 秒。 */
   const busyTaken=!!LOAD_INFLIGHT;
@@ -1796,11 +1797,11 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     ELEC_STALE=(!!r.elec_stale||!!ELEC_PEND[reqKey])&&STATUS!=='final'; if(ELEC_STALE) RESULTS=[];   // 這個店月的名單存檔／存後重算還沒確認：一樣不顯示舊數字
     // （原本這裡有「後端重算過就丟掉開頁預抓的趨勢」：預抓拿掉後趨勢一律在月資料套用之後才抓，不會比重算舊）
     HOLEMP=Array.isArray(r.hol_emp)?r.hol_emp:[]; HOLEMP_OTHER=Array.isArray(r.hol_emp_other_dates)?r.hol_emp_other_dates:[]; ELEC_DAYS=Array.isArray(r.elec_vote_days)?r.elec_vote_days.map(String):null; ELEC_KEY=STORE+'|'+ym(); renderElec();   // ELEC_DAYS＝本月投票日（後端 PAY_ELEC_VOTE_DAYS，唯一來源）；舊後端沒帶＝null（不顯示說明、不跳確認框）   // 選舉假名單隨門市、月份、鎖定狀態重畫
-    NO_MASTER=r.no_master||[]; NO_MASTER_ERR=!!r.no_master_error; NO_MASTER_KEY=STORE+'|'+ym();   // STORE 上面已換成這次讀到的店
     ASOF=r.asof||null;
     COST_SNAP=(r.run&&r.run.status==='final'&&r.run.cost_snap)||null;   // 已鎖定月份的成本快照（沒有就即時算＋標記）
     renderAtt();renderRun();renderSlipSel();
     renderBonus();
+    if(typeof loadNoMaster==='function') loadNoMaster();   // 缺主檔提醒另外讀，不等它
     // 鎖完不重讀（2026-12-06）：後端帶了指紋（直接從試算表讀的那份）才記；畫好之後才抄字串（之後畫面怎麼重畫都不該改到它）
     RUN_FP=(r.run&&typeof r.run.fp==='string'&&r.run.fp&&!ELEC_STALE&&RESULTS.length)?{key:STORE+'|'+ym(),fp:r.run.fp,res:RESULTS,json:JSON.stringify(RESULTS),page:lockPageSig()}:null;
     /* 切換時儀表板／集團總覽跟月資料同時讀（切換順暢包 C）：回應沒帶指紋（run.fp）＝這次後端可能自動重算、寫了新草稿（Payroll.gs handlePayrollMonth 只有沒重算才帶），
@@ -1859,6 +1860,7 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
     LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];
     vClear();   // 重算後儀表板／集團總覽的數字會變
     renderRun();renderSlipSel();toast('已重新計算');
+    if(typeof loadNoMaster==='function') loadNoMaster();
     if(typeof snapTake==='function'&&!monUnsure()) snapTake(['run','slip','export']);   // 先顯示上次結果用的複本：換成剛寫進後端的草稿（讀取失敗旗標在時不記，切換順暢包 E）
     /* 這個月先前讀取失敗（旗標還在）、也沒有月資料在路上：重算成功後重新載入這個月，載入成功才解開（規則同切月份重新載入；2026-11-22 後續 PR）。
        出勤表單有尚未儲存的編輯（且不是剛存好）就不重新載入（Codex 複審 2026-11-22 BLOCKER）：重新載入會把表單換回試算表的值、清掉「儲存工時 ●」，
@@ -2346,7 +2348,7 @@ function ptTenurePlus(m){
   return (new Date(ym()+'-01T00:00:00') > due) ? plus : 0;
 }
 /* ═════ 沒有薪資主檔的提醒（2026-12-28）：薪資只算主檔裡的人，沒主檔的人不會出現、也不報錯 ═════
-   兩個來源併成一份：打卡（後端 no_master：本月有核定時數或打卡紀錄）＋同仁名單在職（staffDiff 的 new）。只提醒，不改金額、不擋鎖定。
+   兩個來源併成一份：打卡（唯讀動作 payroll_no_master：本月有核定時數或打卡紀錄）＋同仁名單在職（staffDiff 的 new）。只提醒，不改金額、不擋鎖定。
    純函式（tests/no-master-warn.test.js 抽出來跑）。o＝{ master, punch, items, final, ym, store, flags }。回 { sure:[…], maybe:[…] }。 */
 function noMasterItems(o){
   const id=v=>String(v==null?'':v).trim(), norm=v=>id(v).replace(/[\s　]+/g,'');
@@ -2379,7 +2381,7 @@ function noMasterItems(o){
 function noMasterHtml(d,o){
   const name=o.storeName||(c=>c);
   if(!d.sure.length&&!d.maybe.length)
-    return o.error?'<div class="note warn" style="margin:0 0 12px">⚠ 這次沒辦法檢查「有打卡卻沒有薪資主檔」的人，請重新整理再看一次，確認後才鎖定。</div>':'';
+    return o.error?'<div class="note warn" style="margin:0 0 12px">⚠ 缺主檔檢查讀取失敗，請重新整理</div>':'';
   const basis=x=>[x.punch?(x.hours>0?'本月核定工時 '+Number(x.hours)+' 小時':'本月有打卡 '+Number(x.days)+' 天（還沒核定）'):'', x.staff?'同仁名單在職':''].filter(Boolean).join('、');
   const todo=x=>{
     if(x.block) return '還不能帶入：'+x.block;
@@ -2399,12 +2401,24 @@ function noMasterHtml(d,o){
   h+='<div style="margin-top:8px;font-size:calc(13px * var(--fz))">'+(o.final
       ?'要補發：解鎖本月 → 建主檔並填底薪／時薪、儲存 → 按「重新計算」→ 再鎖定。'
       :'建好後填底薪／時薪、儲存，回這裡按「重新計算」，名單裡有他才鎖定。')+'不要用「從打卡名冊建立」。</div>';
-  if(o.error) h+='<div style="margin-top:6px;font-size:calc(13px * var(--fz))">打卡紀錄這次沒檢查到，名單可能不完整，請重新整理再看一次。</div>';
+  if(o.error) h+='<div style="margin-top:6px;font-size:calc(13px * var(--fz));font-weight:800">缺主檔檢查讀取失敗，請重新整理（打卡紀錄這次沒檢查到，上面的名單可能不完整）</div>';
   return h+'</div>';
+}
+/* 打卡那一份清單另外讀（不拖慢、不影響月資料）。讀失敗或逾時要講出來，不可以當成沒有缺漏。 */
+async function loadNoMaster(){
+  const st=STORE, m=ym(), key=st+'|'+m, seq=++NO_MASTER_SEQ;
+  const stale=()=>seq!==NO_MASTER_SEQ||STORE+'|'+ym()!==key;   // 換了店月或又發了新的一次：這份不套用
+  let r=null;
+  try{ r=await post('payroll_no_master',{ym:m,store:st},{noToast:true,quiet:true,noRetry:true,stale}); }catch(e){ r=null; }
+  if(stale()) return;
+  const ok=!!(r&&r.ok&&Array.isArray(r.no_master));
+  NO_MASTER=ok?r.no_master:[]; NO_MASTER_ERR=!ok; NO_MASTER_KEY=key;
+  renderNoMaster();
 }
 function renderNoMaster(){
   const box=$('noMasterBox'); if(!box) return;
-  if(MASTER_ST!==STORE||NO_MASTER_KEY!==STORE+'|'+ym()){ box.innerHTML=''; return; }   // 主檔或清單不是畫面上這個店月：不猜
+  if(NO_MASTER_KEY!==STORE+'|'+ym()){ box.innerHTML=''; return; }   // 清單不是畫面上這個店月（還在讀）：不猜
+  if(MASTER_ST!==STORE){ box.innerHTML=NO_MASTER_ERR?noMasterHtml({sure:[],maybe:[]},{error:true}):''; return; }   // 主檔不是這家店：名單不畫，讀取失敗照講
   const st=STORE_LIST.find(x=>String(x.code)===String(STORE))||{};
   const synced=SYNC_ROSTER&&SYNC_KEY===syncCurStore();
   const items=synced?staffDiff(MASTER,SYNC_ROSTER,String(SYNC_ROSTER.store||SYNC_KEY).toUpperCase()).items:[];

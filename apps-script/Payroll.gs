@@ -8207,7 +8207,7 @@ function payRosterMismatch_(st, master) {
   return out;
 }
 
-/* ═════ 沒有薪資主檔的提醒（2026-12-28）：唯讀，只有 handlePayrollMonth 呼叫 ═════ */
+/* ═════ 沒有薪資主檔的提醒（2026-12-28）：唯讀，獨立動作 payroll_no_master，不動 payroll_month 與任何計算 ═════ */
 /** 這個月在本店打卡（有核定時數，或有打卡紀錄）、卻沒有任何一份薪資主檔的打卡帳號（2026-12-28：薪資只算主檔裡的人，沒主檔＝靜默漏發）。
  *  只給畫面提醒：不寫任何東西、不影響金額、名單與鎖定。cut＝月中草稿算到哪一天（空白＝整月），跟畫面的時數同一個範圍。
  *  「有主檔」＝①本店主檔有這個編號（停用的另由 not_in_payroll 提醒）②共用同一份打卡表的門市有、本月在名單
@@ -8303,6 +8303,26 @@ function payNoMaster_(st, ym, cut, masterAll) {
     out.push(row);
   });
   return out;
+}
+
+/** {action:'payroll_no_master', admin_key, store, ym} → 該店該月有打卡、卻沒有薪資主檔的人（薪資計算頁的提醒框用）。
+ *  權限＝payroll_month：管理金鑰＋門市範圍（掛在 PAYROLL_HANDLERS，payScopeWrap_ 一樣包，store 要在負責範圍內）。
+ *  唯讀：不重算、不寫月結、不取鎖。月中截止日跟 payroll_month 同一條規矩（已鎖定看整月）。
+ *  回 { ok, ym, store, no_master:[...] }（沒有缺漏＝空陣列）；讀不到 → { ok:false, error:'no_master_read_failed' }，
+ *  前端要講「這次沒檢查到」，不可以當成沒有缺漏。 */
+function handlePayrollNoMaster(body) {
+  if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  const ym = String((body && body.ym) || '');
+  if (!/^\d{4}-\d{2}$/.test(ym)) return { ok: false, error: 'bad_ym' };
+  const st = payStore(body.store);
+  try {
+    const mine = payReadNoCreate_('run').filter(function (r) { return String(r.ym) === ym && payStore(r.store) === st; });
+    const cut = payAsOfCut_(ym, mine.length ? { status: String(mine[0].status || 'draft') } : null);
+    return { ok: true, ym: ym, store: st, no_master: payNoMaster_(st, ym, cut, payRead('master')) };
+  } catch (e) {
+    Logger.log('no_master check: ' + e);
+    return { ok: false, error: 'no_master_read_failed' };
+  }
 }
 /* ═════ 沒有薪資主檔的提醒 END ═════ */
 
@@ -8443,9 +8463,6 @@ function handlePayrollMonth(body) {
   // 停用且離職日不在本月、卻有時數的人（薪酬挑錯第 2 項）；月結（草稿或鎖定）裡已經有他的列就不提醒
   const notIn = payNotInPayroll_(masterM, stM, ym, inputs, run ? run.results : null);
   const zeroRows = payZeroRatioRows_(masterM, stM, ym, run ? run.results : null);   // 在職天數 0 卻有列的人
-  // 本月在本店打卡卻沒有薪資主檔的人（只提醒）；檢查不了要講，不可以當成沒有缺漏
-  let noMaster = [], noMasterErr = false;
-  try { noMaster = payNoMaster_(stM, ym, CUT, payRead('master')); } catch (e) { noMasterErr = true; Logger.log('no_master check: ' + e); }
   payTmMark_('month.checks');   // 成本快照、名冊比對、同名、停用有時數、在職 0 天
   const resM = { ok: true, ym: ym, store: stM, has_clock: payHasClock(stM), inputs: inputs, run: run, annual: (payTmMark_('month.checks'), payAnnualInfo(ym, stM)),
            master: (payTmMark_('month.annual'), payMasterOut_(masterM)), roster_mismatch: rosterMiss.length ? rosterMiss : undefined, same_name: sameName.length ? sameName : undefined,   // 沒有就不帶（回應形狀與改版前相同）
@@ -8456,9 +8473,7 @@ function handlePayrollMonth(body) {
            holidays: payHolidayList(stM), support_auto: sa || undefined,
            asof: asofM,   // 本月草稿才帶（其他月份 undefined，回應形狀不變）
            not_in_payroll: notIn.length ? notIn : undefined,   // 沒有就不帶（回應形狀與改版前相同）
-           zero_ratio_with_data: zeroRows.length ? zeroRows : undefined,
-           no_master: noMaster.length ? noMaster : undefined,   // 沒有就不帶（回應形狀與改版前相同）
-           no_master_error: noMasterErr || undefined };
+           zero_ratio_with_data: zeroRows.length ? zeroRows : undefined };
   payTmMark_('month.resp_build');   // 回應其他欄位：參數、獎金、門市、紅字天數、加班週期
   // 選舉假名單：只帶本店本月、有才加屬性（Codex B5：沒有名單時連值為 undefined 的屬性都不加）
   const heM = payHolEmpFor_(stM, ym);
@@ -11950,6 +11965,7 @@ const PAYROLL_HANDLERS = {
   payroll_input_set:    handlePayrollInputSet,
   payroll_month:        handlePayrollMonth,
   payroll_status:       handlePayrollStatus,   // 月結狀態唯讀查詢（鎖定逾時後確認用，2026-11-22 待辦 10）
+  payroll_no_master:    handlePayrollNoMaster,   // 有打卡沒薪資主檔的人（只提醒、唯讀，2026-12-28）；權限同 payroll_month
   payroll_shadow_export: handlePayrollShadowExport,   // 薪資影子唯讀匯出給 Mac mini（2026-11-22 P4-1，只限總管理金鑰）
   payroll_calc:         handlePayrollCalc,
   payroll_ot_month_sync: handlePayrollOtMonthSync,   // 月加班 36／46 小時同步到各店（4-15，只給總管理）
