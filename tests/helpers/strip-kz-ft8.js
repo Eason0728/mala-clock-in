@@ -9,8 +9,9 @@ module.exports = function stripKzFt8(src) {
   s = cut(s, '  // 認定曠職（2026-12-28 主管同意）', '  var ft8 = reqFt8_(date, ');
   s = swap(s, 'reqKzDay_(opt, approvedHours, periods) ? Object.assign({}, opt, { sched_hol_free: true }) : opt, ok);', 'opt, ok);');
   s = cut(s, '/** 掃描專用（2026-12-28', 'function bindRevokeScan_(');
-  s = swap(s, "items = [], apRows = readSheetAsObjects(ss.getSheetByName('approved')).rows;\n  var approvedMap = buildLatestApprovedMap(apRows);",
+  s = swap(s, "items = [], apRows = readSheetAsObjects(ss.getSheetByName('approved')).rows, kzT = { approved: apRows };\n  var approvedMap = buildLatestApprovedMap(apRows);",
     "items = [];\n  var approvedMap = buildLatestApprovedMap(readSheetAsObjects(ss.getSheetByName('approved')).rows);");
+  s = swap(s, 'var leaveRows = kzT.leave = lsh ?', 'var leaveRows = lsh ?');
   s = cut(s, ',\n                 kz: reqKzScanSure_(', '\n             : { leaves: leaves, trip_hours: trip, rows: rows, preview: true });');
   return swap(s, "typeof cd.support === 'boolean' ? cd.support : null\n             : {", "typeof cd.support === 'boolean' ? cd.support : null }\n             : {");
 };

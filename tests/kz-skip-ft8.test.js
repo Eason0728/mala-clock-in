@@ -24,6 +24,8 @@ try {
 
 const D = '2026-12-03';
 const P = (n, nm) => ({ emp_id: 'E0' + n, name: nm, key: 'K' + n, device_id: 'D' + n, active: 'TRUE' });
+// 掃描要九店都讀得到才會豁免（2026-12-28 第 4 輪）：另外八店，名冊、打卡、核定都是空的（只有表頭）
+const NINE = { S1: {}, S2: {}, S3: {}, S4: {}, S5: {}, S6: {}, S7: {}, S8: {} };
 const ROSTER = [P(1, '測試一'), P(2, '測試二'), P(3, '測試三'), P(4, '測試四'), P(5, '測試五'), P(6, '測試六'), P(7, '測試七')];
 function env(old, o) {
   o = o || {};
@@ -125,7 +127,7 @@ const W5 = { events: EV('E01', '10:00', '15:00') };
 }
 // 正式呼叫端實際帶進來的值：核定（試算、只檢查、真送出）與掃描都是數值 0
 {
-  const e = env(false), seen = [], orig = e.sb.reqBindCheck_;
+  const e = env(false, { peers: NINE }), seen = [], orig = e.sb.reqBindCheck_;
   e.sb.reqBindCheck_ = function () { const x = arguments[7]; seen.push([x.kz, typeof arguments[3], arguments[3], typeof x.trip_hours, x.trip_hours]); return orig.apply(this, arguments); };
   const b = kz(8, FT);
   e.post(Object.assign({}, b, { dry_run: true })); e.post(chk(b)); e.post(b);
@@ -136,7 +138,7 @@ const W5 = { events: EV('E01', '10:00', '15:00') };
 console.log('\n══ 三、ft8_revoke 掃描：曠職日不列、真的不滿 8 的照列 ══');
 {
   const A = (n, nm, ps, h) => [D, 'E0' + n, nm, ps, h, ps ? '正常' : '全天請假', '店長甲', D + 'T21:00:00+08:00', '', ''];
-  const o = { approved: [A(1, '測試一', '', 0), A(2, '測試二', '', 0), A(3, '測試三', '10:00-15:00', 5), A(4, '測試四', '', 0), A(5, '測試五', '10:00-14:00', 4), A(6, '測試六', '', 0), A(7, '測試七', '10:00-18:00', 8)],
+  const o = { peers: NINE, approved: [A(1, '測試一', '', 0), A(2, '測試二', '', 0), A(3, '測試三', '10:00-15:00', 5), A(4, '測試四', '', 0), A(5, '測試五', '10:00-14:00', 4), A(6, '測試六', '', 0), A(7, '測試七', '10:00-18:00', 8)],
     leave: [[D, '測試一', '曠職', 8], [D, '測試二', '曠職', 4], [D, '測試四', '事假', 4], [D, '測試五', '曠職', 4], [D, '測試六', '曠職', 4], [D, '測試六', '病假', 4]],
     events: [].concat(EV('E03', '10:00', '15:00'), EV('E05', '10:00', '14:00'), EV('E07', '10:00', '18:00')) };
   const items = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ emp_id: 'E0' + n, date: D, support: false })), rv = (m, x) => m.post(Object.assign({ action: 'ft8_revoke', admin_key: 'ADM', items }, x || {}));
@@ -149,7 +151,7 @@ console.log('\n══ 三、ft8_revoke 掃描：曠職日不列、真的不滿 8
   check('D4', '試算不寫', JSON.stringify(c.snap()), JSON.stringify(before));
   const ap = rv(c, { apply: true }), ap0 = rv(p, { apply: true });
   check('D5', '套用：曠職兩筆留著（改動前會被搬走）、請假登記不動', [ap.moved, c.snap().ap.map((r) => r[1]), JSON.stringify(c.snap().lv) === JSON.stringify(before.lv), ap0.moved, p.snap().ap.map((r) => r[1])], [4, ['E01', 'E02', 'E07'], true, 6, ['E07']]);
-  const f = env(false); f.post(kz(8, FT));
+  const f = env(false, { peers: NINE }); f.post(kz(8, FT));
   check('D6', '走真流程剛認定完的曠職日：掃描不列', [f.snap().ap.length, ids(rv(f, { items: [{ emp_id: 'E01', date: D }] }))], [1, []]);
 }
 
@@ -158,7 +160,7 @@ console.log('\n══ 三、ft8_revoke 掃描：曠職日不列、真的不滿 8
   const who = (id, on) => ({ emp_id: id, name: '同名甲', key: 'K' + id, device_id: 'D' + id, active: on ? 'TRUE' : 'FALSE' });
   const A = (id, h) => [D, id, '同名甲', '', h === undefined ? 0 : h, '全天請假', '店長甲', D + 'T21:00:00+08:00', '', ''];
   const run = (old, roster, emp, h) => {
-    const m = env(old, { roster, approved: [A(emp, h)], leave: [[D, '同名甲', '曠職', 8]] });
+    const m = env(old, { peers: NINE, roster, approved: [A(emp, h)], leave: [[D, '同名甲', '曠職', 8]] });
     const rv = (x) => m.post(Object.assign({ action: 'ft8_revoke', admin_key: 'ADM', items: [{ emp_id: emp, date: D }] }, x || {}));
     const pv = rv(), ap = rv({ apply: true });
     return { owner: m.sb.reqLeaveOwner_(m.self, emp, '同名甲'), ids: pv.items.map((x) => x.emp_id), moved: ap.moved, left: m.snap().ap.length, all: JSON.stringify([pv, ap, m.snap()]) };
