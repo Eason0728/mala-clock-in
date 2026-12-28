@@ -3682,7 +3682,7 @@ function dashXsupCard(d){
   }
   if(nodata.length){
     /* 兩個方向分開講：那家店來支援本店的金額（還沒加進來）／本店向它請款的金額（billed，已經扣掉了） */
-    const why={none:'還沒算過薪資',no_snapshot:'已鎖定但沒有成本快照',stale:'草稿是舊算法，要重新計算',recalc:'假日名單改過，薪資要重新計算'};
+    const why={none:'還沒算過薪資',no_snapshot:'已鎖定但沒有成本快照',stale:'草稿是舊算法，要重新計算',recalc:'假日名單改過，薪資要重新計算',carry:'沿用上個月的自訂加薪／扣款改過，薪資要重新計算'};
     notes.push(note('這些店還沒有可用的薪資資料：',nodata.map(r=>{
       const reason=why[r.why]||'讀不到資料';
       if(dashSelf(r.store)) return `本店：${reason}，本店向別店請款的金額還沒扣`;

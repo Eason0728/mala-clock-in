@@ -417,6 +417,103 @@ console.log('\n── ⑪ 真的寫試算表（gs-sandbox）：沒人需要記�
   eq([r.ok, /payroll_input/.test(r.message || ''), JSON.stringify(x.sh()) === b4], [false, true, true], '⑪-4 表頭有兩個 custom_own → 不寫、說明是工時分頁');
 }
 
+console.log('\n── ⑭ carry_stale 用在每一個 elec_stale 用到的地方（payroll_status、趨勢、集團總覽、鎖定寫鎖內；跨店支援帳見 dash-xsup-cost） ──');
+{
+  const mk = (o) => { const s = env(Object.assign({ today: '2027-01-05', input: [row('2026-11', 'E1', NOV)] }, o || {})); vm.runInContext('payReadNoCreate_ = function (k) { return payRead(k); };', s); s.calc('2026-12'); return s; };
+  const nov = (s) => s.__DATA.input.find((x) => x.ym === '2026-11' && x.emp_id === 'E1');
+  const tr = (s, ym) => s.post('payroll_trend', { ym: ym || '2026-12', months: 1 }).months[0];
+  const gp = (s, ym) => { const g = s.post('payroll_group', { ym: ym || '2026-12' }); return { row: g.rows.find((x) => x.store === ST), sum: g.sum }; };
+  const stt = (s, ym) => s.post('payroll_status', { ym: ym || '2026-12' });
+  const all = (s) => [stt(s).carry_stale, tr(s).has, gp(s).row.has];
+  const s = mk(), g0 = gp(s);
+  eq(all(s), [false, true, true], '⑭-1 剛算好 → 都不算過期');
+  eq([g0.row.gross, g0.sum.gross > 0], [s.__DATA.run.filter((r) => r.ym === '2026-12').reduce((a, r) => a + r.gross, 0), true], '⑭-2 （前提）集團總覽有算進這家店');
+  nov(s).custom_add_amt = 1200;   // 上個月改過，12 月還沒重算
+  const before = JSON.stringify(s.__DATA);
+  eq(all(s), [true, false, false], '⑭-3 上個月改過、草稿還是舊的 → 三個地方都算過期');
+  eq([tr(s), gp(s).sum.gross, gp(s).sum.people], [{ ym: '2026-12', has: false }, 0, 0], '⑭-4 趨勢只剩 {ym, has:false}、集團合計不含這家的舊金額（同選舉假名單改過）');
+  eq([stt(s).status, stt(s).elec_stale, JSON.stringify(s.__DATA) === before], ['draft', false, true], '⑭-5 payroll_status 照舊回 draft／elec_stale；三支都是唯讀');
+  const m = s.post('payroll_month', { ym: '2026-12', att_fmt: 2 });
+  eq([m.carry_recalc, all(s)], [true, [false, true, true]], '⑭-6 開頁重算後 → 三個地方都恢復');
+  eq(gp(s).row.gross - g0.row.gross, 200, '⑭-7 恢復後是新的數字（1000 → 1200，＋200）');
+  nov(s).custom_add_label = '改名'; eq(all(s), [true, false, false], '⑭-8 只改名稱（金額一樣）也算過期（薪資單上的字會不同）');
+}
+{ // 三處的判斷跟開頁同一套：隨便改一個來源，payRunCarryStale_ 跟 payroll_month 有沒有重算要一致
+  const cases = { '沒改': () => {}, '上個月金額': (D) => { D.input[0].custom_ded_amt = 1; }, '上個月清掉': (D) => { D.input[0] = row('2026-11', 'E1'); }, '本月不沿用': (D) => { D.input.push(row('2026-12', 'E1', { custom_own: '2026-12|E1|AD' })); },
+    '到職日改晚': (D) => { D.master[0].hire_date = '2026-12-01'; }, '別人的列': (D) => { D.input.push(row('2026-11', 'E9', NOV)); }, '別家店的列': (D) => { D.input.push(row('2026-11', 'E1', { store: ST2, custom_add_label: 'x', custom_add_amt: 9 })); },
+    '新的人有沿用': (D) => { D.input.push(row('2026-11', 'E2', NOV)); }, '上個月鎖定且明細不同': (D) => { const f = final('2026-11', 'E1', [['開店加給', 700]], []); D.run.push(f.run); D.item = D.item.concat(f.item); }, '上個月格式壞掉': (D) => { D.input[0].custom_add_more = '{'; } };
+  const got = {}, want = {};
+  Object.keys(cases).forEach((k) => { const s = env({ today: '2027-01-05', input: [row('2026-11', 'E1', NOV)] }); s.calc('2026-12'); cases[k](s.__DATA);
+    got[k] = s.call('payRunCarryStale_', s.__DATA.run, '2026-12', ST); want[k] = !!s.post('payroll_month', { ym: '2026-12', att_fmt: 2 }).carry_recalc; });
+  eq(got, want, '⑭-9 十種情況：過期的判斷跟開頁要不要自動重算完全一致');
+  eq(Object.keys(got).filter((k) => !got[k]), ['沒改', '別人的列', '別家店的列'], '⑭-10 其中該過期的 7 種都是 true（不是兩邊一起漏）');
+}
+{ // 已鎖定、起算月之前：不算過期、不多讀表、回應形狀不變
+  const s = env({ today: '2027-01-05', input: [row('2026-11', 'E1', NOV)] }); vm.runInContext('payReadNoCreate_ = function (k) { return payRead(k); };', s);
+  s.calc('2026-12'); s.__DATA.run.forEach((r) => { r.status = 'final'; }); s.__DATA.input[0].custom_add_amt = 9999;
+  eq([s.post('payroll_status', { ym: '2026-12' }).carry_stale, s.post('payroll_trend', { ym: '2026-12', months: 1 }).months[0].has, s.post('payroll_group', { ym: '2026-12' }).rows[0].has], [false, true, true], '⑭-11 已鎖定 → 上個月怎麼改都不算過期');
+  const run = (src, act, b) => { const x = env({ src, today: '2026-12-05', input: [row('2026-10', 'E1', NOV)] }); vm.runInContext('payReadNoCreate_ = function (k) { return payRead(k); };', x); x.calc('2026-11'); x.__DATA.input[0].custom_add_amt = 5; vm.runInContext('__COUNT = {};', x); return [x.post(act, b), J(vm.runInContext('__COUNT', x))]; };
+  [['payroll_status', { ym: '2026-11' }], ['payroll_trend', { ym: '2026-11', months: 12 }], ['payroll_group', { ym: '2026-11' }]].forEach(([a, b]) => { const n = run(null, a, b), o = run(OLD_GS, a, b); eq(n, o, '⑭-12 ' + a + ' 看 2026-11：回應與讀表次數跟改版前相同'); });
+}
+{ // payroll_status 讀不到表 → 查不到（不可以當成沒過期）
+  const s = env({ today: '2027-01-05', input: [row('2026-11', 'E1', NOV)] }); s.calc('2026-12');
+  vm.runInContext("payReadNoCreate_ = function (k) { if (k === 'input') throw new Error('x'); return payRead(k); };", s);
+  eq(s.post('payroll_status', { ym: '2026-12' }), { ok: false, error: 'status_read_failed' }, '⑭-13 payroll_status 讀工時分頁失敗 → status_read_failed');
+}
+{ /* 鎖定：鎖外比對過了、等寫鎖的時候來源被改 → 不鎖。payRead 換成「同一次請求只讀一次」（跟正式版一樣有快取），鎖內沒有重讀就抓不到 */
+  const CACHE = `(function () { var C = {}, R = payRead, W = payReplaceAll; payRead = function (k) { return C[k] || (C[k] = R(k)); }; payReplaceAll = function (k, r) { delete C[k]; W(k, r); }; payInvalidate = function (k) { delete C[k]; };
+    payWriteLocked_ = function (kinds, fn) { __atLock(); kinds.forEach(payInvalidate); fn(); return true; }; __newReq = function () { C = {}; }; })();`;
+  const lock = (change, src) => {
+    const s = env({ src, today: '2027-01-05', input: [row('2026-11', 'E1', NOV)] }); s.__atLock = () => {}; vm.runInContext('var __newReq; ' + CACHE, s);
+    const post = (a, b) => { vm.runInContext('__newReq()', s); return s.post(a, b); };
+    post('payroll_calc', { ym: '2026-12' });
+    const sig = post('payroll_finalize', { ym: '2026-12', lock: true }).sig;
+    s.__atLock = () => change(s.__DATA);
+    const r = post('payroll_finalize', { ym: '2026-12', lock: true, confirm_carry: sig });
+    s.__atLock = () => {};
+    return { r, st: s.__DATA.run.filter((x) => x.ym === '2026-12').map((x) => x.status), aud: s.__DATA.audit.length, again: () => { post('payroll_calc', { ym: '2026-12' }); const q = post('payroll_finalize', { ym: '2026-12', lock: true }); return q.ok ? q : post('payroll_finalize', { ym: '2026-12', lock: true, confirm_carry: q.sig }); } };
+  };
+  const good = lock(() => {});
+  eq([good.r.ok, good.st, good.aud], [true, ['final', 'final'], 1], '⑭-14 （對照）等鎖的時候沒人改 → 照樣鎖得下去');
+  const CH = { '上個月金額': (D) => { D.input[0].custom_add_amt = 1200; }, '本月按了不沿用': (D) => { D.input.push(row('2026-12', 'E1', { custom_own: '2026-12|E1|AD' })); }, '主檔到職日': (D) => { D.master[0].hire_date = '2026-12-01'; },
+    '上個月被鎖定、明細不同': (D) => { const f = final('2026-11', 'E1', [['開店加給', 700]], []); D.run.push(f.run); D.item = D.item.concat(f.item); } };
+  Object.keys(CH).forEach((k) => { const x = lock(CH[k]); eq([x.r.ok, x.r.error, /沿用的自訂加薪／扣款有改過/.test(x.r.message), x.st, x.aud], [false, 'stale_run', true, ['draft', 'draft'], 0], '⑭-15 等鎖時改了「' + k + '」→ 不鎖、狀態與稽核都沒動'); });
+  eq(lock(CH['上個月金額']).again().ok, true, '⑭-16 重新計算、看過新清單 → 鎖得下去（不會卡死）');
+  /* 重算途中來源被改：不寫這份舊草稿（同選舉假名單的 hol_emp_changed） */
+  const calcMid = (change, src) => {
+    const s = env({ src, today: '2027-01-05', input: [row('2026-11', 'E1', NOV)] }); s.__atLock = () => {}; vm.runInContext('var __newReq; ' + CACHE, s);
+    const post = (a, b) => { vm.runInContext('__newReq()', s); return s.post(a, b); };
+    post('payroll_calc', { ym: '2026-12' }); const b4 = JSON.stringify([s.__DATA.run, s.__DATA.item]);
+    s.__atLock = () => change(s.__DATA); const r = post('payroll_calc', { ym: '2026-12' }); s.__atLock = () => {};
+    return { r, same: JSON.stringify(s.__DATA.run) === JSON.stringify(JSON.parse(b4)[0]), again: () => post('payroll_calc', { ym: '2026-12' }), post };
+  };
+  Object.keys(CH).filter((k) => !/鎖定/.test(k)).forEach((k) => { const x = calcMid(CH[k]); eq([x.r.ok, x.r.error, x.same, x.again().ok], [false, 'carry_changed', true, true], '⑭-21 重算途中改了「' + k + '」→ carry_changed、草稿沒動；再算一次就好'); });
+  { const x = calcMid(CH['上個月被鎖定、明細不同']); eq([x.r.error, both(x.again().results.find((p) => p.emp_id === 'E1'))[0]], ['carry_changed', [['開店加給', 700]]], '⑭-22 重算途中上個月被鎖定 → 同上，再算一次用真正發的 700'); }
+  eq(calcMid((D) => { D.input.push(row('2026-11', 'E9', NOV)); }).r.ok, true, '⑭-23 途中改的是不相干的人 → 照樣寫得進去');
+  { // 寫的順序：明細先、彙總（帶 ot_info.carry）最後 → 寫到一半斷掉仍判過期
+    const ord = (ym) => { const s = env({ today: '2027-01-05', input: [row('2026-11', 'E1', NOV)] }); s.__ord = []; vm.runInContext('payReplaceMany_ = (function (R) { return function (P) { P.forEach(function (p) { __ord.push(p[0]); }); return R(P); }; })(payReplaceMany_);', s); s.calc(ym); return s.__ord.slice(); };
+    eq([ord('2026-12'), ord('2026-11')], [['item', 'run'], ['run', 'item']], '⑭-24 12 月起先寫明細、最後寫彙總；11 月以前照舊');
+  }
+  const NEW_GS = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8'), INV = "['input', 'item', 'master'].forEach(payInvalidate); ";
+  ok(NEW_GS.split(INV).length === 2, '⑭-17 （前提）鎖內重讀那一句在');
+  eq(lock(CH['上個月金額'], NEW_GS.replace(INV, '')).r.ok, true, '⑭-18 （反證）拿掉鎖內重讀 → 就會用舊資料鎖下去，上面那幾條真的抓得到');
+}
+
+{ // payroll_status 用真的試算表讀法（gs-sandbox）：不建分頁、不寫格子（明細分頁還不存在也一樣），判斷跟上面相同
+  const m = GS.make({ payroll: true, now: GS.T('2027-01-05T10:00:00'), self: { roster: [{ emp_id: 'E1', name: '代號E1', key: 'K1', active: 'TRUE' }], approved: [], events: [], leave: [] } });
+  m.sb.console = { log() {}, warn() {}, error() {}, info() {} };
+  const meta = JSON.parse(m.run('JSON.stringify({n:PAY_SHEET_NAME,s:PAY_SHEETS})'));
+  const put = (k, rs) => { const c = meta.s[k], sh = m.self.getSheetByName(meta.n[k]) || m.self.insertSheet(meta.n[k]); sh.values.length = 0; sh.values.push(c.slice()); rs.forEach((r) => sh.values.push(c.map((x) => (r[x] === undefined ? '' : r[x])))); };
+  const runRow = (carry) => ({ ym: '2026-12', emp_id: 'E1', name: '代號E1', store: ST, status: 'draft', run_at: 't', ot_info: JSON.stringify(carry ? { carry } : {}) });
+  const ask = () => { m.run('PAY_READ_CACHE = {}; PAY_RAW_CACHE = {}; PAY_SS_CACHE = {}; PAY_CLOCK_CACHE = {};'); return JSON.parse(m.sb.doPost({ postData: { contents: JSON.stringify({ admin_key: 'ADM', store: ST, action: 'payroll_status', ym: '2026-12' }) } }).text); };
+  const snap = () => JSON.stringify(Object.keys(m.self.sh).map((k) => [k, m.self.sh[k].values]));
+  put('master', [E('E1')]); put('input', [row('2026-11', 'E1', NOV)]); put('run', [runRow({ from: '2026-11', add: A2, ded: D1 })]);
+  let b = snap(); const r1 = ask();
+  eq([r1.status, r1.carry_stale, snap() === b, !!m.self.getSheetByName(meta.n.item)], ['draft', false, true, false], '⑭-19 真的試算表：沒過期；沒有建分頁、沒有寫格子');
+  put('run', [runRow(null)]); b = snap();
+  eq([ask().carry_stale, snap() === b], [true, true], '⑭-20 真的試算表：草稿沒記到沿用值 → 過期；一樣唯讀');
+}
+
 console.log('\n── ⑫ 薪資頁：標示、清單、鎖定前看清單（從 payroll.html 抓真的函式） ──');
 const uiDone = (async () => {
   const box = { innerHTML: '' }, asks = [], sent = [];

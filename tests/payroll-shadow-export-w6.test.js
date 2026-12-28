@@ -116,6 +116,18 @@ console.log('══ 2) 內容＝真的試算多算進去的沿用 ══');
   }
 }
 
+{ /* 已知限制（0007「已知限制」）：匯出的工時、已鎖定明細只往回讀 12 個月；從填的那個月起連續超過 12 個月都沒鎖定，匯出就看不到源頭。
+     正式計薪讀整張表、不受影響。這裡把邊界釘住：剛好 12 個月還帶得到、第 13 個月帶不到（影子會報差異，不會靜靜當成對）。中間只要鎖定過一個月就沒有這件事。 */
+  const HOL2 = ['2027-10', '2027-11', '2027-12'].map((ym) => ({ ym, red_days: 9, dates: '', note: '', store: '' }));
+  const mk2 = (o) => { const m = mk(Object.assign({ now: '2028-01-05T10:00:00', input: [row('2026-11', 'E1', NOV)] }, o)); HOL2.forEach((h) => m.self.sh[m.names.holiday].values.push(m.self.sh[m.names.holiday].values[0].map((k) => (h[k] === undefined ? '' : h[k])))); return m; };
+  const paid = (m, ym) => { const p = m.calc(ym).results.find((x) => x.emp_id === 'E1'); return p.earn.filter((i) => i.item_key === 'custom_add').map((i) => [ST, 'E1', 'add', i.amount]).concat(p.ded.filter((i) => i.item_key === 'custom_ded').map((i) => [ST, 'E1', 'ded', i.amount])); };
+  const e1 = [[ST, 'E1', 'add', 1111], [ST, 'E1', 'add', 555], [ST, 'E1', 'ded', 222]], far = mk2({});
+  chk('一整年都沒鎖定：隔 12 個月（2027-11）匯出＝計薪', [C(far.exp('w6', '2027-11')), paid(far, '2027-11')], [e1, e1]);
+  chk('隔 13 個月（2027-12）：計薪照帶、匯出帶不到（已知限制）', [C(far.exp('w6', '2027-12')), paid(far, '2027-12')], [[], e1]);
+  const lk = mk2({ run: [runRow('2027-10', 'E1')], item: [item('2027-10', 'E1', 'custom_add', 1111), item('2027-10', 'E1', 'custom_add', 555), item('2027-10', 'E1', 'custom_ded', 222)] });
+  chk('中間有鎖定過（2027-10）→ 2027-12 匯出＝計薪', [C(lk.exp('w6', '2027-12')), paid(lk, '2027-12')], [e1, e1]);
+}
+
 console.log('══ 3) 不該出去的不出去、權限、唯讀 ══');
 {
   const m = mk({ input: [row('2026-11', 'E1', NOV), row('2026-11', 'E2', { custom_add_label: '機密己', custom_add_amt: 4321, custom_own: '2026-11|E2|A' }), row('2026-12', 'E2', { custom_add_label: '機密庚', custom_add_amt: 8765 })] });
