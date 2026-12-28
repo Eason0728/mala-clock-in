@@ -8,12 +8,14 @@ const END = '/* ═══════════════════ 自訂
 const PAIRS = [
   ["            'hours_manual',\n            // custom_own（2026-12-28 自訂加扣每月沿用）：這一列的自訂加薪／扣款由當月作主（填過或清掉過）的記號，見 payCarryMark_。\n            // 後加欄（PAY_LATE_COLS_）：沒有人需要記號就不建欄。\n            'custom_own'],\n  audit:",
     "            'hours_manual'],\n  audit:"],
-  ["var PAY_LATE_COLS_ = { master: ['job_allow', 'bank_json', 'health_dep'], input: ['custom_own'] };",
-    "var PAY_LATE_COLS_ = { master: ['job_allow', 'bank_json', 'health_dep'] };"],
+  ["PAY_LATE_COLS_.input = ['custom_own'];   // 工時分頁的後加欄（自訂加扣沿用，2026-12-28）\nvar PAY_LATE_COL_LABEL_ = {",
+    "var PAY_LATE_COL_LABEL_ = {"],
   ["health_dep: '健保眷屬人數', custom_own: '自訂加扣當月作主記號' };\nfunction payColLetter_",
     "health_dep: '健保眷屬人數' };\nfunction payColLetter_"],
   ["  const inp = !!info && info.name === 'custom_own';   // 工時分頁的後加欄（2026-12-28）：說對分頁名稱\n  const e = new Error((inp ? '工時分頁的' : '薪資主檔的') + (PAY_LATE_COL_LABEL_[info && info.name] || '職務加給') + '欄位對不上，這次沒有儲存：' + info.why + '。請在試算表 ' + (inp ? 'payroll_input' : 'payroll_master') + ' 整理表頭後再存。');\n",
     "  const e = new Error('薪資主檔的' + (PAY_LATE_COL_LABEL_[info && info.name] || '職務加給') + '欄位對不上，這次沒有儲存：' + info.why + '。請在試算表 payroll_master 整理表頭後再存。');\n"],
+  ["    const cols = PAY_SHEETS[kind].filter(function (c) { return c !== 'custom_own'; });   // 工時分頁的後加欄（2026-12-28）：有人清掉過沿用值才建\n    payEnsureCols_(sh, cols.length);   // 新分頁預設只有 26 欄（A–Z），主檔已超過\n    sh.getRange(1, 1, 1, cols.length).setValues([cols]);\n",
+    "    payEnsureCols_(sh, PAY_SHEETS[kind].length);   // 新分頁預設只有 26 欄（A–Z），主檔已超過\n    sh.getRange(1, 1, 1, PAY_SHEETS[kind].length).setValues([PAY_SHEETS[kind]]);\n"],
   ["function payAttVer_(ym, st, carry) {   // carry（2026-12-28）：這個月沿用自上個月的值（payCarryMap_().map）也算進版本——開頁後上個月改過、或上線前就開著的分頁，存檔會請人重新整理；沒有沿用＝跟改版前同一個值\n  const cols = PAY_SHEETS.input.filter(function (c) { return c !== 'custom_own'; });\n  let h = 0x811c9dc5, n = 0;",
     "function payAttVer_(ym, st) {\n  const cols = PAY_SHEETS.input;\n  let h = 0x811c9dc5, n = 0;"],
   ["    const s = cols.map(function (c) { const v = r[c]; return (v instanceof Date) ? v.toISOString() : String(v == null ? '' : v); }).join('\\u0001')\n      + (r.custom_own ? '\\u0001' + r.custom_own : '') + '\\u0002';\n    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }\n  });\n  const cs = Object.keys(carry || {}).sort().map(function (k) { return k + payCarryKey_(carry[k]); }).join('\\u0002');\n  for (let i = 0; i < cs.length; i++) { h ^= cs.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }\n  return n",
@@ -50,7 +52,7 @@ const PAIRS = [
     "  /* 選舉假名單改過、草稿還是舊名單算的（例："],
   ["  { const cv = payCarryView_(CARRY, run ? run.results : null); if (cv) resM.custom_carry = cv; }   // 本月沿用清單（2026-12 起、有才帶）\n  if (carryRecalc) resM.carry_recalc = true;   // 這次開頁因沿用值不同重算過草稿\n  if (carryStale) resM.carry_stale = true;     // 該重算但沒成功：畫面標「數字還沒更新」\n  payTmMark_('month.resp_build');   // 回應其他欄位",
     "  payTmMark_('month.resp_build');   // 回應其他欄位"],
-  ["  /* 自訂加扣沿用上個月（2026-12-28，2026-12 起）：資料壞掉的擋；有沿用項要會計看過清單再鎖（confirm_carry＝清單指紋）。\n     放在健保確認旁邊、所有「擋下不能鎖」的檢查之後：草稿已確定是用最新的沿用值算的。解鎖不看。 */\n  if (lock) {\n    const cl = payCarryLock_(ym, stF, payRead('run'), body.confirm_carry);\n    if (cl && !cl.ok) return cl;\n    if (cl) HCHG_NOTE = cl.note + (HCHG_NOTE ? '；' + HCHG_NOTE : '');\n  }\n  let n = 0, savedSnap = null, already = false,",
+  ["  /* 自訂加扣沿用上個月（2026-12-28，2026-12 起）：資料壞掉的擋；有沿用項要會計看過清單再鎖（confirm_carry＝清單指紋）。\n     放在健保確認旁邊、所有「擋下不能鎖」的檢查之後：草稿已確定是用最新的沿用值算的。解鎖不看。 */\n  if (lock && payCarryOn_(ym)) {\n    const cl = payCarryLock_(ym, stF, payRead('run'), body.confirm_carry);\n    if (cl && !cl.ok) return cl;\n    if (cl) HCHG_NOTE = cl.note + (HCHG_NOTE ? '；' + HCHG_NOTE : '');\n  }\n  let n = 0, savedSnap = null, already = false,",
     "  let n = 0, savedSnap = null, already = false,"],
 ];
 const cnt = (s, x) => s.split(x).length - 1;

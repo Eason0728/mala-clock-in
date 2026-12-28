@@ -326,8 +326,9 @@ function paySheet(kind) {
     PAY_SF_READ_BAD['created|' + kind] = true;   // 班表查不到放行：這次執行讀到的是剛建的空表（原本不存在）＝讀不到，不放行（paySchedFreeReadBad_）
     if (typeof PAY_BR_ !== 'undefined' && PAY_BR_) payBrKill_('');   // 一次讀回多張：建了分頁之後照舊一張一張讀
     sh = ss.insertSheet(name);
-    payEnsureCols_(sh, PAY_SHEETS[kind].length);   // 新分頁預設只有 26 欄（A–Z），主檔已超過
-    sh.getRange(1, 1, 1, PAY_SHEETS[kind].length).setValues([PAY_SHEETS[kind]]);
+    const cols = PAY_SHEETS[kind].filter(function (c) { return c !== 'custom_own'; });   // 工時分頁的後加欄（2026-12-28）：有人清掉過沿用值才建
+    payEnsureCols_(sh, cols.length);   // 新分頁預設只有 26 欄（A–Z），主檔已超過
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]);
     sh.setFrozenRows(1);
     if (kind === 'config') {
       sh.getRange(2, 1, PAY_CONFIG_DEFAULT.length, 3).setValues(PAY_CONFIG_DEFAULT);
@@ -472,7 +473,8 @@ function payReplaceAll(kind, rows) {
  *   表頭有兩個以上 → 衝突（不猜用哪一個）；
  *   表頭沒有 → 候選＝「表頭最後一個非空欄」的下一欄，那欄任何一格有值或公式 → 衝突（不往後找）。
  *  衝突回 { err: 'master_col_conflict', why }，呼叫端拒絕寫入。沒有這欄、這批也都沒填＝不建欄（跟改版前逐格相同）。 */
-var PAY_LATE_COLS_ = { master: ['job_allow', 'bank_json', 'health_dep'], input: ['custom_own'] };   // bank_json（2026-12-09 匯款清單薪資分頁）：同仁匯款帳戶，只有 payroll_bank_set 會寫，見「匯款清單薪資分頁」一節；health_dep：健保眷屬人數（2026-12-07），同一套後加欄做法
+var PAY_LATE_COLS_ = { master: ['job_allow', 'bank_json', 'health_dep'] };   // bank_json（2026-12-09 匯款清單薪資分頁）：同仁匯款帳戶，只有 payroll_bank_set 會寫，見「匯款清單薪資分頁」一節；health_dep：健保眷屬人數（2026-12-07），同一套後加欄做法
+PAY_LATE_COLS_.input = ['custom_own'];   // 工時分頁的後加欄（自訂加扣沿用，2026-12-28）
 var PAY_LATE_COL_LABEL_ = { job_allow: '職務加給', bank_json: '匯款帳戶', health_dep: '健保眷屬人數', custom_own: '自訂加扣當月作主記號' };
 function payColLetter_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
 /*  taken（2026-12-07 健保眷屬人數，第二個後加欄）：同一次寫入裡「前面已經排好要新增的欄」的欄號；表頭沒有這欄時，候選欄排在它們後面，
@@ -9076,7 +9078,7 @@ function handlePayrollFinalize(body) {
   }
   /* 自訂加扣沿用上個月（2026-12-28，2026-12 起）：資料壞掉的擋；有沿用項要會計看過清單再鎖（confirm_carry＝清單指紋）。
      放在健保確認旁邊、所有「擋下不能鎖」的檢查之後：草稿已確定是用最新的沿用值算的。解鎖不看。 */
-  if (lock) {
+  if (lock && payCarryOn_(ym)) {
     const cl = payCarryLock_(ym, stF, payRead('run'), body.confirm_carry);
     if (cl && !cl.ok) return cl;
     if (cl) HCHG_NOTE = cl.note + (HCHG_NOTE ? '；' + HCHG_NOTE : '');
