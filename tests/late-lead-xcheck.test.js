@@ -22,7 +22,8 @@ const fs = require('fs'), os = require('os'), path = require('path'), crypto = r
 const { execFileSync, spawn } = require('child_process');
 const { check, show, done, ROOT, T } = require('./helpers/gs-sandbox');
 
-const FROZEN_SHA = '9f7e1ee2574d9bda3dab8a9c15933d74ef20b91bec3d1b85594da3bfd00a1e41';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
+// 2026-12-28：本 repo 公開，副本註解裡的同仁姓名改成員工代碼（只動註解）；營運系統那份（私有 repo）尚未同步，所以目前兩邊的值不同、程式相同。
+const FROZEN_SHA = 'bf940857c9a156ae2c0b3ccb0e47806f24ff006cc8f862cc826ab42f1ae61fd3';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
 const SO = process.env.STOREOPS_ROOT;
 const newPath = SO ? path.join(SO, 'web', 'modules', 'duty', 'core-calc.js') : path.join(__dirname, 'fixtures', 'storeops-core-calc.js');
 const oldPath = SO ? path.join(SO, 'test', 'fixtures', 'core-calc-before-latelead.mjs') : path.join(__dirname, 'fixtures', 'storeops-core-calc-before.mjs');
