@@ -14,14 +14,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm'), cp = requi
 const { make, T, check, show, done, ROOT } = require('./helpers/gs-sandbox');
 
 const CUR = fs.readFileSync(path.join(ROOT, 'apps-script/Requests.gs'), 'utf8');
-const die = (a) => { throw new Error('改動前的版本做不出來：' + a.slice(0, 40)); };
-const cut = (s, a, b) => { const i = s.indexOf(a), j = s.indexOf(b, i); if (i < 0 || j < 0 || s.indexOf(a, i + 1) >= 0) die(a); return s.slice(0, i) + s.slice(j); };
-const swap = (s, a, b) => { if (s.split(a).length !== 2) die(a); return s.replace(a, () => b); };
-let OLD = cut(CUR, '/** 這筆是不是「認定曠職」的樣子', 'function reqBindCheck_(');
-OLD = cut(OLD, '  // 認定曠職（2026-12-28 主管同意）', '  var ft8 = reqFt8_(date, ');
-OLD = swap(OLD, 'reqKzDay_(opt, approvedHours, periods) ? Object.assign({}, opt, { sched_hol_free: true }) : opt, ok);', 'opt, ok);');
-OLD = cut(OLD, ",\n                 kz: leaves.some(", "\n             : { leaves: leaves, trip_hours: trip, rows: rows, preview: true });");
-OLD = swap(OLD, "typeof cd.support === 'boolean' ? cd.support : null\n             : {", "typeof cd.support === 'boolean' ? cd.support : null }\n             : {");
+const OLD = require('./helpers/strip-kz-ft8')(CUR);      // 改動前（兩處都換回原文）
 
 console.log('══ 零、改動前的版本 ══');
 try {

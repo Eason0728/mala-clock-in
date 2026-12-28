@@ -3910,7 +3910,7 @@ function reqOtPunchProbs_(date, otRows, segs, okRows, name, peerCards) {
 }
 /** 這筆是不是「認定曠職」的樣子（2026-12-28，滿 8 小時豁免用）：opt.kz 之外再自己看一次內容——核定剛好 0 小時、沒有上班時段、出差剛好 0 小時、假別只有「曠職」。
  *  任何一項不符（帶了 kz 卻有時數、有時段、還有別的假別）＝不是，滿 8 小時照查。兩個時數都要是數值 0：正式呼叫端（核定、掃描）一定算好帶數值；空白、文字、負數、沒帶＝不豁免（Codex 第 1 輪）。
- *  opt.kz 只由伺服器設：Code.gs handleMgrApprove（通過 kzApprovePre_／Post_）、bindRevokeScan_（請假登記是曠職、而且那筆登記算這個工號的）；請求內容帶 kz 不會進來。 */
+ *  opt.kz 只由伺服器設：Code.gs handleMgrApprove（通過 kzApprovePre_／Post_）、bindRevokeScan_（reqKzScanSure_：歸屬唯一確定的才帶）；請求內容帶 kz 不會進來。 */
 function reqKzDay_(opt, approvedHours, periods) {
   var lv = (opt && opt.leaves) || [];
   return !!opt && opt.kz === true && approvedHours === 0 && !(periods || []).length && opt.trip_hours === 0 &&
@@ -4192,9 +4192,37 @@ function reqTripCoverCards_(cards, pos, okRows, prevRows, name, date) {
    apply 沒帶＝只讀試算；apply:true＝把那幾天 approved 的列整批搬到 approved_revoked 分頁（留底、可復原），那天回到待核定。
    只收 REQ_STRICT_FROM 之前的日子（加嚴之後送出時本來就擋）。請假分頁不動，主管重送核定時照常取代。總部的鏡像列（mirror_src 有值）不看。 */
 var BIND_REVOKE_SHEET_ = 'approved_revoked';
+/** 掃描專用（2026-12-28，Codex 第 2 輪後改做法）：這筆 0 小時核定確定就是這個工號的「認定曠職」才回 true（不列成不滿 8）。
+ *  請假登記只有姓名、沒有工號，所以「歸屬唯一確定」才算；任何一項不成立＝false＝照原本列出來（寧可多列給人看，不可漏列）：
+ *  ①曠職開關開、日期在生效日起；②核定那筆沒有時段、時數就是 0；③那天這個姓名的請假登記只有一列、就是曠職、不是別店抄來的鏡像列；
+ *  ④名冊找得到這個姓名，而且同名最後一位就是這個工號（找不到＝不算，跟 reqLeaveOwner_ 不同；那支有別的呼叫端，不改）；
+ *  ⑤那天的核定（含被後來那筆蓋掉的、鏡像列、已打回留底的）帶這個姓名的只有這個工號；
+ *  ⑥同認定曠職的前提：那天沒有打卡、沒有待審或已核准的請假、出差、忘打卡單。
+ *  姓名比對：③④要去頭尾空白後完全相同；找「有沒有別人」時連中間的空白都不看（比較嚴）。工號一律比文字，'011' 與 11 不同。 */
+function reqKzScanSure_(ss, date, emp, name, rec, t) {
+  var txt = function (v) { return String(v == null ? '' : v).trim(); }, key = name.replace(/\s/g, '');
+  var same = function (v) { return txt(v).replace(/\s/g, '') === key; };
+  var rowsOf = function (nm) { var sh = ss.getSheetByName(nm); return sh ? readSheetAsObjects(sh).rows : []; };
+  if (!key || !emp) return false;
+  // ③ 先看：絕大多數的日子到這裡就結束，不多讀分頁
+  var lv = t.leave.filter(function (r) { return normCellDate(r['日期']) === date && same(r['姓名']); });
+  if (lv.length !== 1 || txt(lv[0]['假別']) !== '曠職' || txt(lv[0]['姓名']) !== name || txt(lv[0].mirror_src)) return false;
+  if (typeof kzOn_ !== 'function' || !kzOn_(date)) return false;                                    // ①
+  if (txt(rec.periods) !== '' || !/^0(\.0+)?$/.test(txt(rec.approved_hours))) return false;         // ②
+  var ro = rowsOf('roster').filter(function (r) { return txt(r.name) === name; });
+  if (!ro.length || String(ro[ro.length - 1].emp_id) !== emp) return false;                         // ④
+  if (t.approved.concat(rowsOf(BIND_REVOKE_SHEET_)).some(function (r) {
+    return normCellDate(r.date) === date && same(r.name) && String(r.emp_id) !== emp;
+  })) return false;                                                                                 // ⑤
+  if (t.segs.length || t.events.some(function (e) { return String(e.emp_id) === emp && tsDateStr(normCellTs(e.ts)) === date; })) return false;   // ⑥
+  return !t.reqs.some(function (r) {
+    return String(r.emp_id) === emp && String(r.date) === date && (r.kind === 'leave' || r.kind === 'trip' || r.kind === 'miss') &&
+      (r.status === 'pending' || r.status === 'approved') && !txt(r.voided_at);
+  });
+}
 function bindRevokeScan_(ss, from, to, cand) {
-  var rows = reqRows_(ss), items = [];
-  var approvedMap = buildLatestApprovedMap(readSheetAsObjects(ss.getSheetByName('approved')).rows);
+  var rows = reqRows_(ss), items = [], apRows = readSheetAsObjects(ss.getSheetByName('approved')).rows;
+  var approvedMap = buildLatestApprovedMap(apRows);
   var events = dropDupIgnored_(readSheetAsObjects(ss.getSheetByName('events')).rows, dupIgnoreSet_(approvedMap));
   var lsh = ss.getSheetByName('leave');
   var leaveRows = lsh ? readSheetAsObjects(lsh).rows : [];
@@ -4222,9 +4250,7 @@ function bindRevokeScan_(ss, from, to, cand) {
       scanned++;
       var r = reqBindCheck_(ss, emp, date, Number(rec.approved_hours) || 0, periods, segs, noPunchBreakWindow(date),
         cand ? { leaves: leaves, trip_hours: trip, rows: rows, preview: true, name: name, sched_ft: true, sched_day: 'W', sched_support: typeof cd.support === 'boolean' ? cd.support : null,
-                 kz: leaves.some(function (x) { return x.type.trim() === '曠職'; }) &&   // 曠職日不算「不滿 8」，不打回（2026-12-28；條件見 reqKzDay_）
-                     /^0(\.0+)?$/.test(String(rec.approved_hours).trim()) &&         // 核定那格真的是 0（上面 || 0 會把空白、壞值也變 0）
-                     reqLeaveOwner_(ss, String(emp), name) }                         // 請假登記只有姓名：同名時算名冊最後一位的（同撤銷認定、薪資），不是他的曠職不豁免
+                 kz: reqKzScanSure_(ss, date, String(emp), name, rec, { leave: leaveRows, approved: apRows, reqs: rows, events: events, segs: segs }) }   // 曠職日不算「不滿 8」，不打回（2026-12-28）
              : { leaves: leaves, trip_hours: trip, rows: rows, preview: true });
       var probs = r ? r.probs.filter(function (p) { return cand ? p.rule === 'ft8' : (p.rule === 'ot_hours' || p.rule === 'miss'); }) : [];
       if (probs.length) items.push({ date: date, emp_id: emp, name: name, hours: Number(rec.approved_hours) || 0,
