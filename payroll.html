@@ -1308,8 +1308,9 @@ async function autoCalc(){
   if(STATUS==='final' || RESULTS.length) return;
   const reqStore=STORE, reqKey=STORE+'|'+ym(), pend=CALC_PEND[reqKey];   // 結果是這個單位的：等回應時畫面可能已切走，標題跟著結果走
   const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(cb[1].length) return;   // 未存的時數不合規則：不自動試算（外部審查第二輪擋項 2）
+  const unsaved=typeof customDirty==='function'&&customDirty();
   const r=await post('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]));
-  if(r&&r.ok){setResults(r.results,reqStore);STATUS='draft';ELEC_STALE=false;CARRY_STALE=false;calcDone(reqKey,pend);asofFromCalc(r);CARRY=r.custom_carry||null;CFG=r.config||CFG;NOT_IN_PAY=r.not_in_payroll||[];ZERO_RATIO=r.zero_ratio_with_data||[];LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];renderRun();renderSlipSel()}
+  if(r&&r.ok){setResults(r.results,reqStore);if(unsaved) RESULTS.customUnsaved=true;STATUS='draft';ELEC_STALE=false;CARRY_STALE=false;calcDone(reqKey,pend);asofFromCalc(r);CARRY=r.custom_carry||null;CFG=r.config||CFG;NOT_IN_PAY=r.not_in_payroll||[];ZERO_RATIO=r.zero_ratio_with_data||[];LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];renderRun();renderSlipSel()}
 }
 /* ═════ 未儲存提醒（2026-08-23）═════
  * 出勤資料的所有輸入（含跨店支援明細）都只寫在瀏覽器記憶體，按「儲存工時」才進試算表。
@@ -1888,6 +1889,7 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
     const reqKey=STORE+'|'+ym();
     const ci=CALC_INPUTS(), cb=attCalcBody(ci); if(attQtrStop(cb[1])) return false;   // 未存的時數不合規則：不重算、不寫草稿（外部審查第二輪擋項 2）
     const pend=typeof CALC_PEND!=='undefined'?CALC_PEND[reqKey]:0;   // typeof：既有測試只抽 doCalc 出來跑
+    const unsaved=typeof customDirty==='function'&&customDirty();   // 送出當下：這次拿去算的自訂項還沒存
     const r=await wpost('payroll_calc',Object.assign({ym:ym(),inputs:ci},cb[0]),{noToast:true});
     if(STORE+'|'+ym()!==reqKey){ if(r&&r.ok&&pend) calcDone(reqKey,pend); return false; }   // 等回應時切到別家店／別個月：不套用（Codex 複審 S5）
     if(ELEC_PEND[reqKey]&&ELEC_PEND[reqKey]!==pendSeq) return false;   // 這個店月的名單存檔／存後重算還沒確認：這份可能是舊名單算的，不套用（Codex 第四、五次）
@@ -1910,6 +1912,7 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
     if(pendSeq&&ELEC_PEND[reqKey]===pendSeq) delete ELEC_PEND[reqKey];   // 該店月存後重算成功（序號相符）才解除
     elecBtns();
     setResults(r.results,STORE);STATUS='draft';CFG=r.config||CFG;COST_SNAP=null;ELEC_STALE=false;CARRY_STALE=false;if(pend) calcDone(reqKey,pend);   // 上面已確認 STORE+'|'+ym() 仍是發出時的店月：這份結果屬於 STORE
+    if(unsaved) RESULTS.customUnsaved=true;   // 記號跟著這份結果走：下一次重算／重讀換掉陣列就沒了（匯出、列印看 customOutStop）
     asofFromCalc(r);
     CARRY=r.custom_carry||null;
     NOT_IN_PAY=r.not_in_payroll||[];
@@ -2779,6 +2782,10 @@ const AF=[['hours','本店核定時數'],['extra_ot','額外加班 H'],['persona
 let CUST0=null, CUST={};
 const CUSTOM_KEYS=['custom_add_label','custom_add_amt','custom_add_more','custom_ded_label','custom_ded_amt'];
 const CUSTOM_UNSAVED_MSG='自訂加薪／扣款改了還沒儲存，不能鎖定。請先到「出勤資料」按「儲存工時」，看過新的金額後再鎖定';
+/* 匯出／列印跟鎖定同一條（2026-12-29 驗收）：格子改了還沒存（customDirty，同鎖定前那一支），或畫面上這份薪資是拿還沒存的值算的
+   （改了、重算、又改回；RESULTS.customUnsaved）→ 印出去的會跟存檔的不同，一律擋 */
+const CUSTOM_OUT_DIRTY_MSG='自訂加薪／扣款改了還沒儲存，不能匯出或列印。請先到「出勤資料」按「儲存工時」，看過新的金額後再匯出或列印';
+const CUSTOM_OUT_STALE_MSG='畫面上的薪資是用還沒儲存的自訂加薪／扣款算的，不能匯出或列印。請按「重新計算」後再匯出或列印';
 const carryMd=m=>(+String(m).slice(5,7))+' 月';
 function customOn(){ return !!CUST0; }
 function customApply(r){
@@ -2804,6 +2811,12 @@ function customChanged(id,g){
   return JSON.stringify(v.filter(x=>!customBlank(x)))!==JSON.stringify(b);
 }
 function customDirty(){ return customOn()&&!attForeign()&&Object.keys(CUST).some(id=>['add','ded'].some(g=>customChanged(id,g))); }
+/** 匯出、列印前：回 true＝已擋下並提示 */
+function customOutStop(){
+  if(typeof customDirty==='function'&&customDirty()){ toast(CUSTOM_OUT_DIRTY_MSG,true); return true; }
+  if(RESULTS.customUnsaved){ toast(CUSTOM_OUT_STALE_MSG,true); return true; }
+  return false;
+}
 /** 送出之後、收到回應之前又被改過的人（姓名） */
 function customLate(sent){
   return Object.keys(CUST).filter(id=>['add','ded'].some(g=>JSON.stringify(customNow(id,g))!==JSON.stringify(((sent.by[id]||{})[g]||{v:[]}).v)))
@@ -5234,7 +5247,10 @@ function readExportStop(){
   const L=LOAD_INFLIGHT, mine=!!(L&&L.expOk&&L.key===STORE+'|'+ym()&&(typeof OV_KEY==='undefined'||OV_KEY!==L.key));
   if(!((L&&!mine)||BOOT_BUSY||(typeof OV_ON!=='undefined'&&OV_ON))) return false; toast('讀取中…',true); return true; }
 /* 薪資單頁「列印 / 存成 PDF」：讀取失敗時畫面上可能還是上一個月的薪資單，同匯出一樣先擋（Codex 複審 2026-11-22 SHOULD-FIX 1） */
-function printSlip(){ if(monUnsureStop()) return; if(readExportStop()) return; window.print(); }
+function printSlip(){ if(monUnsureStop()) return; if(readExportStop()) return;
+  if(!RESULTS.length){toast('請先計算',true);return}   // 過期、重算失敗、衝突時金額已清掉（選舉假待確認也一樣清）：不開列印
+  if(typeof customOutStop==='function'&&customOutStop()) return;
+  window.print(); }
 function elecBtns(){ const p=elecPending(), lb=$('lockBtn'), cb=$('calcBtn'); if(lb&&!LOCK_BUSY) lb.disabled=monBlocked(); if(cb) cb.disabled=p; }   // 重新計算鈕不看讀取失敗旗標：重算成功後會重新載入，載入成功才解開（doCalc）
 /* 同後端 payInRosterYm_（防漂移測試 election-day-emp 會拿兩邊比）：主檔 active 是 true；或已停用但離職日（YYYY-MM-DD）在這個月或之後。 */
 function elecLeaveYmd(v){ const t=String(v==null?'':v).trim();
@@ -5389,6 +5405,7 @@ function renderSlip(){
 function exportCSV(){
   if(monUnsureStop()) return; if(readExportStop()) return;   // 讀取中不匯出上一個店月的數字（第 2 輪）
   if(!RESULTS.length||elecPending()){toast('請先計算',true);return}
+  if(typeof customOutStop==='function'&&customOutStop()) return;
   const head=['姓名','型態','核定時數','基本工時','超時/不足','計薪加班','應付','應收','實付'];
   const rows=RESULTS.map(r=>[r.name,r.is_full_time?'正職':'計時',r.total_hours,r.base_hours??'',
     (r.ot_info&&r.ot_info.dir_exempt)?'免打卡':(shortVal(r)??''),r.ot_paid_hours??'',Math.round(r.gross),Math.round(r.deduction),Math.round(r.net)]);
@@ -5432,6 +5449,7 @@ function renderExport(){
 function exportExcel(){
   if(monUnsureStop()) return; if(readExportStop()) return;   // 讀取中不匯出上一個店月的數字（第 2 輪）
   if(!RESULTS.length||elecPending()){toast('此月份尚無資料，請先計算',true);return}
+  if(typeof customOutStop==='function'&&customOutStop()) return;
   const esc=xlsText;
   let sum=`<table border="1"><tr><th>姓名</th><th>型態</th><th>核定時數</th><th>支援時數</th><th>基本工時</th><th>超時/不足</th><th>計薪加班</th><th>應收</th><th>應付</th><th>實付</th></tr>`;
   RESULTS.forEach(r=>{sum+=`<tr><td>${esc(r.name)}</td><td>${r.is_full_time?'正職':'計時'}</td><td>${r.total_hours}</td><td>${r.support_hours?r2(r.support_hours):''}</td><td>${r.base_hours??''}</td><td>${(r.ot_info&&r.ot_info.dir_exempt)?'免打卡':(shortVal(r)??'')}</td><td>${r.ot_paid_hours?r2(r.ot_paid_hours):''}</td><td>${Math.round(r.gross)}</td><td>${Math.round(r.deduction)}</td><td>${Math.round(r.net)}</td></tr>`});
@@ -5461,6 +5479,7 @@ function exportExcel(){
 function exportPDF(){
   if(monUnsureStop()) return; if(readExportStop()) return;   // 讀取中不匯出上一個店月的數字（第 2 輪）
   if(!RESULTS.length||elecPending()){toast('此月份尚無資料，請先計算',true);return}
+  if(typeof customOutStop==='function'&&customOutStop()) return;
   renderExport();
   window.print();   // @media print 只印目前(匯出)面板的明細；.noprint 控制列自動隱藏
 }
