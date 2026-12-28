@@ -3909,8 +3909,8 @@ function reqOtPunchProbs_(date, otRows, segs, okRows, name, peerCards) {
   return probs;
 }
 /** 這筆是不是「認定曠職」的樣子（2026-12-28，滿 8 小時豁免用）：opt.kz 之外再自己看一次內容——核定剛好 0 小時、沒有上班時段、出差剛好 0 小時、假別只有「曠職」。
- *  任何一項不符（帶了 kz 卻有時數、有時段、還有別的假別）＝不是，滿 8 小時照查。兩個時數都要是數值 0：正式呼叫端（核定、掃描）一定算好帶數值；空白、文字、負數、沒帶＝不豁免（Codex 第 1 輪）。
- *  opt.kz 只由伺服器設：Code.gs handleMgrApprove（通過 kzApprovePre_／Post_）、bindRevokeScan_（reqKzScanSure_：歸屬唯一確定的才帶）；請求內容帶 kz 不會進來。 */
+ *  任何一項不符（帶了 kz 卻有時數、有時段、還有別的假別）＝不是，滿 8 小時照查。兩個時數都要是數值 0：正式呼叫端（核定）一定算好帶數值；空白、文字、負數、沒帶＝不豁免（Codex 第 1 輪）。
+ *  opt.kz 只由伺服器設：Code.gs handleMgrApprove（通過 kzApprovePre_／Post_）；請求內容帶 kz 不會進來。 */
 function reqKzDay_(opt, approvedHours, periods) {
   var lv = (opt && opt.leaves) || [];
   return !!opt && opt.kz === true && approvedHours === 0 && !(periods || []).length && opt.trip_hours === 0 &&
@@ -4192,93 +4192,12 @@ function reqTripCoverCards_(cards, pos, okRows, prevRows, name, date) {
    apply 沒帶＝只讀試算；apply:true＝把那幾天 approved 的列整批搬到 approved_revoked 分頁（留底、可復原），那天回到待核定。
    只收 REQ_STRICT_FROM 之前的日子（加嚴之後送出時本來就擋）。請假分頁不動，主管重送核定時照常取代。總部的鏡像列（mirror_src 有值）不看。 */
 var BIND_REVOKE_SHEET_ = 'approved_revoked';
-/** 掃描專用（2026-12-28，Codex 第 2～3 輪後改做法）：這筆 0 小時核定確定就是這個工號的「認定曠職」才回 true（不列成不滿 8）。
- *  請假登記只有姓名、沒有工號，所以「歸屬唯一確定」而且「現在再認定一次也過得了」才算；任何一項不成立＝false＝照原本列出來（寧可多列給人看，不可漏列）：
- *  ①曠職開關開、日期在生效日起；②核定那筆沒有時段、時數就是 0；③那天這個姓名的請假登記只有一列、就是曠職、不是別店抄來的鏡像列；
- *  ④名冊找得到這個姓名，而且同名最後一位就是這個工號（找不到＝不算，跟 reqLeaveOwner_ 不同；那支有別的呼叫端，不改）；
- *  ⑤那天的核定（含被後來那筆蓋掉的、鏡像列、已打回留底的）帶這個姓名的只有這個工號；
- *  ⑥打卡與單據：直接叫正式認定用的 kzApprovePre_／kzApprovePost_（Code.gs，同一支函式＝同一套判斷），給沒有拿掉重複卡的原始打卡；另外加班單也算（正式認定在綁單那關擋）；
- *  ⑦九店（含本店）裡同名或同一個 LINE 的其他帳號，那天沒有打卡、核定（含打回留底）、請假登記、單據。九店清單不齊、任何一家讀不到＝不算。
- *  整段包起來：丟例外、讀到空表或缺欄位＝false。只看表裡現在的內容，不看 dup_ignore，所以分幾次套用結果都一樣。
- *  姓名：③④要去頭尾空白後完全相同；找「有沒有別人」時連中間的空白都不看（比較嚴）。工號一律比文字，'011' 與 11 不同。
- *  t＝一次掃描共用 {leave, approved, stores}；九店的表第一次用到才讀（讀失敗就整次不豁免、不重試）。 */
-function reqKzScanSure_(ss, date, emp, name, rec, t) {
-  try { return reqKzScanSureRaw_(ss, date, emp, name, rec, t) === true; }
-  catch (e) { try { Logger.log('曠職日掃描讀不到資料，照列：' + e); } catch (e2) {} return false; }
-}
-function reqKzScanTxt_(v) { return String(v == null ? '' : v).trim(); }
-function reqKzScanKey_(v) { return reqKzScanTxt_(v).replace(/\s/g, ''); }
-/** 讀一張表；缺表（optional 除外）、空表、缺欄位都丟例外，不當成「沒有資料」 */
-function reqKzScanRows_(ss, sheetName, cols, optional) {
-  var sh = ss.getSheetByName(sheetName);
-  if (!sh) { if (optional) return []; throw new Error('缺分頁 ' + sheetName); }
-  var o = readSheetAsObjects(sh);
-  if (!cols.every(function (c) { return o.headers.indexOf(c) >= 0; })) throw new Error('分頁 ' + sheetName + ' 是空的或缺欄位');
-  return o.rows;
-}
-/** 九店的名冊、打卡、核定（含打回留底）、請假登記、申請單 */
-function reqKzScanStores_(ss, t) {
-  if (t.stores !== undefined) return t.stores;
-  t.stores = null;      // 下面丟例外＝這次掃描都當讀不到
-  var selfId = ss.getId(), seen = {}, list = [];
-  REST_PEERS_.forEach(function (p) { if (!p || !p.ss || !p.code) throw new Error('九店清單有缺'); if (!seen[p.ss]) { seen[p.ss] = true; list.push(p); } });
-  if (!seen[selfId] || list.length < (typeof CAP_SINGLE_STORES === 'number' ? CAP_SINGLE_STORES : 9)) throw new Error('九店清單不齊');
-  var out = list.map(function (p) {
-    var self = p.ss === selfId, b = self ? ss : SpreadsheetApp.openById(p.ss), ap = ['date', 'emp_id', 'name'];
-    reqKzScanRows_(b, REQ_SHEET_, ['emp_id', 'date', 'kind', 'status'], true);      // 只驗表頭；內容用 reqRows_（日期正規化同正式認定）
-    return { self: self, roster: reqKzScanRows_(b, 'roster', ['emp_id', 'name']),
-      events: reqKzScanRows_(b, 'events', ['ts', 'emp_id', 'type']).map(function (e) { return { emp_id: String(e.emp_id), type: e.type, ts: normCellTs(e.ts), mirror: reqKzScanTxt_(e.mirror_src) !== '' }; }),
-      approved: reqKzScanRows_(b, 'approved', ap).concat(reqKzScanRows_(b, BIND_REVOKE_SHEET_, ap, true)),
-      leave: reqKzScanRows_(b, 'leave', ['日期', '姓名', '假別'], true), reqs: reqRows_(b) };
-  });
-  return (t.stores = out);
-}
-/** 正式認定的兩段檢查照原樣叫一次，回擋下的代碼（''＝全過）。events 是這家的原始打卡。 */
-function reqKzScanGate_(ss, emp, name, date, events, reqs) {
-  var mine = events.filter(function (e) { return e.emp_id === emp; });
-  if (mine.some(function (e) { return !/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?\+08:00$/.test(e.ts); })) return 'bad_ts';      // 這個人有看不懂時間的卡：不知道是哪天
-  if (reqs.some(function (r) { return String(r.emp_id) === emp && String(r.date).slice(0, 10) === date && (r.status === 'pending' || r.status === 'approved') && !reqKzScanTxt_(r.voided_at); })) return 'has_req';
-  var pre = kzApprovePre_({ emp_id: emp, periods: [], leaves: [{ type: KZ_TYPE }], acting_name: '掃描', kz_sched: { work: true, hours: 8, xpunch: false, xreq: false } }, { allow_acting: 'true' }, date, reqs);
-  if (!pre.plan) return String((pre.res && pre.res.error) || 'pre');
-  var post = kzApprovePost_(ss, pre.plan, emp, name, date, mine, null);
-  return post ? String(post.error) : '';
-}
-function reqKzScanSureRaw_(ss, date, emp, name, rec, t) {
-  var txt = reqKzScanTxt_, key = reqKzScanKey_(name), same = function (v) { return reqKzScanKey_(v) === key; };
-  var onDay = function (r) { return normCellDate(r.date) === date; };
-  if (!key || !emp) return false;
-  // ③ 先看：絕大多數的日子到這裡就結束，不多讀分頁
-  var lv = t.leave.filter(function (r) { return normCellDate(r['日期']) === date && same(r['姓名']); });
-  if (lv.length !== 1 || txt(lv[0]['假別']) !== KZ_TYPE || txt(lv[0]['姓名']) !== name || txt(lv[0].mirror_src)) return false;
-  if (!kzOn_(date)) return false;                                                                   // ①
-  if (txt(rec.periods) !== '' || !/^0(\.0+)?$/.test(txt(rec.approved_hours))) return false;         // ②
-  var ro = reqKzScanRows_(ss, 'roster', ['emp_id', 'name']), named = ro.filter(function (r) { return txt(r.name) === name; });
-  if (!named.length || String(named[named.length - 1].emp_id) !== emp) return false;                // ④
-  if (t.approved.concat(reqKzScanRows_(ss, BIND_REVOKE_SHEET_, ['date', 'emp_id', 'name'], true)).some(function (r) { return onDay(r) && same(r.name) && String(r.emp_id) !== emp; })) return false;   // ⑤
-  var lines = {}, stores = reqKzScanStores_(ss, t);
-  if (!stores) return false;
-  ro.forEach(function (r) { var u = txt(r.line_user_id); if (String(r.emp_id) === emp && u) lines[u] = true; });
-  return stores.every(function (s) {
-    // ⑥ 本人：打卡要先過，然後才會停在「那天已有登記」（就是這筆曠職）＝打卡、單據都沒有
-    if (s.self && reqKzScanGate_(ss, emp, name, date, s.events, s.reqs) !== 'kz_day_done') return false;
-    // ⑦ 其他帳號：名冊同名（含離職）或同一個 LINE，加上用過這個姓名的核定工號
-    var ids = {}, names = {};
-    names[key] = true;
-    s.roster.forEach(function (r) { if (same(r.name) || lines[txt(r.line_user_id)]) { ids[String(r.emp_id)] = true; names[reqKzScanKey_(r.name)] = true; } });
-    s.approved.forEach(function (r) { if (same(r.name) && !txt(r.mirror_src)) ids[String(r.emp_id)] = true; });
-    if (s.self) delete ids[emp];
-    if (s.approved.some(function (r) { return onDay(r) && !txt(r.mirror_src) && !(s.self && String(r.emp_id) === emp) && (ids[String(r.emp_id)] || names[reqKzScanKey_(r.name)]); })) return false;
-    if (s.leave.some(function (r) { var k = reqKzScanKey_(r['姓名']); return normCellDate(r['日期']) === date && !txt(r.mirror_src) && k && names[k] && !(s.self && k === key); })) return false;   // 本店同名那列就是③查過的那一筆
-    var own = s.events.filter(function (e) { return !e.mirror; }), none = { getSheetByName: function () { return null; } };      // 鏡像列：原店那家自己會讀到
-    return Object.keys(ids).every(function (id) { var c = reqKzScanGate_(none, id, name, date, own, s.reqs); return c === '' || c === 'kz_too_early'; });      // 請假登記上面看過了；期限是認定那天的事
-  });
-}
 function bindRevokeScan_(ss, from, to, cand) {
-  var rows = reqRows_(ss), items = [], apRows = readSheetAsObjects(ss.getSheetByName('approved')).rows, kzT = { approved: apRows };
-  var approvedMap = buildLatestApprovedMap(apRows);
+  var rows = reqRows_(ss), items = [];
+  var approvedMap = buildLatestApprovedMap(readSheetAsObjects(ss.getSheetByName('approved')).rows);
   var events = dropDupIgnored_(readSheetAsObjects(ss.getSheetByName('events')).rows, dupIgnoreSet_(approvedMap));
   var lsh = ss.getSheetByName('leave');
-  var leaveRows = kzT.leave = lsh ? readSheetAsObjects(lsh).rows : [];
+  var leaveRows = lsh ? readSheetAsObjects(lsh).rows : [];
   var scanned = 0;
   Object.keys(approvedMap).forEach(function (date) {
     if (date < from || date > to) return;
@@ -4302,8 +4221,7 @@ function bindRevokeScan_(ss, from, to, cand) {
       if (punchDay && typeof markWorkingSeg_ === 'function') markWorkingSeg_(punchDay, date, segs);
       scanned++;
       var r = reqBindCheck_(ss, emp, date, Number(rec.approved_hours) || 0, periods, segs, noPunchBreakWindow(date),
-        cand ? { leaves: leaves, trip_hours: trip, rows: rows, preview: true, name: name, sched_ft: true, sched_day: 'W', sched_support: typeof cd.support === 'boolean' ? cd.support : null,
-                 kz: reqKzScanSure_(ss, date, String(emp), name, rec, kzT) }   // 曠職日不算「不滿 8」，不打回（2026-12-28）
+        cand ? { leaves: leaves, trip_hours: trip, rows: rows, preview: true, name: name, sched_ft: true, sched_day: 'W', sched_support: typeof cd.support === 'boolean' ? cd.support : null }
              : { leaves: leaves, trip_hours: trip, rows: rows, preview: true });
       var probs = r ? r.probs.filter(function (p) { return cand ? p.rule === 'ft8' : (p.rule === 'ot_hours' || p.rule === 'miss'); }) : [];
       if (probs.length) items.push({ date: date, emp_id: emp, name: name, hours: Number(rec.approved_hours) || 0,

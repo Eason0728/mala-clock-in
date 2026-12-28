@@ -3,7 +3,7 @@
  * 規則白話：
  *   ‧伺服器確認過這筆就是認定曠職（kzApprovePre_／Post_ 通過，而且 0 小時、0 時段、假別只有曠職）→ 不查「不滿 8」。
  *   ‧其他一律照舊：一般核定不滿 8 照擋；帶 kz 卻有時數／有時段／混別的假別照擋；曠職自己的擋項（有打卡、有假單、不是上班日…）照擋。
- *   ‧ft8_revoke 掃描：曠職日不列；真的不滿 8 的照列。
+ *   ‧ft8_revoke 掃描沒有改（2026-12-28 主管決定）：正職的純曠職日照樣被列成不滿 8，套用會把曠職認定搬走。這是已知現況，套用前要人工剔除曠職日。
  * 手算對照（12/3、正職、班表上班日）：
  *   1 曠職 8 小時班 → 核定 0、曠職 8            2 曠職 4 小時班 → 核定 0、曠職 4
  *   3 上班 5 小時沒假單 → 擋，差 8−5＝3          4 上班 5＋硬帶 kz → 照擋，差 3
@@ -24,8 +24,6 @@ try {
 
 const D = '2026-12-03';
 const P = (n, nm) => ({ emp_id: 'E0' + n, name: nm, key: 'K' + n, device_id: 'D' + n, active: 'TRUE' });
-// 掃描要九店都讀得到才會豁免（2026-12-28 第 4 輪）：另外八店，名冊、打卡、核定都是空的（只有表頭）
-const NINE = { S1: {}, S2: {}, S3: {}, S4: {}, S5: {}, S6: {}, S7: {}, S8: {} };
 const ROSTER = [P(1, '測試一'), P(2, '測試二'), P(3, '測試三'), P(4, '測試四'), P(5, '測試五'), P(6, '測試六'), P(7, '測試七')];
 function env(old, o) {
   o = o || {};
@@ -125,56 +123,74 @@ const W5 = { events: EV('E01', '10:00', '15:00') };
   [['NaN／0', NaN], ['undefined／0', undefined]].forEach(([nm, h], i) => check('C9-' + i, '核定／出差＝' + nm + '：跟改動前相同（原本就不擋）', [raw(m, h, 0), raw(o, h, 0)], [null, null]));
   check('C10', '對照組：數值 0／數值 0＝放行、改動前擋', [raw(m, 0, 0), rules(raw(o, 0, 0))], [null, ['ft8']]);
 }
-// 正式呼叫端實際帶進來的值：核定（試算、只檢查、真送出）與掃描都是數值 0
+// 正式呼叫端實際帶進來的值：核定（試算、只檢查、真送出）都是數值 0；掃描不帶 kz
 {
-  const e = env(false, { peers: NINE }), seen = [], orig = e.sb.reqBindCheck_;
-  e.sb.reqBindCheck_ = function () { const x = arguments[7]; seen.push([x.kz, typeof arguments[3], arguments[3], typeof x.trip_hours, x.trip_hours]); return orig.apply(this, arguments); };
+  const e = env(false), seen = [], orig = e.sb.reqBindCheck_;
+  e.sb.reqBindCheck_ = function () { const x = arguments[7]; seen.push(['kz' in x ? x.kz : '沒帶', typeof arguments[3], arguments[3], typeof x.trip_hours, x.trip_hours]); return orig.apply(this, arguments); };
   const b = kz(8, FT);
   e.post(Object.assign({}, b, { dry_run: true })); e.post(chk(b)); e.post(b);
   e.post({ action: 'ft8_revoke', admin_key: 'ADM', items: [{ emp_id: 'E01', date: D }] });
-  check('C11', '試算、只檢查、真送出、掃描：kz＝true、核定與出差都是數值 0', seen, [1, 2, 3, 4].map(() => [true, 'number', 0, 'number', 0]));
+  check('C11', '試算、只檢查、真送出：kz＝true、核定與出差都是數值 0；掃描：沒帶 kz', seen, [true, true, true, '沒帶'].map((k) => [k, 'number', 0, 'number', 0]));
 }
 
-console.log('\n══ 三、ft8_revoke 掃描：曠職日不列、真的不滿 8 的照列 ══');
+console.log('\n══ 三、ft8_revoke 掃描：這次沒改，結果跟改動前逐字相同（已知現況：純曠職日照列、套用照搬）══');
 {
   const A = (n, nm, ps, h) => [D, 'E0' + n, nm, ps, h, ps ? '正常' : '全天請假', '店長甲', D + 'T21:00:00+08:00', '', ''];
-  const o = { peers: NINE, approved: [A(1, '測試一', '', 0), A(2, '測試二', '', 0), A(3, '測試三', '10:00-15:00', 5), A(4, '測試四', '', 0), A(5, '測試五', '10:00-14:00', 4), A(6, '測試六', '', 0), A(7, '測試七', '10:00-18:00', 8)],
+  const o = { approved: [A(1, '測試一', '', 0), A(2, '測試二', '', 0), A(3, '測試三', '10:00-15:00', 5), A(4, '測試四', '', 0), A(5, '測試五', '10:00-14:00', 4), A(6, '測試六', '', 0), A(7, '測試七', '10:00-18:00', 8)],
     leave: [[D, '測試一', '曠職', 8], [D, '測試二', '曠職', 4], [D, '測試四', '事假', 4], [D, '測試五', '曠職', 4], [D, '測試六', '曠職', 4], [D, '測試六', '病假', 4]],
     events: [].concat(EV('E03', '10:00', '15:00'), EV('E05', '10:00', '14:00'), EV('E07', '10:00', '18:00')) };
   const items = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ emp_id: 'E0' + n, date: D, support: false })), rv = (m, x) => m.post(Object.assign({ action: 'ft8_revoke', admin_key: 'ADM', items }, x || {}));
   const ids = (r) => r.items.map((x) => x.emp_id);
   const p = env(true, o), c = env(false, o), before = c.snap();
   const rp = rv(p), rc = rv(c);
-  check('D1', '改動前：曠職日（E01 8 小時班、E02 4 小時班）被列成不滿 8', ids(rp), ['E01', 'E02', 'E03', 'E04', 'E05', 'E06']);
-  check('D2', '改動後：E01、E02 不列；上班 5 小時、事假沒單、有時段卻留著曠職、曠職混病假照列；滿 8 不列', [rc.scanned, ids(rc)], [7, ['E03', 'E04', 'E05', 'E06']]);
-  check('D3', '照列的那幾筆內容跟改動前逐字相同', JSON.stringify(rc.items), JSON.stringify(rp.items.filter((x) => ['E01', 'E02'].indexOf(x.emp_id) < 0)));
-  check('D4', '試算不寫', JSON.stringify(c.snap()), JSON.stringify(before));
+  check('D1', '試算：曠職日（E01 8 小時班、E02 4 小時班）照樣列成不滿 8；滿 8 的 E07 不列', [rc.scanned, ids(rc)], [7, ['E01', 'E02', 'E03', 'E04', 'E05', 'E06']]);
+  check('D2', '試算不寫；回應跟改動前逐字相同', [JSON.stringify(c.snap()) === JSON.stringify(before), JSON.stringify(noT(rc)) === JSON.stringify(noT(rp))], [true, true]);
   const ap = rv(c, { apply: true }), ap0 = rv(p, { apply: true });
-  check('D5', '套用：曠職兩筆留著（改動前會被搬走）、請假登記不動', [ap.moved, c.snap().ap.map((r) => r[1]), JSON.stringify(c.snap().lv) === JSON.stringify(before.lv), ap0.moved, p.snap().ap.map((r) => r[1])], [4, ['E01', 'E02', 'E07'], true, 6, ['E07']]);
-  const f = env(false, { peers: NINE }); f.post(kz(8, FT));
-  check('D6', '走真流程剛認定完的曠職日：掃描不列', [f.snap().ap.length, ids(rv(f, { items: [{ emp_id: 'E01', date: D }] }))], [1, []]);
+  check('D3', '套用：曠職兩筆照樣被搬走（共 6 筆，只剩 E07）、請假登記不動', [ap.moved, c.snap().ap.map((r) => r[1]), JSON.stringify(c.snap().lv) === JSON.stringify(before.lv)], [6, ['E07'], true]);
+  check('D4', '套用的回應、核定、請假、留底三張表跟改動前逐字相同', JSON.stringify([noT(ap), c.snap(), c.self.sh.approved_revoked.values]) === JSON.stringify([noT(ap0), p.snap(), p.self.sh.approved_revoked.values]), true);
+  const f = env(false); f.post(kz(8, FT));
+  const one = { items: [{ emp_id: 'E01', date: D }] }, had = f.snap().ap.length, pv = ids(rv(f, one)), mv = rv(f, Object.assign({ apply: true }, one)).moved;
+  check('D5', '走真流程剛認定完的正職曠職日：掃描會列、套用會搬走（所以套用前要人工剔除）', [had, pv, mv, f.snap().ap.length], [1, ['E01'], 1, 0]);
 }
-
-// 同名（Codex 第 1 輪第 1 項）：請假登記只有姓名，算名冊最後一位同名的；不是他的曠職不豁免
+// 隨機掃描：試算與套用，新版跟改動前零差異（回應、核定、請假、留底四樣都比）
 {
-  const who = (id, on) => ({ emp_id: id, name: '同名甲', key: 'K' + id, device_id: 'D' + id, active: on ? 'TRUE' : 'FALSE' });
-  const A = (id, h) => [D, id, '同名甲', '', h === undefined ? 0 : h, '全天請假', '店長甲', D + 'T21:00:00+08:00', '', ''];
-  const run = (old, roster, emp, h) => {
-    const m = env(old, { peers: NINE, roster, approved: [A(emp, h)], leave: [[D, '同名甲', '曠職', 8]] });
-    const rv = (x) => m.post(Object.assign({ action: 'ft8_revoke', admin_key: 'ADM', items: [{ emp_id: emp, date: D }] }, x || {}));
-    const pv = rv(), ap = rv({ apply: true });
-    return { owner: m.sb.reqLeaveOwner_(m.self, emp, '同名甲'), ids: pv.items.map((x) => x.emp_id), moved: ap.moved, left: m.snap().ap.length, all: JSON.stringify([pv, ap, m.snap()]) };
-  };
-  const R1 = [who('E11', true), who('E12', false)], R2 = [who('E11', false), who('E12', true)];
-  const pick4 = (r) => [r.owner, r.ids, r.moved, r.left];
-  [['在職 E11 在前、離職 E12 在後', R1], ['離職 E11 在前、在職 E12 在後', R2]].forEach(([nm, R], i) => {
-    const a = run(false, R, 'E11'), b = run(true, R, 'E11');
-    check('D7-' + i, nm + '：E11 不是登記的主人＝照列、照搬（試算、套用、表都跟改動前逐字相同）', [pick4(a), a.all === b.all], [[false, ['E11'], 1, 0], true]);
-    check('D8-' + i, nm + '：E12 是主人＝純曠職日不列、核定留著（改動前會被搬走）', [pick4(run(false, R, 'E12')), pick4(run(true, R, 'E12'))], [[true, [], 0, 1], [true, ['E12'], 1, 0]]);
-  });
-  check('D9', '名冊只有一位＝不列', pick4(run(false, [who('E11', true)], 'E11')), [true, [], 0, 1]);
-  ['', 'bad', -1].forEach((h, i) => { const a = run(false, R2, 'E12', h), b = run(true, R2, 'E12', h); check('D10-' + i, '核定那格是「' + h + '」（不是 0）＝照列，跟改動前逐字相同', [a.ids, a.all === b.all], [['E12'], true]); });
-  check('D11', "核定那格是文字 '0'＝當 0，不列", run(false, R2, 'E12', '0').ids, []);
+  const N = Number(process.env.KZ_SCAN_N) || 20000;
+  let seed = 1228;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };      // 固定種子，錯了可重現
+  const pick = (a) => a[Math.floor(rnd() * a.length)], one = (p) => rnd() < p, many = (a) => Array.from({ length: pick(a) }, (_, k) => k);
+  const D0 = '2026-12-02', D2 = '2026-12-04', NM = ['甲', '甲', '乙', '丙', '甲 ', ''], ID = ['E11', 'E12', 'E13', '011', 11];
+  const AH = ['date', 'emp_id', 'name', 'periods', 'approved_hours', 'status_text', 'manager_name', 'entered_at', 'dup_ignore', 'diff_reason', 'mirror_src'], LH = ['日期', '姓名', '假別', '時數', 'mirror_src'];
+  const put = (sh, heads, list) => { sh.values.length = 0; [heads].concat(list.map((o) => heads.map((h) => (o[h] === undefined ? '' : o[h])))).forEach((r) => sh.values.push(r)); };
+  const Y = env(false), X = env(true), RH = Y.self.sh.roster.values[0].slice(), EH = Y.self.sh.events.values[0].slice(), QH = Y.self.sh.requests.values[0].slice();
+  const st = { 列入筆數: 0, 套用搬走列數: 0, 列入的純曠職日: 0, 有列入的組: 0 }; let diff = 0;
+  for (let i = 0; i < N; i++) {
+    const ro = many([1, 2, 3, 4]).map(() => { const id = pick(ID); return { emp_id: id, name: pick(NM), key: 'K' + id, device_id: 'D' + id, active: one(0.8) ? 'TRUE' : 'FALSE' }; });
+    const ap = many([1, 2, 2, 3, 4]).map((k) => {
+      const r = one(0.6) ? pick(ro) : { emp_id: pick(ID), name: pick(NM) }, h = one(0.65) ? 0 : pick([4, 8, '', 'bad', '0']);
+      return { date: one(0.9) ? D : D0, emp_id: r.emp_id, name: r.name, approved_hours: h, periods: h === 4 ? '10:00-14:00' : h === 8 ? '10:00-18:00' : '', status_text: '', manager_name: '店長甲', entered_at: D + 'T2' + k + ':00:00+08:00', mirror_src: one(0.05) ? 'cf' : '' };
+    });
+    const lv = ap.filter(() => one(0.75)).map((r) => ({ '日期': r.date, '姓名': r.name, '假別': one(0.8) ? '曠職' : pick(['病假', '事假', '出差']), '時數': pick([4, 8, '']), mirror_src: one(0.05) ? 'cf' : '' }));
+    const ev = one(0.35) ? many([1, 2, 3]).map(() => ({ ts: pick([D0 + 'T23:55', D + 'T00:05', D + 'T10:00', D + 'T18:00', D2 + 'T00:30', D2 + 'T06:01']) + ':00+08:00', emp_id: pick(ID), type: pick(['in', 'out']), status: pick(['ok', 'ok', 'blocked', 'rejected_duplicate', 'pending_device_approval']) })) : [];
+    if (ev.length && one(0.3)) pick(ap).dup_ignore = JSON.stringify([pick(ev).ts]);
+    const rq = one(0.2) ? [{ id: 'q', created_at: D + 'T08:00:00+08:00', emp_id: pick(ID), name: pick(NM), date: D, kind: pick(['leave', 'trip', 'miss', 'ot']), leave_type: '事假', hours: pick([4, 8]), status: pick(['approved', 'pending', 'rejected']) }] : [];
+    const items = [], seen = {};
+    ap.forEach((r) => { const k = r.date + '|' + r.emp_id; if (!seen[k]) { seen[k] = 1; items.push(Object.assign({ emp_id: String(r.emp_id), date: r.date }, one(0.5) ? { support: one(0.3) } : {})); } });
+    const run = (m) => {
+      put(m.self.sh.roster, RH, ro); put(m.self.sh.approved, AH, ap); put(m.self.sh.leave, LH, lv); put(m.self.sh.events, EH, ev); put(m.self.sh.requests, QH, rq);
+      if (m.self.sh.approved_revoked) m.self.sh.approved_revoked.values.length = 1;      // 留表頭，清掉上一組搬過來的
+      m.sb.REQ_PEER_MEMO_ = {};
+      const q = { action: 'ft8_revoke', admin_key: 'ADM', items }, pv = m.post(q), ok = m.post(Object.assign({ apply: true }, q));
+      return { pv, ok, all: JSON.stringify([noT(pv), noT(ok), m.self.sh.approved.values, m.self.sh.leave.values, m.self.sh.approved_revoked ? m.self.sh.approved_revoked.values.slice(1) : []]) };
+    };
+    const a = run(X), b = run(Y);
+    if (a.all !== b.all) diff++;
+    const got = b.pv.items || [];
+    st.列入筆數 += got.length; st.套用搬走列數 += b.ok.moved || 0; if (got.length) st.有列入的組++;
+    st.列入的純曠職日 += got.filter((x) => { const l = lv.filter((r) => r['日期'] === x.date && r['姓名'].trim() === x.name); return x.hours === 0 && l.length && l.every((r) => r['假別'] === '曠職'); }).length;
+  }
+  show('D6', N + ' 組掃描', st);
+  check('D7', N + ' 組試算與套用跟改動前逐字相同，不同的組數', diff, 0);
+  check('D8', '對照有效：有列入、有搬走、有純曠職日被列', [st.有列入的組 * 4 >= N, st.套用搬走列數 * 4 >= N, st.列入的純曠職日 * 10 >= N], [true, true, true]);
 }
 
 console.log('\n══ 四、計時、滿 8 開關關、國定假日放行：跟改動前逐字相同 ══');
