@@ -131,7 +131,7 @@ console.log('\n══ 6) 重算時送出的工時來源（前端）══');
       (HTML.match(/const ci=CALC_INPUTS\(\), cb=attCalcBody\(ci\);[^\n]*\n\s*(const r=await w?post)\('payroll_calc',Object\.assign\(\{ym:ym\(\),inputs:ci\},cb\[0\]\)/g) || []).length, 2);   // 第三輪：新版頁面另帶 att_fmt／att_edit（cb[0]），送的 inputs 仍是 CALC_INPUTS
   // 2026-10-29 負責門市（payroll-scope final review I2）：有範圍時只送本店主檔的人；沒有範圍＝sendAtt 就是完整 ATT（行為見 payroll-scope-front saveAttScoped）
   chk('  儲存工時仍然要送完整 ATT（那才是存檔）',
-      /let sendAtt=ATT;/.test(HTML) && /payroll_input_set',(fw\?\{ym:ym\(\),inputs:sendAtt,att_fmt:2,att_ver:ATT_VER(,att_save:1)?\}:)?\{ym:ym\(\),inputs:sendAtt(,att_save:1)?\}/.test(HTML) && !/inputs:CALC_INPUTS\(\)\}\);\s*\n?\s*if\(!r\.ok\)\{b\.disabled=false;b\.textContent='儲存工時'/.test(HTML), true);
+      /let sendAtt=ATT;/.test(HTML) && /payroll_input_set',fw\?\{ym:ym\(\),inputs:sendAtt,att_fmt:2,att_ver:ATT_VER,att_save:1\}:\{ym:ym\(\),inputs:sendAtt,att_save:1\}/.test(HTML) && !/inputs:CALC_INPUTS\(\)\}\);\s*\n?\s*if\(!r\.ok\)\{b\.disabled=false;b\.textContent='儲存工時'/.test(HTML), true);
 
   // 實跑：同一份程式碼，只差在有沒有未存變更
   const SUP = { E02: { support: [{ store: 'MZTJS', hours: 84.75, rate: 0 }] } };

@@ -346,7 +346,9 @@ function runSteps(m, flag) {
     /* 2026-12-28 自訂加扣每月沿用：工時分頁多一個後加欄（custom_own），存工時寫入前多兩次讀取——看表頭有沒有這欄、留一份舊內容（跟薪資主檔後加欄同一套防護）。
        只有「存工時」這一步、只放行這固定的四筆、要剛好出現一次；其他步驟與其他讀取照舊逐字比。 */
     const XR = ['SELF:payroll_input:getRange:1,1,1,25', 'SELF:payroll_input:getValues', 'SELF:payroll_input:getRange:1,1,1,25', 'SELF:payroll_input:getValues'];
-    N.filter((x) => x.label === '11 月存工時').forEach((x) => { const at = x.val.findIndex((v, i) => XR.every((y, j) => x.val[i + j] === y)); if (at >= 0) x.val.splice(at, XR.length); });
+    const xrAt = (L) => L.map((v, i) => i).filter((i) => XR.every((y, j) => L[i + j] === y)), xrN = [];
+    N.filter((x) => x.label === '11 月存工時').forEach((x) => { const at = xrAt(x.val); xrN.push(at.length); if (at.length === 1) x.val.splice(at[0], XR.length); });
+    eq([xrN, A.filter((x) => x.label === '11 月存工時').map((x) => xrAt(x.val).length)], [[1], [0]], 'G ' + vn + '／PAY_TIMING=' + tn + '：存工時多的那四筆讀取剛好出現一次（0 次、兩次都算失敗），基準沒有');
     const d = A.map((a, i) => { const k = diffKeys(a, N[i]); return k.length ? a.label + '：' + k.join(',') : ''; }).filter(Boolean);
     eq(d, [], 'G ' + vn + '／PAY_TIMING=' + tn + '／tm_probe=' + fn + '：開月、試算、鎖定、解鎖、存工時、狀態、補休檢查（' + A.length + ' 步）回應、格子、讀表順序、屬性、快取、console 全部跟基準逐位元組相同');
     const ok = A.filter((a) => /"ok":true/.test(a.text)).length;
