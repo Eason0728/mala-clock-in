@@ -134,7 +134,7 @@ function make(opts) {
   if (opts.hub) files.push('apps-script/LineHub.gs');
   if (opts.payroll) files.push('apps-script/Payroll.gs');
   if (opts.digest) files.push('apps-script/AttDigest.gs');
-  files.forEach((f) => vm.runInContext(R(f), sb, { filename: f }));
+  files.forEach((f) => vm.runInContext((opts.source && opts.source[f]) || R(f), sb, { filename: f }));   // source：{ 'apps-script/Code.gs': 原始碼 } 用另一份內容載入那一支（新舊對照用）
   // CONFIG 是頂層 const：在同一個 context 裡改值（座標用光復實際座標、半徑 20）
   const cfg = Object.assign({ SPREADSHEET_ID: 'SELF', STORE_LAT: 24.7840945, STORE_LNG: 121.0157448, RADIUS_M: 20, ADMIN_KEY: 'ADM',
     NO_PUNCH_BREAK_START: '', NO_PUNCH_BREAK_END: '', PAYROLL_API: '', PAYROLL_STORE: '' }, opts.config || {});

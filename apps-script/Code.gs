@@ -364,8 +364,10 @@ function haversineM(lat1, lng1, lat2, lng2) {
 /**
  * 額外打卡點（2026-12-03）：CONFIG.EXTRA_POINTS 裡格式正確的點 → [{name, lat, lng, radius_m}]。
  * 沒設、不是陣列、空陣列＝[]（＝跟以前一樣只有原點）。單一點壞掉（座標不是數字、超出經緯度範圍、半徑不是正數）只略過那一點，
- * 原點與其他點照常——設定打錯不能讓整家店打不了卡。radius_m 沒寫＝用 CONFIG.RADIUS_M。
- * 同一套檢查在 LineHub.gs lineHubExtraPoints_、clock-line-core.js extraPoints、快速通道 predict.js extraPoints（tests/extra-points.test.js 逐案比對）。
+ * 原點與其他點照常——設定打錯不能讓整家店打不了卡。radius_m 沒寫＝用 CONFIG.RADIUS_M（寫了 null 算壞掉）；
+ * 半徑超過 200 公尺＝當成打錯、略過；name 不是字串＝空字串。
+ * 同一套檢查在 LineHub.gs lineHubExtraPoints_、clock-line-core.js extraPoints、mock/mock_server.py extra_points_of（tests/extra-points-same.test.js 逐案比對）。
+ * 快速通道 predict.js 不認額外打卡點（只少快速預覽，不擋打卡）。
  */
 function clockExtraPoints_() {
   const list = (typeof CONFIG !== 'undefined' && CONFIG && Array.isArray(CONFIG.EXTRA_POINTS)) ? CONFIG.EXTRA_POINTS : [];
@@ -374,9 +376,9 @@ function clockExtraPoints_() {
     if (!p || typeof p !== 'object') return;
     if (typeof p.lat !== 'number' || typeof p.lng !== 'number' || !isFinite(p.lat) || !isFinite(p.lng)) return;
     if (Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return;
-    const r = (p.radius_m === undefined || p.radius_m === null) ? CONFIG.RADIUS_M : p.radius_m;
-    if (typeof r !== 'number' || !isFinite(r) || r <= 0) return;
-    out.push({ name: String(p.name || ''), lat: p.lat, lng: p.lng, radius_m: r });
+    const r = p.radius_m === undefined ? CONFIG.RADIUS_M : p.radius_m;   // 沒寫才用店家半徑；寫了 null／字串＝當成壞掉
+    if (typeof r !== 'number' || !isFinite(r) || r <= 0 || r > 200) return;   // 半徑上限 200 公尺（打錯成 5000 不能讓整個區域都能打卡）
+    out.push({ name: typeof p.name === 'string' ? p.name : '', lat: p.lat, lng: p.lng, radius_m: r });   // name 不轉型：怪物件不能讓整家店打不了卡
   });
   return out;
 }
@@ -832,7 +834,7 @@ function handleClock(body, preRead, preRoster) {   // preRead／preRoster：LINE
   let withinRange = effectiveDistanceM <= CONFIG.RADIUS_M;
   // 額外打卡點（2026-12-03，例：央廚第二打卡點）：每個點各算一次上面同一條算式（同一個距離公式、同一個誤差折抵），任一點過就過；
   // distance_m 記最近那個點的距離。CONFIG 沒有 EXTRA_POINTS／空陣列＝這段什麼都不做，跟以前一模一樣。
-  // LineHub.gs lineHubPickStore_、clock-line-core.js pickStore、快速通道 predict.js 同一套規則，要一起改。
+  // LineHub.gs lineHubPickStore_、clock-line-core.js pickStore、mock/mock_server.py 同一套規則，要一起改（快速通道 predict.js 不認額外點）。
   (typeof clockExtraPoints_ === 'function' ? clockExtraPoints_() : []).forEach(function (p) {
     const d = Math.round(haversineM(p.lat, p.lng, lat, lng) * 10) / 10;
     if (Math.max(0, Math.round((d - accuracyCredit) * 10) / 10) <= p.radius_m) withinRange = true;

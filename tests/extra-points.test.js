@@ -2,14 +2,14 @@
  * 驗四件事：
  *   A. 沒有額外點的店：後端 handleClock、打卡頁挑店（clock-line-core.js）、LINE 挑店（LineHub.gs）回傳跟改動前（凍結在 helpers/extra-points-ref.js）一模一樣
  *   B. 有額外點的店：邊界案例（原點、新點、兩點之間、半徑邊界內外、誤差大、沒定位、別家店附近、設定壞掉）
- *   C. 三處的「格式檢查」（Code.gs clockExtraPoints_、clock-line-core.js extraPoints 逐案相同；LineHub.gs lineHubExtraPoints_ 另有三條比較嚴的規則，逐條寫明）
+ *   C. 三處的「格式檢查」（Code.gs clockExtraPoints_、clock-line-core.js extraPoints、LineHub.gs lineHubExtraPoints_）逐案相同；完整的壞資料矩陣見 extra-points-same.test.js
  *   D. 隨機 2400 個位置：後端判定、打卡頁挑店、LINE 挑店三者結論一致
- * 2026-12-28 補進主線：後端照央廚線上版（radius_m 寫 null 用店半徑、沒有半徑上限）；LineHub 在 PR 382 已是加嚴版，兩邊差異在 C 組固定下來，
- * 哪天統一了 C-02 會紅，屆時一起改。
+ * 2026-12-28 三處統一成 LineHub 的規則：radius_m 寫 null 算壞掉、半徑超過 200 公尺略過、name 只收字串。
  * 座標：店家表取自 tools/stores.json（輸出不印座標）；新點是主管給的央廚第二打卡點；名冊一律假名。 */
 'use strict';
 const path = require('path');
-const { make, T, check, done } = require('./helpers/gs-sandbox');
+const { make, T, R, check, done } = require('./helpers/gs-sandbox');
+const stripExtraPoints = require('./helpers/strip-extra-points');
 const core = require(path.join(__dirname, '..', 'clock-line-core.js'));
 const REF = require('./helpers/extra-points-ref.js');
 const STORES = require(path.join(__dirname, '..', 'tools', 'stores.json')).map((s) => { const o = Object.assign({}, s); delete o.extra_points; return o; });   // 改動前的店家表（央廚的額外點由各測試自己加）
@@ -28,8 +28,8 @@ const rnd = () => { rs = (rs + 0x6D2B79F5) >>> 0; let t = rs; t = Math.imul(t ^ 
 const pickOne = (a) => a[Math.floor(rnd() * a.length)];
 
 /** 後端：同一個沙盒反覆打卡；每次清空打卡紀錄、時間往後 30 小時（避開 10 分鐘鎖與交替防呆） */
-function backend(config) {
-  const m = make({ now: T('2026-12-04T09:00:00'), self: { roster: [ME], events: [] }, config: Object.assign({ STORE_LAT: CF.lat, STORE_LNG: CF.lng, RADIUS_M: CF.radius_m }, config || {}), hub: true });
+function backend(config, source) {
+  const m = make({ now: T('2026-12-04T09:00:00'), self: { roster: [ME], events: [] }, config: Object.assign({ STORE_LAT: CF.lat, STORE_LNG: CF.lng, RADIUS_M: CF.radius_m }, config || {}), hub: true, source });
   if (!config || !('EXTRA_POINTS' in config)) m.run('delete CONFIG.EXTRA_POINTS;');
   return {
     m,
@@ -48,6 +48,7 @@ console.log('════ A. 沒有額外點＝跟改動前一模一樣 ══�
 {
   const B = backend();   // CONFIG 沒有 EXTRA_POINTS
   const B2 = backend({ EXTRA_POINTS: [] });   // 空陣列
+  const Bold = backend(null, { 'apps-script/Code.gs': stripExtraPoints(R('apps-script/Code.gs')) });   // 改動前＝把本功能整段拿掉的 Code.gs
   const hub = B.m.sb;
   let nB = 0, dB = 0, nCore = 0, dCore = 0, nHub = 0, dHub = 0, ex = null;
   for (let i = 0; i < 2000; i++) {
@@ -66,18 +67,19 @@ console.log('════ A. 沒有額外點＝跟改動前一模一樣 ══�
       const body = bodyOf(p, acc);
       if (i % 40 === 0) { body.lat = pickOne(['', null, 'abc', undefined]); }
       const ref = REF.oldBackendRange(hub.haversineM, { STORE_LAT: CF.lat, STORE_LNG: CF.lng, RADIUS_M: CF.radius_m }, body);
+      // 比完整回應＋寫進 events 的整列（不是挑幾個欄位）
+      const whole = (bb) => { const r = bb.clock(body); return { r, all: JSON.stringify([r, bb.m.self.sh.events.values.slice(1)]) }; };
+      const old = whole(Bold);
       [B, B2].forEach((bb) => {
-        const r = bb.clock(body);
-        const row = bb.m.self.sh.events.values[1];
-        const got = JSON.stringify([r.distance_m, r.within_range, r.status === 'ok' || r.status === 'rejected_out_of_range', row[5], row[6]]);
-        const want = JSON.stringify([ref.distance_m, ref.within_range, true, ref.distance_m, ref.within_range]);
-        nB++; if (got !== want) { dB++; ex = ex || ['backend', i, got, want]; }
+        const now = whole(bb);
+        const sameRef = JSON.stringify([now.r.distance_m, now.r.within_range]) === JSON.stringify([ref.distance_m, ref.within_range]);
+        nB++; if (now.all !== old.all || !sameRef) { dB++; ex = ex || ['backend', i, now.all, old.all]; }
       });
     }
   }
   check('A-01', '打卡頁挑店：' + nCore + ' 組隨機位置，回傳與改動前不同的組數', dCore, 0);
   check('A-02', 'LINE 挑店：' + nHub + ' 組隨機位置，回傳與改動前不同的組數', dHub, 0);
-  check('A-03', '後端（CONFIG 沒有 EXTRA_POINTS／空陣列）：' + nB + ' 次打卡，距離與範圍判定（回應＋寫進 events 的兩欄）與改動前不同的次數', dB, 0, ex ? JSON.stringify(ex) : '');
+  check('A-03', '後端（CONFIG 沒有 EXTRA_POINTS／空陣列）：' + nB + ' 次打卡，完整回應＋寫進 events 的整列與改動前不同的次數', dB, 0, ex ? JSON.stringify(ex) : '');
 }
 
 console.log('\n════ B. 央廚加一個額外點：邊界案例 ════');
@@ -135,11 +137,11 @@ console.log('\n════ B. 央廚加一個額外點：邊界案例 ═══
   const B3 = backend({ EXTRA_POINTS: [{ name: 'n', lat: NEW.lat, lng: NEW.lng }] });
   const ST3 = storesWith([{ name: 'n', lat: NEW.lat, lng: NEW.lng }]);
   check('B-18', '額外點沒寫半徑 → 用央廚半徑（49.9 過、50.1 不過）', [B3.clock(bodyOf(north(NEW, 49.9))).status, B3.clock(bodyOf(north(NEW, 50.1))).status, core.pickStore(fixOf(north(NEW, 49.9)), ST3).status, core.pickStore(fixOf(north(NEW, 50.1)), ST3).status], ['ok', 'rejected_out_of_range', 'ok', 'none']);
-  // radius_m 寫 null＝用店家半徑（央廚線上版；LineHub 較嚴，見 C-02）
+  // radius_m 寫 null＝算壞掉（2026-12-28 三處統一；之前後端與打卡頁用店家半徑）
   const nul = { name: 'n', lat: NEW.lat, lng: NEW.lng, radius_m: null };
   const B4 = backend({ EXTRA_POINTS: [nul] });
   const ST4 = storesWith([nul]);
-  check('B-20', '額外點 radius_m 寫 null → 後端與打卡頁用央廚半徑（49.9 過、50.1 不過）', [B4.clock(bodyOf(north(NEW, 49.9))).status, B4.clock(bodyOf(north(NEW, 50.1))).status, core.pickStore(fixOf(north(NEW, 49.9)), ST4).status, core.pickStore(fixOf(north(NEW, 50.1)), ST4).status], ['ok', 'rejected_out_of_range', 'ok', 'none']);
+  check('B-20', '額外點 radius_m 寫 null → 那一點略過（站在上面也不過），原點照常', [B4.clock(bodyOf(NEW)).status, B4.clock(bodyOf(CF)).status, core.pickStore(fixOf(NEW), ST4).status, core.pickStore(fixOf(CF), ST4).status], ['rejected_out_of_range', 'ok', 'none', 'ok']);
   // QR 打卡用原點座標：不受影響
   check('B-19', 'QR 打卡的座標（原點、誤差 0）→ 距離 0、在範圍內', [B.clock({ lat: CF.lat, lng: CF.lng, accuracy: 0 }).status], ['ok']);
 }
@@ -152,6 +154,7 @@ console.log('\n════ B2. 設定壞掉：只略過那個點，原點照常
     ['少經度', [{ name: 'a', lat: NEW.lat, radius_m: 50 }]], ['緯度超出範圍', [{ name: 'a', lat: 124.2, lng: NEW.lng, radius_m: 50 }]],
     ['半徑負數', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: -5 }]], ['半徑是字串', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: '50' }]],
     ['半徑 0', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: 0 }]], ['座標 NaN', [{ name: 'a', lat: NaN, lng: NEW.lng }]],
+    ['半徑寫 null', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: null }]], ['半徑 201（超過上限 200）', [{ name: 'a', lat: NEW.lat, lng: NEW.lng, radius_m: 201 }]],
   ];
   bads.forEach(([label, v], i) => {
     const cfg = { EXTRA_POINTS: v };
@@ -175,23 +178,15 @@ console.log('\n════ C. 三處格式檢查逐案相同 ════');
     [{ lat: -90, lng: 180 }], [{ lat: 90.0001, lng: 0 }], [{ lat: 0, lng: -180.5 }], [{ lat: 1, lng: 2, radius_m: null }], [{ lat: 1, lng: 2, radius_m: 0 }],
     [{ lat: 1, lng: 2, radius_m: -1 }], [{ lat: 1, lng: 2, radius_m: '9' }], [{ lat: '1', lng: 2 }], [{ lat: true, lng: 2 }], [{ lat: 1, lng: 2, name: 7 }],
     [{ lat: 1, lng: 2 }, { lat: 'bad' }, { lat: 3, lng: 4, radius_m: 9 }], [{ lat: 1, lng: 2, radius_m: 1e9 }]];
-  // LineHub 比後端嚴的三條（PR 382 進主線的版本）：radius_m 寫 null 略過、半徑超過 200 公尺略過、name 不是字串＝空字串
-  const hubExpect = (c) => (Array.isArray(c) ? c : [])
-    .filter((p) => !(p && typeof p === 'object' && (p.radius_m === null || p.radius_m > 200)))
-    .map((p) => (p && typeof p === 'object' && 'name' in p && typeof p.name !== 'string' ? Object.assign({}, p, { name: '' }) : p));
-  let diff = 0, diffHub = 0, known = 0;
+  let diff = 0;
   cases.forEach((c) => {
-    const put = (v) => { m.sb.__epCase = v === undefined ? undefined : JSON.parse(JSON.stringify(v)); return JSON.stringify(m.run('CONFIG.EXTRA_POINTS = __epCase; clockExtraPoints_()')); };
-    const be = put(c);
+    m.sb.__epCase = c === undefined ? undefined : JSON.parse(JSON.stringify(c));
+    const be = JSON.stringify(m.run('CONFIG.EXTRA_POINTS = __epCase; clockExtraPoints_()'));
     const co = JSON.stringify(core.extraPoints({ radius_m: 50, extra_points: c }));
     const hb = JSON.stringify(m.sb.lineHubExtraPoints_({ radius_m: 50, extra_points: c }));
-    if (be !== co) { diff++; console.log('  後端≠打卡頁：' + JSON.stringify(c) + ' → ' + be + ' / ' + co); }
-    if (hb !== be) known++;
-    const want = put(hubExpect(c));
-    if (hb !== want) { diffHub++; console.log('  LineHub 有清單外的差異：' + JSON.stringify(c) + ' → ' + hb + ' / ' + want); }
+    if (be !== co || be !== hb) { diff++; console.log('  不同：' + JSON.stringify(c) + ' → ' + be + ' / ' + co + ' / ' + hb); }
   });
-  check('C-01', cases.length + ' 種設定寫法：後端、打卡頁的格式檢查結果不同的數目', diff, 0);
-  check('C-02', 'LineHub 與後端的差異只來自那三條（清單外差異數；實際不同的寫法數＝null 半徑、非字串 name、超大半徑各 1）', [diffHub, known], [0, 3]);
+  check('C-01', cases.length + ' 種設定寫法：後端、打卡頁、LINE 挑店的格式檢查結果不同的數目', diff, 0);
 }
 
 console.log('\n════ D. 隨機 2400 個位置：後端、打卡頁、LINE 挑店三者一致 ════');

@@ -22,17 +22,18 @@
   }
 
   /* 額外打卡點（2026-12-03，例：央廚第二打卡點）：店家表某一家多一欄 extra_points:[{name,lat,lng,radius_m}]。
-     格式正確的點才算；單一點壞掉只略過那一點（原點照常）；radius_m 沒寫＝用那家店的 radius_m。
-     與後端 Code.gs clockExtraPoints_、LineHub.gs lineHubExtraPoints_、快速通道 predict.js 同一套檢查。 */
+     格式正確的點才算；單一點壞掉只略過那一點（原點照常）；radius_m 沒寫＝用那家店的 radius_m（寫了 null 算壞掉）；
+     半徑超過 200 公尺略過；name 不是字串＝空字串。
+     與後端 Code.gs clockExtraPoints_、LineHub.gs lineHubExtraPoints_、mock/mock_server.py extra_points_of 同一套檢查（快速通道 predict.js 不認額外點）。 */
   function extraPoints(s) {
     var list = s && Array.isArray(s.extra_points) ? s.extra_points : [], out = [];
     list.forEach(function (p) {
       if (!p || typeof p !== 'object') return;
       if (typeof p.lat !== 'number' || typeof p.lng !== 'number' || !isFinite(p.lat) || !isFinite(p.lng)) return;
       if (Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return;
-      var r = (p.radius_m === undefined || p.radius_m === null) ? s.radius_m : p.radius_m;
-      if (typeof r !== 'number' || !isFinite(r) || r <= 0) return;
-      out.push({ name: String(p.name || ''), lat: p.lat, lng: p.lng, radius_m: r });
+      var r = p.radius_m === undefined ? s.radius_m : p.radius_m;   // 沒寫才用店家半徑；null 算壞掉（同後端）
+      if (typeof r !== 'number' || !isFinite(r) || r <= 0 || r > 200) return;   // 半徑上限 200 公尺（同後端）
+      out.push({ name: typeof p.name === 'string' ? p.name : '', lat: p.lat, lng: p.lng, radius_m: r });
     });
     return out;
   }
