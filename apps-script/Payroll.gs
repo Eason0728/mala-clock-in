@@ -6270,7 +6270,7 @@ function payInputsBase(ym, store, cutoffDate, opt) {   // opt.punch（2026-12-01
   const saved = paySavedInputs(ym, st);
   /* 每日倒扣只算請假日的門市（央廚／總部，2026-10-10）：有打卡資料的人，缺勤天數一律取歸集值。
      手動列存的 deduct_days 是按「儲存工時」當下、用舊口徑（忘刷／遲到也算）算出的快照，
-     沿用會讓忘刷那天照樣扣 100（陳建樺 2026-09 實例：手動列 1 天、新口徑 0 天）。
+     沿用會讓忘刷那天照樣扣 100（CF01 2026-09 實例：手動列 1 天、新口徑 0 天）。
      沒有打卡資料的人（純手動月份）照舊用手填值。 */
   const leaveOnly = payPerfLeaveOnly_(st, ym, cfgSt);
   Object.keys(saved).forEach(function (emp) {
