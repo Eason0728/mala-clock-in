@@ -296,6 +296,7 @@ html.embed.ui-new tr.emprow:hover td{background:#f7faff}
 .ec-g input[inputmode="numeric"]{text-align:right}   /* 健保眷屬人數是文字欄（要擋非數字），但屬數字欄：一樣靠右 */
 .ec-g input[inputmode="numeric"]::placeholder{text-align:right}
 .asof-b{background:#fbf1d2;color:#6b4e00;border-radius:8px;padding:10px 12px;font-size:calc(13.5px * var(--fz));line-height:1.6;margin:0 0 10px}
+.an-b{background:#fff4e2;color:#8a5a14;border-left:4px solid #b4762a;border-radius:8px;padding:9px 12px;font-size:calc(13.5px * var(--fz));line-height:1.6;margin:0 0 10px}
 .asof-w{background:#fbe5e2;color:#8f2a21;border-radius:8px;padding:10px 12px;font-size:calc(13.5px * var(--fz));line-height:1.6;margin:0 0 10px}
 
 /* ── 分頁開頭的說明：一行短提示＋「怎麼算的 ›」 ── */
@@ -718,6 +719,7 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
 <section class="panel" id="p-run">
   <div class="runsum" id="runStats"></div>
   <div id="asofBox"></div>
+  <div id="annualBox"></div>
   <div class="card run-card" id="runCard">
     <div class="rc-head">
       <h2>當月薪資總覽 <span id="baseHint" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
@@ -2342,6 +2344,20 @@ function ptTenurePlus(m){
   const due=new Date(h.getFullYear(), mo, Math.min(h.getDate(), last));
   return (new Date(ym()+'-01T00:00:00') > due) ? plus : 0;
 }
+/* 特休折算要人工確認（PAY-1 第 6 輪，對抗審查 B1）：後端把提醒存在草稿列、開頁讀草稿就帶 annual_check（鎖定後的月份也在）。
+   頁首一行與鎖定確認框共用這一份名單；只提醒、不擋鎖定、不改任何金額。 */
+function annualWarnRows(){ return (RESULTS||[]).filter(r=>r&&r.annual_check); }
+function renderAnnualBox(){
+  const el=$('annualBox'); if(!el) return;
+  const n=annualWarnRows().length;
+  el.innerHTML=n?`<div class="an-b"><b>有 ${n} 位的特休折算要人工確認</b><span style="color:var(--muted)">（寫在該員那一列的橘字；確認沒有重發也沒有漏發再鎖定）</span></div>`:'';
+}
+/* 鎖定前的確認框字串：沒有人有提醒＝空字串（不問）。第一行寫人數，下面列前 8 位（姓名＋工號，提醒內容在畫面上本來就看得到） */
+function annualLockMsg(){
+  const w=annualWarnRows(); if(!w.length) return '';
+  const show=w.slice(0,8).map(r=>'・'+String(r.name==null?'':r.name)+'（'+String(r.emp_id==null?'':r.emp_id)+'）：'+String(r.annual_check)).join('\n');
+  return `有 ${w.length} 位的特休折算有提醒，確定要鎖定嗎？\n\n${show}${w.length>8?`\n…等共 ${w.length} 位（其餘看畫面橘字）`:''}\n\n按「確定」照舊鎖定；按「取消」先不鎖。`;
+}
 function renderRun(){
   if(typeof topUiSoon==='function') topUiSoon();   // 進度條「薪資計算」「出勤資料」等狀態字
   renderStats();
@@ -2356,6 +2372,7 @@ function renderRun(){
   if(STATUS!=='final'&&ASOF&&!ASOF.day1) lb.setAttribute('aria-disabled','true'); else lb.removeAttribute('aria-disabled');
   elecBtns();   // 鎖定、重新計算鈕只看目前這個店月自己的名單存檔狀態（別的店月存檔不影響）
   renderAsof();
+  if(typeof renderAnnualBox==='function') renderAnnualBox();   // 特休折算要人工確認的人數（PAY-1 第 6 輪；typeof：既有測試只抽 renderRun 出來跑，沒有這支）
   const MANUAL_H=STATUS==='final'?[]:manualHourIds();
   const t=$('runTbl');
   if(!RESULTS.length){t.innerHTML='<tr><td style="text-align:center;padding:34px;color:#8a817a">'+(ELEC_STALE?'<b class="bad">名單已儲存，但重新計算沒有完成，請再按一次「重新計算」</b>':(ASOF&&ASOF.day1)?'今天是 1 號，明天開始有本月的數字':'按「重新計算」產生本月薪資')+'</td></tr>';
@@ -2414,16 +2431,18 @@ function renderRun(){
     }
     const roleCell=r.is_full_time?(n(m.mgr_allow)>0?'<b>店長</b>':'正職')
       :(`時薪 <b>${nf(eff)}</b>`+(wageNote?`<span style="color:var(--muted);font-size:calc(11.5px * var(--fz))"> (${wageNote})</span>`:'')+attNote);
+    /* 特休折算要人工確認（PAY-1 第 3 輪 2／第 4 輪）：後端只在「沒有年度標記的舊折算紀錄參與判斷」「到職日改過、年度起算日對不上」「讀不到已發紀錄」時帶 annual_check，文字由後端給（多則用；接）；沒有就不顯示 */
+    const anNote=r.annual_check?`<span style="color:#b4762a;font-size:calc(11.5px * var(--fz))"> ⚠ ${esc(r.annual_check)}</span>`:'';
     const isMan=MANUAL_H.indexOf(String(r.emp_id))>=0;
     sh+=Number(r.total_hours)||0; sup+=Number(r.support_hours)||0; otp+=Number(r.ot_paid_hours)||0;
     h+=`<tr><td class="l rn"><b${isMan?' class="bad"':''}>${esc(r.name)}</b><span class="tag ${r.is_full_time?'ft':'pt'}">${r.is_full_time?'正職':'計時'}</span>${(r.is_full_time&&r.ratio<1)?`<span class="tag draft">折算${Math.round(r.ratio*100)}%</span>`:''}
-      <small class="rsub">${esc(r.emp_id)}・${roleCell}${isMan?'<span class="bad">・手動工時・沒跟考勤連動</span>':''}</small></td>
+      <small class="rsub">${esc(r.emp_id)}・${roleCell}${isMan?'<span class="bad">・手動工時・沒跟考勤連動</span>':''}${anNote}</small></td>
       <td>${isMan?`<span class="bad">${esc(r.total_hours)}</span>`:esc(r.total_hours)}</td><td>${r.support_hours?r2(r.support_hours)+' H':'—'}</td>
       <td>${(r.ot_info&&r.ot_info.dir_exempt)?'<span style="color:var(--muted)" title="總監以上不打卡（管理系統總監名單）；只是顯示，金額不變">免打卡</span>':shortCell(r)}</td>
       <td>${r.ot_paid_hours==null?'—':(r.ot_info&&r.ot_info.over_cap?`<span class="bad" title="本月加班超過 ${OT_MONTH_CAP} 小時上限">${r2(r.ot_paid_hours)} H ⚠</span>`:r2(r.ot_paid_hours)+' H')}</td>
       <td${r.gross<0?' class="neg"':''}>${nf(r.gross)}</td><td${r.deduction<0?' class="neg"':''}>${nf(r.deduction)}</td><td class="pay${r.net<0?' neg':''}">${nf(r.net)}</td>
       <td class="dt"><button type="button" class="lnk-d" onclick="goSlip(${jsa(r.emp_id)})" aria-label="看 ${esc(r.name)} 的薪資單明細">明細 ›</button></td></tr>`;
-    const mwt=[]; if(isMan) mwt.push(['手動工時','手動工時・沒跟考勤連動']); if(r.ot_info&&r.ot_info.over_cap) mwt.push(['加班超上限','本月加班超過 '+OT_MONTH_CAP+' 小時上限']); if(attNote) mwt.push(['全勤未達標','全勤津貼未達標']);   // 電腦版這一列有警告，手機同一列小字補一個橘色短標（外部審查小問題 8）
+    const mwt=[]; if(isMan) mwt.push(['手動工時','手動工時・沒跟考勤連動']); if(r.ot_info&&r.ot_info.over_cap) mwt.push(['加班超上限','本月加班超過 '+OT_MONTH_CAP+' 小時上限']); if(attNote) mwt.push(['全勤未達標','全勤津貼未達標']); if(anNote) mwt.push(['特休折算待確認',r.annual_check]);   // 電腦版這一列有警告，手機同一列小字補一個橘色短標（外部審查小問題 8）
     mobN++; mob+=`<button type="button" class="mr${mobN>6?' mr-x':''}" onclick="goSlip(${jsa(r.emp_id)})"><span class="mr-l"><b>${esc(r.name)}</b><small>${r.is_full_time?'正職':'計時'}・${esc(r.total_hours)} 小時${(r.is_full_time&&r.ratio<1)?'・折算'+Math.round(r.ratio*100)+'%':''}${mwt.map(x=>`<span class="mr-w" title="${esc(x[1])}">${esc(x[0])}</span>`).join('')}</small></span><span class="mr-r"><b${r.net<0?' class="neg"':''}>${nf(r.net)}</b><small>應付 ${nf(r.gross)}</small></span></button>`;
   });
   t.innerHTML=h+`</tbody><tfoot><tr class="tot">
@@ -2571,6 +2590,8 @@ async function toggleLock(){
   if(!lock){reason=prompt('解鎖原因（會寫進稽核紀錄）：')||'';if(!reason)return}
   if(lock&&ASOF){ alert(ym()+' 還沒過完，現在的數字只算到昨天，不能鎖定。\n請等這個月過完、數字變成整月之後再鎖定。'); return; }
   if(lock&&attQtrStop(attCalcBody(CALC_INPUTS())[1])) return;   // 畫面未存的時數不合規則：不鎖（外部審查第二輪擋項 2）
+  /* 特休折算有提醒（PAY-1 第 6 輪）：確認框寫人數與名單、不擋——按確定照舊鎖定、按取消先不鎖。健保變動確認後同店月再鎖的第二輪（toggleLock.hchg 有值）已經問過、不再問。typeof：既有測試只抽 toggleLock 出來跑 */
+  if(lock&&!toggleLock.hchg&&typeof annualLockMsg==='function'&&typeof confirm==='function'){ const am=annualLockMsg(); if(am&&!confirm(am)) return; }
   /* 結轉要跑幾秒（後端要寫 run／item／audit 三張表），按鈕沒有回饋會讓人以為按了沒反應
      而連按好幾次（Eason 2026-09-03）。按下就 disable ＋ 顯示已經跑了幾秒。
      ⚠ 結束時的按鈕文字要依 STATUS 重算，不可還原成按下前的字串——成功時 STATUS 已經翻面，
