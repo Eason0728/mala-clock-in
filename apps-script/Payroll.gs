@@ -9685,6 +9685,7 @@ function handlePayrollFinalize(body) {
         const builtF = payBuildRunResults(ym, stF);
         const fpF = builtF ? payRunFp_(ym, stF, builtF.results) : '';
         if (fpF) out.run_fp = fpF;
+        if (fpF && payCarryOn_(ym)) out.run_ver = payRunVer_(ym, stF, payRead('run'), payRead('item'));   // 鎖定時可能補存特休折算提醒（ot_info.annual_check）→ 版本跟鎖之前不同；鎖完不重讀的畫面要換成這個，匯出、列印才不會誤擋
       }
     } catch (fpErr) { /* 不帶指紋＝前端照舊重讀 */ }
     payTmMark_('fin.run_fp');   // 鎖好後重讀 run／item 算指紋

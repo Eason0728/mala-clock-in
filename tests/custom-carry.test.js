@@ -31,8 +31,8 @@ const eq = (got, want, m) => {
 const ok = (c, m, extra) => { if (c) { pass++; console.log('✓ ' + m); } else { fail++; console.log('✗ ' + m + (extra === undefined ? '' : '\n   ' + JSON.stringify(extra).slice(0, 1200))); } };
 const J = (x) => JSON.parse(JSON.stringify(x));
 const ROOT = path.join(__dirname, '..');
-/* 改版前的薪資頁與後端（main 8710df3）：測「舊版頁面」送回來的東西、以及 11 月以前逐字不變 */
-const BASE = '8710df3';
+/* 改版前的薪資頁與後端（main 3b7125f：併 PAY-1 後、沒有沿用功能的那一版）：測「舊版頁面」送回來的東西、以及 11 月以前逐字不變 */
+const BASE = '3b7125f';
 const show = (f) => { try { return cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':' + f], { encoding: 'utf8', maxBuffer: 1 << 27, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { throw new Error('取不到比對基準 ' + BASE + '（淺層複製？請 git fetch --unshallow）'); } };
 const OLD_HTML = show('payroll.html'), OLD_GS = show('apps-script/Payroll.gs'), NEW_HTML = fs.readFileSync(path.join(ROOT, 'payroll.html'), 'utf8');
 if (/PAY_CARRY_FROM/.test(OLD_GS)) throw new Error('基準 ' + BASE + ' 已含本功能：基準設錯');

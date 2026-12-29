@@ -137,7 +137,7 @@ if (!OLDRUN) {
 
 console.log('\n── O 後端整版退回舊版、頁面還是新的 ──');
 const gitShow = (ref) => cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', ref + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 1 << 27 });
-for (const ref of ['8710df3', '6f09e8b']) {   // 功能分支開始前、2026-12-29 的主線
+for (const ref of ['8710df3', '6f09e8b', '3b7125f']) {   // 功能分支開始前、2026-12-29 的主線、併 PAY-1 後的主線
   const OLD = gitShow(ref);
   for (const fw of FWS) {
     const lab = '（退回 ' + ref + '、FW=' + S(fw) + '）', rows = [DEC(Object.assign({ hours: 100, hours_manual: '1' }, OWN))];

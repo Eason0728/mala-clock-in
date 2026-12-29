@@ -1,4 +1,4 @@
-/* 自訂加薪／扣款每月沿用（2026-12-28，PAY_CARRY_FROM／payCarry*_）從 Payroll.gs 拿掉之後的原始碼（＝改動前 8710df3，逐位元組）。
+/* 自訂加薪／扣款每月沿用（2026-12-28，PAY_CARRY_FROM／payCarry*_）從 Payroll.gs 拿掉之後的原始碼（＝改動前逐位元組；2026-12-29 併主線後＝主線 3b7125f）。
  * 給「跟某個舊基準逐字相同／函式清單」那幾支測試用：它們守的是別的功能沒動到；本功能的行為由 tests/custom-carry.test.js 守（含「2026-11 以前跟改動前逐字相同」）。
  * 接在每條 strip 鏈的根（strip-attach-owner 開頭）。函式區段用 BEGIN／END 標記切；其他每一處是［改動後, 改動前］一對。
  * 一處都沒有（本來就是舊寫法、或別的檔）＝原樣回傳；只剩一部分（不是剛好各 1 次）就丟錯，不會靜靜放過。 */
@@ -26,8 +26,8 @@ const PAIRS = [
     "    if (o.comp_xerr) base.push('comp_xerr');"],
   ["  const CARRY = payCarryApply_(ym, stM, inputs);   // 自訂加扣沿用上個月（2026-12 起；之前回 null、inputs 不動）\n  const attVer = FW ? payAttVer_(ym, stM, CARRY && CARRY.map) : '';",
     "  const attVer = FW ? payAttVer_(ym, stM) : '';"],
-  ["  { const cv = payCarryView_(CARRY, run ? run.results : null); if (cv) resM.custom_carry = cv; }   // 本月沿用清單（2026-12 起、有才帶）\n  if (carryRecalc) resM.carry_recalc = true;   // 這次開頁因沿用值不同重算過草稿\n  if (carryStale) resM.carry_stale = true;     // 該重算但沒成功：run.results 已清空，畫面請人按重新計算\n  payTmMark_('month.resp_build');   // 回應其他欄位",
-    "  payTmMark_('month.resp_build');   // 回應其他欄位"],
+  ["  { const cv = payCarryView_(CARRY, run ? run.results : null); if (cv) resM.custom_carry = cv; }   // 本月沿用清單（2026-12 起、有才帶）\n  if (carryRecalc) resM.carry_recalc = true;   // 這次開頁因沿用值不同重算過草稿\n  if (carryStale) resM.carry_stale = true;     // 該重算但沒成功：run.results 已清空，畫面請人按重新計算\n",
+    ""],
   ["  /* 自訂加扣沿用上個月（2026-12-28，2026-12 起）：資料壞掉的擋；有沿用項要會計看過清單再鎖（confirm_carry＝清單指紋）。\n     放在健保確認旁邊、所有「擋下不能鎖」的檢查之後：草稿已確定是用最新的沿用值算的。解鎖不看。 */\n  if (lock && payCarryOn_(ym)) {\n    const cl = payCarryLock_(ym, stF, payRead('run'), body.confirm_carry);\n    if (cl && !cl.ok) return cl;\n    if (cl) HCHG_NOTE = cl.note + (HCHG_NOTE ? '；' + HCHG_NOTE : '');\n  }\n  let n = 0, savedSnap = null, already = false,",
     "  let n = 0, savedSnap = null, already = false,"],
   [" rows, run_at, elec_stale }（2026-12 起多帶 carry_stale）：\n",
@@ -94,8 +94,8 @@ const PAIRS = [
     "      custom_add_more: addMore, custom_add_more_error: addMoreErr,\n"],
   ["    if (errD) out[String(r.emp_id)].custom_ded_error = errD;\n",
     ""],
-  ["    if (r.ot_info) runRows[runRows.length - 1].ot_info = JSON.stringify(payCarryBare_(r.ot_info));   // 沿用的名稱不寫進 ot_info（會被匯出）\n    // 沿用的名稱、以及這份草稿自訂項實際用的名稱指紋（改了沒存就重算的名稱，靠它判過期）\n    const names = function (L, k) { return L.filter(function (x) { return x.item_key === k && x.amount; }).map(function (x) { return x.item_label; }); };\n    const used = CARRY ? payCustomNamesSig_(names(r.earn, 'custom_add'), names(r.ded, 'custom_ded')) : '';\n    const kept = r.ot_info && r.ot_info.carry;\n    if (kept || used) runRows[runRows.length - 1].carry_names = payCarryNamesStr_(ym, st, String(r.emp_id), kept || {}, used);\n",
-    "    if (r.ot_info) runRows[runRows.length - 1].ot_info = JSON.stringify(r.ot_info);\n"],
+  ["    if (oiW) runRows[runRows.length - 1].ot_info = JSON.stringify(payCarryBare_(oiW));   // 沿用的名稱不寫進 ot_info（會被匯出）\n    // 沿用的名稱、以及這份草稿自訂項實際用的名稱指紋（改了沒存就重算的名稱，靠它判過期）\n    const names = function (L, k) { return L.filter(function (x) { return x.item_key === k && x.amount; }).map(function (x) { return x.item_label; }); };\n    const used = CARRY ? payCustomNamesSig_(names(r.earn, 'custom_add'), names(r.ded, 'custom_ded')) : '';\n    const kept = r.ot_info && r.ot_info.carry;\n    if (kept || used) runRows[runRows.length - 1].carry_names = payCarryNamesStr_(ym, st, String(r.emp_id), kept || {}, used);\n",
+    "    if (oiW) runRows[runRows.length - 1].ot_info = JSON.stringify(oiW);\n"],
   ["  let run = payRead('run').filter(function (r) { return String(r.ym) === ym; });\n  let item = payRead('item').filter(function (i) { return String(i.ym) === ym; });\n  /* 自訂加扣沿用（2026-12 起；外部審查 2026-12-28 第 6 條）：來源改過、還沒重算的草稿，那家店的薪資列與明細都不回（舊金額不離開後端），只說是哪幾家。\n     carry_names 是內部欄位（沿用名稱），一律不回；更早的月份回應跟改版前相同。 */\n  const stale = {};\n  if (payCarryOn_(ym)) run.forEach(function (r) { const s = payStore(r.store); if (!(s in stale)) stale[s] = payRunCarryStale_(run, ym, s); });\n  const fresh = function (r) { return !stale[payStore(r.store)]; }, bad = Object.keys(stale).filter(function (s) { return stale[s]; }).sort();\n  if (bad.length) { run = run.filter(fresh); item = item.filter(fresh); }\n  run.forEach(function (r) { delete r.carry_names; });\n  const res = { ok: true, ym: ym, run: run, item: item, config: payConfig() };\n  if (bad.length) res.carry_stale = bad;\n  return res;\n",
     "  return {\n    ok: true, ym: ym,\n    run:  payRead('run').filter(function (r) { return String(r.ym) === ym; }),\n    item: payRead('item').filter(function (i) { return String(i.ym) === ym; }),\n    config: payConfig(),\n  };\n"],
   ["  if (carryStale) { run = { results: [], status: run.status }; }   // 草稿還是舊的沿用值、這次又沒重算成功：舊薪資列不離開後端（舊版頁面不認得 carry_stale，2026-12-28 外部審查第 6 條）\n",
@@ -175,6 +175,8 @@ const PAIRS = [
   [" *    run_ver＝現在這份草稿（或已鎖定那份）的版本（payRunVer_；2026-12 起），畫面匯出、列印、鎖定前拿來比。\n",
     ""],
 ];
+PAIRS.push(["        if (fpF && payCarryOn_(ym)) out.run_ver = payRunVer_(ym, stF, payRead('run'), payRead('item'));   // 鎖定時可能補存特休折算提醒（ot_info.annual_check）→ 版本跟鎖之前不同；鎖完不重讀的畫面要換成這個，匯出、列印才不會誤擋\n",
+  ""]);
 const CUT = ['/* w6（2026-12-28；主管同日「薪資影子同步也一起做」）', '/* w5 item_label／memo 的允許清單（逐一列名；'];   // 從頭切到尾（不含尾）
 const cnt = (s, x) => s.split(x).length - 1;
 module.exports = function stripCustomCarry(src) {
@@ -182,7 +184,9 @@ module.exports = function stripCustomCarry(src) {
   if (cnt(s, 'payCarry') === 0 && cnt(s, 'PAY_CARRY_') === 0) return s;
   const one = (x, what) => { const n = cnt(s, x); if (n !== 1) throw new Error('strip-custom-carry：' + what + ' 應該剛好 1 次，實際 ' + n + ' 次'); };
   one(BEGIN, '區段開頭'); one(END, '區段結尾');
-  PAIRS.slice().reverse().forEach((p, i) => { one(p[0], '第 ' + (PAIRS.length - i) + ' 處'); s = s.split(p[0]).join(p[1]); });
+  // 有的測試先用 strip-fx1223-pay1 拿掉 PAY-1（保留本功能）才走到這裡：那種原始碼沒有 oiW，草稿寫入那一對的新舊兩邊換回 r.ot_info 的寫法
+  const noPay1 = s.indexOf('const oiW = ') < 0, form = (x) => noPay1 ? x.split('if (oiW)').join('if (r.ot_info)').split('(oiW)').join('(r.ot_info)').split('(payCarryBare_(oiW))').join('(payCarryBare_(r.ot_info))') : x;
+  PAIRS.slice().reverse().forEach((q, i) => { const p = q.map(form); one(p[0], '第 ' + (PAIRS.length - i) + ' 處'); s = s.split(p[0]).join(p[1]); });
   const a = s.indexOf(BEGIN), b = s.indexOf(END);
   if (b < a) throw new Error('strip-custom-carry：區段標記順序不對');
   s = s.slice(0, a) + s.slice(b + END.length);

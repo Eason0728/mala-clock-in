@@ -2770,6 +2770,7 @@ function lockNoReload(r,key,seq0,sentSnap){
   if(monUnsure()||elecPending()||ELEC_STALE||ASOF) return false;   // ⑤
   if(!sentSnap||!r.cost_snap) return false;   // 任何不確定一律重讀：沒送快照（costStable 出錯）也重讀
   STATUS='final'; COST_SNAP=r.cost_snap||null; DIR_WARN=[]; ELEC_STALE=false; RUN_FP=null;
+  if(typeof r.run_ver==='string'&&r.run_ver) RESULTS.ver=r.run_ver;   // 鎖定時後端可能補存特休折算提醒，結果版本跟鎖之前不同：換成鎖進去那份的（匯出、列印前比的就是它）
   vClear(); QUOTA=null; QUOTA_KEY=''; closeQuota();
   try{
     renderAtt();renderRun();renderSlipSel();renderBonus();renderElec();
