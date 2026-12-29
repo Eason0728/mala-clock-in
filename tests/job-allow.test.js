@@ -280,7 +280,7 @@ const mkWorld = (gs) => {
   w.F('(function(){ payXsupData_ = function(withDays){ return { xmap: payRead("xmap"), stores: payRead("store"), master: payRead("master"), approvedMap: function(c){ return globalThis.__AP[c] || {}; }, events: function(){ return []; }, tsDate: function(s){ return String(s).slice(0,10); }, today: "2026-12-01", days: !!withDays }; }; })')();
   return w;
 };
-const WO = mkWorld(baseGs), WN = mkWorld(NEW_GS);
+const WO = mkWorld(baseGs), WN = mkWorld(require('./helpers/strip-fx1223-pay1')(NEW_GS));   // 2026-12-23 薪資 PAY-1（特休折算備註、x.5 進位）先拿掉再比：由 tests/fx1223-pay1.test.js 守
 // 前端損益分類（payroll.html costTotals → costStable），改版前／本版各一份
 const front = (html) => {
   const ai = html.indexOf('const COST_REDUCE_EXTRA='), bi = html.indexOf('function renderCost(){');
