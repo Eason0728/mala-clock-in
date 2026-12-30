@@ -211,6 +211,8 @@ console.log('\n══ 8b) 缺資料分兩個方向、recalc、to_name ══');
   ok(t.includes('乙店：還沒算過薪資，它來支援本店的金額還沒算進來；本店請款 51,000 已扣，會算在它那邊'), 'billed>0 寫明已扣', t);
   const ccc = [...r.card.matchAll(/<li>([^<]*)<\/li>/g)].map(m => m[1]).find(x => x.startsWith('丙店'));
   eq(ccc, '丙店：假日名單改過，薪資要重新計算，它來支援本店的金額還沒算進來', 'recalc 白話、billed 0 不寫已扣');
+  const cr = render([row('2026-12', 100000, { nodata: [{ store: 'CCC', name: '丙店', why: 'carry', billed: 0 }] })]);   // 自訂加扣沿用值過期（2026-12-28）
+  ok(text(cr.card).includes('丙店：沿用上個月的自訂加薪／扣款改過，薪資要重新計算，它來支援本店的金額還沒算進來'), 'carry 白話', text(cr.card));
   ok(t.includes('本店請款 1,200.5 已扣'), 'billed 小數');
   ok(t.includes('本店 支援 戊店，60 元'), 'to_name 優先', t);
   eq(four(r.card).map(x => x[1]), ['100,000', '0', '51,000', '49,000'], '四行照算');

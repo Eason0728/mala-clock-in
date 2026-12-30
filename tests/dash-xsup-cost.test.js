@@ -197,6 +197,19 @@ const ELEC = (st, ids) => (ids || ['E-' + st]).map((id) => ({ ym: M, date: '2026
   chk('回應沒有姓名、工號', /假|E-/.test(S(n.trend('AAA', '2026-12', 2))), false);
 }
 
+{ // 自訂加扣沿用值過期（2026-12 起，payRunCarryStale_）：同選舉假過期——派出店自己那頁沒有有效薪資，別店也不能照它的舊草稿加
+  const D12 = '2026-12', K = { from: '2026-11', add: [['開店加給', 1000]] };
+  const w = (carry, lock) => load(world({ [D12]: { AAA: { lock: 1, sup: [X('AAA', 'BBB', 4)] }, BBB: { lock, sup: [X('BBB', 'AAA', 10)] }, CCC: { lock: 1, sup: [X('CCC', 'BBB', 7.6)] }, HQ: { lock: 1 } } }, { patch: (D) => {
+    D.input = [{ ym: '2026-11', store: 'BBB', emp_id: 'E-BBB', custom_add_label: '開店加給', custom_add_amt: 1000 }];
+    const r = D.run.find((x) => x.store === 'BBB'), o = JSON.parse(r.ot_info); if (carry) { o.carry = carry; D.item = (D.item || []).concat([{ ym: D12, store: 'BBB', emp_id: r.emp_id, item_type: 'earning', item_key: 'custom_add', item_label: '開店加給', amount: 1000, source: 'auto' }]); } r.ot_info = S(o); } }));   // 真的草稿一定有對應的明細列
+  const good = w(K), bad = w(null), fin = w(null, 1);
+  chk('沿用值是新的：乙的 2,500 照加、沒有 nodata', [good.row('AAA', D12).xsup.in, good.row('AAA', D12).xsup.nodata, good.row('BBB', D12).has], [2500, [], true]);
+  chk('沿用值過期：甲不加乙的 2,500、列 carry、本店請款 1,000 已扣', [bad.row('AAA', D12).xsup.in, bad.row('AAA', D12).xsup.out, bad.row('AAA', D12).xsup.nodata], [0, 1000, [nod('BBB', 'carry', 1000)]]);
+  chk('過期的本店：has:false 帶 xsup，只有別店來的 2,900、out＝0、nodata 含本店 carry', [bad.row('BBB', D12).has, bad.row('BBB', D12).xsup.in, bad.row('BBB', D12).xsup.out, bad.row('BBB', D12).xsup.nodata], [false, 2900, 0, [nod('BBB', 'carry')]]);
+  chk('已鎖定：讀快照、不看過期', [fin.row('AAA', D12).xsup.in, fin.row('BBB', D12).has], [2500, true]);
+  chk('帳本跟該店自己那頁同一個判斷', [good, bad, fin].map((s) => { const L = s.call('payDashXsupLedger_', s.call('payDashXsupCtx_', {}), D12).find((x) => x.store === 'BBB'); return (L.why === 'carry') === !s.row('BBB', D12).has; }), [true, true, true]);
+}
+
 let seed = 20261222;
 const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
 const pick = (a) => a[Math.floor(rnd() * a.length)];
@@ -309,10 +322,13 @@ console.log('══ 4) 讀表次數 ══');
   const a = run(2, 1), b = run(12, 1), c = run(12, 12);
   chk('（前提）12 店 12 月每一列都有來有去', c.r.months.every((m) => m.has && m.xsup.in > 0 && m.xsup.out > 0), true);
   chk('run／master／store／快照／選舉假名單各只讀一次', [a, b, c].map((x) => [x.reads.run, x.reads.master, x.reads.store, x.reads.cost_snapshot, x.reads.hol_emp]), [[1, 1, 1, 1, 1], [1, 1, 1, 1, 1], [1, 1, 1, 1, 1]]);
-  chk('整張讀表次數：2 店 1 月＝12 店 1 月＝12 店 12 月', [S(b.reads) === S(a.reads), S(c.reads) === S(a.reads)], [true, true]);
+  /* 2026-12 起的草稿要看自訂加扣的沿用值有沒有過期（payRunCarryStale_）：工時分頁多讀一次——不隨店數、月份數增加 */
+  const noIn = (x) => { const o = J(x.reads); delete o.input; return S(o); }, c2 = run(2, 2), c3 = run(12, 3);
+  chk('整張讀表次數：2 店 1 月＝12 店 1 月＝12 店 12 月（工時分頁另看）', [S(b.reads) === S(a.reads), noIn(c) === S(a.reads)], [true, true]);
+  chk('工時分頁：只看 11 月不讀；有 12 月以後的月份＝不管幾店幾月都只讀一次', [a, b, c2, c3, c].map((x) => x.reads.input || 0), [0, 0, 1, 1, 1]);
   chk('快照 detail_json 每店每月只解析一次', [a, b, c].map((x) => [x.parse, x.locked]), [[1, 1], [6, 6], [72, 72]]);
   const o = run(12, 12, OLD);
-  chk('比改版前只多讀一張門市表', Object.keys(c.reads).filter((k) => c.reads[k] !== o.reads[k]), ['store']);
+  chk('比改版前只多讀一張門市表（自訂加扣沿用另多讀一次工時）', Object.keys(c.reads).filter((k) => c.reads[k] !== o.reads[k]), ['store', 'input']);
 }
 
 console.log('══ 5) 真的算薪、鎖月 ══');

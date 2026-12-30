@@ -408,7 +408,7 @@ function part4() {
   chk('④a payCalcOne 隨機 ' + n + ' 組（沒鍵／空白／0／「0」／null；2026-06～2027-03；正職、計時、月中到離職）：整份結果跟 main 逐位元組相同（不同 ' + bad + '）' + (ex.length ? ' 例：' + JSON.stringify(ex) : ''), bad, 0);
   const chain = (ym, ins, prev) => {
     const a = world(GS, emp({ health_ins: ins }), ym, prev), b = world(MAIN_GS, emp({ health_ins: ins }), ym, prev);
-    return [same(a.calc, b.calc), same(a.s.__DATA.run, b.s.__DATA.run), same(a.s.__DATA.item, b.s.__DATA.item), a.hl];
+    return [same(require('./helpers/bare-run-ver')(a.calc, ym), b.calc), same(a.s.__DATA.run, b.s.__DATA.run), same(a.s.__DATA.item, b.s.__DATA.item), a.hl];
   };
   chk('④b 整條鏈（算草稿）2026-12、健保 1,000、沒眷屬欄：回應、run、item 跟 main 相同', chain('2026-12', 1000, 1000), [true, true, true, [null, null, 1000]]);
   chk('④c 整條鏈 2026-11、健保 470：相同', chain('2026-11', 470, 470), [true, true, true, [null, null, 470]]);
