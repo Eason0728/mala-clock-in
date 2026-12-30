@@ -70,7 +70,8 @@ EXTRA_POINTS = []   # 額外打卡點（2026-12-03）：目前這家店的 extra
 
 
 def extra_points_of(pts, default_r):
-    """同 Code.gs clockExtraPoints_：格式正確的點才算、壞掉的略過、radius_m 沒寫＝店家半徑。"""
+    """同 Code.gs clockExtraPoints_：格式正確的點才算、壞掉的略過、radius_m 沒寫＝店家半徑（寫了 null 算壞掉）、
+    半徑超過 200 公尺略過、name 不是字串＝空字串。任何壞資料都只略過那一點、不丟例外。"""
     out = []
     for p in (pts if isinstance(pts, list) else []):
         if not isinstance(p, dict):
@@ -78,12 +79,12 @@ def extra_points_of(pts, default_r):
         la, ln = p.get("lat"), p.get("lng")
         if isinstance(la, bool) or isinstance(ln, bool) or not isinstance(la, (int, float)) or not isinstance(ln, (int, float)):
             continue
-        if not (math.isfinite(la) and math.isfinite(ln)) or abs(la) > 90 or abs(ln) > 180:
+        if abs(la) > 90 or abs(ln) > 180 or not (math.isfinite(la) and math.isfinite(ln)):   # 先比範圍：超大整數丟給 isfinite 會溢位
             continue
-        r = default_r if p.get("radius_m") is None else p.get("radius_m")
-        if isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r) or r <= 0:
+        r = p["radius_m"] if "radius_m" in p else default_r   # 沒寫才用店家半徑；寫了 null 算壞掉（同 Code.gs）
+        if isinstance(r, bool) or not isinstance(r, (int, float)) or r <= 0 or r > 200 or not math.isfinite(r):
             continue
-        out.append({"name": str(p.get("name") or ""), "lat": la, "lng": ln, "radius_m": r})
+        out.append({"name": p.get("name") if isinstance(p.get("name"), str) else "", "lat": la, "lng": ln, "radius_m": r})
     return out
 
 
