@@ -185,6 +185,9 @@ console.log('\n══ 八、送單 ══');
   let m = hub('false', '2027-04-20T10:00:00');
   const q = m.sb.lineHubReqQuota_('U1');
   eq('8-1 LINE 申請頁：計時 annual_from 2027-04-30', [q.annual_from, q.annual_pt_half], ['2027-04-30', '2026-10-30']);
+  m.run('lineHubMineFast_ = function () { return [{}]; }; lineHubThrottled_ = function () { return false; };');
+  const w = J(m.sb.handleLineHubReqQuota_({ id_token: 'TOK_U1' }));
+  eq('8-1b 別家店打光復 line_hub_req_quota 的回應：帶 annual_from 與 annual_pt_half', [w.ok, w.annual_from, w.annual_pt_half], [true, '2027-04-30', '2026-10-30']);
   eq('8-2 計時 4/29 特休 → 擋；4/30 → 可以送；4/28 事假 → 可以送', [sub(m, '2027-04-29'), sub(m, '2027-04-30'), sub(m, '2027-04-28', '事假')], [MSG, 'ok', 'ok']);
   m = hub('true', '2027-04-20T10:00:00');
   eq('8-3 正職同一到職日：4/29 特休可以送、回應不多帶欄位', [sub(m, '2027-04-29'), 'annual_pt_half' in m.sb.lineHubReqQuota_('U1')], ['ok', false]);
@@ -233,6 +236,22 @@ console.log('\n══ 九、2026-11 以前的薪資照改動前（解鎖重算�
   // 同仁看得到的地方：查 2026-11 也不顯示
   const s = env(G3, '2026-12');
   eq('9-8 12 月時回頭查 2026-11：我的薪資、班表剩餘特休都不顯示', [J(s.call('payMyPayslipFor_', { emp_id: 'T1', name: '代號T1' }, ST, '2026-11')).annual, J(s.call('handlePayrollAnnualLeft', { mgr_key: 'MK', store: ST, ym: '2026-11' })).annual], [null, { T1: null }]);
+}
+
+console.log('\n══ 十、第一個可發放年度從月中起算、那個月有手動工時列 ══');
+{
+  /* 到職 2026-04-30 → 2027-04-30 起 28H。起算日之前休的不可以扣進來：
+   *   有逐日紀錄 → 照日期切；沒有逐日紀錄（不知道哪天休的）→ 整筆算這一期，同正職第一期（annual-first-period A1） */
+  const e = PT({ hire_date: '2026-04-30' }), man = (ym, h) => [{ ym, emp_id: 'T1', store: ST, hours: 87, extra_ot: 0, deduct_days: 0, annual_h: h, support: '[]', hours_manual: '1' }];
+  const used = (emp, ym, h, leave, src) => { const a = info(env(emp, ym, { input: man(ym, h), leave, src }), ym); return [a.used_h, a.left_h]; };
+  eq('10-1 逐日 4/02 8H（起算日前）＋手動 8H：已用 0、剩 28', used(e, '2027-04', 8, [lv('2027-04-02', 8)]), [0, 28]);
+  eq('10-2 逐日 4/02 4H＋4/30 4H、手動 8H：只算 4/30 的 4H、剩 24', used(e, '2027-04', 8, [lv('2027-04-02', 4), lv('2027-04-30', 4)]), [4, 24]);
+  eq('10-3 沒有逐日紀錄、手動 8H：整筆算這一期、剩 20', used(e, '2027-04', 8, []), [8, 20]);
+  const over = (leave) => itemOf(calc(env(e, '2028-04', { input: man('2027-04', 8), leave }), '2028-04'), 'annual_payout');
+  eq('10-4 2028-04 到期：逐日 4/02 那種折滿 28H＝5,600；沒有逐日的折 20H＝4,000', [over([lv('2027-04-02', 8)]), over([])], [[28, 5600], [20, 4000]]);
+  eq('10-5 4/02 那 8H 的特休給薪照給 1,600', itemOf(calc(env(e, '2027-04', { input: man('2027-04', 8), leave: [lv('2027-04-02', 8)] }), '2027-04'), 'pt_annual'), [8, 1600]);
+  // 真正的第一期（滿 6 個月，之前沒有任何年度）照原本規則：整筆算進來，計時、正職都跟改動前相同
+  eq('10-6 滿 6 個月那期（2027-02-15 起）逐日 2/10 8H：計時已用 8；正職已用 8；都跟改動前相同', [NOW, OLD].map((src) => [PT, FT].map((mk) => used(mk({ hire_date: '2026-08-15' }), '2027-02', 8, [lv('2027-02-10', 8)], src)[0])), [[8, 8], [8, 8]]);
 }
 
 console.log(fail ? `\n❌ 計時特休 2027/1/1 起發放：${pass} 過、${fail} 失敗` : `\n✅ 計時特休 2027/1/1 起發放：${pass}/${pass} 全過`);

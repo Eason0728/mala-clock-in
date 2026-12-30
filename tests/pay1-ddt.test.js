@@ -107,10 +107,11 @@ function manualShare(m, h, p, dated) {
   const startsMid = p.ps.slice(0, 7) === m && p.ps.slice(8) !== '01';
   const endsMid = p.pe.slice(0, 7) === m && p.pe.slice(8) !== '01';
   if (!startsMid && !endsMid) return H100(h);
-  if (startsMid && p.first) return H100(h);
+  if (startsMid && p.k === 0) return H100(h);
   let total = F(0), inside = F(0);
   dated.forEach((x) => { if (x.d.slice(0, 7) !== m) return; total = add(total, H100(x.h)); if (x.d >= p.ps && x.d < p.pe) inside = add(inside, H100(x.h)); });
   if (total.n > 0n) return mul(H100(h), F(inside.n * total.d, inside.d * total.n));
+  if (startsMid && p.first) return H100(h);   // 計時第一個可發放年度、沒有逐日紀錄：整筆收（有逐日紀錄的上面已照日期切）
   const day = Number((startsMid ? p.ps : p.pe).slice(8));
   return startsMid ? (day <= 15 ? H100(h) : F(0)) : (day >= 16 ? H100(h) : F(0));
 }

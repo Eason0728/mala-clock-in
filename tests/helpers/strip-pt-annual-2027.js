@@ -69,8 +69,16 @@ const PAIRS = [
    ""],
   ["    const ptNew = !ft && (view || String(ym) >= PAY_PT_ANNUAL_CALC_FROM);   // 計時新規則；2026-11 以前的薪資計算照舊\n" +
     "    const firstPs = payAnnualFirstPs_(e.hire_date, ptNew);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度\n" +
-    "    if (ptNew && q.ps < firstPs) { out[String(e.emp_id)] = null; return; }   // 計時：這一期早於 2027/1/1 起算＝沒有特休（PAY_PT_ANNUAL_FROM）\n",
-   "    const firstPs = payAnnualFirstPs_(e.hire_date);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度\n"],
+    "    if (ptNew && q.ps < firstPs) { out[String(e.emp_id)] = null; return; }   // 計時：這一期早於 2027/1/1 起算＝沒有特休（PAY_PT_ANNUAL_FROM）\n" +
+    "    const usedIn = function (qp) {\n" +
+    "      let used = 0;\n" +
+    "      let noPrev = !!(firstPs && qp.ps === firstPs);\n" +
+    "      /* 計時第一個可發放年度的前面其實有被拿掉的年度：起算月有逐日紀錄就照日期切，起算日之前休的不扣進這一期；沒有逐日紀錄才整筆算這一期（同正職第一期） */\n" +
+    "      if (noPrev && ptNew && firstPs !== payAnnualFirstPs_(e.hire_date)) noPrev = !myAnnualLeaves.some(function (x) { return x.d.slice(0, 7) === qp.ps.slice(0, 7) && x.h > 0; });\n",
+   "    const firstPs = payAnnualFirstPs_(e.hire_date);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度\n" +
+    "    const usedIn = function (qp) {\n" +
+    "      let used = 0;\n" +
+    "      const noPrev = !!(firstPs && qp.ps === firstPs);\n"],
   ["    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym) && (!ptNew || settle.ps >= firstPs);   // 計時：不發放的那一期屆滿也不折算\n",
    "    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym);\n"],
   ["  const annual = payAnnualInfo(ym, stMy, true)[String(me.emp_id)] || null;\n",

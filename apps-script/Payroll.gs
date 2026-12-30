@@ -9924,7 +9924,9 @@ function payAnnualInfo(ym, store, view) {
     if (ptNew && q.ps < firstPs) { out[String(e.emp_id)] = null; return; }   // 計時：這一期早於 2027/1/1 起算＝沒有特休（PAY_PT_ANNUAL_FROM）
     const usedIn = function (qp) {
       let used = 0;
-      const noPrev = !!(firstPs && qp.ps === firstPs);
+      let noPrev = !!(firstPs && qp.ps === firstPs);
+      /* 計時第一個可發放年度的前面其實有被拿掉的年度：起算月有逐日紀錄就照日期切，起算日之前休的不扣進這一期；沒有逐日紀錄才整筆算這一期（同正職第一期） */
+      if (noPrev && ptNew && firstPs !== payAnnualFirstPs_(e.hire_date)) noPrev = !myAnnualLeaves.some(function (x) { return x.d.slice(0, 7) === qp.ps.slice(0, 7) && x.h > 0; });
       // ① 手動工時的特休（annual_h）：該月落在週年期內就累計；同月以手動為準（覆蓋語意，與計薪一致）。
       //    週年日在那個月的月中 → 只算進一個年度（payAnnualManualShare_：有逐日紀錄照日期，沒有就看週年日幾號）。
       //    第一個特休年度的起點（noPrev）沒有舊年度可收 → 整筆算進新年度。
