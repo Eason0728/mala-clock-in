@@ -2931,12 +2931,12 @@ function markWorkingSeg_(punch, dateStr, segs, nowMs) {
   segs.forEach(function (x) { if (x.outMs == null && x.inMs === ms) x.working = true; });
   return segs;
 }
-/** 已核准的「整段沒打」忘打卡單（miss_type both）緊接在實際打卡後面／前面 → 在那段打卡上標 missAfter／missBefore（{from:單子靠卡的那頭, to:補到幾點, gaps:中間的空檔}）。
+/** 已核准的「整段沒打」忘打卡單（miss_type both）緊接在實際打卡後面／前面 → 在那段打卡上標 missAfter／missBefore（{to:一路接到幾點, gaps:依序經過的空檔，含長度 0}）。
  *  主管 2026-12-30：這種日子不算早退（對稱：不算遲到）、算忘刷 1 天；只有 computeApprovalStatus 看這兩個標記，inMs／outMs 不動（綁單、缺卡張數照舊）。
  *  緊接＝相隔 0～SHORT_GAP_JOIN_MS；單子後面又緊接打卡就一路接下去。用到的空檔記在 gaps，一天累計上限（主管 2026-12-30「一天累計 15 分鐘，比照 12/24」）在 computeApprovalStatus 最後看。
  *  單子跟當天任何一段打卡（單張卡看那一點）重疊＝整張不算、照改之前（送單時不收，但核准後才入帳的卡會造成；剛好相接不算重疊）。
  *  okRows＝這天這位同仁已核准的申請（待審、作廢由呼叫端濾掉）；補單張的 in／out／break 不看。
- *  manualLate＝主管這天有認定遲到分鐘：遲到那側已由主管決定，不標 missBefore（否則會多出一天忘刷）。
+ *  manualLate＝主管這天有認定遲到分鐘：遲到那側已由主管決定，不標 missBefore（否則會多出一天忘刷），那側的空檔也就不占額度。
  *  shortcut: 中途離開比照遲到（REQ_GAP_LATE_FROM，gapLateSpan_）那條路徑不看這兩個標記；2026-12-30 九店都沒設。哪天要開，先在那裡接上 markLate／markEarly。 */
 function markMissAdj_(segs, okRows, date, manualLate) {
   const rows = (okRows || []).filter(function (r) { return r.kind === 'miss' && String(r.miss_type) === 'both'; });
@@ -2947,12 +2947,12 @@ function markMissAdj_(segs, okRows, date, manualLate) {
   });
   const cards = segs.filter(function (x) { return x.inMs != null && x.outMs != null; }).map(pair);
   const reach = function (t, sl, cs) {      // 從 t 往後接：第一個一定要是單子，之後單子或打卡都可以
-    let from = null, to = t;
+    let to = t;
     const gaps = [];
     for (;;) {
-      const x = (from === null ? sl : sl.concat(cs)).filter(function (y) { return y[1] > y[0] && y[0] >= to && y[0] - to <= SHORT_GAP_JOIN_MS; })[0];
-      if (!x) return from === null ? null : { from: from, to: to, gaps: gaps };
-      if (from === null) from = x[0];
+      const x = (gaps.length ? sl.concat(cs) : sl).filter(function (y) { return y[1] > y[0] && y[0] >= to && y[0] - to <= SHORT_GAP_JOIN_MS; })
+        .sort(function (y, z) { return y[0] - z[0] || z[1] - y[1]; })[0];      // 先接最近的，結果不隨申請表的列順序變
+      if (!x) return gaps.length ? { to: to, gaps: gaps } : null;
       gaps.push([to, x[0]]);
       to = x[1];
     }
@@ -2961,7 +2961,7 @@ function markMissAdj_(segs, okRows, date, manualLate) {
     const a = s.outMs == null ? null : reach(s.outMs, slips, cards);
     const b = s.inMs == null || manualLate ? null : reach(-s.inMs, slips.map(flip), cards.map(flip));      // 往前接＝時間反過來往後接
     if (a) s.missAfter = a;
-    if (b) s.missBefore = { from: -b.from, to: -b.to, gaps: b.gaps.map(flip) };
+    if (b) s.missBefore = { to: -b.to, gaps: b.gaps.map(flip) };
   });
   return segs;
 }
@@ -3548,17 +3548,22 @@ function computeApprovalStatus(periods, punchSegments, hadUnrecordedAttempts, is
   const notes = [];
   const add = function (n) { if (notes.indexOf(n) === -1) notes.push(n); };
   // 上班卡晚＝遲到、下班卡早＝早退；那張卡緊接已核准的整段忘打卡單（markMissAdj_）→ 比到單子補的時間，改標那張卡無打卡（薪資 payMissingCards 算忘刷，同一天只算 1 天）
+  // 班末以後（班首以前）才碰到的單子、打卡不接：同 shortGapChain_ 只看跟這段核定有重疊的卡，班外的空檔不占額度、剩下的分鐘照記
   const midGaps = {}, slipGaps = {};      // 這天不計較的空檔（起-迄 → 毫秒，同一個只算一次）：12/24 班中間離開接起來的／緊接忘打卡單用到的
   const useGaps = function (box, gaps) { gaps.forEach(function (g) { box[g.join('-')] = g[1] - g[0]; }); };
+  const cutGap = function (m, side, bad) {      // 標記只留到第一個不能用的空檔（bad）之前，退回那個空檔靠打卡的那頭（side：missAfter＝0、missBefore＝1）；第一個就不能用＝null
+    const i = m ? m.gaps.findIndex(bad) : -1;
+    return i < 0 ? m : i === 0 ? null : { to: m.gaps[i][side], gaps: m.gaps.slice(0, i) };
+  };
   const markLate = function (p, pi, inMs, seg) {
-    const m = inMs > p.startMs && seg.missBefore && seg.missBefore.from > p.startMs ? seg.missBefore : null, t = m ? m.to : inMs;
+    const m = inMs > p.startMs ? cutGap(seg.missBefore, 1, function (g) { return g[0] <= p.startMs; }) : null, t = m ? m.to : inMs;
     if (t > p.startMs) notes.push('遲到' + Math.round((t - p.startMs) / 60000) + '分');
-    if (m) { add(segMissNote(inNo[pi], SEG_MISS_IN)); useGaps(slipGaps, m.gaps.filter(function (g) { return g[1] > p.startMs; })); }
+    if (m) { add(segMissNote(inNo[pi], SEG_MISS_IN)); useGaps(slipGaps, m.gaps); }
   };
   const markEarly = function (p, pi, outMs, seg) {
-    const m = outMs < p.endMs && seg.missAfter && seg.missAfter.from < p.endMs ? seg.missAfter : null, t = m ? m.to : outMs;
+    const m = outMs < p.endMs ? cutGap(seg.missAfter, 0, function (g) { return g[1] >= p.endMs; }) : null, t = m ? m.to : outMs;
     if (t < p.endMs) notes.push('早退' + Math.round((p.endMs - t) / 60000) + '分');
-    if (m) { add(segMissNote(outNo[pi], SEG_MISS_OUT)); useGaps(slipGaps, m.gaps.filter(function (g) { return g[0] < p.endMs; })); }
+    if (m) { add(segMissNote(outNo[pi], SEG_MISS_OUT)); useGaps(slipGaps, m.gaps); }
   };
   const usedIdx = {};
   const matchedIdx = [];   // 核定時段 index → 配到的完整打卡段 index（≥0 有證據；<0 沒有，供下方逐段檢查）
@@ -3645,12 +3650,12 @@ function computeApprovalStatus(periods, punchSegments, hadUnrecordedAttempts, is
     prevNo = outNo[pi];
   });
 
-  // 緊接忘打卡單的空檔＋班中間離開的空檔，一天合計超過 SHORT_GAP_TOTAL_MS → 這天有空檔的忘打卡單都不套、照改之前（同 12/24：超過就照舊，不做部分接法）。
+  // 緊接忘打卡單的空檔＋班中間離開的空檔，一天合計超過 SHORT_GAP_TOTAL_MS → 這天的忘打卡單只套到第一個空檔之前，隔著空檔的照改之前（同 12/24：超過就照舊，不挑幾個空檔來接）。
   // 單子跟卡剛好相接（沒有空檔）的不占額度、照套；12/24 那條的結果不受這裡影響
   const sumMs = function (o) { return Object.keys(o).reduce(function (a, k) { return a + o[k]; }, 0); };
   if (sumMs(slipGaps) > 0 && sumMs(Object.assign({}, midGaps, slipGaps)) > SHORT_GAP_TOTAL_MS) {
-    const noGap = function (m) { return m && m.gaps.every(function (g) { return g[0] === g[1]; }) ? m : null; };
-    const plain = punchSegments.map(function (x) { return Object.assign({}, x, { missAfter: noGap(x.missAfter), missBefore: noGap(x.missBefore) }); });
+    const gap = function (g) { return g[0] !== g[1]; };
+    const plain = punchSegments.map(function (x) { return Object.assign({}, x, { missAfter: cutGap(x.missAfter, 0, gap), missBefore: cutGap(x.missBefore, 1, gap) }); });
     return computeApprovalStatus(periods0, plain, hadUnrecordedAttempts, isTrip, breakWindow, gapLate, false, segOff_);
   }
 
