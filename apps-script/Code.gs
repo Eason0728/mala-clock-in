@@ -2938,7 +2938,7 @@ function markWorkingSeg_(punch, dateStr, segs, nowMs) {
  *  okRows＝這天這位同仁已核准的申請（待審、作廢由呼叫端濾掉）；補單張的 in／out／break 不看。
  *  manualLate＝主管這天有認定遲到分鐘：遲到那側已由主管決定，不標 missBefore（否則會多出一天忘刷），那側的空檔也就不占額度。
  *  eventRows＝算這天打卡段用的同一份打卡：重疊檢查連前一天、後一天的打卡段一起看（打卡段照上班卡日期歸屬，隔天凌晨才上班、或前一天跨夜到今天早上的，不在 segs 裡）。
- *  shortcut: 跨午夜（或 06:00 前開始）的核定時段不套、照改之前（computeApprovalStatus 的 periodInDay_，同 shortGapChain_）；2026-10～12 三千多筆核定只有 3 筆跨夜、沒有跨夜的補單，常態排跨夜班時再做。
+ *  shortcut: 跨午夜（或 06:00 前開始）的核定時段不套、照改之前（computeApprovalStatus 的 periodInDay_，界線同 shortGapChain_）；2026-10～12 三千多筆核定只有 3 筆跨夜、沒有跨夜的補單，常態排跨夜班時再做。
  *  shortcut: 中途離開比照遲到（REQ_GAP_LATE_FROM，gapLateSpan_）的日子只看頭尾；夾在兩段打卡中間的單子不抵那段中途離開，要抵時再改 gapLateSpan_。 */
 function markMissAdj_(segs, okRows, date, manualLate, eventRows) {
   const rows = (okRows || []).filter(function (r) { return r.kind === 'miss' && String(r.miss_type) === 'both'; });
@@ -3499,31 +3499,30 @@ function gapLateSpan_(p, fullSegs, breakWindow) {
 var SHORT_GAP_JOIN_MS = 15 * 60000;      // ①單次空檔上限
 const SHORT_GAP_TOTAL_MS = 15 * 60000;   // ②同一段核定時段裡空檔累計上限（主管 12/24）
 const SHORT_GAP_DAY_FROM_MS = 6 * 3600000;   // 核定時段要在同一個台北日 06:00 以後開始、當天 24:00 以前結束（打卡段才拿得全，同 LONE_EARLY_OUT_HM）
-/** 核定時段在同一個台北日 06:00～24:00 之內（打卡段才拿得全）；shortGapChain_ 與緊接忘打卡單共用 */
+/** 緊接忘打卡單用：核定時段在同一個台北日 06:00～24:00 之內（打卡段才拿得全；界線同 shortGapChain_） */
 function periodInDay_(p) {
   const d0 = Math.floor((p.startMs + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;      // 核定開始那天的台北 00:00
   return !(p.startMs < d0 + SHORT_GAP_DAY_FROM_MS || p.endMs > d0 + 86400000);
 }
 function shortGapChain_(p, fullSegs, bestIdx, breakWindow) {
   if (!(SHORT_GAP_JOIN_MS >= 0)) return null;
-  if (!periodInDay_(p)) return null;
+  const d0 = Math.floor((p.startMs + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;      // 核定開始那天的台北 00:00
+  if (p.startMs < d0 + SHORT_GAP_DAY_FROM_MS || p.endMs > d0 + 86400000) return null;
   const hit = fullSegs.map(function (s, i) { return { s: s, i: i }; })
     .filter(function (x) { return Math.min(p.endMs, x.s.outMs) - Math.max(p.startMs, x.s.inMs) > 0; })
     .sort(function (a, b) { return a.s.inMs - b.s.inMs || a.s.outMs - b.s.outMs; });
   if (hit.length < 2) return null;
   let outMs = hit[0].s.outMs, totalMs = 0;
-  const gaps = [];
   for (let k = 1; k < hit.length; k++) {
     const x = hit[k].s, gap = x.inMs - outMs;
     if (gap > 0) {
       if (gap > SHORT_GAP_JOIN_MS || gapExplainedByBreak(outMs, x.inMs, breakWindow)) return null;
       totalMs += gap;
-      gaps.push([outMs, x.inMs]);
     }
     if (x.outMs > outMs) outMs = x.outMs;
   }
   if (totalMs > SHORT_GAP_TOTAL_MS) return null;
-  return { idx: hit.map(function (x) { return x.i; }), inMs: hit[0].s.inMs, outMs: outMs, gaps: gaps };
+  return { idx: hit.map(function (x) { return x.i; }), inMs: hit[0].s.inMs, outMs: outMs };
 }
 /* gapLate（2026-11-20 Eason 第 11 題 B「二段班中途離開又回來，比照遲到記」；呼叫端照日期決定，Requests.gs reqGapLateOn_）：
  *   一段核定時段蓋過兩段以上的完整打卡段（中間有下班卡、又打上班卡回來）→ 中間沒打卡的空檔照「遲到」記，
@@ -3562,20 +3561,25 @@ function computeApprovalStatus(periods, punchSegments, hadUnrecordedAttempts, is
   // 上班卡晚＝遲到、下班卡早＝早退；那張卡緊接已核准的整段忘打卡單（markMissAdj_）→ 比到單子補的時間，改標那張卡無打卡（薪資 payMissingCards 算忘刷，同一天只算 1 天）
   // 班末以後（班首以前）才碰到的單子、打卡不接：同 shortGapChain_ 只看跟這段核定有重疊的卡，班外的空檔不占額度、剩下的分鐘照記
   // 起頭那張卡自己在班外（只有單張卡會這樣：loneCardsForPeriods_ 前後 4 小時都配）也不接：從班內的卡往班末（班首）接，接到的每一段才一定跟核定時段有重疊
+  const adjOn = !breakWindow;      // 有不打卡休息帶的單位（央廚、總部）不套：休息帶會改寫核定時段（breakBlocksFor_ 合併、lateLeadOf_ 其餘段），整段照改之前
   const midGaps = {}, slipGaps = {};      // 這天不計較的空檔（起-迄 → 毫秒，同一個只算一次）：12/24 班中間離開接起來的／緊接忘打卡單用到的
   const useGaps = function (box, gaps) { gaps.forEach(function (g) { box[g.join('-')] = g[1] - g[0]; }); };
+  const chainGaps = function (idx) {      // 12/24 接起來的那串（shortGapChain_ 的 idx 照打卡先後）中間離開的空檔
+    let outMs = fullSegs[idx[0]].outMs;
+    return idx.slice(1).reduce(function (a, i) { const x = fullSegs[i]; if (x.inMs > outMs) a.push([outMs, x.inMs]); if (x.outMs > outMs) outMs = x.outMs; return a; }, []);
+  };
   const cutGap = function (m, side, bad) {      // 標記只留到第一個不能用的空檔（bad）之前，退回那個空檔靠打卡的那頭（side：missAfter＝0、missBefore＝1）；第一個就不能用＝null
     const i = m ? m.gaps.findIndex(bad) : -1;
     return i < 0 ? m : i === 0 ? null : { to: m.gaps[i][side], gaps: m.gaps.slice(0, i) };
   };
   const markLate = function (p, pi, inMs, seg, gapMs) {      // gapMs：中途離開比照遲到（gapLate）那天，中間空檔併進同一個遲到
-    const m = inMs > p.startMs && inMs <= p.endMs && periodInDay_(p) ? cutGap(seg.missBefore, 1, function (g) { return g[0] <= p.startMs; }) : null;
+    const m = adjOn && seg.missBefore && inMs > p.startMs && inMs <= p.endMs && periodInDay_(p) ? cutGap(seg.missBefore, 1, function (g) { return g[0] <= p.startMs; }) : null;
     const late = Math.max(0, (m ? m.to : inMs) - p.startMs) + (gapMs || 0);
     if (late > 0) notes.push('遲到' + Math.round(late / 60000) + '分');
     if (m) { add(segMissNote(inNo[pi], SEG_MISS_IN)); useGaps(slipGaps, m.gaps); }
   };
   const markEarly = function (p, pi, outMs, seg) {
-    const m = outMs < p.endMs && outMs >= p.startMs && periodInDay_(p) ? cutGap(seg.missAfter, 0, function (g) { return g[1] >= p.endMs; }) : null, t = m ? m.to : outMs;
+    const m = adjOn && seg.missAfter && outMs < p.endMs && outMs >= p.startMs && periodInDay_(p) ? cutGap(seg.missAfter, 0, function (g) { return g[1] >= p.endMs; }) : null, t = m ? m.to : outMs;
     if (t < p.endMs) notes.push('早退' + Math.round((p.endMs - t) / 60000) + '分');
     if (m) { add(segMissNote(outNo[pi], SEG_MISS_OUT)); useGaps(slipGaps, m.gaps); }
   };
@@ -3636,7 +3640,7 @@ function computeApprovalStatus(periods, punchSegments, hadUnrecordedAttempts, is
     // 上午整段沒到改算遲到的其餘段（off>0＝lateLeadOf_ 那條遞迴）照改之前：營運系統卡片的遲到在那種日子照抄這裡的舊比法（core-calc.js clockRestLate），
     //   這裡先改會讓卡片遲到≠打卡端遲到（例 央廚 13:00–13:03、13:12–17:00：卡片 252、打卡端會變 240）；營運系統那邊跟著改了再拿掉 off 這個條件
     const chain = off > 0 ? null : shortGapChain_(p, fullSegs, bestIdx, breakWindow);
-    if (chain) { chain.idx.forEach(function (i) { usedIdx[i] = true; }); useGaps(midGaps, chain.gaps); }
+    if (chain) { chain.idx.forEach(function (i) { usedIdx[i] = true; }); useGaps(midGaps, chainGaps(chain.idx)); }
     const inMs = chain ? chain.inMs : seg.inMs, outMs = chain ? chain.outMs : seg.outMs;
     markLate(p, pi, inMs, segAt(chain, 'inMs', inMs));
     markEarly(p, pi, outMs, segAt(chain, 'outMs', outMs));
@@ -4205,10 +4209,8 @@ function lateLeadChoiceAt_(date, periods, d, bw, empId) {
  *  主線用核定時間當「現在」標上班中（同核定當下的 markWorkingSeg_）；新規則那條不看上班中（同 handleMgrApprove 的 reqLateLeadSegs_） */
 function lateLeadFitsSt0_(mode, st0, periods, d, casRest, bw) {
   const rest = casRest || [false, false, bw, false];
-  const given = lateLeadGivenOf_(st0);
-  const segs = (mode === 'on' ? d.segs : d.segsW).map(function (x) { return given === '' ? x : Object.assign({}, x, { missBefore: null }); });      // 同 markMissAdj_ 的 manualLate
-  let st = computeApprovalStatus.apply(null, [periods, segs].concat(rest).concat([mode === 'on']));
-  st = applyManualLate(st, given);
+  let st = computeApprovalStatus.apply(null, [periods, mode === 'on' ? d.segs : d.segsW].concat(rest).concat([mode === 'on']));
+  st = applyManualLate(st, lateLeadGivenOf_(st0));
   return applyDupNote_(st, []) === applyDupNote_(st0, []);
 }
 const LATE_LEAD_DROP_MAX_ = 3;      // 最多拿掉幾張卡（這天核定時間以前的卡超過 8 張＝不找，照重做的結果）
@@ -4301,7 +4303,6 @@ function lateLeadDataAt_(eventRows, empId, date, apprAt, reqRows, drop_) {
     if (r.status === 'voided') { const v = Date.parse(String(r.voided_at || '').trim()); return isFinite(d) && isFinite(v) && v > t; }   // 核定之後才作廢：當時有
     return true;
   }).map(function (r) { return Object.assign({}, r, { status: 'approved', date: String(r.date).slice(0, 10) }); });
-  [segs, segsW].forEach(function (x) { markMissAdj_(x, ok, date, false, ev); });      // 同 handleMgrApprove
   return { segs: segs, segsW: segsW, ok: ok };
 }
 /** 這一列核定當下同仁是不是還沒下班（第九輪；同 Requests.gs reqLateLeadOpen_，用 lateLeadDataAt_ 的資料）。讀不到核定時間＝false。 */
@@ -4361,7 +4362,7 @@ function recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, 
   const casNew = [periods, llSegs].concat(casArgs.slice(2));
   let st = computeApprovalStatus.apply(null, llMode === 'on' ? casNew.concat([true]) : casArgs.concat([false]));
   // 緊接打卡的整段忘打卡單：同 handleMgrApprove，看重算當下已核准的單（之後作廢＝回到早退／遲到）；只在會記早退／遲到時才需要看
-  if (/遲到|早退/.test(st) && !(reqCache && reqCache.missOff)) {
+  if (/遲到|早退/.test(st) && !(reqCache && reqCache.missOff) && !casArgs[4]) {
     const missRows = missAdjRows_(ss, reqCache || {});
     [punchWithMs, llSegs].forEach(function (x) { markMissAdj_(x, lateLeadDayRows_(missRows, empId, date), date, !!manualNote, eventRows); });
     st = computeApprovalStatus.apply(null, llMode === 'on' ? casNew.concat([true]) : casArgs.concat([false]));
