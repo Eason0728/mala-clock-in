@@ -2172,7 +2172,7 @@ var PAY_PT_FULL_MONTH_H = 2088 / 12;
 function payPtInsured_(e) { return payNum(e.labor_ins) > 0 || payNum(e.co_labor) > 0; }
 function payPtAnnualRatio(runRows, empId, ym, name) {
   const y = +ym.slice(0, 4), m = +ym.slice(5, 7);
-  const from = (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);   // 12 個月前的下個月
+  const from = (y - 1) + '-' + pad2(m);   // 前 12 個月＝ym−12～ym−1（2026-12-30：原本從 ym−11 起，只取到 11 個月）
   const byYm = {}, myNm = payKzNm_(name);
   (runRows || []).forEach(function (r) {
     const k = String(r.ym);

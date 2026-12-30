@@ -7,6 +7,8 @@ const PAIRS = [
   ["（新人第一個月看不到額度，結算一個月之後才有）。\n *  name＝本人姓名（2026-12-30）：工號各店各自編，別家店同工號、姓名不同的列是別人的時數，不算（認人同 paidBefore 的 payKzNm_）；\n *  姓名相同（調店）照舊加總；列上或本人姓名空白＝認不出來，照舊算進來。 */\n",
     "（新人第一個月看不到額度，結算一個月之後才有）。 */\n"],
   ["function payPtAnnualRatio(runRows, empId, ym, name) {\n", "function payPtAnnualRatio(runRows, empId, ym) {\n"],
+  ["  const from = (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);   // 12 個月前的下個月\n",
+    "  const from = (y - 1) + '-' + pad2(m);   // 前 12 個月＝ym−12～ym−1（2026-12-30：原本從 ym−11 起，只取到 11 個月）\n"].reverse(),   // 前 12 個月取滿（獨立 commit）
   ["  const byYm = {}, myNm = payKzNm_(name);\n", "  const byYm = {};\n"],
   ["    if (myNm) { const nm = payKzNm_(r.name); if (nm && nm !== myNm) return; }   // 同工號不同人\n", ""],
   ["payPtAnnualRatio(runRows, e.emp_id, x.ym, e.name)", "payPtAnnualRatio(runRows, e.emp_id, x.ym)"],
