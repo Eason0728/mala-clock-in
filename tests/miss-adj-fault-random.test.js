@@ -34,12 +34,12 @@ for (let n = 0; n < N; n++) {
     if (R() < .5) st = R.pk(['該段無打卡', '第一段下班無打卡', '下班忘刷卡', st + '、第一段下班無打卡']);
     seedSt[d.emp] = st;
   });
-  const snap = JSON.stringify(w), plan = [];
+  const snap = JSON.stringify(w), plan = [['missFail', 'ok', 'setup']];      // 每批固定先來一晚：當晚新記的人日碰上補算準備資料出錯
   const k = R.pk([1, 2, 3]);
   for (let i = 0; i < k; i++) plan.push([R.pk(['missFail', 'allFail', 'ok']), R.pk(['ok', 'ok', 'missFail']), R.pk(['', 'setup', 'key', 'after', 'mix', 'key', 'after'])]);
   const A = W.build(H.fix, JSON.parse(snap), (d) => seedSt[d.emp]); for (let i = 0; i < 4; i++) night(A, 'ok', 'ok', '');
   const C = W.build(H.fix, JSON.parse(snap), (d) => seedSt[d.emp]); const cs = [];
-  if (R() < .6) C.props.MISS_ADJ_REDO = JSON.stringify(['2026-12-01|YY']);      // 清單原本就有舊項（別天、沒有核定列）
+  C.props.MISS_ADJ_REDO = JSON.stringify(['2026-12-01|YY']);      // 清單原本就有舊項（別天、沒有核定列）：有舊項，補算才會走到準備資料那段
   plan.forEach((p) => { const c = night(C, p[0], p[1], p[2]); cs.push(c); if (p[2]) cnt.faults++; if (c.threw) cnt.threw++; });
   for (let i = 0; i < 3; i++) cs.push(night(C, 'ok', 'ok', ''));
   cnt.worlds++; cnt.redoWrites += cs.reduce((s, c) => s + (c.redo || 0), 0);
