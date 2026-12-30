@@ -9920,13 +9920,14 @@ function payAnnualInfo(ym, store, view) {
       });
     });
     const ptNew = !ft && (view || String(ym) >= PAY_PT_ANNUAL_CALC_FROM);   // 計時新規則；2026-11 以前的薪資計算照舊
-    const firstPs = payAnnualFirstPs_(e.hire_date, ptNew);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度
+    const halfPs = payAnnualFirstPs_(e.hire_date);   // 第一個特休年度的起算日（滿六個月那天）；qp.ps 等於它＝之前沒有舊年度。已付紀錄的辨識（paidBefore）只看這個
+    const firstPs = ptNew ? payAnnualFirstPs_(e.hire_date, true) : halfPs;   // 第一個可發放年度的起算日：只決定額度與折算資格
     if (ptNew && q.ps < firstPs) { out[String(e.emp_id)] = null; return; }   // 計時：這一期早於 2027/1/1 起算＝沒有特休（PAY_PT_ANNUAL_FROM）
-    const usedIn = function (qp) {
+    const usedIn = function (qp, hist) {   // hist＝給已付紀錄辨識用（usedHist）：照原本規則，不套計時新規則那一行
       let used = 0;
-      let noPrev = !!(firstPs && qp.ps === firstPs);
+      let noPrev = !!(halfPs && qp.ps === halfPs);
       /* 計時第一個可發放年度的前面其實有被拿掉的年度：起算月有逐日紀錄就照日期切，起算日之前休的不扣進這一期；沒有逐日紀錄才整筆算這一期（同正職第一期） */
-      if (noPrev && ptNew && firstPs !== payAnnualFirstPs_(e.hire_date)) noPrev = !myAnnualLeaves.some(function (x) { return x.d.slice(0, 7) === qp.ps.slice(0, 7) && x.h > 0; });
+      if (!hist && qp.ps === firstPs && firstPs !== halfPs) noPrev = !myAnnualLeaves.some(function (x) { return x.d.slice(0, 7) === qp.ps.slice(0, 7) && x.h > 0; });
       // ① 手動工時的特休（annual_h）：該月落在週年期內就累計；同月以手動為準（覆蓋語意，與計薪一致）。
       //    週年日在那個月的月中 → 只算進一個年度（payAnnualManualShare_：有逐日紀錄照日期，沒有就看週年日幾號）。
       //    第一個特休年度的起點（noPrev）沒有舊年度可收 → 整筆算進新年度。
@@ -9951,6 +9952,7 @@ function payAnnualInfo(ym, store, view) {
       });
       return used;
     };
+    const usedHist = function (qp) { return usedIn(qp, true); };
     const used = usedIn(q);
     // payout_ym＝週年期「屆滿前一日」所在的月份：勞基法§38 特休因年度終結而未休完者應折算工資。
     // 例到職 10/01 → 到 9/30，算 9 月薪資；到職 10/15 → 到 10/14，算 10 月薪資（Eason 2026-11-08）。
@@ -9974,8 +9976,8 @@ function payAnnualInfo(ym, store, view) {
     const withSettle = settleNow && (!leavingNow || settle.ps !== q.ps);   // 這個月要結上一年度（週年到期）
     /* 已付紀錄（d1＋PAY-1 #2）：這個年度（q，離職才看）與要結的上一年度（settle，第 4 輪 E1／E2）分別查，只發還沒發過的部分再合計。
        E1：先做離職折算鎖了（例 11 月結半年 24H），之後離職日延後跨過週年 → 12 月原本把那 24H 再結一次；1 號到職同理（E2）。 */
-    const pb = (leavingNow && q.ps) ? paidBefore(e, q, ratio, firstPs, usedIn, ft) : null;
-    const pbS = withSettle ? paidBefore(e, settle, ratio, firstPs, usedIn, ft, true) : null;   // 第 5 輪 R1：週年那一路不認手動明細
+    const pb = (leavingNow && q.ps) ? paidBefore(e, q, ratio, halfPs, usedHist, ft) : null;
+    const pbS = withSettle ? paidBefore(e, settle, ratio, halfPs, usedHist, ft, true) : null;   // 第 5 輪 R1：週年那一路不認手動明細
     const paidYm = pb ? pb.ym : '';   // d1：這個特休年度的折算已在別的鎖定月份發過
     const paidS = pbS ? pbS.ym : '';  // 上一年度已在別的鎖定月份發過
     if ((runErr && o.payout_ym === ym) || (pb && pb.fail) || (pbS && pbS.fail)) {   // 第 7 輪 B2：開頭讀 run 表失敗、這個月要折算的人同一套

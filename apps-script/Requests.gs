@@ -1400,11 +1400,11 @@ function reqPayPost_(payload) {
   var resp = UrlFetchApp.fetch(CONFIG.PAYROLL_API || REQ_HUB_API_DEFAULT_, { method: 'post', contentType: 'text/plain', muteHttpExceptions: true, payload: JSON.stringify(payload) });
   return JSON.parse(resp.getContentText());
 }
-/** 同仁送單：用 LINE 身分查（同額度表那一支）。查不到＝from 空字串。 */
+/** 同仁送單：用 LINE 身分查（同額度表那一支），看這家店這個工號的主檔（who.me＝這家名冊驗過的那一列；同一支 LINE 可能在別家有另一個身分）。查不到＝from 空字串。 */
 function reqAnnualFromLine_(who, body) {
   try {
-    if (typeof lineHubReqQuota_ === 'function') return reqAnnualOut_(lineHubReqQuota_(who.userId));
-    var j = reqPayPost_({ action: 'line_hub_req_quota', id_token: body.id_token });
+    if (typeof lineHubReqQuota_ === 'function') return reqAnnualOut_(lineHubReqQuota_(who.userId, { store: CONFIG.PAYROLL_STORE || '', me: who.me }));
+    var j = reqPayPost_({ action: 'line_hub_req_quota', id_token: body.id_token, store: CONFIG.PAYROLL_STORE || '', emp_id: String(who.me.emp_id) });
     return reqAnnualOut_(j && j.ok ? j : null);
   } catch (e) { return reqAnnualOut_(null); }
 }

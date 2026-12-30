@@ -68,19 +68,35 @@ const PAIRS = [
   ["    // 2026-12-30 主管改：起算日 2027/1/1 以後的年度才給，之前的不追認（下面 firstPs 那一行與 settleNow）\n",
    ""],
   ["    const ptNew = !ft && (view || String(ym) >= PAY_PT_ANNUAL_CALC_FROM);   // 計時新規則；2026-11 以前的薪資計算照舊\n" +
-    "    const firstPs = payAnnualFirstPs_(e.hire_date, ptNew);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度\n" +
+    "    const halfPs = payAnnualFirstPs_(e.hire_date);   // 第一個特休年度的起算日（滿六個月那天）；qp.ps 等於它＝之前沒有舊年度。已付紀錄的辨識（paidBefore）只看這個\n" +
+    "    const firstPs = ptNew ? payAnnualFirstPs_(e.hire_date, true) : halfPs;   // 第一個可發放年度的起算日：只決定額度與折算資格\n" +
     "    if (ptNew && q.ps < firstPs) { out[String(e.emp_id)] = null; return; }   // 計時：這一期早於 2027/1/1 起算＝沒有特休（PAY_PT_ANNUAL_FROM）\n" +
-    "    const usedIn = function (qp) {\n" +
+    "    const usedIn = function (qp, hist) {   // hist＝給已付紀錄辨識用（usedHist）：照原本規則，不套計時新規則那一行\n" +
     "      let used = 0;\n" +
-    "      let noPrev = !!(firstPs && qp.ps === firstPs);\n" +
+    "      let noPrev = !!(halfPs && qp.ps === halfPs);\n" +
     "      /* 計時第一個可發放年度的前面其實有被拿掉的年度：起算月有逐日紀錄就照日期切，起算日之前休的不扣進這一期；沒有逐日紀錄才整筆算這一期（同正職第一期） */\n" +
-    "      if (noPrev && ptNew && firstPs !== payAnnualFirstPs_(e.hire_date)) noPrev = !myAnnualLeaves.some(function (x) { return x.d.slice(0, 7) === qp.ps.slice(0, 7) && x.h > 0; });\n",
+    "      if (!hist && qp.ps === firstPs && firstPs !== halfPs) noPrev = !myAnnualLeaves.some(function (x) { return x.d.slice(0, 7) === qp.ps.slice(0, 7) && x.h > 0; });\n",
    "    const firstPs = payAnnualFirstPs_(e.hire_date);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度\n" +
     "    const usedIn = function (qp) {\n" +
     "      let used = 0;\n" +
     "      const noPrev = !!(firstPs && qp.ps === firstPs);\n"],
-  ["    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym) && (!ptNew || settle.ps >= firstPs);   // 計時：不發放的那一期屆滿也不折算\n",
-   "    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym);\n"],
+  ["    const usedHist = function (qp) { return usedIn(qp, true); };\n" +
+    "    const used = usedIn(q);\n" +
+    "    // payout_ym＝週年期「屆滿前一日」所在的月份：勞基法§38 特休因年度終結而未休完者應折算工資。\n" +
+    "    // 例到職 10/01 → 到 9/30，算 9 月薪資；到職 10/15 → 到 10/14，算 10 月薪資（Eason 2026-11-08）。\n" +
+    "    // q 用月底算，10/15 到職的人一進 10 月 q 已是新年度，所以要回頭看上個月的那一期才結得到舊年度。\n" +
+    "    const settle = String(ym) < PAY_ANNUAL_SETTLE_FROM ? null : payAnnualQuota(e.hire_date, payDayBefore(ym + '-01').slice(0, 7));\n" +
+    "    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym) && (!ptNew || settle.ps >= firstPs);   // 計時：不發放的那一期屆滿也不折算\n",
+   "    const used = usedIn(q);\n" +
+    "    // payout_ym＝週年期「屆滿前一日」所在的月份：勞基法§38 特休因年度終結而未休完者應折算工資。\n" +
+    "    // 例到職 10/01 → 到 9/30，算 9 月薪資；到職 10/15 → 到 10/14，算 10 月薪資（Eason 2026-11-08）。\n" +
+    "    // q 用月底算，10/15 到職的人一進 10 月 q 已是新年度，所以要回頭看上個月的那一期才結得到舊年度。\n" +
+    "    const settle = String(ym) < PAY_ANNUAL_SETTLE_FROM ? null : payAnnualQuota(e.hire_date, payDayBefore(ym + '-01').slice(0, 7));\n" +
+    "    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym);\n"],
+  ["    const pb = (leavingNow && q.ps) ? paidBefore(e, q, ratio, halfPs, usedHist, ft) : null;\n" +
+    "    const pbS = withSettle ? paidBefore(e, settle, ratio, halfPs, usedHist, ft, true) : null;   // 第 5 輪 R1：週年那一路不認手動明細\n",
+   "    const pb = (leavingNow && q.ps) ? paidBefore(e, q, ratio, firstPs, usedIn, ft) : null;\n" +
+    "    const pbS = withSettle ? paidBefore(e, settle, ratio, firstPs, usedIn, ft, true) : null;   // 第 5 輪 R1：週年那一路不認手動明細\n"],
   ["  const annual = payAnnualInfo(ym, stMy, true)[String(me.emp_id)] || null;\n",
    "  const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;\n"],
   ["  const info = payAnnualInfo(ym, st, true);\n" +

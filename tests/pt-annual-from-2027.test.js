@@ -34,7 +34,7 @@ const HIST = (h) => monthsOf('2025-06', '2028-12').map((ym) => ({ ym, emp_id: 'T
 function env(emp, ym, o) {
   o = o || {};
   const data = { master: [emp], holiday: HOL, config: [{ key: 'pt_attend_plus', value: 0, note: '', store: '' }, { key: 'pt_tenure_plus', value: 0, note: '', store: '' }],
-    run: HIST(o.h || 87).filter((r) => r.ym < ym), item: [], input: o.input || [], bonus: [], audit: [], leave_type: [], xmap: [], leave_span: [], leave_event: [], cost_snapshot: [],
+    run: HIST(o.h || 87).filter((r) => r.ym < ym || (o.locked || []).indexOf(r.ym) >= 0), item: o.item || [], input: o.input || [], bonus: [], audit: [], leave_type: [], xmap: [], leave_span: [], leave_event: [], cost_snapshot: [],
     store: [{ code: ST, name: '甲店（虛構）', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: 'sxl' }] };
   const clock = { [ST]: { roster: [{ emp_id: 'T1', name: '代號T1', active: true }], approved: [], events: [], leave: o.leave || [], requests: [], managers: [{ key: 'MK', active: 'true' }] } };
   const s = H.load({ data, clock, today: ym + '-28', payrollSrc: o.src });
@@ -148,6 +148,22 @@ console.log('\n══ 六、正職逐欄不變；計時只少掉 2027/1/1 以前
   eq('6-1 正職 ' + nFt + ' 組（到職日×月份×離職日）payAnnualInfo 跟改動前逐字相同', badFt, 0);
   eq('6-2 計時 ' + nPt + ' 組：拿掉的都是 2027/1/1 以前起算的年度，其餘照改動前', [badPt.length, badPt.slice(0, 2)], [0, []]);
   eq('6-3 掃描真的掃到三種（拿掉、保留都超過 200 組；2026-11 以前有特休的超過 50 組）', [cut > 200, kept > 200, early > 50], [true, true, true]);
+  /* 同一組人加上「第一個可發放年度起算月已鎖的折算明細」（Codex 第 1 輪）：認已發的結果要跟改動前逐字相同（不牽涉不發放的舊年度到期的月份） */
+  const nx = (y, n) => { const d = new Date(Date.UTC(+y.slice(0, 4), +y.slice(5, 7) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+  const HISTORY = { 手動無標記: (f, q) => ['manual', q, ''], 自動無標記: (f, q) => ['auto', q, ''], 自動無標記大筆: () => ['auto', 60, ''], 標這一年: (f, q) => ['auto', q, '特休年度起算日 ' + f], 標上一年: (f, q, p) => ['auto', q, '特休年度起算日 ' + p], 標兩年: (f, q, p) => ['auto', q, '特休年度起算日 ' + p + '、' + f] };
+  const badH = []; let nH = 0, paid = 0, again = 0;
+  const prevOf = (s, f) => { const q = J(s.call('payAnnualQuota', s.__DATA.master[0].hire_date, nx(f.slice(0, 7), -1))); return q && q.ps ? q.ps : ''; };
+  hires.filter((x, i) => i % 3 === 0 || x >= '2026-01-01').forEach((hd) => [1, 2, 7].forEach((k) => Object.keys(HISTORY).forEach((h) => {
+    const f = sN.call('payAnnualFirstPs_', hd, true), ym = nx(f.slice(0, 7), k); if (ym > '2028-06') return;
+    const m = PT({ hire_date: hd, leave_date: ym + '-28' }); sN.__DATA.master = [m];
+    const pv = prevOf(sN, f); if (/上一年|兩年/.test(h) && !pv) return;
+    const v = HISTORY[h](f, 12, pv), it = { ym: f.slice(0, 7), store: ST, emp_id: 'T1', item_key: 'annual_payout', source: v[0], qty: v[1], amount: v[1] * 200, memo: v[2] };
+    const g = (s) => { s.__DATA.item = [it]; const x = run(s, m, ym); s.__DATA.item = []; return x; };
+    const a = g(sN), b = g(sO); nH++; if (a.payout_paid_ym) paid++; else if (a.payout_h > 0) again++;
+    if (JSON.stringify(a) !== JSON.stringify(b)) badH.push([hd, ym, h, a, b]);
+  })));
+  eq('6-5 起算月已有折算明細、之後離職 ' + nH + ' 組：跟改動前逐字相同', [badH.length, badH.slice(0, 1)], [0, []]);
+  eq('6-6 「已發過」與「照發」兩種都掃到 50 組以上', [paid > 50, again > 50], [true, true]);
   const diff = []; let n = 0;
   ['2026-04-30', '2026-08-15', '2024-03-10', '2026-01-01'].forEach((hd) => ['2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-04', '2027-08'].forEach((ym) => ['', ym + '-20'].forEach((ld) => {
     const f = FT({ hire_date: hd, leave_date: ld }), g = (src) => JSON.stringify(calc(env(f, ym, { src }), ym).results);
@@ -252,6 +268,79 @@ console.log('\n══ 十、第一個可發放年度從月中起算、那個月�
   eq('10-5 4/02 那 8H 的特休給薪照給 1,600', itemOf(calc(env(e, '2027-04', { input: man('2027-04', 8), leave: [lv('2027-04-02', 8)] }), '2027-04'), 'pt_annual'), [8, 1600]);
   // 真正的第一期（滿 6 個月，之前沒有任何年度）照原本規則：整筆算進來，計時、正職都跟改動前相同
   eq('10-6 滿 6 個月那期（2027-02-15 起）逐日 2/10 8H：計時已用 8；正職已用 8；都跟改動前相同', [NOW, OLD].map((src) => [PT, FT].map((mk) => used(mk({ hire_date: '2026-08-15' }), '2027-02', 8, [lv('2027-02-10', 8)], src)[0])), [[8, 8], [8, 8]]);
+}
+
+console.log('\n══ 十一、第一個可發放年度的起算月已經有折算明細（Codex 第 1 輪 BLOCKER 1）：認已發的結果跟改動前相同 ══');
+{
+  /* 手算（時薪 200、比例 0.5，到職 2026-04-30 → 2027-04-30 起 28H）：
+   *   2027-04 剛好也是上一年度（2026-10-30 起 12H）的到期月。那個月 12H 沒標年度＝上一年度那筆，2027-05-20 離職照發 28H＝5,600；
+   *   40H 沒標年度＝超過上一年度整年 12H，是新舊一起結過 → 0 元。標 2027-04-30＝這一年發過 → 0 元；標 2026-10-30＝上一年 → 照發 5,600 */
+  const L = (hd, ld) => PT({ hire_date: hd, leave_date: ld }), row = (ym, source, qty, tag) => ({ ym, store: ST, emp_id: 'T1', item_key: 'annual_payout', source, qty, amount: qty * 200, memo: tag ? '特休年度起算日 ' + tag : '' });
+  const two = (e, ym, o) => { const f = (src) => { const s = env(e, ym, Object.assign({ src }, o)), a = info(s, ym); return [itemOf(calc(s, ym), 'annual_payout'), a]; }; const n = f(NOW), p = f(OLD); return [n[0], JSON.stringify(n) === JSON.stringify(p) ? '同改動前' : [n, p]]; };
+  const e = L('2026-04-30', '2027-05-20'), t = (name, r, want, emp, ym, o) => eq(name, two(emp || e, ym || '2027-05', Object.assign({ item: [r] }, o)), [want, '同改動前']);
+  t('11-1 手動、沒標年度 12H：照發 28H＝5,600（原樣重現）', row('2027-04', 'manual', 12), [28, 5600]);
+  t('11-2 沒標年度 40H（超過上一年度整年）：當成已一起結過、不發', row('2027-04', 'manual', 40), [0, 0]);
+  t('11-3 系統標 2027-04-30：這一年發過、不發', row('2027-04', 'auto', 28, '2027-04-30'), [0, 0]);
+  t('11-4 系統標 2026-10-30：是上一年的、照發', row('2027-04', 'auto', 12, '2026-10-30'), [28, 5600]);
+  t('11-5 系統標兩年：不發', row('2027-04', 'auto', 40, '2026-10-30、2027-04-30'), [0, 0]);
+  t('11-6 起算月離職已折 28H，離職日延後到 6/20：不重發', row('2027-04', 'auto', 28, '2027-04-30'), [0, 0], L('2026-04-30', '2027-06-20'), '2027-06');
+  const back = [NOW, OLD].map((src) => itemOf(calc(env(L('2026-04-30', '2027-04-30'), '2027-04', { src, item: [row('2027-05', 'auto', 28, '2027-04-30')], locked: ['2027-05'] }), '2027-04'), 'annual_payout'));
+  eq('11-7 5 月離職已折已鎖、離職日改早到 4/30：這一年不重發（改動前那 12H 是 4 月到期的舊年度，現在不折）', back, [[0, 0], [12, 2400]]);
+  // 起算日剛好每月 1 日：上一年度的到期月是前一個月（2027-05 起算 → 2027-04 到期）
+  const f1 = L('2026-05-01', '2027-06-20');
+  t('11-8 起算日 1 日：前一個月（上一年度到期月）的 12H 不算這一年、照發 28H', row('2027-04', 'manual', 12), [28, 5600], f1, '2027-06');
+  t('11-9 起算日 1 日：起算月的 12H 沒標年度＝這一年發過、不發', row('2027-05', 'manual', 12), [0, 0], f1, '2027-06');
+  t('11-10 起算日 15 日（到職 2026-06-15）：起算月 2027-06 的 12H 照發 28H', row('2027-06', 'manual', 12), [28, 5600], L('2026-06-15', '2027-07-20'), '2027-07');
+  t('11-11 滿六個月那年就是第一年（到職 2026-08-15）：起算月的 12H＝這一年發過、不發', row('2027-02', 'manual', 12), [0, 0], L('2026-08-15', '2027-03-20'), '2027-03');
+  // 分界用的「上一年度剩多少」也要照改動前：2026-10（滿六個月那個月）手動列休 8H、沒有逐日紀錄 → 整筆算上一年度，剩 4H；那筆 12H 比 4H 多 → 照發＋提醒
+  const inp = (ym, h) => ({ ym, emp_id: 'T1', store: ST, hours: 87, extra_ot: 0, deduct_days: 0, annual_h: h, support: '[]', hours_manual: '1' });
+  t('11-12 上一年度在起算月有手動列：分界與提醒跟改動前相同', row('2027-04', 'manual', 12), [28, 5600], e, '2027-05', { input: [inp('2026-10', 8)] });
+  // 起算月手動列沒有逐日紀錄：額度那邊整筆算新的一年（第十節），分界那邊照改動前（30 日起算 → 算舊年度）→ 11H 仍是上一年度那筆，折 28−8＝20H
+  eq('11-13 起算月有手動列 8H：仍認得 11H 是上一年度的，折 20H＝4,000', itemOf(calc(env(e, '2027-05', { item: [row('2027-04', 'manual', 11)], input: [inp('2026-12', 12), inp('2027-04', 8)] }), '2027-05'), 'annual_payout'), [20, 4000]);
+}
+
+console.log('\n══ 十二、同一支 LINE 綁正職＋計時兩個身分（Codex 第 1 輪 BLOCKER 2）：看送單那家店的身分，跟門市排序無關 ══');
+{
+  const { buildWorld, R, SS } = require('./helpers/gs-world');
+  const MH = ['emp_id', 'name', 'is_full_time', 'hire_date', 'active', 'store'], MSG = 'annual_not_eligible', NM = '測試甲';
+  /** ft＝正職在哪家（'' 光復／'mztjs' 金山）；另一家是計時。order＝薪資門市排序。真的 doPost、真的 lineHubPayPick_，別家店打光復也真的進光復 */
+  const world = (ft, order, o) => {
+    o = o || {};
+    const w = buildWorld({ now: GS.T('2027-04-20T10:00:00'), payroll: true,
+      config: { mztjs: { PAYROLL_API: 'https://script.google.com/macros/s/TEST/exec', PAYROLL_STORE: 'MZTJS' } },
+      payStores: ['SSLGF', 'MZTJS', 'MZTGF'].map((c) => ({ code: c, name: c, clock_ss_id: c === 'SSLGF' ? '' : SS(c.toLowerCase()), active: 'true', sort: order.indexOf(c) < 0 ? 9 : order.indexOf(c) + 1 })),
+      rosters: { mztgf: o.third ? [R({ emp_id: 'Q7', name: NM, key: 'K3', line_user_id: 'U1' })] : [], '': [R({ emp_id: 'E01', name: NM, key: 'K1', line_user_id: 'U1' }), R({ emp_id: 'E09', name: '測試乙', key: 'K9', line_user_id: 'U9' })], mztjs: [R({ emp_id: 'J01', name: NM, key: 'K2', line_user_id: 'U1' })] } });
+    const m = o.master || [{ emp_id: 'E01', store: 'SSLGF', is_full_time: ft === '' }, { emp_id: 'J01', store: 'MZTJS', is_full_time: ft === 'mztjs' }];
+    w.addSheet('', 'payroll_master', [MH].concat(m.map((x) => MH.map((k) => Object.assign({ name: NM, hire_date: '2026-04-30', active: true }, x)[k]))));
+    const js = w.stores.mztjs.sb, f0 = js.UrlFetchApp.fetch;
+    w.asked = [];
+    js.UrlFetchApp = { fetch: (url, q) => { let b = null; try { b = JSON.parse(q.payload); } catch (e) { /* 不是 JSON＝LINE 驗證 */ }
+      if (!b || b.action !== 'line_hub_req_quota') return f0(url, q);
+      if (o.oldStore) { delete b.store; delete b.emp_id; } if (o.forge) Object.assign(b, o.forge);
+      w.asked.push(b); const r = JSON.stringify(w.hubPost(b)); return { getResponseCode: () => 200, getContentText: () => r }; } };
+    return w;
+  };
+  const send = (w, code, date) => { const r = w.post(code, { action: 'req_submit', id_token: 'TOK_U1', kind: 'leave', leave_type: '特休假', date, hours: 8, reason: '測試' }); return r.ok ? 'ok ' + r.request.emp_id : r.error; };
+  const ORD = [['SSLGF', 'MZTJS'], ['MZTJS', 'SSLGF']];
+  ORD.forEach((od) => {
+    const n = od.join('→');
+    eq('12-1 ' + n + '｜光復正職、金山計時：光復送 4/29 放行；金山送 4/29 擋、4/30 放行', [send(world('', od), '', '2027-04-29'), send(world('', od), 'mztjs', '2027-04-29'), send(world('', od), 'mztjs', '2027-04-30')], ['ok E01', MSG, 'ok J01']);
+    eq('12-2 ' + n + '｜光復計時、金山正職：光復送 4/29 擋、4/30 放行；金山送 4/29 放行', [send(world('mztjs', od), '', '2027-04-29'), send(world('mztjs', od), '', '2027-04-30'), send(world('mztjs', od), 'mztjs', '2027-04-29')], [MSG, 'ok E01', 'ok J01']);
+    const q = (b) => { const r = world('', od).hubPost(Object.assign({ action: 'line_hub_req_quota', id_token: 'TOK_U1' }, b)); return [r.annual_from, r.annual_pt_half]; };
+    eq('12-3 ' + n + '｜光復驗工號：帶金山 J01＝計時日期；帶光復 E01＝正職日期', [q({ store: 'MZTJS', emp_id: 'J01' }), q({ store: 'SSLGF', emp_id: 'E01' })], [['2027-04-30', '2026-10-30'], ['2026-10-30', undefined]]);
+    eq('12-4 ' + n + '｜沒帶店別（申請頁開頁、還沒換版的店）、帶別人的工號：兩個身分日期不同＝不知道（空白、不擋）', [q({}), q({ store: 'SSLGF', emp_id: 'E09' }), q({ store: 'MZTJS', emp_id: 'E01' })], [['', undefined], ['', undefined], ['', undefined]]);
+    eq('12-5 ' + n + '｜還沒換版的金山送單：正職、計時都不會被另一個身分誤擋', [send(world('', od, { oldStore: true }), 'mztjs', '2027-04-29'), send(world('mztjs', od, { oldStore: true }), 'mztjs', '2027-04-29')], ['ok J01', 'ok J01']);
+  });
+  // 只有一個薪資身分：在沒有主檔的店送單（支援帳號）照舊看原單位那筆
+  const solo = (ft) => ORD.map((od) => { const m = [{ emp_id: 'E01', store: 'SSLGF', is_full_time: ft }]; return [send(world('', od, { master: m }), 'mztjs', '2027-04-29'), send(world('', od, { master: m, oldStore: true }), 'mztjs', '2027-04-29')]; });
+  eq('12-6 只有光復一筆主檔、在金山支援帳號送單：計時擋、正職放行（帶不帶店別都一樣）', [solo(false), solo(true)], [[[MSG, MSG], [MSG, MSG]], [['ok J01', 'ok J01'], ['ok J01', 'ok J01']]]);
+  // 名冊記了原單位的支援帳號、而且另外還有別的身分：看原單位
+  const sup = (ft, od) => { const w = world('', od, { third: true, master: [{ emp_id: 'E01', store: 'SSLGF', is_full_time: ft }, { emp_id: 'Q7', store: 'MZTGF', is_full_time: !ft }, { emp_id: 'J01', store: 'MZTGF', name: '別人' }] });
+    const v = w.stores.mztjs.self.sh.roster.values; ['src_store', 'src_emp_id'].forEach((h) => { let c = v[0].indexOf(h); if (c < 0) { c = v[0].length; v[0].push(h); } v[1][c] = h === 'src_store' ? 'gf' : 'E01'; }); return send(w, 'mztjs', '2027-04-29'); };
+  eq('12-7 支援帳號（名冊寫原單位光復 E01）：看原單位，計時擋、正職放行（另有墨竹亭光復的相反身分）', [['SSLGF', 'MZTGF'], ['MZTGF', 'SSLGF']].map((od) => [sup(false, od), sup(true, od)]), [[MSG, 'ok J01'], [MSG, 'ok J01']]);
+  // 送單那家的主檔已停用、另一家是使用中的正職：不拿停用那筆來擋
+  const moved = ORD.map((od) => send(world('', od, { master: [{ emp_id: 'E01', store: 'SSLGF', is_full_time: false, active: false }, { emp_id: 'J01', store: 'MZTJS', is_full_time: true }] }), '', '2027-04-29'));
+  eq('12-8 光復舊主檔（計時）已停用、金山正職使用中：光復送單照使用中的看、放行', moved, ['ok E01', 'ok E01']);
 }
 
 console.log(fail ? `\n❌ 計時特休 2027/1/1 起發放：${pass} 過、${fail} 失敗` : `\n✅ 計時特休 2027/1/1 起發放：${pass}/${pass} 全過`);
