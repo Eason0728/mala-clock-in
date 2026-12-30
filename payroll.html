@@ -2647,10 +2647,10 @@ function renderOtInfo(t){
   box.innerHTML=rows.length?`<div class="card" style="border-left:4px solid #b4762a"><h3 style="margin:0 0 6px">${(NOT_IN_PAY.length||ZERO_RATIO.length)?'在職狀態、工號、加班與班表提醒':(ROSTER_MISS.length||SAME_NAME.length?'工號、加班與班表提醒':'加班與班表提醒')}</h3><ul style="margin:0;padding-left:20px;line-height:1.8">${rows.join('')}</ul></div>`:'';
 }
 async function toggleLock(){
-  /* 「已經確認過」的記號（健保變動 hchg、沿用清單 carry）只給確認後自動再鎖的那一次用：進來第一步就取走並清掉。
-     不管後面在哪一關被擋回，都不會留到下一次按鎖定（留著＝下次不再問特休折算提示）。 */
-  const hc0=toggleLock.hchg, crOk=toggleLock.carry; toggleLock.hchg=null; toggleLock.carry=null;
   if(loadingStop()) return;   // 月資料正在讀：不拿舊店月的 STATUS／ASOF／RESULTS 去鎖定或解鎖（2026-11-23）
+  /* 「已經確認過」的記號（健保變動 hchg、沿用清單 carry）只給確認後自動再鎖的那一次用：先取走並清掉。
+     後面在哪一關被擋回，都不會留到下一次按鎖定（留著＝下次不再問特休折算提示）。上一行的讀取中擋回由最後面自動再鎖那一行先擋掉。 */
+  const hc0=toggleLock.hchg, crOk=toggleLock.carry; toggleLock.hchg=null; toggleLock.carry=null;
   const lock=STATUS!=='final';
   // 名單存檔／存後重算還沒確認（只擋鎖定；已鎖定時 elecPending 為 false，解鎖不受影響），或畫面上的月資料不確定跟後端一致（重讀失敗）：重新載入成功前不鎖、不解鎖。鎖定鈕此時是停用的（Codex 第六次 13b；同 elecBtns 用 monBlocked）
   if(monBlocked()) return;
@@ -2748,7 +2748,7 @@ async function toggleLock(){
     if(lb){ lb.disabled=false; lb.textContent=label(); }
     elecBtns();
   }
-  if(again&&STORE+'|'+ym()===again.key){ toggleLock.hchg=again.sig?again:null; toggleLock.carry=again.carry?{key:again.key,sig:again.carry}:null; return toggleLock(); }   // 健保變動已確認：同一個店月帶指紋再鎖一次（畫面已切到別的店月就不鎖）
+  if(again&&STORE+'|'+ym()===again.key&&!loadingStop()){ toggleLock.hchg=again.sig?again:null; toggleLock.carry=again.carry?{key:again.key,sig:again.carry}:null; return toggleLock(); }   // 健保變動已確認：同一個店月帶指紋再鎖一次（畫面已切到別的店月、或月資料正在讀就不鎖，記號也不設）
 }
 /* 鎖完不重讀（2026-12-06 主管選甲；不變式：畫面上顯示的一定等於鎖進去的那份）。
    以前鎖定成功一律再讀一次這個月（payroll_month，總部約 11 秒）。現在下面每一項都成立才不重讀，有一項不成立就回 false、照舊重讀：
