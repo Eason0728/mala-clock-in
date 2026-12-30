@@ -9899,7 +9899,7 @@ function payRestOverList_(date) {
  *  每人一筆：store／store_name＝核定時數最多那家（一樣多取店序前面），hours＝核定＋請假合計，approved_h、leave_h 分開帶；
  *  periods：只有一家＝那家的時段（同以前）；跨店＝各家「店名 時段」用「；」接。 */
 function payDayLoadOver_(date, stores) {
-  const by = {}, order = [];
+  const by = Object.create(null), order = [];   // 用姓名當鍵：不繼承原型，姓名叫 constructor、__proto__ 之類也不會出錯
   const nmOf = function (v) { return String(v == null ? '' : v).replace(/\s/g, ''); };
   const r2 = function (x) { return Math.round(x * 100) / 100; };
   stores.forEach(function (s, si) {
@@ -9925,7 +9925,7 @@ function payDayLoadOver_(date, stores) {
     });
   });
   /* 核定時數比時段合計多的部分要在通知裡講出來（2026-12-30；只加說明文字，時數、門檻、誰列入都不看這段）：
-     出差欄的時數加在核定時數裡、核定列的 periods 沒有它。時段格式看不懂（回 null）＝那一筆不標。 */
+     出差欄的時數加在核定時數裡、核定列的 periods 沒有它。時段格式看不懂（回 null）＝無法確認合計，那個人整筆不標。 */
   const spanH = function (periods) {
     let min = 0;
     const ok = periods.split(',').every(function (seg) {
@@ -9939,15 +9939,23 @@ function payDayLoadOver_(date, stores) {
     return ok ? r2(min / 60) : null;
   };
   const noteOf = function (p) {
+    /* 通知顯示的是跨店合併後的核定與時段，所以看整個人的淨差額（多的少的互抵）；合計對得上就什麼都不標 */
     const gapBy = {};
-    p.parts.forEach(function (x) {
-      const w = spanH(x.periods), g = w === null ? 0 : r2(x.h - w);
+    let net = 0;
+    const known = p.parts.every(function (x) {
+      const w = spanH(x.periods);
+      if (w === null) return false;
+      const g = r2(x.h - w);
+      net += g;
       if (g > 0) gapBy[x.si] = (gapBy[x.si] || 0) + g;
+      return true;
     });
-    let gap = 0, trip = 0;
-    Object.keys(gapBy).forEach(function (si) { gap += gapBy[si]; trip += Math.min(gapBy[si], p.trip[si] || 0); });   // 出差最多講到差額為止
-    trip = r2(trip);
-    const rest = r2(gap - trip);
+    net = r2(net);
+    if (!known || net <= 0) return '';
+    let trip = 0;
+    Object.keys(gapBy).forEach(function (si) { trip += Math.min(gapBy[si], p.trip[si] || 0); });   // 出差只算登記那家、最多講到那家的差額
+    trip = r2(Math.min(trip, net));   // 合起來也不超過淨差額
+    const rest = r2(net - trip);
     if (trip > 0) return '，含出差 ' + trip + (rest > 0 ? '、時段外 ' + rest : '');
     return rest > 0 ? '（含時段外 ' + rest + '）' : '';
   };
