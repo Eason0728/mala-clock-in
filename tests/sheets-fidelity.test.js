@@ -203,7 +203,7 @@ const OLD_BUILD_LATEST = `function buildLatestApprovedMap_old(approvedRecords) {
   });
   return map;
 }`;
-function gitShow(ref) { try { return execFileSync('git', ['show', ref], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { return null; } }
+function gitShow(ref) { try { return execFileSync('git', ['show', ref], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { return null; } }
 ok('歷史 bug 2026-07-15 重現：舊版 buildLatestApprovedMap（tsDateStr）拿到假 Sheet 讀回的 Date 後，核定紀錄「寫得進去、查不回來」；現版查得到', () => {
   const m = make(); const e = hire(m);
   m.setNow('2026-07-14T20:00:00');

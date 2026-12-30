@@ -95,7 +95,7 @@ console.log('\n══ 3) 只多唯讀欄位：金額與其他欄位跟 6d760db�
 let OLD = null;
 /* 2026-12-02：比對基準釘在 6d760db（#270 開工與審查時的 origin/main，15b2e54b29ac）。原本用 origin/main，#270 合併後 origin/main 自己就有 leave_offset_h，
    別的分支（例 PR 269 merge 主線後）跑這段會把「基準本來就有的欄位」算成差異（2000 組紅 1253）。 */
-try { OLD = execFileSync('git', ['-C', ROOT, 'show', '6d760dbb741c7b127e1eab012b6f7e891a53c90f:apps-script/Payroll.gs'], { encoding: 'utf8' }); } catch (e) { console.log('  （讀不到 origin/main，跳過對拆）'); }
+try { OLD = execFileSync('git', ['-C', ROOT, 'show', '6d760dbb741c7b127e1eab012b6f7e891a53c90f:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 }); } catch (e) { console.log('  （讀不到 origin/main，跳過對拆）'); }
 if (OLD && OLD !== GS) {
   const O = engine(OLD);
   let seed = 20261202;
