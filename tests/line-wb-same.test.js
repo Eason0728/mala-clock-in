@@ -24,7 +24,10 @@ for (const [tag, props] of [['A', {}], ['B', { DUTY_AUTH: 'mini', DUTY_PUSH_KEY:
   check(tag + '91', '試算表最後內容相同（全部分頁）', b.sheets, a.sheets);
   check(tag + '92', '暫存區鍵相同（新版沒有留 dwb: 記號）', b.cacheKeys, a.cacheKeys);
   check(tag + '93', '每個請求的屬性讀取次數相同', b.reads, a.reads);
-  check(tag + '94', '連外請求（光復、LINE 驗證）逐筆相同', b.fetches, a.fetches);
+  // 2026-12-30：特休單問光復時多帶送單那家的店碼＋工號（同一支 LINE 兩個身分時看對的那個）——只有這兩欄、而且值對的才拿掉再比，其餘照樣逐筆相同
+  const at = (x) => !!x.b && x.b.action === 'line_hub_req_quota' && x.b.store === 'MZTJS' && x.b.emp_id === 'E01';
+  check(tag + '94', '連外請求（光復、LINE 驗證）逐筆相同', b.fetches.map((x) => { if (!at(x)) return x; const y = JSON.parse(JSON.stringify(x)); delete y.b.store; delete y.b.emp_id; return y; }), a.fetches);
+  check(tag + '96', '只有特休單那一次多帶店碼＋工號（額度、生理假、病假照舊只帶 LINE 身分）', [b.fetches.filter(at).length, a.fetches.filter(at).length], [1, 0]);
   check(tag + '95', '對照組有效：語料裡有成功寫入、有被規則擋', [a.out.some((x) => x[1].ok === true), a.out.some((x) => x[1].error === 'pay_locked'), a.out.some((x) => x[1].error === 'quota_exhausted')], [true, true, true]);
 }
 fs.rmSync(base, { recursive: true, force: true });
