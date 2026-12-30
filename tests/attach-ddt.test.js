@@ -16,7 +16,7 @@
  *   管理者入口：管理金鑰＋（有帶 scope 要含那個門市）→ 那家打卡表有「已核准」單掛這個檔 → 檔在資料夾 → 同樣的上傳者規則；不看名單與 OPS_ONLY。
  *   開關只有字串 '1' 算開；'log' 與其他值＝回應跟沒開一樣。
  *
- * 跑法：node tests/attach-ddt.test.js　重現：E2E_SEED=<種子>　世界數：DDT_WORLDS（預設 30）
+ * 跑法：node tests/attach-ddt.test.js　重現：E2E_SEED=<種子>　世界數：DDT_WORLDS（預設 30、最少 8；少於 8 直接失敗）
  * 抓錯自驗（只改記憶體裡的函式、不動磁碟）：DDT_MUTATE=owner｜ops｜home｜pay → 應該要紅。 */
 'use strict';
 const vm = require('vm'), fs = require('fs'), path = require('path'), crypto = require('crypto');
@@ -25,6 +25,10 @@ const { make } = require('./helpers/gs-sandbox');
 const SEED = process.env.E2E_SEED ? Number(process.env.E2E_SEED) >>> 0 : (Date.now() ^ (process.pid << 16) ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
 const NW = Number(process.env.DDT_WORLDS || 30);
 console.log('種子 ' + SEED + '（重現：E2E_SEED=' + SEED + ' node tests/attach-ddt.test.js）');
+const MIN_NW = 8;   // 少於這個數，下面的覆蓋門檻驗不到，不能算通過
+if (!(Number.isInteger(NW) && NW >= MIN_NW)) { console.log('❌ attach-ddt：DDT_WORLDS=' + process.env.DDT_WORLDS + ' 少於最低 ' + MIN_NW + '，沒有驗、不算通過'); process.exit(2); }
+const MUTS = ['owner', 'ops', 'home', 'pay'];
+if (process.env.DDT_MUTATE && MUTS.indexOf(process.env.DDT_MUTATE) < 0) { console.log('✗ DDT_MUTATE 不認得：' + process.env.DDT_MUTATE + '（只有 ' + MUTS.join('｜') + '）'); process.exit(2); }
 
 let rs = SEED;
 function rnd() { rs = (rs + 0x6D2B79F5) >>> 0; let t = rs; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
@@ -393,13 +397,12 @@ console.log('開上傳者限制後由給變擋 ' + stats.flipOwner + '｜開只�
 console.log('不符 ' + stats.fail + '（其中不該給卻給了檔 ' + stats.leak + '）');
 fails.forEach((x) => console.log('✗ ' + JSON.stringify(x)));
 
-const full = NW >= 8;
 const checks = [
   ['逐格回應照規格矩陣', stats.fail === 0],
   ['沒有任何一格把不該給的檔給出去', stats.leak === 0],
-  ['開關四種組合＋log／亂填值都跑到', !full || Object.keys(stats.byCombo).length >= 5],
-  ['矩陣有驗到東西：應給 ≥500、應擋 ≥5000', !full || (stats.allow >= 500 && stats.deny >= 5000)],
-  ['開關與名單真的改變過答案（上傳者 ≥20、只收營運 ≥20、名單 ≥20、後加帳號 ≥5）', !full || (stats.flipOwner >= 20 && stats.flipOps >= 20 && stats.homeHidden >= 20 && stats.laterAllow >= 5)],
+  ['開關四種組合＋log／亂填值都跑到', Object.keys(stats.byCombo).length >= 5],
+  ['矩陣有驗到東西：應給 ≥500、應擋 ≥5000', stats.allow >= 500 && stats.deny >= 5000],
+  ['開關與名單真的改變過答案（上傳者 ≥20、只收營運 ≥20、名單 ≥20、後加帳號 ≥5）', stats.flipOwner >= 20 && stats.flipOps >= 20 && stats.homeHidden >= 20 && stats.laterAllow >= 5],
 ];
 let nbad = 0;
 checks.forEach((c) => { console.log((c[1] ? '✓ ' : '✗ ') + c[0]); if (!c[1]) nbad++; });

@@ -4,6 +4,15 @@
  * 資料每次執行重抽：正職／計時（有投保、沒投保）、年資未滿半年／半年～一年／1、2、3～4、5～9、10 年以上、年中到職、
  * 離職當月（月中、週年前一天、新年度第一天、鎖定後延後離職日）、調店、僅支援列、別店同工號、已休 0／零頭／半天／全休完／超休、
  * 月薪與時薪隨機（分層挑出剛好 x.5 元的組合）。假工號、假姓名。
+ * 另有每次固定放的邊界組（12 人）：小辛辣計時、到職日 1 號，滿 6 個月／1／2／3／5／10 年剛好落在某月 1 號，在職與當月離職各一。
+ * 年資加給差一天（「滿 6 個月的次月起」寫成當月起）只有「滿 6 個月當月離職」那一人分得出來，所以不能靠隨機抽。
+ *
+ * 計時工時比例要用到「哪幾個月有薪資列」，由本檔只看資料判斷、並跟系統回的列對（不照系統回什麼記帳）：
+ *   離職月之後＝沒有；在職且工時分頁有這個月的列＝有。
+ *   到職月之前（在職 0 天）：當月有假單或工時資料才有一列 0 時數（payMonthActivity_ 註解的規則）；這一列鎖定後算進 12 個月平均
+ *   （需求沒寫到職前的月份該不該算，本檔照「結算過的月份」算；出題裡只有到職前被填了事假的人會遇到）。
+ *   判斷不出來的情況：在職但工時分頁沒有這個月的列（只剩打卡資料，本檔沒造打卡）＝不比、不算進比例，另外計數印在統計行（目前的出題不會產生，應為 0）。
+ *   只比計時（正職的薪資列不影響折算）。
  *
  * 預期值全部由本檔照規格自己算（不呼叫系統任何計算函式），分數用 BigInt 有理數、最後才四捨五入（剛好 .5 進位）。
  * 規格出處：docs/payroll/requirements.md 第 8、10、10b 節；skill mala-payroll references/leave.md「2026-12-29 PAY-1」與計時特休段；PR #370。
@@ -23,8 +32,8 @@
  *      需求寫「2026-11 以前照舊」，是否要算錯誤由主管決定。
  * 修好產品後這幾項的計數會歸零；要改成「出現就失敗」把下面 KNOWN_OK 改成 false。
  *
- * 跑法：node tests/pay1-ddt.test.js　重現：E2E_SEED=<種子>　組數：DDT_WORLDS（預設 64，每個世界 6 人）
- * 抓錯自驗（只改記憶體裡載入的程式、不動磁碟）：DDT_MUTATE=floor｜nopaid｜used　→ 應該要紅。 */
+ * 跑法：node tests/pay1-ddt.test.js　重現：E2E_SEED=<種子>　組數：DDT_WORLDS（預設 64、最少 50，每個世界 6 人；少於 50 直接失敗）
+ * 抓錯自驗（只改記憶體裡載入的程式、不動磁碟）：DDT_MUTATE=floor｜nopaid｜used｜tenure　→ 應該要紅。 */
 'use strict';
 const vm = require('vm'), fs = require('fs'), path = require('path');
 const H = require('./helpers/payroll-vm');
@@ -33,6 +42,8 @@ const SEED = process.env.E2E_SEED ? Number(process.env.E2E_SEED) >>> 0 : (Date.n
 const NW = Number(process.env.DDT_WORLDS || 64), PER = 6, KEY = 'k';
 const KNOWN_OK = process.env.DDT_STRICT !== '1';   // DDT_STRICT=1：已知差異也算失敗（產品修好後用）
 console.log('種子 ' + SEED + '（重現：E2E_SEED=' + SEED + ' node tests/pay1-ddt.test.js）');
+const MIN_NW = 50;   // 少於這個數，分層與金額的門檻驗不到，不能算通過
+if (!(Number.isInteger(NW) && NW >= MIN_NW)) { console.log('❌ pay1-ddt：DDT_WORLDS=' + process.env.DDT_WORLDS + ' 少於最低 ' + MIN_NW + '，沒有驗、不算通過'); process.exit(2); }
 
 /* ───────── 抓錯自驗：記憶體裡改產品程式 ───────── */
 const PAY_SRC = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
@@ -40,6 +51,7 @@ const MUT = {
   floor: ['function payRoundLast_(v) { return Math.round(payNum(v) + 1e-9); }', 'function payRoundLast_(v) { return Math.floor(payNum(v) + 1e-9); }'],
   nopaid: ["if (x.ym === String(ym)) return;\n      const inYear", "return;\n      const inYear"],
   used: ['used += x.h;\n      });\n      return used;', 'used += 0;\n      });\n      return used;'],
+  tenure: ['return monthStart > due ? plus : 0;', 'return monthStart >= due ? plus : 0;'],
 };
 let SRC = PAY_SRC;
 if (process.env.DDT_MUTATE) {
@@ -336,15 +348,43 @@ function makePerson(n, forced) {
   return P;
 }
 
+/* ───────── 固定邊界組（每次都放） ───────── */
+const THRESH = [6, 12, 24, 36, 60, 120];   // 特休門檻（到職後幾個月）
+function makeBoundary(n, months, leaving) {
+  const M = pick(monthsOf('2026-12', '2027-07'));   // 門檻落在這個月 1 號
+  const hire = ymAdd(M, -months) + '-01';
+  const k = months === 6 ? 0 : months / 12;
+  const p = periods(hire)[leaving || months === 6 ? k : k - 1];
+  const e = { emp_id: 'Q' + n, name: '測試' + n, is_full_time: 'false', base: 0, skill_allow: 0, job_allow: 0, night_allow: 0, mgr_allow: 0, editor_allow: 0, attend_cap: 0,
+    wage: ri(183, 260), labor_ins: 500, co_labor: 0, health_ins: 0, group_ins: 0, pension: 0, dormitory: 0, meal_allow: 0, ot_rate: 240,
+    hire_date: hire, leave_date: leaving ? dayIn(M, pick([1, 1, ri(2, 28)])) : '', active: leaving ? 'false' : 'true', store: 'SSLGF' };
+  const P = { e, ft: false, insured: true, personal: [], tag: { boundary: months + '個月' + (leaving ? '當月離職' : '在職') }, T: M, k, p, leaves: [], inputs: [], hist: [], simRuns: {},
+    paid: [], ghostInputs: [], ghostRuns: [], ghostName: '別人' + n, extra: { run: [], item: [], input: [] }, dead: false, extend: false,
+    bound: { due: leaving ? M : months === 6 ? ymAdd(M, 5) : ymAdd(M, -1), paidIn: [] } };   // due＝這一組一定要有折算的月份
+  const level = pick([110, 150, 174]);
+  HIST.forEach((m) => { if (m >= hire.slice(0, 7)) P.hist.push({ ym: m, store: e.store, total: level + ri(-20, 20), support: 0 }); });
+  SIM.forEach((m) => { if (m >= hire.slice(0, 7)) P.inputs.push({ ym: m, emp_id: e.emp_id, store: e.store, hours: level + ri(-20, 20), extra_ot: 0, deduct_days: 0, support: '[]', hours_manual: '1', annual_h: '', full_attend: chance(0.5) ? 'true' : '' }); });
+  return P;
+}
+
+/** 這個月系統該不該有這個人的薪資列（只看資料，不看系統回什麼）。true／false／null＝判斷不出（見檔頭） */
+function rowShould(P, ym) {
+  const e = P.e;
+  if (e.leave_date && e.leave_date.slice(0, 7) < ym) return false;   // 離職月之後不在計薪名單
+  const hasInput = P.inputs.some((r) => r.ym === ym);
+  if (ym < e.hire_date.slice(0, 7)) {   // 到職月之前（在職 0 天）：當月有假單或工時資料才出一列 0 時數
+    return hasInput || P.personal.concat(P.leaves.filter((x) => x.store === e.store).map((x) => x.d)).some((d) => d.slice(0, 7) === ym);
+  }
+  return hasInput ? true : null;
+}
+
 /* ───────── 一個世界 ───────── */
-const stats = { persons: 0, cmp: 0, paid: 0, half: 0, locks: 0, relock: 0, recheck: 0, extend: 0, notes: 0, lockFail: 0, fail: 0, dup: 0, k1: 0, k2: 0, k3: 0, k4: 0, byTag: {}, paidBy: {}, x5paid: 0 };
+const stats = { persons: 0, cmp: 0, paid: 0, half: 0, locks: 0, relock: 0, recheck: 0, extend: 0, notes: 0, lockFail: 0, fail: 0, dup: 0, k1: 0, k2: 0, k3: 0, k4: 0, byTag: {}, paidBy: {}, x5paid: 0, rows: 0, rowUnknown: 0, bound: 0, boundOk: 0 };
 const fails = [], knownEx = {};
 let knownMonths = 0;
 const tagCount = (k, v) => { const o = stats.byTag[k] = stats.byTag[k] || {}; o[v] = (o[v] || 0) + 1; };
 
-function runWorld(w) {
-  const people = [];
-  for (let i = 0; i < PER; i++) people.push(makePerson(w * 100 + i + 1, i === 0 ? { ident: 'ft' } : i === 1 ? { ident: 'pt' } : {}));
+function runWorld(w, people) {
   const stores = ['SSLGF', 'MZTQA'];
   const data = { master: people.map((P) => P.e), holiday: monthsOf('2025-01', '2029-12').map((ym) => ({ ym, red_days: 9, note: '', dates: '', store: '' })),
     config: [], run: [], item: [], input: [], bonus: [], audit: [], leave_type: [], xmap: [], leave_span: [], leave_event: [], cost_snapshot: [],
@@ -418,13 +458,22 @@ function runWorld(w) {
       if (!c.ok) { stats.lockFail++; if (fails.length < 12) fails.push({ seed: SEED, world: w, ym, store, calc: c.error, msg: c.message }); return; }
       const wants = new Map();
       mine.forEach((P) => {
-        const g = gotOf(c, P), want = judge(P, ym, g, '試算');
+        const g = gotOf(c, P);
+        if (!P.ft) {   // 薪資列有沒有，跟「照資料該不該有」對
+          const should = rowShould(P, ym);
+          if (should === null) stats.rowUnknown++; else {
+            stats.rows++;
+            if (!!g.row !== should) { stats.fail++; P.dead = true; if (fails.length < 12) fails.push({ seed: SEED, world: w, emp: P.e.emp_id, ym, phase: '薪資列', 照資料該有: should, 系統有: !!g.row, hire: P.e.hire_date, leave: P.e.leave_date, tag: P.tag }); return; }
+          }
+        }
+        const want = judge(P, ym, g, '試算');
         if (!want) return;
         wants.set(P, { want, got: g });
         if (g.note) stats.notes++;
         if (g.amt > 0) {
           stats.paid++; if (want.half) { stats.half++; if (P.tag.x5 === 'yes') stats.x5paid++; }
-          const k = P.tag.ident + '/' + P.tag.tenure; stats.paidBy[k] = (stats.paidBy[k] || 0) + 1;
+          if (P.bound) P.bound.paidIn.push(ym);
+          else { const k = P.tag.ident + '/' + P.tag.tenure; stats.paidBy[k] = (stats.paidBy[k] || 0) + 1; }
         }
       });
       if (!(c.results || []).length) return;   // 這家店這個月沒有人（都離職了）：沒有東西可鎖
@@ -450,7 +499,7 @@ function runWorld(w) {
       mine.forEach((P) => {
         const v = wants.get(P);
         if (v && v.got.amt > 0) v.want.set.forEach((ps) => P.paid.push({ ym, ps }));
-        if (!P.ft && v && v.got.row) { const r = P.inputs.find((x) => x.ym === ym); P.simRuns[ym] = !r ? 0 : r.hours_manual === '0' ? r.supportH : r.hours; }
+        if (!P.ft && v && rowShould(P, ym) === true) { const r = P.inputs.find((x) => x.ym === ym); P.simRuns[ym] = !r ? 0 : r.hours_manual === '0' ? r.supportH : r.hours; }
         /* 離職當月鎖定後，離職日延後（可能跨過週年）：之後不可重發 */
         if (P.extend && P.e.leave_date.slice(0, 7) === ym) {
           const later = addD(P.e.leave_date, pick([31, 45, 75, 200, diffD(P.e.leave_date, P.p.pe) + pick([0, 5, 40])]));
@@ -474,14 +523,28 @@ function runWorld(w) {
 }
 
 const t0 = Date.now();
-for (let w = 1; w <= NW; w++) runWorld(w);
+for (let w = 1; w <= NW; w++) {
+  const people = [];
+  for (let i = 0; i < PER; i++) people.push(makePerson(w * 100 + i + 1, i === 0 ? { ident: 'ft' } : i === 1 ? { ident: 'pt' } : {}));
+  runWorld(w, people);
+}
+/* 邊界組放在隨機世界之後：不影響隨機組的抽樣 */
+const boundary = [];
+THRESH.forEach((months, i) => [false, true].forEach((leaving, j) => boundary.push(makeBoundary((NW + 1 + Math.floor((i * 2 + j) / PER)) * 100 + (i * 2 + j) % PER + 1, months, leaving))));
+for (let i = 0; i < boundary.length; i += PER) runWorld(NW + 1 + i / PER, boundary.slice(i, i + PER));
+boundary.forEach((P) => {
+  stats.bound++;
+  if (P.bound.paidIn.indexOf(P.bound.due) >= 0) stats.boundOk++;
+  else if (fails.length < 12) fails.push({ seed: SEED, 邊界組沒驗到: P.tag.boundary, emp: P.e.emp_id, 應有折算月份: P.bound.due, 實際: P.bound.paidIn });
+});
 
 console.log('\n── 抽樣分布（' + stats.persons + ' 組） ──');
 Object.keys(stats.byTag).forEach((k) => console.log('  ' + k + '：' + Object.keys(stats.byTag[k]).sort().map((v) => v + '=' + stats.byTag[k][v]).join(' ')));
 console.log('  有折算的人月（身分/年資）：' + Object.keys(stats.paidBy).sort().map((v) => v + '=' + stats.paidBy[v]).join(' '));
 console.log('\n── 統計 ──');
 console.log('種子 ' + SEED + '｜組 ' + stats.persons + '｜逐人逐月比對 ' + stats.cmp + '｜有折算人月 ' + stats.paid + '（其中剛好 x.5 元 ' + stats.half + '）｜鎖月 ' + stats.locks + '｜解鎖重鎖 ' + stats.relock +
-  '｜鎖定後再算 ' + stats.recheck + '｜離職日延後 ' + stats.extend + '｜帶人工確認提醒 ' + stats.notes + '｜耗時 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒');
+  '｜鎖定後再算 ' + stats.recheck + '｜離職日延後 ' + stats.extend + '｜帶人工確認提醒 ' + stats.notes + '｜薪資列有無比對 ' + stats.rows + '（判斷不出 ' + stats.rowUnknown + '）｜邊界組 ' + stats.boundOk + '/' + stats.bound +
+  '｜耗時 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒');
 console.log('不符 ' + stats.fail + '｜重複發 ' + stats.dup + '｜鎖月/試算失敗 ' + stats.lockFail + '｜已知差異 ' + knownMonths + ' 人月：K1（別店同工號手填特休算進本人）' + stats.k1 +
   '、K2（別店同工號結算列算進計時比例）' + stats.k2 + '、K3（計時比例只取 11 個月）' + stats.k3 + '、K4（2026-11 時數剛好一半被往下捨）' + stats.k4);
 Object.keys(knownEx).forEach((k) => console.log('  已知差異 ' + k.toUpperCase() + ' 例：' + JSON.stringify(knownEx[k])));
@@ -491,9 +554,10 @@ const checks = [
   ['逐人逐月折算時數與金額照規格（已知差異另列' + (KNOWN_OK ? '' : '；DDT_STRICT：也算失敗') + '）', stats.fail === 0 && (KNOWN_OK || knownMonths === 0)],
   ['同一年度沒有重複發', stats.dup === 0],
   ['試算與鎖月都成功', stats.lockFail === 0],
-  ['至少 300 組', stats.persons >= 300 || NW < 50],
-  ['分層抽到：正職、計時有投保、計時沒投保；年資七層', NW < 50 || (Object.keys(stats.byTag.ident).length === 3 && Object.keys(stats.byTag.tenure).length === 7)],
-  ['真的有驗到金額：有折算 ≥200 人月、x.5 ≥10、離職日延後 ≥10', NW < 50 || (stats.paid >= 200 && stats.half >= 10 && stats.extend >= 10)],
+  ['至少 300 組', stats.persons >= 300],
+  ['分層抽到：正職、計時有投保、計時沒投保；年資七層', Object.keys(stats.byTag.ident).length === 3 && Object.keys(stats.byTag.tenure).length === 7],
+  ['固定邊界組 12 人都在該月驗到折算', stats.bound === 12 && stats.boundOk === 12],
+  ['真的有驗到金額：有折算 ≥200 人月、x.5 ≥10、離職日延後 ≥10', stats.paid >= 200 && stats.half >= 10 && stats.extend >= 10],
 ];
 let bad = 0;
 checks.forEach((c) => { console.log((c[1] ? '✓ ' : '✗ ') + c[0]); if (!c[1]) bad++; });
