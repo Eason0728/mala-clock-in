@@ -54,7 +54,7 @@ const REDO = [
     '  let keys = [], fixed = 0;',
     "  try { keys = JSON.parse(props.getProperty('MISS_ADJ_REDO') || '[]'); } catch (e) {}",
     '  if (!Array.isArray(keys)) keys = [];',
-    '  if (!keys.length && !add.length) return 0;      // 平常：不讀、不寫',
+    '  if (!keys.length && !add.length) return 0;      // 平常：只讀一次屬性',
     "  const ss = getSS(), sheet = ss.getSheetByName('approved'), cache = {};",
     '  const rows = keys.length && sheet ? missAdjRows_(ss, cache) : null;',
     '  if (rows && !cache.missFail) {',
@@ -74,13 +74,22 @@ const REDO = [
     '    });',
     '    keys = [];',
     '  }',
-    '  add.forEach(function (k) { if (keys.indexOf(k) === -1 && keys.length < 300) keys.push(k); });',
+    '  const full = add.filter(function (k) { if (keys.indexOf(k) !== -1) return false; if (keys.length >= 300) return true; keys.push(k); return false; }).length;',
+    "  if (full) console.log('緊接忘打卡單：補算清單已滿 300 筆，' + full + ' 筆沒記到（要主管重新核定）');",
     "  try { props.setProperty('MISS_ADJ_REDO', JSON.stringify(keys)); } catch (e) { console.log('緊接忘打卡單：補算清單寫不進去：' + e); }",
     '  return fixed;',
     '}',
   ]), ''],
   [lines(["    if (reqCache && reqCache.missFail) MISS_ADJ_REDO_BUF_.push(date + '|' + empId);      // 這晚讀不到單：記下來，讀得到的那晚補算（missAdjRedo_）"]), ''],
-  [lines(["    try { missAdjRedo_(); } catch (e) { console.log('緊接忘打卡單補算失敗（不影響其他重算）：' + e); }"]), ''],
+  [lines([
+    '    try { recheckPendingApprovalStatuses(); }',
+    "    finally { try { missAdjRedo_(); } catch (e) { console.log('緊接忘打卡單補算失敗（不影響其他重算）：' + e); } }      // 重算中途丟例外也要把這晚的清單記下來",
+  ]), lines(['    recheckPendingApprovalStatuses();'])],
+  [lines([
+    '  let result;',
+    '  try { result = recheckPendingApprovalStatuses(); }',
+    '  finally { try { missAdjRedo_(); } catch (e) {} }      // 手動重算讀不到申請表的人日也記進補算清單',
+  ]), lines(['  const result = recheckPendingApprovalStatuses();'])],
 ];
 const apply = function (hunks, src, tag) {
   const n = hunks.map(function (h) { return src.split(h[0]).length - 1; });

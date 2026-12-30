@@ -4287,7 +4287,7 @@ function missAdjRedo_() {
   let keys = [], fixed = 0;
   try { keys = JSON.parse(props.getProperty('MISS_ADJ_REDO') || '[]'); } catch (e) {}
   if (!Array.isArray(keys)) keys = [];
-  if (!keys.length && !add.length) return 0;      // 平常：不讀、不寫
+  if (!keys.length && !add.length) return 0;      // 平常：只讀一次屬性
   const ss = getSS(), sheet = ss.getSheetByName('approved'), cache = {};
   const rows = keys.length && sheet ? missAdjRows_(ss, cache) : null;
   if (rows && !cache.missFail) {
@@ -4307,7 +4307,8 @@ function missAdjRedo_() {
     });
     keys = [];
   }
-  add.forEach(function (k) { if (keys.indexOf(k) === -1 && keys.length < 300) keys.push(k); });
+  const full = add.filter(function (k) { if (keys.indexOf(k) !== -1) return false; if (keys.length >= 300) return true; keys.push(k); return false; }).length;
+  if (full) console.log('緊接忘打卡單：補算清單已滿 300 筆，' + full + ' 筆沒記到（要主管重新核定）');
   try { props.setProperty('MISS_ADJ_REDO', JSON.stringify(keys)); } catch (e) { console.log('緊接忘打卡單：補算清單寫不進去：' + e); }
   return fixed;
 }
@@ -4612,8 +4613,8 @@ function dailyMonthlyRebuild() {
     return;
   }
   try {
-    recheckPendingApprovalStatuses();
-    try { missAdjRedo_(); } catch (e) { console.log('緊接忘打卡單補算失敗（不影響其他重算）：' + e); }
+    try { recheckPendingApprovalStatuses(); }
+    finally { try { missAdjRedo_(); } catch (e) { console.log('緊接忘打卡單補算失敗（不影響其他重算）：' + e); } }      // 重算中途丟例外也要把這晚的清單記下來
     const ym = currentYmTaipei();
     rebuildMonth(ym);
     const day = parseInt(todayTaipeiStr().slice(8, 10), 10);
@@ -4787,7 +4788,9 @@ function handleRebuildMonth(body) {
 /** 手動觸發 recheckPendingApprovalStatuses（平常由 05:00 觸發器跑），供部署後驗證用。 */
 function handleRecheckApprovals(body) {
   if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };
-  const result = recheckPendingApprovalStatuses();
+  let result;
+  try { result = recheckPendingApprovalStatuses(); }
+  finally { try { missAdjRedo_(); } catch (e) {} }      // 手動重算讀不到申請表的人日也記進補算清單
   const out = { ok: true, checked: result.checked, fixed: result.fixed };
   if (result.pay_locked) out.pay_locked = result.pay_locked;   // 薪資已鎖定而略過的天數（2026-11-15）
   return out;

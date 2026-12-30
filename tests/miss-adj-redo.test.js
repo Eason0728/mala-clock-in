@@ -103,4 +103,28 @@ const pay = (m) => { const c = m.sb.payCollect('2026-12', 1, 'MZTMC', []).E01; r
   broken(m); night(m, '12'); const bad = st(m); fixed(m); night(m, '13');
   check('M1-17', '每天重算已經改回來的列：同一晚補算不重複寫', [bad, st(m), list(m)], [[3, '早退60分、第一段下班無打卡、第二段上班無打卡'], [4, N5], '[]']);
 }
+/* 失敗那次執行結束後，全域變數就沒了（GAS 每次執行都是新的）：記在記憶體、沒寫進屬性的等於掉了 */
+const newRun = (m) => m.run('MISS_ADJ_REDO_BUF_.length = 0');
+{
+  const m = env({ others: ['E02'], otherSt: '第一段下班無打卡' }); broken(m);
+  m.sb.__ap = m.run('appendApprovedRow_'); m.sb.__n = 0; m.run('appendApprovedRow_ = function () { if (++__n === 2) throw new Error("寫入失敗"); return __ap.apply(null, arguments); };');
+  let threw = false; try { night(m, '12'); } catch (e) { threw = /寫入失敗/.test(e.message); }
+  m.run('appendApprovedRow_ = __ap;'); newRun(m);
+  const a = [threw, st(m), JSON.parse(list(m) || '[]').sort()];
+  fixed(m); night(m, '13');
+  check('M1-18', '重算中途丟例外：例外照樣往外丟、清單有記到，隔晚恢復', [a, st(m), list(m)], [[true, [2, OLD], [KEY, D + '|E02']], [3, NEW], '[]']);
+}
+{
+  const m = env(); broken(m); const r = m.sb.handleRecheckApprovals({ admin_key: 'ADM' }); newRun(m);
+  const a = [r.ok, r.fixed, st(m), list(m)];
+  fixed(m); night(m, '13');
+  check('M1-19', '手動 recheck_approvals 讀失敗也記，隔晚恢復', [a, st(m), list(m)], [[true, 1, [2, OLD], JSON.stringify([KEY])], [3, NEW], '[]']);
+}
+{
+  const full = Array.from({ length: 300 }, (_, i) => '2026-12-01|X' + i), logs = [];
+  const m = env({ props: { MISS_ADJ_REDO: JSON.stringify(full) } }); m.sb.console = { log: (s) => logs.push(String(s)), warn() {}, error() {} }; broken(m); night(m, '12');
+  const n = env(); const quiet = []; n.sb.console = { log: (s) => quiet.push(String(s)), warn() {}, error() {} }; broken(n); night(n, '12');
+  const hit = (a) => a.filter((s) => /補算清單已滿/.test(s));
+  check('M1-20', '清單滿 300 有丟棄：印一行 log（沒滿不印）', [hit(logs), hit(quiet)], [['緊接忘打卡單：補算清單已滿 300 筆，1 筆沒記到（要主管重新核定）'], []]);
+}
 done();
