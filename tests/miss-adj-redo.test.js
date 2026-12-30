@@ -1,0 +1,106 @@
+/* 緊接忘打卡單：某晚讀不到申請表之後的補算（Code.gs missAdjRedo_，dailyMonthlyRebuild 在每天重算之後叫）。
+ * 讀不到那晚：把受影響的人日記到指令碼屬性 MISS_ADJ_REDO；讀得到的那晚各算一次，套得到整段單才補寫一列。approved 不加欄。
+ * 名字、工號一律假的。 */
+'use strict';
+const { make, T, check, done } = require('./helpers/gs-sandbox');
+const D = '2026-12-10', ME = { emp_id: 'E01', name: '測試一', key: 'K1', device_id: 'D1', active: 'TRUE' };
+const P = (s) => s.split(',').map((x) => ({ start: x.split('-')[0], end: x.split('-')[1] }));
+const KEY = D + '|E01', NEW = '第一段下班無打卡', OLD = '早退60分';
+console.log = ((o) => (...a) => (/^(每天重算|緊接)/.test(String(a[0])) ? undefined : o(...a)))(console.log);
+/** E01：10:00–17:00、整段單 17:00–18:00、核定 10:00–18:00；people 可再加沒有單的人（打卡相同） */
+function env(opt) {
+  opt = opt || {};
+  const people = ['E01'].concat(opt.others || []);
+  const m = make({ now: T('2026-12-11T12:00:00'), payroll: true, props: opt.props || {}, self: { roster: people.map((e) => Object.assign({}, ME, { emp_id: e })), events: [].concat(...people.map((e) => [[D + 'T10:00:00', e, 'in'], [D + 'T17:00:00', e, 'out']])) } });
+  const sh = m.sb.reqSheet_(m.self, true), row = { id: 'q', emp_id: 'E01', date: D, kind: 'miss', miss_type: 'both', start: '17:00', end: '18:00', status: 'approved', decided_at: D + 'T21:30:00+08:00' };
+  if (!opt.noSlip) sh.appendRow(m.sb.reqHeads_(sh).map((h) => (row[h] === undefined ? '' : row[h])));
+  m.sb.__rows = (n) => { const s = m.self.getSheetByName(n); return s ? m.sb.readSheetAsObjects(s).rows : []; }; m.run('payClockRead = function (s, n) { return __rows(n); };');
+  people.forEach((e) => m.sb.handleMgrApprove({ mgr_key: 'AK', acting_name: '主管乙（DZY002）', sched_day: 'W', sched_spans: P('10:00-18:00'), date: D, emp_id: e, periods: P('10:00-18:00'), diff_reason: '忘打卡單補' }));
+  // 沒有單的人主管當下核不出（核定比打卡多），直接放一列「核定當下的早退」
+  people.filter((e) => !m.approved().some((r) => r[1] === e)).forEach((e) => m.self.getSheetByName('approved').appendRow([D, e, '測試', '10:00-18:00', 8, opt.otherSt || '該段無打卡', 'M', D + 'T21:40:00+08:00']));
+  m.sb.__keep = m.run('reqRows_');
+  return m;
+}
+const broken = (m) => m.run('reqRows_ = function () { throw new Error("讀不到"); };');
+const fixed = (m) => m.run('reqRows_ = __keep;');
+/** 跑一晚（真的進入點 dailyMonthlyRebuild） */
+const night = (m, day) => { m.setNow((day.length > 2 ? day : '2026-12-' + day) + 'T05:00:00'); m.sb.dailyMonthlyRebuild(); };
+const of = (m, e) => m.approved().filter((r) => r[1] === (e || 'E01'));
+const st = (m, e) => { const r = of(m, e); return [r.length, r[r.length - 1][5]]; };
+const list = (m) => m.props.MISS_ADJ_REDO;
+const pay = (m) => { const c = m.sb.payCollect('2026-12', 1, 'MZTMC', []).E01; return [c.late_min, c.early_min, c.forget_day]; };
+
+{
+  const m = env();
+  check('M1-0', '核定：第一段下班無打卡', st(m), [1, NEW]);
+  // 這一列有「第一段下班無打卡」，每天重算會挑到
+  broken(m); night(m, '12');
+  check('M1-1', '讀不到那晚：寫回早退、記進清單', [st(m), list(m), pay(m)], [[2, OLD], JSON.stringify([KEY]), [0, 60, 0]]);
+  fixed(m); night(m, '13');
+  check('M1-2', '隔晚讀得到：補寫一列回到不算早退、忘刷 1 天，清單清空', [st(m), list(m), pay(m)], [[3, NEW], '[]', [0, 0, 1]]);
+  night(m, '14');
+  check('M1-3', '再隔一晚：不再寫', [st(m), list(m)], [[3, NEW], '[]']);
+  check('M1-4', '補算列的寫法同每天重算（主管名帶系統重算、時段時數照舊、10 欄）', [of(m)[2].slice(3, 5), /（系統重算）$/.test(of(m)[2][6]), m.self.getSheetByName('approved').values[0].length], [['10:00-18:00', 8], true, 10]);
+}
+{
+  const m = env(); const keep = m.self.sh.requests; delete m.self.sh.requests; night(m, '12');
+  const a = [st(m), list(m)]; m.self.sh.requests = keep; night(m, '13');
+  check('M1-5', '申請分頁不見那晚也記；分頁回來補回', [a, st(m), list(m)], [[[2, OLD], JSON.stringify([KEY])], [3, NEW], '[]']);
+}
+{
+  const m = env({ others: ['E02'] }); broken(m); night(m, '12');
+  const a = [st(m, 'E02'), JSON.parse(list(m)).sort()]; fixed(m); night(m, '13');
+  check('M1-6', '沒有整段單的人：讀不到那晚照主線早退（也會進清單），補算那晚不多寫列', [a, st(m, 'E02'), st(m), list(m)], [[[2, OLD], [KEY, D + '|E02']], [2, OLD], [3, NEW], '[]']);
+}
+{
+  const m = env(); broken(m); night(m, '12'); night(m, '13');
+  const a = [st(m), list(m)];
+  check('M1-7', '連兩晚讀不到：清單保留、不重複、不多寫列', a, [[2, OLD], JSON.stringify([KEY])]);
+  fixed(m); night(m, '14');
+  check('M1-8', '第三晚讀得到：補回', [st(m), list(m)], [[3, NEW], '[]']);
+}
+{
+  const m = env(); broken(m); night(m, '12'); fixed(m);
+  const sh = m.self.insertSheet('payroll_run'); sh.appendRow(['ym', 'emp_id', 'status', 'store']); sh.appendRow(['2026-12', 'E01', 'final', '']);
+  night(m, '13');
+  check('M1-9', '那個月已鎖：不補、從清單拿掉', [m.sb.payLockedFor_(D, m.self), st(m), list(m)], [true, [2, OLD], '[]']);
+}
+{
+  const m = env(); broken(m); night(m, '12'); fixed(m); night(m, '2027-01-19');
+  const a = [st(m), list(m)];
+  const n = env(); broken(n); night(n, '12'); fixed(n); night(n, '2027-01-20');
+  check('M1-10', '回看 40 天：第 40 天還補、第 41 天丟棄', [a, st(n), list(n)], [[[3, NEW], '[]'], [2, OLD], '[]']);
+}
+{
+  const m = env(); let writes = 0, reads = 0;
+  const g = m.sb.PropertiesService.getScriptProperties;
+  m.sb.PropertiesService.getScriptProperties = () => { const p = g(); return Object.assign({}, p, { setProperty: (k, v) => { if (k === 'MISS_ADJ_REDO') writes++; p.setProperty(k, v); } }); };
+  m.sb.__r = () => { reads++; }; m.sb.__mk = m.run('missAdjRows_'); m.run('missAdjRows_ = function (a, b) { __r(); return __mk(a, b); };');
+  const n0 = m.sb.missAdjRedo_();
+  check('M1-11', '平常（沒失敗）：不寫屬性、不讀申請表（清單屬性本身每晚要讀一次才知道有沒有待補）', [n0, writes, reads, list(m)], [0, 0, 0, undefined]);
+  night(m, '12');
+  check('M1-12', '讀得到的一般晚上：屬性沒被建立', [writes, list(m)], [0, undefined]);
+}
+{
+  const full = Array.from({ length: 300 }, (_, i) => '2026-12-01|X' + i);
+  const m = env({ props: { MISS_ADJ_REDO: JSON.stringify(full) } }); broken(m); night(m, '12');
+  const a = JSON.parse(list(m));
+  check('M1-13', '（已知限制）清單已滿 300 又讀不到：舊的 300 筆保留、這筆記不進去；長度低於屬性 9KB 上限', [a.length, a.indexOf(KEY), JSON.stringify(a).length < 9000], [300, -1, true]);
+  fixed(m); night(m, '13');
+  check('M1-14', '（已知限制）讀得到那晚清單清空；沒記到的那筆不會補', [list(m), st(m)], ['[]', [2, OLD]]);
+}
+{
+  const m = env({ props: { MISS_ADJ_REDO: '壞掉的內容' } }); broken(m); night(m, '12');
+  check('M1-15', '屬性內容壞掉：當成空清單，不擋重算', [st(m), list(m)], [[2, OLD], JSON.stringify([KEY])]);
+  let rebuilt = 0; m.sb.__rb = () => { rebuilt++; }; m.run('var __rm = rebuildMonth; rebuildMonth = function (ym) { __rb(); return __rm(ym); }; missAdjRedo_ = function () { throw new Error("壞"); };');
+  night(m, '13');
+  check('M1-16', '補算本身出錯：月彙總照常重建', rebuilt > 0, true);
+}
+{
+  // 那天另有無打卡標記：讀得到那晚每天重算自己就改回來了，同一晚的補算不可以再寫一次
+  const N5 = '第二段下班無打卡、第一段下班無打卡、第二段上班無打卡', m = env();
+  m.self.getSheetByName('approved').appendRow([D, 'E01', '測試一', '10:00-13:00,14:00-18:00', 8, N5, 'M', '2026-12-11T13:00:00+08:00']);      // 要比上面核定那列新，才是「最新一列」
+  broken(m); night(m, '12'); const bad = st(m); fixed(m); night(m, '13');
+  check('M1-17', '每天重算已經改回來的列：同一晚補算不重複寫', [bad, st(m), list(m)], [[3, '早退60分、第一段下班無打卡、第二段上班無打卡'], [4, N5], '[]']);
+}
+done();

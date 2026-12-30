@@ -34,9 +34,58 @@ const HUNKS = [
   ["  const reqCache = { apprAt: lateLeadApprAtMap_(approvedRowsAll), missOff: true };   // missOff：回填只補少刷，不看緊接忘打卡單（之後每天重算會看）；其餘同 recheckPendingApprovalStatuses（2026-11-26 第三輪、第三輪之二）\n",
    "  const reqCache = { apprAt: lateLeadApprAtMap_(approvedRowsAll) };   // 同 recheckPendingApprovalStatuses（2026-11-26 第三輪、第三輪之二）\n"],
 ];
-module.exports = function stripMissAdj(src) {
-  const n = HUNKS.map(function (h) { return src.split(h[0]).length - 1; });
+/* 讀不到申請表的補算（M1）：另一組、先拿掉（拿掉後就是上面 HUNKS 認得的寫法）。整個 M1 不要時連這組一起刪 */
+const lines = function (a) { return a.join('\n') + '\n'; };
+const REDO = [
+  [' *  那天另有無打卡／忘刷卡標記的會恢復；字只剩早退／遲到的每天重算不會再挑到，由 missAdjRedo_ 補算（清單放指令碼屬性；approved 不能加欄，會跟 Mac mini 正本對不上） */',
+    ' *  那天另有無打卡／忘刷卡標記的會恢復；字只剩早退／遲到的不會再被挑到、不會恢復，要主管重新核定。真的常發生再想辦法記住要補算的列（approved 不能加欄，會跟 Mac mini 正本對不上） */'],
+  [lines([
+    '    try {',
+    "      if (!cache.rows && typeof reqSheet_ === 'function' && !reqSheet_(ss, false)) cache.missFail = true;      // 分頁不見也算讀不到",
+    "      cache.missRows = cache.rows || (typeof reqRows_ === 'function' ? reqRows_(ss) : []);",
+    "    } catch (e) { cache.missRows = []; cache.missFail = true; console.log('每天重算：申請表讀取失敗，緊接忘打卡單這次當作沒有單：' + e); }",
+  ]), lines(["    try { cache.missRows = cache.rows || (typeof reqRows_ === 'function' ? reqRows_(ss) : []); } catch (e) { cache.missRows = []; console.log('每天重算：申請表讀取失敗，緊接忘打卡單這次當作沒有單：' + e); }"])],
+  [lines([
+    "var MISS_ADJ_REDO_BUF_ = [];      // 這次執行裡「想看整段單卻讀不到」的人日（日期|工號）",
+    '/** 補算（dailyMonthlyRebuild 在 recheckPendingApprovalStatuses 之後叫）：前幾晚讀不到申請表的人日，今晚讀得到就各算一次；',
+    " *  只有「現在真的套得到整段單」（套與不套結果不同）才補寫一列，其餘一律不動（沒有單的人不會因為這裡多一列）。清單放指令碼屬性，approved 不加欄。 */",
+    'function missAdjRedo_() {',
+    '  const props = PropertiesService.getScriptProperties(), add = MISS_ADJ_REDO_BUF_.splice(0);',
+    '  let keys = [], fixed = 0;',
+    "  try { keys = JSON.parse(props.getProperty('MISS_ADJ_REDO') || '[]'); } catch (e) {}",
+    '  if (!Array.isArray(keys)) keys = [];',
+    '  if (!keys.length && !add.length) return 0;      // 平常：不讀、不寫',
+    "  const ss = getSS(), sheet = ss.getSheetByName('approved'), cache = {};",
+    '  const rows = keys.length && sheet ? missAdjRows_(ss, cache) : null;',
+    '  if (rows && !cache.missFail) {',
+    '    const all = readSheetAsObjects(sheet).rows, map = buildLatestApprovedMap(all), from = addDaysStr(todayTaipeiStr(), -RECHECK_STATUS_DAYS);',
+    "    const ev = dropDupIgnored_(readSheetAsObjects(ss.getSheetByName('events')).rows.map(function (e) { e.ts = normCellTs(e.ts); return e; }), dupIgnoreSet_(map));",
+    "    const roster = readSheetAsObjects(ss.getSheetByName('roster')).rows, apprAt = lateLeadApprAtMap_(all);",
+    '    keys.forEach(function (k) {',
+    "      const date = String(k).split('|')[0], emp = String(k).slice(date.length + 1), rec = (map[date] || {})[emp];",
+    '      if (!rec || date < from || payLockedFor_(date, ss) === true) return;',
+    '      const a = recomputeApprovalStatusOf(ss, ev, roster, date, emp, rec, { apprAt: apprAt, missRows: rows });',
+    '      const b = recomputeApprovalStatusOf(ss, ev, roster, date, emp, rec, { apprAt: apprAt, missOff: true });',
+    "      if (a.skip || b.skip || a.newStatusText === b.newStatusText || a.newStatusText === String(rec.status_text || '')) return;",
+    '      empIdColText_(sheet);',
+    "      appendApprovedRow_(sheet, [date, emp, a.name, rec.periods, rec.approved_hours, a.newStatusText, String(rec.manager_name || '') + RECHECK_MARK, nowTaipeiIso()],",
+    "        dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec));",
+    '      fixed++;',
+    '    });',
+    '    keys = [];',
+    '  }',
+    '  add.forEach(function (k) { if (keys.indexOf(k) === -1 && keys.length < 300) keys.push(k); });',
+    "  try { props.setProperty('MISS_ADJ_REDO', JSON.stringify(keys)); } catch (e) { console.log('緊接忘打卡單：補算清單寫不進去：' + e); }",
+    '  return fixed;',
+    '}',
+  ]), ''],
+  [lines(["    if (reqCache && reqCache.missFail) MISS_ADJ_REDO_BUF_.push(date + '|' + empId);      // 這晚讀不到單：記下來，讀得到的那晚補算（missAdjRedo_）"]), ''],
+  [lines(["    try { missAdjRedo_(); } catch (e) { console.log('緊接忘打卡單補算失敗（不影響其他重算）：' + e); }"]), ''],
+];
+const apply = function (hunks, src, tag) {
+  const n = hunks.map(function (h) { return src.split(h[0]).length - 1; });
   if (n.every(function (x) { return x === 0; })) return src;
-  if (n.some(function (x) { return x !== 1; })) throw new Error('strip-miss-adj：每段要剛好出現一次，實際 ' + n.join('、'));
-  return HUNKS.reduce(function (s, h) { return s.replace(h[0], function () { return h[1]; }); }, src);
+  if (n.some(function (x) { return x !== 1; })) throw new Error('strip-miss-adj' + tag + '：每段要剛好出現一次，實際 ' + n.join('、'));
+  return hunks.reduce(function (s, h) { return s.replace(h[0], function () { return h[1]; }); }, src);
 };
+module.exports = function stripMissAdj(src) { return apply(HUNKS, apply(REDO, src, '（補算）'), ''); };

@@ -4269,12 +4269,47 @@ function lateLeadApprAtMap_(approvedRows) {
  *  不然自己讀一次，結果只放 cache.missRows，不寫 cache.rows＝那條照舊自己讀、自己失敗（代價：一批最多多讀一次申請表）。
  *  讀不到＝這一批都當作沒有單（那些列照改之前算），不重試。
  *  shortcut: 套過的列狀態字有「第N段…無打卡」，40 天內、沒鎖薪前每晚都會重算；任何一晚讀不到，就寫回早退／遲到。隔晚讀得到時，
- *  那天另有無打卡／忘刷卡標記的會恢復；字只剩早退／遲到的不會再被挑到、不會恢復，要主管重新核定。真的常發生再想辦法記住要補算的列（approved 不能加欄，會跟 Mac mini 正本對不上） */
+ *  那天另有無打卡／忘刷卡標記的會恢復；字只剩早退／遲到的每天重算不會再挑到，由 missAdjRedo_ 補算（清單放指令碼屬性；approved 不能加欄，會跟 Mac mini 正本對不上） */
 function missAdjRows_(ss, cache) {
   if (cache.missRows === undefined) {
-    try { cache.missRows = cache.rows || (typeof reqRows_ === 'function' ? reqRows_(ss) : []); } catch (e) { cache.missRows = []; console.log('每天重算：申請表讀取失敗，緊接忘打卡單這次當作沒有單：' + e); }
+    try {
+      if (!cache.rows && typeof reqSheet_ === 'function' && !reqSheet_(ss, false)) cache.missFail = true;      // 分頁不見也算讀不到
+      cache.missRows = cache.rows || (typeof reqRows_ === 'function' ? reqRows_(ss) : []);
+    } catch (e) { cache.missRows = []; cache.missFail = true; console.log('每天重算：申請表讀取失敗，緊接忘打卡單這次當作沒有單：' + e); }
   }
   return cache.missRows;
+}
+var MISS_ADJ_REDO_BUF_ = [];      // 這次執行裡「想看整段單卻讀不到」的人日（日期|工號）
+/** 補算（dailyMonthlyRebuild 在 recheckPendingApprovalStatuses 之後叫）：前幾晚讀不到申請表的人日，今晚讀得到就各算一次；
+ *  只有「現在真的套得到整段單」（套與不套結果不同）才補寫一列，其餘一律不動（沒有單的人不會因為這裡多一列）。清單放指令碼屬性，approved 不加欄。 */
+function missAdjRedo_() {
+  const props = PropertiesService.getScriptProperties(), add = MISS_ADJ_REDO_BUF_.splice(0);
+  let keys = [], fixed = 0;
+  try { keys = JSON.parse(props.getProperty('MISS_ADJ_REDO') || '[]'); } catch (e) {}
+  if (!Array.isArray(keys)) keys = [];
+  if (!keys.length && !add.length) return 0;      // 平常：不讀、不寫
+  const ss = getSS(), sheet = ss.getSheetByName('approved'), cache = {};
+  const rows = keys.length && sheet ? missAdjRows_(ss, cache) : null;
+  if (rows && !cache.missFail) {
+    const all = readSheetAsObjects(sheet).rows, map = buildLatestApprovedMap(all), from = addDaysStr(todayTaipeiStr(), -RECHECK_STATUS_DAYS);
+    const ev = dropDupIgnored_(readSheetAsObjects(ss.getSheetByName('events')).rows.map(function (e) { e.ts = normCellTs(e.ts); return e; }), dupIgnoreSet_(map));
+    const roster = readSheetAsObjects(ss.getSheetByName('roster')).rows, apprAt = lateLeadApprAtMap_(all);
+    keys.forEach(function (k) {
+      const date = String(k).split('|')[0], emp = String(k).slice(date.length + 1), rec = (map[date] || {})[emp];
+      if (!rec || date < from || payLockedFor_(date, ss) === true) return;
+      const a = recomputeApprovalStatusOf(ss, ev, roster, date, emp, rec, { apprAt: apprAt, missRows: rows });
+      const b = recomputeApprovalStatusOf(ss, ev, roster, date, emp, rec, { apprAt: apprAt, missOff: true });
+      if (a.skip || b.skip || a.newStatusText === b.newStatusText || a.newStatusText === String(rec.status_text || '')) return;
+      empIdColText_(sheet);
+      appendApprovedRow_(sheet, [date, emp, a.name, rec.periods, rec.approved_hours, a.newStatusText, String(rec.manager_name || '') + RECHECK_MARK, nowTaipeiIso()],
+        dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec));
+      fixed++;
+    });
+    keys = [];
+  }
+  add.forEach(function (k) { if (keys.indexOf(k) === -1 && keys.length < 300) keys.push(k); });
+  try { props.setProperty('MISS_ADJ_REDO', JSON.stringify(keys)); } catch (e) { console.log('緊接忘打卡單：補算清單寫不進去：' + e); }
+  return fixed;
 }
 function lateLeadReqRows_(ss, cache, date, periods, punchWithMs) {
   if (typeof reqLateLeadDay_ !== 'function' || !reqLateLeadDay_(date) || !lateLeadBreakOk_() || !lateLeadOf_(periods, punchWithMs, noPunchBreakWindow(date))) return null;
@@ -4364,6 +4399,7 @@ function recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, 
   // 緊接打卡的整段忘打卡單：同 handleMgrApprove，看重算當下已核准的單（之後作廢＝回到早退／遲到）；只在會記早退／遲到時才需要看
   if (/遲到|早退/.test(st) && !(reqCache && reqCache.missOff) && !casArgs[4]) {
     const missRows = missAdjRows_(ss, reqCache || {});
+    if (reqCache && reqCache.missFail) MISS_ADJ_REDO_BUF_.push(date + '|' + empId);      // 這晚讀不到單：記下來，讀得到的那晚補算（missAdjRedo_）
     [punchWithMs, llSegs].forEach(function (x) { markMissAdj_(x, lateLeadDayRows_(missRows, empId, date), date, !!manualNote, eventRows); });
     st = computeApprovalStatus.apply(null, llMode === 'on' ? casNew.concat([true]) : casArgs.concat([false]));
   }
@@ -4577,6 +4613,7 @@ function dailyMonthlyRebuild() {
   }
   try {
     recheckPendingApprovalStatuses();
+    try { missAdjRedo_(); } catch (e) { console.log('緊接忘打卡單補算失敗（不影響其他重算）：' + e); }
     const ym = currentYmTaipei();
     rebuildMonth(ym);
     const day = parseInt(todayTaipeiStr().slice(8, 10), 10);
