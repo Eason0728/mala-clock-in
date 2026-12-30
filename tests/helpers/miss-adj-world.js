@@ -91,11 +91,11 @@ function build(H, w, seed) {
   return m;
 }
 function setReq(m, id, patch) { const v = m.reqSheet.values, Hd = m.reqHeads, i = v.findIndex((r) => r[Hd.indexOf('id')] === id); if (i < 0) return; Object.keys(patch).forEach((k) => { v[i][Hd.indexOf(k)] = patch[k]; }); }
-/** 跑一晚的每天重算（有補算那支就照 dailyMonthlyRebuild 的順序接著跑） */
+/** 跑一晚的每天重算 */
 function recheck(m, mode) {
   const sb = m.sb; let keep = null; sb.__mode = mode || 'ok';
   if (mode === 'noSheet') { keep = m.self.sh.requests; delete m.self.sh.requests; }
-  try { const c = sb.recheckPendingApprovalStatuses(); if (sb.missAdjRedo_) c.redo = sb.missAdjRedo_(); return c; }
+  try { return sb.recheckPendingApprovalStatuses(); }
   finally { if (keep) m.self.sh.requests = keep; sb.__mode = 'ok'; }
 }
 function latest(m) { const out = {}; m.approved().forEach((r) => { const k = r[0] + '|' + r[1]; out[k] = { row: r.slice(0, 10).map((x) => (x === undefined ? '' : x)), n: ((out[k] || {}).n || 0) + 1 }; }); return out; }
