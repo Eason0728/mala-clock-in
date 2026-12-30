@@ -4,8 +4,10 @@
 'use strict';
 const PAIRS = [
   ["/** 計時同仁的特休 2027/1/1 起才發放、不回溯（主管 2026-12-30）：特休年度的起算日早於這一天的那一期視為沒有——\n" +
-    " *  不給額度、不顯示、不折代金；看起算日、不看計算月份。正職不看這個常數。 */\n" +
+    " *  不給額度、不顯示、不折代金。正職不看這個常數。 */\n" +
     "var PAY_PT_ANNUAL_FROM = '2027-01-01';\n" +
+    "/** 上面那條從哪個計算月份起套用：更早的薪資（含解鎖重算）照舊規則，不追回已發的（主管 2026-12-30）。給同仁看的查詢不分月份都套用（payAnnualInfo 的 view）。 */\n" +
+    "var PAY_PT_ANNUAL_CALC_FROM = '2026-12';\n" +
     "/** 第一個特休年度的起算日（到職滿六個月那天，月底到職不溢位）；到職日讀不出來回 ''。\n" +
     " *  payAnnualInfo 用它判斷某一期之前有沒有舊年度（qp.ps 等於這一天＝沒有）。\n" +
     " *  pt＝計時同仁：第一個起算日不早於 PAY_PT_ANNUAL_FROM 的年度（之前的年度都視為沒有）。 */\n" +
@@ -58,14 +60,32 @@ const PAIRS = [
     "    return payStore(x.store) === st && (xid === id || (prefix && xid === prefix + id));\n" +
     "  })[0];\n" +
     "  return m ? payAnnualFirstPs_(m.hire_date) : '';\n"],
+  ["/** 每人剩餘特休（工時分頁與員工薪資單共用）：額度=payAnnualQuota、已用=當前週年期內 leave 分頁特休時數合計。\n" +
+    " *  view＝給同仁看的剩餘特休（薪資單、班表）：計時新規則不分月份都套用（回頭查 2026-11 也不顯示）；薪資計算不帶。 */\n" +
+    "function payAnnualInfo(ym, store, view) {\n",
+   "/** 每人剩餘特休（工時分頁與員工薪資單共用）：額度=payAnnualQuota、已用=當前週年期內 leave 分頁特休時數合計 */\n" +
+    "function payAnnualInfo(ym, store) {\n"],
   ["    // 2026-12-30 主管改：起算日 2027/1/1 以後的年度才給，之前的不追認（下面 firstPs 那一行與 settleNow）\n",
    ""],
-  ["    const firstPs = payAnnualFirstPs_(e.hire_date, !ft);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度\n" +
-    "    if (!ft && q.ps < firstPs) { out[String(e.emp_id)] = null; return; }   // 計時：這一期早於 2027/1/1 起算＝沒有特休（PAY_PT_ANNUAL_FROM）\n",
+  ["    const ptNew = !ft && (view || String(ym) >= PAY_PT_ANNUAL_CALC_FROM);   // 計時新規則；2026-11 以前的薪資計算照舊\n" +
+    "    const firstPs = payAnnualFirstPs_(e.hire_date, ptNew);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度\n" +
+    "    if (ptNew && q.ps < firstPs) { out[String(e.emp_id)] = null; return; }   // 計時：這一期早於 2027/1/1 起算＝沒有特休（PAY_PT_ANNUAL_FROM）\n",
    "    const firstPs = payAnnualFirstPs_(e.hire_date);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度\n"],
-  ["    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym) && (ft || settle.ps >= firstPs);   // 計時：不發放的那一期屆滿也不折算\n",
+  ["    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym) && (!ptNew || settle.ps >= firstPs);   // 計時：不發放的那一期屆滿也不折算\n",
    "    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym);\n"],
-  [" *  別家店主管代開、核准特休時問「到職滿六個月那天」（計時＝第一個可發放年度的起算日，滿六個月那天另放 annual_pt_half）。驗證同 payroll_annual_left（那家店的主管金鑰）。 */\n" +
+  ["  const annual = payAnnualInfo(ym, stMy, true)[String(me.emp_id)] || null;\n",
+   "  const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;\n"],
+  ["  const info = payAnnualInfo(ym, st, true);\n" +
+    "  const annual = {};\n" +
+    "  Object.keys(info).forEach(function (e) {\n" +
+    "    const a = info[e];\n" +
+    "    annual[e] = a ? { left_days: Math.round(a.left_h / 8 * 10) / 10, left_h: a.left_h, days: a.days, used_h: a.used_h, pe: a.pe } : null;\n" +
+    "  });\n" +
+    "  return { ok: true, store: st, ym: ym, annual: annual };\n" +
+    "}\n" +
+    "\n" +
+    "/** {action:'payroll_annual_from', mgr_key|admin_key, store, emp_id} → {ok, annual_from}（1113 紅燈 d3）：\n" +
+    " *  別家店主管代開、核准特休時問「到職滿六個月那天」（計時＝第一個可發放年度的起算日，滿六個月那天另放 annual_pt_half）。驗證同 payroll_annual_left（那家店的主管金鑰）。 */\n" +
     "function handlePayrollAnnualFrom(body) {\n" +
     "  const st = payStore(body.store);\n" +
     "  const deny = payLeaveAuth_(body, st);\n" +
@@ -74,7 +94,17 @@ const PAIRS = [
     "  const half = payAnnualPtHalfOf_(st, body.emp_id);\n" +
     "  if (half) out.annual_pt_half = half;   // 計時才帶\n" +
     "  return out;\n",
-   " *  別家店主管代開、核准特休時問「到職滿六個月那天」。驗證同 payroll_annual_left（那家店的主管金鑰）。 */\n" +
+   "  const info = payAnnualInfo(ym, st);\n" +
+    "  const annual = {};\n" +
+    "  Object.keys(info).forEach(function (e) {\n" +
+    "    const a = info[e];\n" +
+    "    annual[e] = a ? { left_days: Math.round(a.left_h / 8 * 10) / 10, left_h: a.left_h, days: a.days, used_h: a.used_h, pe: a.pe } : null;\n" +
+    "  });\n" +
+    "  return { ok: true, store: st, ym: ym, annual: annual };\n" +
+    "}\n" +
+    "\n" +
+    "/** {action:'payroll_annual_from', mgr_key|admin_key, store, emp_id} → {ok, annual_from}（1113 紅燈 d3）：\n" +
+    " *  別家店主管代開、核准特休時問「到職滿六個月那天」。驗證同 payroll_annual_left（那家店的主管金鑰）。 */\n" +
     "function handlePayrollAnnualFrom(body) {\n" +
     "  const st = payStore(body.store);\n" +
     "  const deny = payLeaveAuth_(body, st);\n" +

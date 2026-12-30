@@ -159,8 +159,8 @@ function expect(P, ym, flags) {
   const ld = e.leave_date;
   if (ld && ld.slice(0, 7) < ym) return none;
   if (e.hire_date > dayIn(ym, 31)) return none;
-  /* 主管 2026-12-30：計時特休 2027/1/1 起依到職週年發放、不回溯＝起算日更早的年度視為沒有；第一個有的年度之前沒有舊年度可收 */
-  const all = periods(e.hire_date).filter((p) => P.ft || p.ps >= '2027-01-01');
+  /* 主管 2026-12-30：計時特休 2027/1/1 起依到職週年發放、不回溯＝起算日更早的年度視為沒有；第一個有的年度之前沒有舊年度可收。2026-11 薪資照舊（不追回已發的） */
+  const all = periods(e.hire_date).filter((p) => P.ft || ym < '2026-12' || p.ps >= '2027-01-01');
   all.forEach((p, i) => { p.first = i === 0; });
   const settle = all.filter((p) => addD(p.pe, -1).slice(0, 7) === ym);
   const leavingP = ld && ld.slice(0, 7) === ym ? all.find((p) => p.ps <= ld && ld < p.pe) : null;
