@@ -2164,17 +2164,20 @@ function payMasterAmountBad_(rows) {
  *  滿6月未滿1年3日；1年7日；2年10日；3年14日；5年15日；10年起每年+1、上限30日。年資未滿6月回 days:0。 */
 /** 計時特休的工時比例（勞基法§38 部分工時：依工作時間比例計給）：
  *  前 12 個月（不含本月）薪資結算過的月份，平均每月核定時數 ÷ 全時每月工時（全年 2088 小時÷12＝174，出勤規範 3-18），最多 1。
- *  沒有任何結算過的月份＝0（新人第一個月看不到額度，結算一個月之後才有）。 */
+ *  沒有任何結算過的月份＝0（新人第一個月看不到額度，結算一個月之後才有）。
+ *  name＝本人姓名（2026-12-30）：工號各店各自編，別家店同工號、姓名不同的列是別人的時數，不算（認人同 paidBefore 的 payKzNm_）；
+ *  姓名相同（調店）照舊加總；列上或本人姓名空白＝認不出來，照舊算進來。 */
 var PAY_PT_FULL_MONTH_H = 2088 / 12;
 /** 計時同仁有沒有投保勞保（主檔自付或公司負擔有填）：出勤規範 3-18 未投保者不適用特休。 */
 function payPtInsured_(e) { return payNum(e.labor_ins) > 0 || payNum(e.co_labor) > 0; }
-function payPtAnnualRatio(runRows, empId, ym) {
+function payPtAnnualRatio(runRows, empId, ym, name) {
   const y = +ym.slice(0, 4), m = +ym.slice(5, 7);
   const from = (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);   // 12 個月前的下個月
-  const byYm = {};
+  const byYm = {}, myNm = payKzNm_(name);
   (runRows || []).forEach(function (r) {
     const k = String(r.ym);
     if (String(r.emp_id) !== String(empId) || k >= ym || k < from) return;
+    if (myNm) { const nm = payKzNm_(r.name); if (nm && nm !== myNm) return; }   // 同工號不同人
     byYm[k] = (byYm[k] || 0) + payNum(r.total_hours) + payNum(r.support_hours);
   });
   const ks = Object.keys(byYm);
@@ -9861,7 +9864,7 @@ function payAnnualInfo(ym, store) {
       if (prevSettleYm && x.ym === prevSettleYm && !x.partial) {
         // 工時比例看那個月鎖定時的身分（run 列 is_full_time；沒有才看現在的）：計時轉正職後，用正職的 24H／56H 重建分界會把當時計時的離職結算判成週年結算而重發（第 4 輪，審查殘餘風險 1）
         const ftThen = x.ft == null ? ft : x.ft;
-        if (!split) split = payAnnualOldSplit_(e, qp, ftThen ? 1 : (payNum(payPtAnnualRatio(runRows, e.emp_id, x.ym)) || ratio), prevSettleYm, usedFn);
+        if (!split) split = payAnnualOldSplit_(e, qp, ftThen ? 1 : (payNum(payPtAnnualRatio(runRows, e.emp_id, x.ym, e.name)) || ratio), prevSettleYm, usedFn);
         /* 第 4 輪 B3：照需求的比較式「超過 min(L＋G／2, F) 才算已發」，不再多加 0.05H；1e-6 只吸收浮點誤差（23.8＋28 跟 51.8 差一個位元），
            不會把明確超過分界的（例 3.8＞3.75）判成未發。 */
         if (!(x.qty > split.cut_h + 1e-6)) {   // 當成上一年度的週年結算：新年度沒發
@@ -9884,9 +9887,14 @@ function payAnnualInfo(ym, store) {
     if (!q) { out[String(e.emp_id)] = null; return; }
     /* 離職當月剩下的特休折算（6-10）：離職日在這個月，週年日還沒到就用上一個週年期 */
     const lastDay = payDateStr(e.leave_date);
+    /* 離職月份早於這個月（2026-12-30）：特休在離職當月結（下面 leavingNow），之後的月份不給額度、不折算。
+       原本主檔「在職」還勾著的人，到了週年結算月會冒出一列只有特休折算的薪資。
+       只從離職結算上線的月份起（payRules3On_，2026-11），更早的月份重算不變；2026-10 以前離職的人系統沒結過，要補走手動明細。
+       離職日不是真實日期＝當沒填，照舊。 */
+    if (payRules3On_(ym) && lastDay && payMasterDateCheck_(lastDay).ok && lastDay.slice(0, 7) < ym) { out[String(e.emp_id)] = null; return; }
     const leavingNow = payRules3On_(ym) && lastDay.slice(0, 7) === ym;
     if (leavingNow && q.ps && q.ps > lastDay) q = payAnnualQuota(e.hire_date, payDayBefore(ym + '-01').slice(0, 7));
-    const ratio = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym);
+    const ratio = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym, e.name);
     // 這個人在 leave 分頁的特休逐日紀錄（歷任門市）：每人掃一次，usedIn 兩個年度共用
     const myAnnualLeaves = [];
     payHistDedup_(empStores[String(e.emp_id)] || [stA], payStore(e.store), HKB).forEach(function (st2) {   // 同一張打卡表只讀一次（2026-12-01 主管：只算薪資主檔那一家）

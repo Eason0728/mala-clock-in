@@ -1,0 +1,27 @@
+/* 離職後不再折算特休＋計時工時比例不混別人的時數（2026-12-30，fix/annual-left-ptratio）從 Payroll.gs 拿掉之後的原始碼（＝改動前 4c13a8d 的寫法）。
+ * 給「跟某個舊基準逐字相同」那幾支測試用（strip-custom-carry、strip-fx1223-pay1 開頭先套這個，所以每條 strip 鏈都會先拿掉）；
+ * 本修正的行為由 tests/fx1230-annual-left.test.js 守；跟舊基準逐位元組相同由既有各條 strip 鏈守。
+ * 每一段［新寫法, 舊寫法］要剛好出現一次；一段都沒有＝原樣回傳；只剩一部分就丟錯，不會靜靜放過。 */
+'use strict';
+const PAIRS = [
+  ["（新人第一個月看不到額度，結算一個月之後才有）。\n *  name＝本人姓名（2026-12-30）：工號各店各自編，別家店同工號、姓名不同的列是別人的時數，不算（認人同 paidBefore 的 payKzNm_）；\n *  姓名相同（調店）照舊加總；列上或本人姓名空白＝認不出來，照舊算進來。 */\n",
+    "（新人第一個月看不到額度，結算一個月之後才有）。 */\n"],
+  ["function payPtAnnualRatio(runRows, empId, ym, name) {\n", "function payPtAnnualRatio(runRows, empId, ym) {\n"],
+  ["  const byYm = {}, myNm = payKzNm_(name);\n", "  const byYm = {};\n"],
+  ["    if (myNm) { const nm = payKzNm_(r.name); if (nm && nm !== myNm) return; }   // 同工號不同人\n", ""],
+  ["payPtAnnualRatio(runRows, e.emp_id, x.ym, e.name)", "payPtAnnualRatio(runRows, e.emp_id, x.ym)"],
+  ["payPtAnnualRatio(runRows, e.emp_id, ym, e.name)", "payPtAnnualRatio(runRows, e.emp_id, ym)"],
+  ["    /* 離職月份早於這個月（2026-12-30）：特休在離職當月結（下面 leavingNow），之後的月份不給額度、不折算。\n"
+    + "       原本主檔「在職」還勾著的人，到了週年結算月會冒出一列只有特休折算的薪資。\n"
+    + "       只從離職結算上線的月份起（payRules3On_，2026-11），更早的月份重算不變；2026-10 以前離職的人系統沒結過，要補走手動明細。\n"
+    + "       離職日不是真實日期＝當沒填，照舊。 */\n"
+    + "    if (payRules3On_(ym) && lastDay && payMasterDateCheck_(lastDay).ok && lastDay.slice(0, 7) < ym) { out[String(e.emp_id)] = null; return; }\n", ""],
+];
+module.exports = function stripFx1230Annual(src) {
+  let s = String(src);
+  const n = PAIRS.map((p) => s.split(p[0]).length - 1);
+  if (n.every((x) => x === 0)) return s;   // 本來就沒有
+  if (!n.every((x) => x === 1)) throw new Error('strip-fx1230-annual：各段出現次數 ' + n.join('/') + '（要各剛好 1 次）');
+  PAIRS.forEach((p) => { s = s.replace(p[0], () => p[1]); });
+  return s;
+};

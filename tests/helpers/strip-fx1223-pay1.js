@@ -149,7 +149,7 @@ const CARRY_FORM = [
 ];
 const carryForm = (x) => CARRY_FORM.reduce((t, f) => t.split(f[0]).join(f[1]), x);
 module.exports = function stripFx1223Pay1(src) {
-  let s = String(src);
+  let s = require('./strip-fx1230-annual')(String(src));   // 2026-12-30 離職後不折算＋計時比例認人（疊在上面，先拿掉；本來就沒有＝原樣）
   if (!/PAY_HALFUP_FROM/.test(s)) return s;   // 本來就沒有
   const hasCarry = s.indexOf('payRunOtInfo_') >= 0;
   PAIRS.forEach(function (q, i) {
