@@ -21,6 +21,7 @@
  *   ⑦ 每天重算「上午整段沒到」（lateLead）原本就會讀申請表：它何時讀、失敗怎麼辦都不動；它已經讀成功了本功能就用那份，不然本功能自己讀一次、只給自己用（R2-T1～T4）。
  *      列的處理順序、寫入順序跟改之前相同，不延後任何一列（R2-O1、O2）。
  *   ④ 主管認定遲到分鐘的日子：遲到那側照改之前（不多一天忘刷）；早退那側照新規則。
+ *   ⑧ 有設不打卡休息帶的單位整個不套、每天重算本功能連申請表都不讀（第三輪外部審查，2026-12-31；第七大段）。
  * 名字、工號一律假的。 */
 'use strict';
 const { make, T, check, done } = require('./helpers/gs-sandbox');
@@ -229,8 +230,9 @@ console.log('════ 六、外部審查第二輪（2026-12-31；數字寫�
   console.log('── 申請表偶發讀不到的時序（同一批三個人：E01 有整段單、E02 走上午整段沒到＋有補下班單沒有整段單、E03 沒有單） ──');
   // E02、E03 的數字＝主線 003f3b0 用同一個模擬實跑。「讀不到」用「哪一條路徑、處理到第幾列」指定，不用總共第幾次讀：本功能自己會多讀一次，總次數兩版本來就不同
   // ok(at, who)：at＝處理到第幾列、who＝誰在讀；log＝每次讀取是誰、成不成功；drop＝申請分頁不見。回 [E01, E02, E03 的最後狀態字]，或 seq＝寫進 approved 的順序
-  const batch = (order, ok, log, drop, seq) => { const ev = { E01: ['10:00', '16:00'], E02: ['12:50', '17:00'], E03: ['08:00', '16:30'] }, two = '08:00-12:00,13:00-17:00', row = { E01: ['10:00-17:00', '該段無打卡'], E02: [two, '遲到240分、下班忘刷卡'], E03: [two, '第二段下班忘刷卡'] };
-    const x = make({ now: T('2026-12-12T05:00:00'), payroll: true, config: { NO_PUNCH_BREAK_START: '12:00', NO_PUNCH_BREAK_END: '13:00' }, self: { roster: order.map((e) => Object.assign({}, ME, { emp_id: e })), events: [].concat(...order.map((e) => ev[e].map((h, i) => [D + 'T' + h + ':00', e, i ? 'out' : 'in']))) } }), sh = x.sb.reqSheet_(x.self, true);
+  // noBrk＝同一批資料放在沒有不打卡休息帶的店（本功能只在這種店套；主線在這種店每天重算不讀申請表）
+  const batch = (order, ok, log, drop, seq, noBrk) => { const ev = { E01: ['10:00', '16:00'], E02: ['12:50', '17:00'], E03: ['08:00', '16:30'] }, two = '08:00-12:00,13:00-17:00', row = { E01: ['10:00-17:00', '該段無打卡'], E02: [two, '遲到240分、下班忘刷卡'], E03: [two, '第二段下班忘刷卡'] };
+    const x = make({ now: T('2026-12-12T05:00:00'), payroll: true, config: noBrk ? {} : { NO_PUNCH_BREAK_START: '12:00', NO_PUNCH_BREAK_END: '13:00' }, self: { roster: order.map((e) => Object.assign({}, ME, { emp_id: e })), events: [].concat(...order.map((e) => ev[e].map((h, i) => [D + 'T' + h + ':00', e, i ? 'out' : 'in']))) } }), sh = x.sb.reqSheet_(x.self, true);
     [Object.assign({ emp_id: 'E01' }, both('16:00', '17:00')), { emp_id: 'E02', kind: 'miss', miss_type: 'out', end: '17:00', status: 'approved' }].forEach((q, i) => { const o = Object.assign({ id: 'q' + i, date: D, decided_at: D + 'T21:00:00+08:00' }, q); sh.appendRow(x.sb.reqHeads_(sh).map((h) => (o[h] === undefined ? '' : o[h]))); });
     order.forEach((e) => setRow(x, row[e][0], row[e][1], { emp_id: e, entered_at: D + 'T22:00:00+08:00' }));
     let at = 0; x.sb.__keep = x.run('reqRows_'); x.sb.__trip = x.run('isTripDay'); x.sb.__at = () => { at++; }; x.sb.__who = '主線'; x.sb.__ok = () => { const y = ok(at, x.sb.__who); if (log) log.push(x.sb.__who + (y ? '讀到' : '失敗')); return y; };
@@ -239,25 +241,37 @@ console.log('════ 六、外部審查第二輪（2026-12-31；數字寫�
     if (drop) delete x.self.sh.requests;
     const n0 = x.approved().length; x.sb.recheckPendingApprovalStatuses(); const last1 = {}; x.approved().forEach((r) => { last1[r[1]] = r[5]; }); return seq ? x.approved().slice(n0).map((r) => r[1] + ' ' + r[5]) : ['E01', 'E02', 'E03'].map((e) => last1[e]); };
   const NEW = '第一段下班無打卡', OLD1 = '早退60分', ON = '遲到240分', OFF = NONE, E3 = '早退30分', A = ['E01', 'E02', 'E03'], Bk = ['E02', 'E01', 'E03'], bothWays = (ok) => [batch(A, ok), batch(Bk, ok)], MINE = '本功能';
-  check('R2-T1', '都讀得到：有整段單的套新規則，其他人等於主線', bothWays(() => true), [[NEW, ON, E3], [NEW, ON, E3]]);
-  check('R2-T2', '只有主線那次讀不到：E02 照主線的讀不到；E01 自己讀到了、照套', bothWays((at, w) => w === MINE), [[NEW, OFF, E3], [NEW, OFF, E3]]);
-  check('R2-T2b', '只有本功能自己那次讀不到：E02 等於主線的讀得到；E01 等於改之前（E02 排前面＝已經讀成功，共用那份、照套）', bothWays((at, w) => w !== MINE), [[OLD1, ON, E3], [NEW, ON, E3]]);
-  check('R2-T3', '處理第一列時讀得到、之後都讀不到：E02 排後面＝主線本來就讀不到', bothWays((at) => at === 1), [[NEW, OFF, E3], [NEW, ON, E3]]);
+  // 2026-12-31 第三輪外部審查起，有休息帶的店本功能整個不套（每天重算也不讀申請表），原本用有休息帶的設定驗的幾項改寫如下。
+  // NONE、E3N＝沒有休息帶的店裡 E02、E03 在主線 003f3b0 的結果（同一個模擬實跑）
+  const C = ['E03', 'E02', 'E01'], E3N = '早退30分、第一段下班無打卡、第二段上班無打卡';
+  const who = (o, ok, drop, nb) => { const w = []; return [batch(o, ok, w, drop, false, nb), w]; };
+  const three = (ok) => [A, Bk, C].map((o) => who(o, ok, false, true));
+  check('R2-T1', '（沒有休息帶）都讀得到：有整段單的套新規則，其他人等於主線；整批只讀一次', three(() => true),
+    [0, 1, 2].map(() => [[NEW, NONE, E3N], ['本功能讀到']]));
+  check('R2-T2', '（有休息帶）只有主線那次讀不到：本功能不讀，全部等於主線', [who(A, (at, w) => w === MINE), who(Bk, (at, w) => w === MINE)],
+    [[[OLD1, OFF, E3], ['主線失敗']], [[OLD1, OFF, E3], ['主線失敗']]]);
+  check('R2-T2b', '（沒有休息帶）只有本功能那次讀不到（主線在這種店不讀）：全部等於主線、不重試', three((at, w) => w !== MINE),
+    [0, 1, 2].map(() => [[OLD1, NONE, E3N], ['本功能失敗']]));
+  check('R2-T3', '（沒有休息帶）處理第一列時讀得到、之後都讀不到：第一列就要單的整批用那一份；第一列不需要單的（E02 排第一）讀不到＝改之前', three((at) => at === 1),
+    [[[NEW, NONE, E3N], ['本功能讀到']], [[OLD1, NONE, E3N], ['本功能失敗']], [[NEW, NONE, E3N], ['本功能讀到']]]);
   check('R2-T4', '都讀不到：全部等於主線', bothWays(() => false), [[OLD1, OFF, E3], [OLD1, OFF, E3]]);
-  check('R2-T4b', '只有處理第一列那一刻讀不到：E02 排後面＝主線本來就讀得到，不可以被 E01 拖累；E01 這一批不重試', bothWays((at) => at > 1), [[OLD1, ON, E3], [NEW, OFF, E3]]);
+  check('R2-T4b', '（沒有休息帶）只有處理第一列那一刻讀不到：第一次讀失敗就整批關掉、不重試', three((at) => at > 1),
+    [[[OLD1, NONE, E3N], ['本功能失敗']], [[NEW, NONE, E3N], ['本功能讀到']], [[OLD1, NONE, E3N], ['本功能失敗']]]);
   // 寫入順序：每一列在輪到它的時候就寫，不延後（主線 003f3b0 實跑：E01 早退60分、其餘相同，順序相同）
-  const ord = (ok) => [A, Bk, ['E03', 'E02', 'E01']].map((o) => batch(o, ok, null, false, true));
+  const ord = (ok) => [A, Bk, C].map((o) => batch(o, ok, null, false, true));
   const want = (e1, e2) => [['E01 ' + e1, 'E02 ' + e2, 'E03 ' + E3], ['E02 ' + e2, 'E01 ' + e1, 'E03 ' + E3], ['E03 ' + E3, 'E02 ' + e2, 'E01 ' + e1]];
-  check('R2-O1', '寫入 approved 的順序＝處理的順序，跟主線相同；有整段單的只有內容不同', ord(() => true), want(NEW, ON));
+  check('R2-O1', '（沒有休息帶）寫入 approved 的順序＝處理的順序，跟主線相同；有整段單的只有內容不同', [A, Bk, C].map((o) => batch(o, () => true, null, false, true, true)),
+    [['E01 ' + NEW, 'E02 ' + NONE, 'E03 ' + E3N], ['E02 ' + NONE, 'E01 ' + NEW, 'E03 ' + E3N], ['E03 ' + E3N, 'E02 ' + NONE, 'E01 ' + NEW]]);
   check('R2-O2', '都讀不到時：寫入順序與內容全部等於主線', ord(() => false), want(OLD1, OFF));
   // 自我檢查：上面與 B3／M2 的「模擬讀不到」真的打到本功能的讀取（missAdjRows_），不是剛好沒讀到那裡而相符
   const spy = (m, sick) => { const log = []; sick(m); m.sb.__log = log; m.sb.__r = m.run('reqRows_'); m.sb.__mk = m.run('missAdjRows_'); m.run('reqRows_ = function (ss) { try { const x = __r(ss); __log.push("讀到 " + x.length + " 筆"); return x; } catch (e) { __log.push("讀取失敗"); throw e; } }; missAdjRows_ = function (a, b) { __log.push("本功能要讀"); const x = __mk(a, b); __log.push("本功能拿到 " + x.length + " 筆"); return x; };'); return log; };
   const one = (sick) => { let log; const m = night('10:00-17:00', ['17:00-18:00'], '10:00-18:00', '該段無打卡', { before: (x) => { log = spy(x, sick); } }); return [got(m), log]; };
   check('R2-S1', '自我檢查：同一份資料，讀得到＝套新規則；拋例外、分頁不見＝本功能真的去讀、真的沒拿到單', [one(() => {}), one(broken), one(gone)],
     [[[NEW, 0, 0, 1], ['本功能要讀', '讀到 1 筆', '本功能拿到 1 筆']], [[OLD1, 0, 60, 0], ['本功能要讀', '讀取失敗', '本功能拿到 0 筆']], [[OLD1, 0, 60, 0], ['本功能要讀', '讀到 0 筆', '本功能拿到 0 筆']]]);
-  const who = (o, ok, drop) => { const w = []; return [batch(o, ok, w, drop), w]; };
-  check('R2-S2', '自我檢查：兩條路徑各讀各的、各失敗各的；E02、E03 在讀取失敗、分頁不見時都等於主線', [who(A, () => false), who(A, () => true), who(Bk, () => true), who(Bk, () => false), who(A, () => true, true)],
-    [[[OLD1, OFF, E3], ['本功能失敗', '主線失敗']], [[NEW, ON, E3], ['本功能讀到', '主線讀到']], [[NEW, ON, E3], ['主線讀到']], [[OLD1, OFF, E3], ['主線失敗', '本功能失敗']], [[OLD1, ON, E3], ['本功能讀到', '主線讀到']]]);
+  const five = (nb) => [who(A, () => false, false, nb), who(A, () => true, false, nb), who(Bk, () => true, false, nb), who(Bk, () => false, false, nb), who(A, () => true, true, nb)];
+  check('R2-S2', '自我檢查：沒有休息帶只有本功能讀、有休息帶只有主線讀；E02、E03 在讀取失敗、分頁不見時都等於主線', [five(true), five(false)],
+    [[[[OLD1, NONE, E3N], ['本功能失敗']], [[NEW, NONE, E3N], ['本功能讀到']], [[NEW, NONE, E3N], ['本功能讀到']], [[OLD1, NONE, E3N], ['本功能失敗']], [[OLD1, NONE, E3N], ['本功能讀到']]],
+      [[[OLD1, OFF, E3], ['主線失敗']], [[OLD1, ON, E3], ['主線讀到']], [[OLD1, ON, E3], ['主線讀到']], [[OLD1, OFF, E3], ['主線失敗']], [[OLD1, ON, E3], ['主線讀到']]]]);
   const t5 = env('10:00-17:00', [both('17:00', '18:00')], { payroll: true }), P5 = '10:00-13:00,14:00-18:00', N5 = '第二段下班無打卡、第一段下班無打卡、第二段上班無打卡', O5 = '早退60分、第一段下班無打卡、第二段上班無打卡';
   setRow(t5, P5, N5); t5.setNow('2026-12-12T05:00:00'); t5.sb.__keep = t5.run('reqRows_'); broken(t5); t5.sb.recheckPendingApprovalStatuses(); const bad5 = last(t5).status_text;
   t5.run('reqRows_ = __keep;'); t5.setNow('2026-12-13T05:00:00'); t5.sb.recheckPendingApprovalStatuses();
@@ -284,5 +298,87 @@ console.log('════ 六、外部審查第二輪（2026-12-31；數字寫�
   const two = (rows, ok) => { const x = env('10:00-17:00', rows, { payroll: true }); if (ok) approve(x, BP, { diff_reason: '忘打卡單補' }); else { setRow(x, BP, '該段無打卡'); x.sb.recheckPendingApprovalStatuses(); } return [x.approved().length, last(x).status_text, pay(x)]; };
   check('R2-m1a', '只有 break 單：標 2 張，本店扣掉那張 break 剩 1、支援店 2、忘刷 1 天（綁單會擋核定，走每天重算）', two([brk]), [2, '早退60分、第一段下班無打卡、第二段上班無打卡', { forget_day: 1, cards: 1, xsup: 2, early: 60, late: 0 }]);
   check('R2-m1b', '再加 17–18 整段單：標 3 張，本店 2、支援店 3，忘刷還是 1 天、早退 0', two([brk, both('17:00', '18:00')], true), [1, '第二段下班無打卡、第一段下班無打卡、第二段上班無打卡', { forget_day: 1, cards: 2, xsup: 3, early: 0, late: 0 }]);
+}
+console.log('════ 七、外部審查第三輪（2026-12-31；有不打卡休息帶的單位整個不套。預期值＝主線 003f3b0 用同一份資料實跑） ════');
+{
+  const BRK = ['12:00', '13:00'];
+  const addRow = (m, per, st0, o) => { const sh = m.self.getSheetByName('approved'); sh.appendRow([D, (o && o.emp_id) || 'E01', '測試', per, 8, st0, 'M', '2026-12-11T09:00:00+08:00']); };
+  const lastOf = (m, e) => m.approved().filter((r) => r[1] === (e || 'E01')).pop();
+  const got = (m) => { const x = pay(m); return [lastOf(m)[5], x.late, x.early, x.forget_day]; };
+  const addReqs = (m, reqs) => { const sh = m.sb.reqSheet_(m.self, true); reqs.forEach((r, i) => { const row = Object.assign({ id: 'x' + i, emp_id: 'E01', date: D, kind: 'miss', status: 'approved', decided_at: D + 'T19:00:00+08:00' }, r);
+    sh.appendRow(m.sb.reqHeads_(sh).map((h) => (row[h] === undefined ? '' : row[h]))); }); };
+  /** 數本功能自己讀申請表幾次（missAdjRows_） */
+  const spy = (m) => { m.__n = 0; if (m.run('typeof missAdjRows_') !== 'function') return m; m.sb.__cnt = () => { m.__n++; }; m.sb.__mk = m.run('missAdjRows_'); m.run('missAdjRows_ = function (a, b) { __cnt(); return __mk(a, b); };'); return m; };
+  /** 每天重算連跑 3 次：[寫列總數, 狀態字, 遲到, 早退, 忘刷天] × 3 */
+  const nights = (m, k) => [0, 1, 2].map((i) => { m.setNow('2026-12-' + (12 + i) + 'T05:00:00'); m.sb.recheckPendingApprovalStatuses(); return [m.approved().length].concat((k || got)(m)); });
+  const thrice = (x) => [x, x, x];
+
+  // B1：整段單核定後才作廢（上午整段沒到那條的算法辨識不能吃本功能的標記）
+  const v = env('14:00-', [], { payroll: true, brk: BRK });
+  addReqs(v, [{ miss_type: 'both', start: '13:00', end: '14:00', status: 'voided', voided_at: '2026-12-11T10:00:00+08:00' }, { miss_type: 'out', start: '', end: '17:00' }]);
+  addRow(v, '10:00-12:00,13:00-17:00', '遲到180分、下班忘刷卡');
+  check('R3-B1a', '作廢單：連續重算 3 次都是遲到 180（不來回跳、不多寫列）', nights(spy(v)), thrice([1, '遲到180分、下班忘刷卡', 180, 0, 1]));
+
+  // B1 兩人：第一人有早退、本功能那次讀不到；第二人上午缺勤、整段單仍有效、主線讀得到
+  {
+    const m = make({ now: T('2026-12-12T05:00:00'), payroll: true, config: { NO_PUNCH_BREAK_START: '12:00', NO_PUNCH_BREAK_END: '13:00' },
+      self: { roster: [ME, Object.assign({}, ME, { emp_id: 'E02' })], events: [[D + 'T08:00:00', 'E01', 'in'], [D + 'T16:00:00', 'E01', 'out'], [D + 'T14:00:00', 'E02', 'in']] } });
+    addReqs(m, [{ emp_id: 'E02', miss_type: 'both', start: '13:00', end: '14:00' }, { emp_id: 'E02', miss_type: 'out', start: '', end: '17:00' }]);
+    addRow(m, '08:00-12:00,13:00-17:00', '第二段下班忘刷卡'); addRow(m, '10:00-12:00,13:00-17:00', '遲到180分、下班忘刷卡', { emp_id: 'E02' });
+    m.sb.__keep = m.run('reqRows_'); m.sb.__who = '';
+    if (m.run('typeof missAdjRows_') === 'function') { m.sb.__mk = m.run('missAdjRows_'); m.run('missAdjRows_ = function (a, b) { __who = "本功能"; try { return __mk(a, b); } finally { __who = ""; } };'); }
+    m.run('reqRows_ = function (ss) { if (__who === "本功能") throw new Error("讀不到"); return __keep(ss); };');
+    m.sb.__rows = (sh) => { const s = m.self.getSheetByName(sh); return s ? m.sb.readSheetAsObjects(s).rows : []; }; m.run('payClockRead = function (s, sh) { return __rows(sh); };');
+    check('R3-B1b', '兩人、本功能讀不到：第二人三晚都是遲到 180、第一人早退 60', nights(m, () => { const p = m.sb.payCollect('2026-12', 1, 'MZTMC', []); return [lastOf(m, 'E02')[5], p.E02.late_min, p.E02.early_min, lastOf(m, 'E01')[5], p.E01.early_min]; }),
+      thrice([3, '遲到180分、下班忘刷卡', 180, 0, '早退60分', 60]));
+  }
+
+  // B2：午休兩側核定併起來後，整張落在休息帶的整段單不能抵早退（真的核定＋每天重算）
+  const two = env('-12:00', [], { payroll: true, brk: BRK });
+  addReqs(two, [{ miss_type: 'both', start: '12:00', end: '13:00' }, { miss_type: 'in', start: '09:00', end: '' }]);
+  const r2 = approve(two, '09:00-12:00,13:00-13:15', { diff_reason: '忘打卡單補' });
+  check('R3-B2', '整段單全在休息帶：核定與 3 次重算都是早退 75', [r2.ok, got(two), nights(spy(two)), two.__n], [true, ['早退75分、上班忘刷卡', 0, 75, 1], thrice([1, '早退75分、上班忘刷卡', 0, 75, 1]), 0]);
+
+  // 遲到側：核定 10–12、13–17，只有 13:00 上班卡，整段單 12:00–13:00
+  const lt = env('13:00-', [both('12:00', '13:00')], { payroll: true, brk: BRK });
+  addRow(lt, '10:00-12:00,13:00-17:00', '該段無打卡');      // 沒有下班卡、也沒有其他單：主管當下核不出這筆，直接從每天重算驗
+  check('R3-L1', '遲到側：整段單全在休息帶，3 次重算照主線', [nights(spy(lt)), lt.__n], [thrice([2, '遲到180分、下班忘刷卡', 180, 0, 1]), 0]);
+
+  /* 休息帶四種 × 單段／兩段／三段核定：真的核定一次（[核定結果]）、另一份「該段無打卡」的列每天重算 3 次、本功能讀申請表 0 次。
+   * 每個情境回 [核定成功, 核定後 [狀態字,遲到,早退,忘刷天], 重算三晚（三晚相同才收成一個）, 本功能讀幾次] */
+  const run = (cards, reqs, per, brk) => {
+    const a = spy(env(cards, reqs, { payroll: true, brk })), r = approve(a, per, { diff_reason: '忘打卡單補' });
+    const b = spy(env(cards, reqs, { payroll: true, brk })); addRow(b, per, '該段無打卡'); const n = nights(b).map((x) => x.slice(1));
+    return [r.ok, r.ok ? got(a) : [], n.every((x) => JSON.stringify(x) === JSON.stringify(n[0])) ? n[0] : n, a.__n + b.__n];
+  };
+  const A = ['09:00-13:15', '09:00-12:00,13:00-13:15', '09:00-10:30,10:30-12:00,13:00-13:15'];
+  const B = ['09:00-17:00', '09:00-12:00,13:00-17:00', '09:00-12:00,13:00-15:00,15:30-17:00'];
+  const E = ['10:00-17:00', '10:00-12:00,13:00-17:00', '10:00-12:00,13:00-15:00,15:00-17:00'];
+  const sc = {      // 每個情境：[打卡, 申請, [一段, 兩段, 三段核定]]
+    'A 整段單全在休息帶': [['09:00-12:00', [both('12:00', '13:00')], A]],
+    'B 起頭那張孤卡在休息帶': [['-12:30', [both('12:30', '14:00')], A], ['12:30-', [both('11:00', '12:30')], B]],
+    'C 早退側': [['10:00-15:00', [both('15:00', '17:00')], E]],
+    'D 遲到側': [['14:00-17:00', [both('10:00', '14:00')], E]],
+  };
+  const WANT = {      // 主線 003f3b0 同一份資料實跑
+    A1: [[true,["早退75分",0,75,0],["早退75分",0,75,0],0]],
+    A2: [[true,["第二段上班無打卡、第二段下班無打卡",0,0,1],["第二段上班無打卡、第二段下班無打卡",0,0,1],0]],
+    A3: [[true,["第三段上班無打卡、第三段下班無打卡",0,0,1],["第三段上班無打卡、第三段下班無打卡",0,0,1],0]],
+    B1: [[true,["早退45分、上班忘刷卡",0,45,1],["早退45分、上班忘刷卡",0,45,1],0],[false,[],["遲到210分、下班忘刷卡",210,0,1],0]],
+    B2: [[true,["早退45分、上班忘刷卡",0,45,1],["早退45分、上班忘刷卡",0,45,1],0],[false,[],["遲到210分、下班忘刷卡",210,0,1],0]],
+    B3: [[false,[],["第一段上班無打卡、第一段下班無打卡、早退45分、第二段上班忘刷卡",0,45,1],0],[false,[],["第一段上班無打卡、第二段下班無打卡、第三段下班忘刷卡",0,0,1],0]],
+    C1: [[true,["早退120分",0,120,0],["早退120分",0,120,0],0]],
+    C2: [[true,["早退120分",0,120,0],["早退120分",0,120,0],0]],
+    C3: [[true,["第三段上班無打卡、第三段下班無打卡",0,0,1],["第三段上班無打卡、第三段下班無打卡",0,0,1],0]],
+    D1: [[true,["遲到240分",240,0,0],["遲到240分",240,0,0],0]],
+    D2: [[true,["第一段上班無打卡、第一段下班無打卡、遲到60分",60,0,1],["第一段上班無打卡、第一段下班無打卡、遲到60分",60,0,1],0]],
+    D3: [[true,["第一段上班無打卡、第一段下班無打卡、遲到60分",60,0,1],["第一段上班無打卡、第一段下班無打卡、遲到60分",60,0,1],0]],
+  };
+  Object.keys(sc).forEach((k) => [0, 1, 2].forEach((i) => {
+    check('R3-' + k.slice(0, 1) + (i + 1), '有休息帶・' + k.slice(2) + '・' + (i + 1) + ' 段核定：同主線、本功能不讀申請表', sc[k].map(([c, q, per]) => run(c, q, per[i], BRK)), WANT[k.slice(0, 1) + (i + 1)]);
+  }));
+  // 自我檢查：同一批資料放在沒有休息帶的店，本功能確實會套（上面不是因為資料本來就套不到而相符）
+  check('R3-X', '對照：沒有休息帶的店，早退側／遲到側同一份資料會套新規則', [run('10:00-15:00', [both('15:00', '17:00')], E[0]), run('14:00-17:00', [both('10:00', '14:00')], E[0])].map((x) => [x[1], x[3] > 0]),
+    [[['第一段下班無打卡', 0, 0, 1], true], [['第一段上班無打卡', 0, 0, 1], true]]);
 }
 done();
