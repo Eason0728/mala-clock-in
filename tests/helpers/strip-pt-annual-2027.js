@@ -136,7 +136,7 @@ const PAIRS = [
     "  return { ok: true, annual_from: payAnnualFromOf_(st, body.emp_id) };\n"],
 ];
 module.exports = function stripPtAnnual2027(src) {
-  let s = String(src);
+  let s = require('./strip-annual-read-bad.js')(src);
   const n = PAIRS.map((p) => s.split(p[0]).length - 1);
   if (n.every((x) => x === 0)) return s;   // 本來就沒有
   if (!n.every((x) => x === 1)) throw new Error('strip-pt-annual-2027：各段出現次數 ' + n.join('/') + '（要各剛好 1 次）');
