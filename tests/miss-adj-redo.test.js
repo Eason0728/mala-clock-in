@@ -252,4 +252,24 @@ const propFault = (m, hit) => {
   m.props.MISS_ADJ_REDO = JSON.stringify([null, 5, { a: 1 }, KEY, ['x']]); night(m, '13');
   check('M1-33', '清單裡混進不是字串的東西：丟掉，正常的那筆照補', [st(m), list(m)], [[3, NEW], '[]']);
 }
+{
+  // 讀表準備就花超過上限：不可以每晚一筆都做不到（時間上限只算逐筆補算）
+  const m = env(), logs = []; broken(m); night(m, '12'); newRun(m); fixed(m); let slow = 0;
+  m.sb.console = { log: (s) => logs.push(String(s)), warn() {}, error() {} };
+  m.sb.__ds = m.run('dupIgnoreSet_'); m.sb.__tick = () => { slow++; m.sb.__now += 61000; };
+  m.run('dupIgnoreSet_ = function (x) { __tick(); return __ds(x); };');
+  night(m, '13');
+  check('M1-34', '讀表準備花了 61 秒：清單項目照樣補、清單縮短，不印「沒輪到」', [slow > 0, st(m), list(m), logs.filter((s) => /沒輪到/.test(s)).length], [true, [3, NEW], '[]', 0]);
+}
+{
+  // 補算途中到上限：做完的拿掉、沒輪到的留著，印一行幾筆沒輪到
+  const m = env({ others: ['E02'] }), logs = []; broken(m); night(m, '12'); newRun(m); fixed(m);
+  m.props.MISS_ADJ_REDO = JSON.stringify([D + '|E02', KEY, '2026-12-09|E09']);
+  m.sb.console = { log: (s) => logs.push(String(s)), warn() {}, error() {} };
+  m.sb.__rc = m.run('recomputeApprovalStatusOf'); m.sb.__tick = () => { m.sb.__now += 61000; };
+  m.run('recomputeApprovalStatusOf = function () { __tick(); return __rc.apply(null, arguments); };');
+  night(m, '13');
+  check('M1-35', '補算途中到上限：做完的拿掉、沒輪到的留著，log 印沒輪到幾筆', [list(m), logs.filter((s) => /沒輪到/.test(s))],
+    [JSON.stringify([KEY, '2026-12-09|E09']), ['緊接忘打卡單：補算超過時間上限，2 筆沒輪到（下次接著做）']]);
+}
 done();

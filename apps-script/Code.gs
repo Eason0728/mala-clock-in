@@ -4285,7 +4285,7 @@ var MISS_ADJ_REDO_MS_ = 60000;      // 補算一次最多做這麼久（毫秒�
  *  只有「現在真的套得到整段單」（套與不套結果不同）才補寫一列，其餘一律不動（沒有單的人不會因為這裡多一列）。清單放指令碼屬性，approved 不加欄。
  *  清單的讀寫：屬性讀不到（屬性服務出錯）一律不寫——絕不拿空清單蓋掉原有的，寧可這次不補、下次再補；做完一筆才拿掉一筆。 */
 function missAdjRedo_() {
-  const add = MISS_ADJ_REDO_BUF_.splice(0), done = [], t0 = Date.now();
+  const add = MISS_ADJ_REDO_BUF_.splice(0), done = [];
   let props = null, fixed = 0, err = null, full = 0, kept = !add.length;      // kept＝這次新記的人日已經在清單裡
   // 讀清單：屬性服務讀不到回 null（不是空清單）；內容壞掉（不是 JSON 陣列）才當空清單，不是字串的項目丟掉
   const load = function () {
@@ -4300,9 +4300,9 @@ function missAdjRedo_() {
     const old = load();
     if (old === null) return false;
     const cur = old.filter(function (k) { return done.indexOf(k) === -1; });
-    full = add.filter(function (k) { if (cur.indexOf(k) !== -1) return false; if (cur.length >= 300) return true; cur.push(k); return false; }).length;
-    if (cur.length === old.length && cur.every(function (k, i) { return k === old[i]; })) return true;
-    try { props.setProperty('MISS_ADJ_REDO', JSON.stringify(cur)); return true; } catch (e) { console.log('緊接忘打卡單：補算清單寫不進去：' + e); return false; }
+    const over = add.filter(function (k) { if (cur.indexOf(k) !== -1) return false; if (cur.length >= 300) return true; cur.push(k); return false; }).length;      // 擠不進去幾筆
+    if (cur.length === old.length && cur.every(function (k, i) { return k === old[i]; })) { full = over; return true; }
+    try { props.setProperty('MISS_ADJ_REDO', JSON.stringify(cur)); full = over; return true; } catch (e) { console.log('緊接忘打卡單：補算清單寫不進去：' + e); return false; }      // 沒寫成：full 保留上次寫成時的數字
   };
   const keys = load() || [];      // 讀不到：這次不補（清單原樣留著），只試著把新記的併進去
   if (!keys.length && !add.length) return 0;      // 平常：只讀一次屬性
@@ -4326,10 +4326,13 @@ function missAdjRedo_() {
         fixed++;
       };
       // 一筆一筆做：做完才從清單拿掉；出錯的、超過時間沒輪到的留在清單下次再補（補過的再算一次結果相同，不會多寫列）
+      const t0 = Date.now(); let late = 0;      // 時間上限只算逐筆補算：讀表準備不計入，否則準備慢的話每晚一筆也做不到
       keys.forEach(function (k) {
-        if (done.indexOf(k) !== -1 || Date.now() - t0 > MISS_ADJ_REDO_MS_) return;
+        if (done.indexOf(k) !== -1) return;
+        if (Date.now() - t0 > MISS_ADJ_REDO_MS_) { late++; return; }
         try { one(k); done.push(k); } catch (e) { err = err || e; }
       });
+      if (late) console.log('緊接忘打卡單：補算超過時間上限，' + late + ' 筆沒輪到（下次接著做）');
     }
   } catch (e) { err = err || e; }
   if (done.length || !kept) kept = save() || kept;      // 先寫那次沒成功的，這裡再試一次
