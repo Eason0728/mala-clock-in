@@ -4263,15 +4263,24 @@ function lateLeadApprAtMap_(approvedRows) {
   });
   return out;
 }
-function recheckReqRows_(ss, cache) {
-  // 讀失敗（或申請分頁不見）＝當作沒有單來算，跟沒有緊接忘打卡單這條規則時一樣。
-  // shortcut: 那晚有緊接單子的列會寫回早退／遲到，之後沒有別的「無打卡」就不會再被挑到、不會自動補回，要主管重新核定；真的常發生再想辦法記住哪些列要補算（approved 不能加欄，會跟 Mac mini 正本對不上）
-  if (cache.rows === undefined) { try { cache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) { cache.rows = null; console.log('每天重算：申請表讀取失敗，這次當作沒有單：' + e); } }
-  return cache.rows;
+/** 緊接忘打卡單（markMissAdj_）每天重算要的申請表。lateLead 原有的讀法（下面 lateLeadReqRows_、cache.rows）一個字不動，這裡只看它的結果：
+ *  它讀成功了＝共用同一份；它還沒讀、這一批也還沒跑完（cache.missWait）＝回 null，那列等最後再算（先讀的話，剛好那一刻讀不到就會影響到它，或讓它少遇到一次失敗）；
+ *  其他＝自己另外讀，讀不到只當作沒有單（那列照改之前算），不寫回 cache.rows。
+ *  shortcut: 套過的列狀態字有「第N段…無打卡」，40 天內、沒鎖薪前每晚都會重算；任何一晚讀不到，就寫回早退／遲到。隔晚讀得到時，
+ *  那天另有無打卡／忘刷卡標記的會恢復；字只剩早退／遲到的不會再被挑到、不會恢復，要主管重新核定。真的常發生再想辦法記住要補算的列（approved 不能加欄，會跟 Mac mini 正本對不上） */
+function missAdjRows_(ss, cache) {
+  if (cache.rows) return cache.rows;
+  if (cache.rows === undefined && cache.missWait) return null;
+  if (cache.missRows === undefined) {
+    try { cache.missRows = typeof reqRows_ === 'function' ? reqRows_(ss) : []; } catch (e) { cache.missRows = []; console.log('每天重算：申請表讀取失敗，緊接忘打卡單這次當作沒有單：' + e); }
+  }
+  return cache.missRows;
 }
 function lateLeadReqRows_(ss, cache, date, periods, punchWithMs) {
   if (typeof reqLateLeadDay_ !== 'function' || !reqLateLeadDay_(date) || !lateLeadBreakOk_() || !lateLeadOf_(periods, punchWithMs, noPunchBreakWindow(date))) return null;
-  return recheckReqRows_(ss, cache || {});
+  if (!cache) cache = {};
+  if (cache.rows === undefined) { try { cache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) { cache.rows = null; } }
+  return cache.rows;
 }
 /** 這一列核定當時的資料（2026-11-27 第十輪，夜間重做核定時的判斷用）：打卡時間 ≤ 核定時間的卡（不帶上班中標記）、核定時已核准的單
  *  （decided_at ≤ 核定時間；之後才作廢的算當時有、之後才核准的算當時沒有；回傳的單一律標 approved）。讀不到核定時間＝null。reqRows＝申請表（null＝沒有單）。 */
@@ -4351,11 +4360,15 @@ function recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, 
   const atData = llAfter ? lateLeadDataAt_(eventRows, empId, date, apprAt, null) : null;
   const llRows = atData ? lateLeadReqRows_(ss, reqCache, date, periods, atData.segs) : null;
   const llMode = llRows ? lateLeadRecheck_(date, st0, periods, llRows, String(empId), eventRows, apprAt, casArgs.slice(2)) : 'off';
-  // 緊接打卡的整段忘打卡單：同 handleMgrApprove，看重算當下已核准的單（之後作廢＝回到早退／遲到）
-  const reqRowsNow = recheckReqRows_(ss, reqCache || {});
-  [punchWithMs, llSegs].forEach(function (x) { markMissAdj_(x, lateLeadDayRows_(reqRowsNow, empId, date), date, !!manualNote, eventRows); });
   const casNew = [periods, llSegs].concat(casArgs.slice(2));
   let st = computeApprovalStatus.apply(null, llMode === 'on' ? casNew.concat([true]) : casArgs.concat([false]));
+  // 緊接打卡的整段忘打卡單：同 handleMgrApprove，看重算當下已核准的單（之後作廢＝回到早退／遲到）；只在會記早退／遲到時才需要看
+  if (/遲到|早退/.test(st) && !(reqCache && reqCache.missOff)) {
+    const missRows = missAdjRows_(ss, reqCache || {});
+    if (!missRows) return { skip: 'later' };
+    [punchWithMs, llSegs].forEach(function (x) { markMissAdj_(x, lateLeadDayRows_(missRows, empId, date), date, !!manualNote, eventRows); });
+    st = computeApprovalStatus.apply(null, llMode === 'on' ? casNew.concat([true]) : casArgs.concat([false]));
+  }
   if (manualNote) {
     const kept = st.split('、').filter(function (x) { return x && x !== '正常' && x.indexOf('遲到') !== 0; });
     kept.push(manualNote);
@@ -4384,7 +4397,8 @@ function recheckPendingApprovalStatuses() {
     dupIgnoreSet_(approvedMap));
   const rosterRows = readSheetAsObjects(ss.getSheetByName('roster')).rows;
   // 上午整段沒到改算遲到（2026-11-26 第三輪）：申請表整批只讀一次、需要時才讀（lateLeadReqRows_）；apprAt＝每列的主管核定時間（換版時間判斷，第三輪之二）
-  const reqCache = { apprAt: lateLeadApprAtMap_(approvedRowsAll) };
+  const reqCache = { apprAt: lateLeadApprAtMap_(approvedRowsAll), missWait: true };
+  const later = [];      // 要看緊接忘打卡單、但申請表還沒讀的列：整批跑完再算（missAdjRows_）
 
   let checked = 0;
   let fixed = 0;
@@ -4403,7 +4417,9 @@ function recheckPendingApprovalStatuses() {
       if (statusText.indexOf(NO_PUNCH_NOTE) === -1 && statusText.indexOf(NOT_RECORDED_NOTE) === -1 &&
           statusText.indexOf(MISSING_GROUP_PREFIX) === -1 && statusText.indexOf('忘刷卡') === -1 &&
           statusText.indexOf(WORKING_NOTE) === -1) return;
+      const one = function () {      // 這層沒有再縮排，方便跟改之前逐行比
       const r = recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, reqCache);
+      if (r.skip === 'later') { later.push(one); return; }
       if (r.skip === 'no_periods') return;
       checked++;
       if (r.skip) return;
@@ -4415,8 +4431,12 @@ function recheckPendingApprovalStatuses() {
         r.newStatusText, String(rec.manager_name || '') + RECHECK_MARK, nowTaipeiIso(),
       ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec));   // 主管填的差異原因要帶到新列；第 4 批先放行的單據不符（doc_flags）開關開才帶
       fixed++;
+      };
+      one();
     });
   });
+  reqCache.missWait = false;
+  later.forEach(function (one) { one(); });
   const out = { checked: checked, fixed: fixed };
   if (payLockedDays) out.pay_locked = payLockedDays;   // 因為薪資鎖月略過幾天（有才帶）
   return out;
@@ -4491,7 +4511,7 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
   const eventRows = dropDupIgnored_(readSheetAsObjects(ss.getSheetByName('events')).rows.map(function (e) { e.ts = normCellTs(e.ts); return e; }),
     dupIgnoreSet_(approvedMap));
   const rosterRows = readSheetAsObjects(ss.getSheetByName('roster')).rows;
-  const reqCache = { apprAt: lateLeadApprAtMap_(approvedRowsAll) };   // 同 recheckPendingApprovalStatuses（2026-11-26 第三輪、第三輪之二）
+  const reqCache = { apprAt: lateLeadApprAtMap_(approvedRowsAll), missOff: true };   // missOff：回填只補少刷，不看緊接忘打卡單（之後每天重算會看）；其餘同 recheckPendingApprovalStatuses（2026-11-26 第三輪、第三輪之二）
 
   const hits = [];
   const skipped = [];

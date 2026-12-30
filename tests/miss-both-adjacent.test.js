@@ -16,7 +16,9 @@
  *   A7 跨夜 22:00–23:30 的卡，單 23:30–02:00，核定 22:00–02:00：早退150分（跨午夜的核定時段不套，同 12/24；2026-12-31 外部審查第二輪 B2 起，原本是「第一段下班無打卡」）
  *   ⑤ 核定時段要在當天 06:00～24:00 之內、起頭那張卡要在核定時段之內，才套；重疊檢查連前後一天的打卡一起看。
  *   ⑥ 申請表讀不到或申請分頁不見那晚，每天重算當作沒有單來算＝跟改之前逐列相同。
- *      已知限制：那晚有緊接單子的列會寫回早退／遲到，之後不會自動補回，要主管重新核定（不在 approved 加記號欄：會跟 Mac mini 正本對不上）。
+ *      已知限制：套過的列狀態字有「第N段…無打卡」，40 天內、沒鎖薪前每晚都會重算，任何一晚讀不到就寫回早退／遲到。隔晚讀得到時：
+ *      那天另有無打卡／忘刷卡標記的會恢復（R2-T5）；字只剩早退／遲到的不會再被挑到、不會恢復，要主管重新核定（R2-B3e）。不在 approved 加記號欄：會跟 Mac mini 正本對不上。
+ *   ⑦ 每天重算「上午整段沒到」（lateLead）原本就會讀申請表：它何時讀、失敗怎麼辦都不動；本功能等它讀完才用同一份，它沒讀或讀失敗才自己另外讀（R2-T1～T4）。
  *   ④ 主管認定遲到分鐘的日子：遲到那側照改之前（不多一天忘刷）；早退那側照新規則。
  * 名字、工號一律假的。 */
 'use strict';
@@ -222,6 +224,26 @@ console.log('════ 六、外部審查第二輪（2026-12-31；數字寫�
   // approved 一欄都不能多（多一欄，Mac mini 正本會把所有舊列判成有人手改）：有用到單子的核定、重算寫列之後，表頭還是主線那 10 欄
   const HEAD = ['date', 'emp_id', 'name', 'periods', 'approved_hours', 'status_text', 'manager_name', 'entered_at', 'dup_ignore', 'diff_reason'], v = (x) => x.self.getSheetByName('approved').values;
   check('R2-B3g', 'approved 表頭跟主線相同、每列不超過 10 格；程式裡沒有記號欄', [v(m)[0], v(n)[0], v(m).concat(v(n)).every((x) => x.length <= HEAD.length), m.run('JSON.stringify(APPROVED_HEADERS)'), GS.filter((x) => /miss_adj/.test(x.src)).map((x) => x.f)], [HEAD, HEAD, true, JSON.stringify(HEAD), []]);
+
+  console.log('── 申請表偶發讀不到的時序（同一批三個人：E01 有整段單、E02 走上午整段沒到＋有補下班單沒有整段單、E03 沒有單） ──');
+  // E02、E03 的數字＝主線 003f3b0 實跑：主線只在輪到 E02 時讀一次，讀到＝遲到 240，讀不到＝兩張無打卡
+  const batch = (order, ok) => { const ev = { E01: ['10:00', '16:00'], E02: ['12:50', '17:00'], E03: ['08:00', '16:30'] }, two = '08:00-12:00,13:00-17:00', row = { E01: ['10:00-17:00', '該段無打卡'], E02: [two, '遲到240分、下班忘刷卡'], E03: [two, '第二段下班忘刷卡'] };
+    const x = make({ now: T('2026-12-12T05:00:00'), payroll: true, config: { NO_PUNCH_BREAK_START: '12:00', NO_PUNCH_BREAK_END: '13:00' }, self: { roster: order.map((e) => Object.assign({}, ME, { emp_id: e })), events: [].concat(...order.map((e) => ev[e].map((h, i) => [D + 'T' + h + ':00', e, i ? 'out' : 'in']))) } }), sh = x.sb.reqSheet_(x.self, true);
+    [Object.assign({ emp_id: 'E01' }, both('16:00', '17:00')), { emp_id: 'E02', kind: 'miss', miss_type: 'out', end: '17:00', status: 'approved' }].forEach((q, i) => { const o = Object.assign({ id: 'q' + i, date: D, decided_at: D + 'T21:00:00+08:00' }, q); sh.appendRow(x.sb.reqHeads_(sh).map((h) => (o[h] === undefined ? '' : o[h]))); });
+    order.forEach((e) => setRow(x, row[e][0], row[e][1], { emp_id: e, entered_at: D + 'T22:00:00+08:00' }));
+    let n = 0, at = 0; x.sb.__keep = x.run('reqRows_'); x.sb.__trip = x.run('isTripDay'); x.sb.__at = () => { at++; }; x.sb.__ok = () => ok(++n, at);      // n＝第幾次讀、at＝處理到第幾列
+    x.run('isTripDay = function (a, b, c) { __at(); return __trip(a, b, c); }; reqRows_ = function (ss) { if (!__ok()) throw new Error("讀不到"); return __keep(ss); };');
+    x.sb.recheckPendingApprovalStatuses(); const last1 = {}; x.approved().forEach((r) => { last1[r[1]] = r[5]; }); return ['E01', 'E02', 'E03'].map((e) => last1[e]); };
+  const NEW = '第一段下班無打卡', OLD1 = '早退60分', ON = '遲到240分', OFF = NONE, E3 = '早退30分', A = ['E01', 'E02', 'E03'], Bk = ['E02', 'E01', 'E03'], bothWays = (ok) => [batch(A, ok), batch(Bk, ok)];
+  check('R2-T1', '兩次都成功：有整段單的套新規則，其他人等於主線', bothWays(() => true), [[NEW, ON, E3], [NEW, ON, E3]]);
+  check('R2-T2', '第一次失敗、第二次成功：E02 照主線（那次讀不到）；E01 另外讀到了、照套', bothWays((n) => n > 1), [[NEW, OFF, E3], [NEW, OFF, E3]]);
+  check('R2-T3', '第一次成功、第二次失敗：共用第一次那份，不會再讀第二次', bothWays((n) => n === 1), [[NEW, ON, E3], [NEW, ON, E3]]);
+  check('R2-T4', '兩次都失敗：全部等於主線', bothWays(() => false), [[OLD1, OFF, E3], [OLD1, OFF, E3]]);
+  check('R2-T4b', '只有處理第一列那一刻讀不到：E02 排後面＝主線本來就讀得到，不可以被 E01 拖累', bothWays((n, at) => at > 1), [[NEW, ON, E3], [NEW, OFF, E3]]);
+  const t5 = env('10:00-17:00', [both('17:00', '18:00')], { payroll: true }), P5 = '10:00-13:00,14:00-18:00', N5 = '第二段下班無打卡、第一段下班無打卡、第二段上班無打卡', O5 = '早退60分、第一段下班無打卡、第二段上班無打卡';
+  setRow(t5, P5, N5); t5.setNow('2026-12-12T05:00:00'); t5.sb.__keep = t5.run('reqRows_'); broken(t5); t5.sb.recheckPendingApprovalStatuses(); const bad5 = last(t5).status_text;
+  t5.run('reqRows_ = __keep;'); t5.setNow('2026-12-13T05:00:00'); t5.sb.recheckPendingApprovalStatuses();
+  check('R2-T5', '那天另有無打卡標記：讀不到那晚寫回早退，隔晚讀得到就恢復', [bad5, got(t5)], [O5, [N5, 0, 0, 1]]);
 
   console.log('── M2 申請分頁不見 ──');
   const g = night('10:00-17:00', ['17:00-18:00'], '10:00-18:00', '第一段下班無打卡', { before: gone });
