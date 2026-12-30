@@ -2228,13 +2228,20 @@ function payAnnualManualShare_(m, hours, qp, dated, noPrev) {
   return psIn ? (day <= 15 ? h : 0) : (day >= 16 ? h : 0);
 }
 
+/** 計時同仁的特休 2027/1/1 起才發放、不回溯（主管 2026-12-30）：特休年度的起算日早於這一天的那一期視為沒有——
+ *  不給額度、不顯示、不折代金；看起算日、不看計算月份。正職不看這個常數。 */
+var PAY_PT_ANNUAL_FROM = '2027-01-01';
 /** 第一個特休年度的起算日（到職滿六個月那天，月底到職不溢位）；到職日讀不出來回 ''。
- *  payAnnualInfo 用它判斷某一期之前有沒有舊年度（qp.ps 等於這一天＝沒有）。 */
-function payAnnualFirstPs_(hireStr) {
+ *  payAnnualInfo 用它判斷某一期之前有沒有舊年度（qp.ps 等於這一天＝沒有）。
+ *  pt＝計時同仁：第一個起算日不早於 PAY_PT_ANNUAL_FROM 的年度（之前的年度都視為沒有）。 */
+function payAnnualFirstPs_(hireStr, pt) {
   const hs = payDateStr(hireStr); if (!hs) return '';
   const h = new Date(hs + 'T00:00:00'); if (isNaN(h)) return '';
-  const d = payAddMonthsClamp_(h, 6);
-  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  const at = function (k) { const d = payAddMonthsClamp_(h, k); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+  if (!pt) return at(6);
+  let k = 6;
+  while (at(k) < PAY_PT_ANNUAL_FROM) k += (k === 6 ? 6 : 12);   // 起算日＝滿 6 個月、滿 1 年、2 年…（同 payAnnualQuota）
+  return at(k);
 }
 /** 特休未休折算那一列的 memo：寫明這筆涵蓋哪幾個特休年度（起算日），之後 payAnnualInfo 的 paidBefore 依年度認已付（PAY-1 #2）。
  *  第 5 輪（R3）：後面帶寫入當時的到職日「（到職 YYYY-MM-DD）」，之後主檔到職日改過就出提醒（不改金額判斷）；到職日不是 YYYY-MM-DD 就不帶括號。
@@ -2297,18 +2304,28 @@ function payAnnualCheckText_(c) {
   return '';
 }
 
-/** 這個人可以開始請特休的日子（到職滿六個月那天，payAnnualFirstPs_；到職日讀薪資主檔，同計薪）。1113 紅燈 d3。
- *  st＝薪資門市代碼；empId＝打卡工號（別家店的打卡工號可能沒帶 emp_prefix，兩種都認）。找不到人或沒填到職日回 ''（＝不擋）。 */
-function payAnnualFromOf_(st, empId) {
+/** 打卡工號 → 薪資主檔那一列（找不到回 undefined）。st＝薪資門市代碼；別家店的打卡工號可能沒帶 emp_prefix，兩種都認。 */
+function payAnnualMaster_(st, empId) {
   st = payStore(st);
   const id = String(empId == null ? '' : empId).trim();
-  if (!id) return '';
+  if (!id) return undefined;
   const prefix = String((payStoreRow(st) || {}).emp_prefix || '').trim();
-  const m = payRead('master').filter(function (x) {
+  return payRead('master').filter(function (x) {
     const xid = String(x.emp_id).trim();
     return payStore(x.store) === st && (xid === id || (prefix && xid === prefix + id));
   })[0];
-  return m ? payAnnualFirstPs_(m.hire_date) : '';
+}
+/** 這個人可以開始請特休的日子（到職滿六個月那天；計時＝第一個可發放年度的起算日，payAnnualFirstPs_；到職日讀薪資主檔，同計薪）。1113 紅燈 d3。
+ *  找不到人或沒填到職日回 ''（＝不擋）。 */
+function payAnnualFromOf_(st, empId) {
+  const m = payAnnualMaster_(st, empId);
+  return m ? payAnnualFirstPs_(m.hire_date, payFtKnown_(m) === false) : '';
+}
+/** 計時同仁到職滿六個月那天（2027/1/1 以前送的特休單照這天審，Requests.gs reqAnnualBlockMsg_）；不是計時回 ''。
+ *  身分空白＝不知道，送單照原本滿六個月那天擋（payFtKnown_，同生理假）。 */
+function payAnnualPtHalfOf_(st, empId) {
+  const m = payAnnualMaster_(st, empId);
+  return payFtKnown_(m) === false ? payAnnualFirstPs_(m.hire_date) : '';
 }
 
 /** 該門市有效的紅字天數清單（每月一筆，該店專屬優先），附 _src 標示來源供前端顯示 */
@@ -9878,6 +9895,7 @@ function payAnnualInfo(ym, store) {
   }
   master.forEach(function (e) {
     // 計時同仁：2026-10 以前沒有特休（Eason 2026-08 定案）；2026-11 起依工時比例給（出勤認定清單 E2、四週變形 C21：報到日起算）
+    // 2026-12-30 主管改：起算日 2027/1/1 以後的年度才給，之前的不追認（下面 firstPs 那一行與 settleNow）
     const ft = String(e.is_full_time).toLowerCase() === 'true' || e.is_full_time === true;
     if (!ft && (!ptOn || !payPtInsured_(e))) { out[String(e.emp_id)] = null; return; }
     let q = payAnnualQuota(e.hire_date, ym);
@@ -9898,7 +9916,8 @@ function payAnnualInfo(ym, store) {
         myAnnualLeaves.push({ d: d, h: Number(l['時數']) || 0 });
       });
     });
-    const firstPs = payAnnualFirstPs_(e.hire_date);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度
+    const firstPs = payAnnualFirstPs_(e.hire_date, !ft);   // 第一個特休年度的起算日；qp.ps 等於它＝之前沒有舊年度
+    if (!ft && q.ps < firstPs) { out[String(e.emp_id)] = null; return; }   // 計時：這一期早於 2027/1/1 起算＝沒有特休（PAY_PT_ANNUAL_FROM）
     const usedIn = function (qp) {
       let used = 0;
       const noPrev = !!(firstPs && qp.ps === firstPs);
@@ -9931,7 +9950,7 @@ function payAnnualInfo(ym, store) {
     // 例到職 10/01 → 到 9/30，算 9 月薪資；到職 10/15 → 到 10/14，算 10 月薪資（Eason 2026-11-08）。
     // q 用月底算，10/15 到職的人一進 10 月 q 已是新年度，所以要回頭看上個月的那一期才結得到舊年度。
     const settle = String(ym) < PAY_ANNUAL_SETTLE_FROM ? null : payAnnualQuota(e.hire_date, payDayBefore(ym + '-01').slice(0, 7));
-    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym);
+    const settleNow = !!(settle && settle.days > 0 && settle.pe && payDayBefore(settle.pe).slice(0, 7) === ym) && (ft || settle.ps >= firstPs);   // 計時：不發放的那一期屆滿也不折算
     const quotaH = payR1(q.days * 8 * ratio);
     out[String(e.emp_id)] = { days: q.days, quota_h: quotaH, used_h: payR1(used),
                               left_h: payR1(quotaH - used),
@@ -12330,12 +12349,15 @@ function handlePayrollAnnualLeft(body) {
 }
 
 /** {action:'payroll_annual_from', mgr_key|admin_key, store, emp_id} → {ok, annual_from}（1113 紅燈 d3）：
- *  別家店主管代開、核准特休時問「到職滿六個月那天」。驗證同 payroll_annual_left（那家店的主管金鑰）。 */
+ *  別家店主管代開、核准特休時問「到職滿六個月那天」（計時＝第一個可發放年度的起算日，滿六個月那天另放 annual_pt_half）。驗證同 payroll_annual_left（那家店的主管金鑰）。 */
 function handlePayrollAnnualFrom(body) {
   const st = payStore(body.store);
   const deny = payLeaveAuth_(body, st);
   if (deny) return deny;
-  return { ok: true, annual_from: payAnnualFromOf_(st, body.emp_id) };
+  const out = { ok: true, annual_from: payAnnualFromOf_(st, body.emp_id) };
+  const half = payAnnualPtHalfOf_(st, body.emp_id);
+  if (half) out.annual_pt_half = half;   // 計時才帶
+  return out;
 }
 
 /** {action:'payroll_leave_event_get', admin_key, store?} → 該店的假別事件日。 */

@@ -32,14 +32,14 @@
  *      需求寫「2026-11 以前照舊」，是否要算錯誤由主管決定。
  * 修好產品後這幾項的計數會歸零；要改成「出現就失敗」把下面 KNOWN_OK 改成 false。
  *
- * 跑法：node tests/pay1-ddt.test.js　重現：E2E_SEED=<種子>　組數：DDT_WORLDS（預設 64、最少 50，每個世界 6 人；少於 50 直接失敗）
+ * 跑法：node tests/pay1-ddt.test.js　重現：E2E_SEED=<種子>　組數：DDT_WORLDS（預設 80〔2026-12-30 由 64 加：計時 2027/1/1 以前沒有特休後有折算的人月變少，門檻不降、多抽〕、最少 50，每個世界 6 人；少於 50 直接失敗）
  * 抓錯自驗（只改記憶體裡載入的程式、不動磁碟）：DDT_MUTATE=floor｜nopaid｜used｜tenure　→ 應該要紅。 */
 'use strict';
 const vm = require('vm'), fs = require('fs'), path = require('path');
 const H = require('./helpers/payroll-vm');
 
 const SEED = process.env.E2E_SEED ? Number(process.env.E2E_SEED) >>> 0 : (Date.now() ^ (process.pid << 16) ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
-const NW = Number(process.env.DDT_WORLDS || 64), PER = 6, KEY = 'k';
+const NW = Number(process.env.DDT_WORLDS || 80), PER = 6, KEY = 'k';
 const KNOWN_OK = process.env.DDT_STRICT !== '1';   // DDT_STRICT=1：已知差異也算失敗（產品修好後用）
 console.log('種子 ' + SEED + '（重現：E2E_SEED=' + SEED + ' node tests/pay1-ddt.test.js）');
 const MIN_NW = 50;   // 少於這個數，分層與金額的門檻驗不到，不能算通過
@@ -107,7 +107,7 @@ function manualShare(m, h, p, dated) {
   const startsMid = p.ps.slice(0, 7) === m && p.ps.slice(8) !== '01';
   const endsMid = p.pe.slice(0, 7) === m && p.pe.slice(8) !== '01';
   if (!startsMid && !endsMid) return H100(h);
-  if (startsMid && p.k === 0) return H100(h);
+  if (startsMid && p.first) return H100(h);
   let total = F(0), inside = F(0);
   dated.forEach((x) => { if (x.d.slice(0, 7) !== m) return; total = add(total, H100(x.h)); if (x.d >= p.ps && x.d < p.pe) inside = add(inside, H100(x.h)); });
   if (total.n > 0n) return mul(H100(h), F(inside.n * total.d, inside.d * total.n));
@@ -159,7 +159,9 @@ function expect(P, ym, flags) {
   const ld = e.leave_date;
   if (ld && ld.slice(0, 7) < ym) return none;
   if (e.hire_date > dayIn(ym, 31)) return none;
-  const all = periods(e.hire_date);
+  /* 主管 2026-12-30：計時特休 2027/1/1 起依到職週年發放、不回溯＝起算日更早的年度視為沒有；第一個有的年度之前沒有舊年度可收 */
+  const all = periods(e.hire_date).filter((p) => P.ft || p.ps >= '2027-01-01');
+  all.forEach((p, i) => { p.first = i === 0; });
   const settle = all.filter((p) => addD(p.pe, -1).slice(0, 7) === ym);
   const leavingP = ld && ld.slice(0, 7) === ym ? all.find((p) => p.ps <= ld && ld < p.pe) : null;
   const want = settle.slice();
@@ -351,7 +353,9 @@ function makePerson(n, forced) {
 /* ───────── 固定邊界組（每次都放） ───────── */
 const THRESH = [6, 12, 24, 36, 60, 120];   // 特休門檻（到職後幾個月）
 function makeBoundary(n, months, leaving) {
-  const M = pick(monthsOf('2026-12', '2027-07'));   // 門檻落在這個月 1 號
+  /* 門檻落在這個月 1 號。計時特休 2027/1/1 起才發放（2026-12-30）→ 要驗得到折算，結算的那個年度起算日要在 2027-01-01 以後：
+     當月離職、滿 6 個月＝1～7 月；滿 1 年在職（結滿半年那期）＝7 月以後；滿 2 年以上在職（結前一整年）＝2028-01（12 月結） */
+  const M = pick(leaving || months === 6 ? monthsOf('2027-01', '2027-07') : months === 12 ? monthsOf('2027-07', '2028-01') : ['2028-01']);
   const hire = ymAdd(M, -months) + '-01';
   const k = months === 6 ? 0 : months / 12;
   const p = periods(hire)[leaving || months === 6 ? k : k - 1];

@@ -2159,13 +2159,18 @@ function lineHubReqQuota_(userId) {
     if (c && c.allowed) comp = { allowed: true, known: true, ot_h: Number(c.ot_h) || 0, used_h: Number(c.used_h) || 0, balance_h: Number(c.balance_h) || 0, ym: String(c.ym || '') };
     else if (c && c.known !== false) comp.known = true;
   } catch (e) { /* 算不出來＝known:false，照樣列補休，交給主管 */ }
-  /* 到職滿六個月那天（1113 紅燈 d3）：之前不能請特休；查不到＝''（不擋） */
-  var annualFrom = '';
+  /* 到職滿六個月那天（1113 紅燈 d3）；計時＝第一個可發放年度的起算日（2027/1/1 起；滿六個月那天另放 annual_pt_half）：之前不能請特休；查不到＝''（不擋） */
+  var annualFrom = '', ptHalf = '';
   try {
     var pk = lineHubPayPick_(userId);
-    if (pk && typeof payAnnualFromOf_ === 'function') annualFrom = payAnnualFromOf_(pk.store, pk.me.emp_id) || '';
+    if (pk && typeof payAnnualFromOf_ === 'function') {
+      annualFrom = payAnnualFromOf_(pk.store, pk.me.emp_id) || '';
+      ptHalf = payAnnualPtHalfOf_(pk.store, pk.me.emp_id);
+    }
   } catch (e) { annualFrom = ''; }
-  return { quota: quota, comp: comp, annual_from: annualFrom, ft: lineHubFtOf_(userId) };
+  var out = { quota: quota, comp: comp, annual_from: annualFrom, ft: lineHubFtOf_(userId) };
+  if (ptHalf) out.annual_pt_half = ptHalf;   // 計時才帶
+  return out;
 }
 /** {action:'line_hub_req_quota', id_token} → {ok, quota, comp}（2026-11-06）：申請頁表單先出來，這支晚一點補上額度與補休帳。 */
 function handleLineHubReqQuota_(body) {
@@ -2174,7 +2179,9 @@ function handleLineHubReqQuota_(body) {
   if (lineHubThrottled_('rqq', userId, 20, 60)) return { ok: false, error: 'too_many' };
   if (!lineHubMineFast_(userId, false).length) return { ok: false, error: 'not_bound' };
   var qc = lineHubReqQuota_(userId);
-  return { ok: true, quota: lineHubQuotaOut_(qc.quota), comp: qc.comp, annual_from: qc.annual_from || '', ft: qc.ft === true || qc.ft === false ? qc.ft : null };
+  var res = { ok: true, quota: lineHubQuotaOut_(qc.quota), comp: qc.comp, annual_from: qc.annual_from || '', ft: qc.ft === true || qc.ft === false ? qc.ft : null };
+  if (qc.annual_pt_half) res.annual_pt_half = qc.annual_pt_half;   // 計時才帶（各店擋特休用）
+  return res;
 }
 
 /** {action:'line_hub_hol_leave', store, date, id_token｜mgr_key＋emp_id＋name（支援帳號另帶 src_store）}
