@@ -60,14 +60,17 @@ console.log('\n══ 3. 2026-05～2026-10 每一個入口都跟 origin/main 逐
   const FT = (o) => H.ftEmp(Object.assign({ emp_id: 'F', name: '正職乙', health_ins: 0, store: ST }, o));
   ['2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10'].forEach((ym) => {
     const w = W(ym), prevToday = addYm(ym, 1) + '-05';   // 人事成本估算只收當月或上個月
-    ['G1', 'G2', 'G3'].forEach((k) => {
-      // 混進：離職月更早的正職（A）、同店同工號舊人（D）、舊紀錄當時是計時的現任正職
-      const master = w[k][0].concat([FT({ hire_date: addYm(ym, -24) + '-15', leave_date: addYm(ym, -2) + '-20' }), FT({ emp_id: 'X', name: '舊人', hire_date: addYm(ym, -48) + '-10', leave_date: addYm(ym, -3) + '-20', active: k === 'G2' ? 'true' : 'false' })]);
+    w.G5 = [[FT({ emp_id: 'X', name: '本人', hire_date: addYm(ym, -36) + '-15' })], w.G3[1], w.G3[2]];   // 現在是正職、那筆已付紀錄當時是計時（只走舊紀錄分界）
+    ['G1', 'G2', 'G3', 'G5'].forEach((k) => {
+      // 混進：同店同工號舊人（D）、離職月更早的正職（A）。舊人一定要排在本人前面——2026-10 以前是後面蓋前面，排後面會把本人的比例結果整個蓋掉，這一節就驗不到東西
+      const master = [FT({ emp_id: 'X', name: '舊人', hire_date: addYm(ym, -48) + '-10', leave_date: addYm(ym, -3) + '-20', active: k === 'G2' ? 'true' : 'false' })].concat(w[k][0], [FT({ hire_date: addYm(ym, -24) + '-15', leave_date: addYm(ym, -2) + '-20' })]);
       const all = (src) => { const s = () => env(src, master, w[k][1], w[k][2]), one = (fn, b) => { try { return J(s().call(fn, Object.assign({ admin_key: 'k', store: ST, ym }, b || {}))); } catch (e) { return 'ERR ' + e.message; } };
         return { calc: one('handlePayrollCalc', { dry_run: true }), preview: one('handlePayrollOtPreview'), month: one('handlePayrollMonth'), left: one('handlePayrollAnnualLeft'),
           slip: ['本人', '舊人'].map((name) => J(s().call('payMyPayslipFor_', { emp_id: 'X', name }, ST, ym))), pnl: J(env(src, master, w[k][1], w[k][2], prevToday).call('handlePnlLaborEstimate_', { key: 'k', store: ST, ym })) }; };
       const a = all(NOW), b = all(OLD);
-      eq(`${ym} ${k}：試算、預覽、月份頁、剩餘特休、本人查薪資、人事成本估算`, Object.keys(a).map((x) => [x, JSON.stringify(a[x]) === JSON.stringify(b[x]), typeof a[x] === 'object' && !(a[x].ok === false)]), Object.keys(a).map((x) => [x, true, true]));
+      const good = (x) => [x, JSON.stringify(a[x]) === JSON.stringify(b[x]), typeof a[x] === 'object' && !(a[x].ok === false)], rest = Object.keys(a).filter((x) => x !== 'preview');
+      eq(`${ym} ${k} 預覽（強制開關；6ddbe62 上會紅）：本人那一列在、整包相同`, [a.preview.new.some((r) => r.name === '本人'), good('preview')], [true, ['preview', true, true]]);
+      eq(`${ym} ${k} 試算、月份頁、剩餘特休、本人查薪資、人事成本估算（這幾項在 6ddbe62 也過，是防回退用，不是擋項一的證據）`, rest.map(good), rest.map((x) => [x, true, true]));
     });
   });
 }
