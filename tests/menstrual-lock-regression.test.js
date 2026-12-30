@@ -12,7 +12,7 @@ const fs = require('fs'), vm = require('vm'), path = require('path'), cp = requi
 const ROOT = path.join(__dirname, '..');
 const BASE = '02296c0';
 let OLD;
-try { OLD = cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
+try { OLD = cp.execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); }
 catch (e) { console.log('⚠ 取不到 git 基準 ' + BASE + '，跳過回歸比對'); process.exit(0); }
 const NEW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
 const C = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
