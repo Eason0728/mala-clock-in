@@ -53,15 +53,16 @@ const B2W = () => env([E('A02', { hire_date: '2025-11-15', leave_date: '2026-12-
 {
   const s0 = B2W();
   const c0 = s0.post('handlePayrollCalc', { ym: '2026-12', store: ST, dry_run: true });
-  eq('B2-0 對照（讀得到）：A02 新年度 56H＝9,100、V3 週年結算有金額、V2 不折算、T1 離職折算有金額；都沒有讀取失敗提醒',
+  // 2026-12-30 主管改：計時特休 2027/1/1 起才發放 → T1（2026 年起算的年度）沒有折算、也沒有讀取失敗提醒；計時的 read_fail 改由 pt-annual-from-2027 4-3 守
+  eq('B2-0 對照（讀得到）：A02 新年度 56H＝9,100、V3 週年結算有金額、V2 不折算、T1（計時）不折算；都沒有讀取失敗提醒',
     [c0.ok, payOf(rowOf(c0, 'A02')), payOf(rowOf(c0, 'V3'))[1] > 0, payOf(rowOf(c0, 'V2')), payOf(rowOf(c0, 'T1'))[1] > 0, c0.results.some((r) => RF.test(r.annual_check || ''))],
-    [true, [56, 9100], true, [0, 0], true, false]);
+    [true, [56, 9100], true, [0, 0], false, false]);
   ['first', 'all'].forEach((mode) => {
     const s = B2W(); failRun(s, mode);
     const c = safe(() => s.post('handlePayrollCalc', { ym: '2026-12', store: ST, dry_run: true }));
     const g = (id) => { const r = rowOf(c, id); return r ? [payOf(r)[1], RF.test(r.annual_check || '')] : null; };
-    eq('B2-1' + (mode === 'first' ? 'a 只有第一次' : 'b 每次') + '讀 run 失敗：計算照常完成；A02（離職）、V3（週年）、T1（計時離職）0 元＋讀取失敗提醒；V2、T2（不是折算月）沒有提醒',
-      [c.ok === true, g('A02'), g('V3'), g('T1'), g('V2'), g('T2')], [true, [0, true], [0, true], [0, true], [0, false], [0, false]]);
+    eq('B2-1' + (mode === 'first' ? 'a 只有第一次' : 'b 每次') + '讀 run 失敗：計算照常完成；A02（離職）、V3（週年）0 元＋讀取失敗提醒；V2（不是折算月）、T1／T2（計時、2027/1/1 前沒有特休）沒有提醒',
+      [c.ok === true, g('A02'), g('V3'), g('T1'), g('V2'), g('T2')], [true, [0, true], [0, true], [0, false], [0, false], [0, false]]);
     const a = safe(() => J(s.call('payAnnualInfo', '2026-12', ST)));
     eq('B2-2' + (mode === 'first' ? 'a' : 'b') + ' payAnnualInfo 不丟例外：A02 payout_h 0、payout_check read_fail、沒有 payout_ps；T2（計時、不是折算月）回 null（不給錯的 0 額度）；V2 正職照常有額度',
       [!a.threw, a.A02 && a.A02.payout_h, a.A02 && a.A02.payout_check, a.A02 && 'payout_ps' in a.A02, a.T2, !!(a.V2 && a.V2.quota_h > 0)], [true, 0, { kind: 'read_fail' }, false, null, true]);

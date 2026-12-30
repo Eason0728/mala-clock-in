@@ -38,7 +38,7 @@ function world(props, hub) {
         if (hub.annualFrom === 'err') return { ok: false, error: 'unauthorized' };
         if (hub.annualFrom === 'bad') return { ok: true };
         if (hub.annualFrom === 'junk') return { ok: true, annual_from: '不是日期' };
-        return { ok: true, annual_from: hub.annualFrom };
+        return Object.assign({ ok: true, annual_from: hub.annualFrom }, hub.annualHalf ? { annual_pt_half: hub.annualHalf } : {});   // annualHalf：計時才有（滿六個月那天）
       }
       return { ok: false, error: 'unknown' };
     } });
@@ -228,6 +228,11 @@ console.log('\n══ 其他細節 ══');
   const m = world(MINI, { annualFrom: '2027-01-01' });
   const r = m.post(wbSubmit(m, R(61), { leave_type: '特休假' }));
   check('G02', '沒有 token 的特休：改問 payroll_annual_from（主管核准同一支），到職未滿半年照擋', [r.error, m.calls.some((c) => c.action === 'payroll_annual_from' && c.emp_id === 'E01' && c.mgr_key === 'AK'), m.calls.some((c) => c.action === 'line_hub_req_quota')], ['annual_not_eligible', true, false]);
+}
+{
+  const m = world(MINI, { annualFrom: '2027-04-30', annualHalf: '2026-05-01' });
+  const r = m.post(wbSubmit(m, R(63), { leave_type: '特休假' }));
+  check('G02b', '計時、2027/1/1 以前送（2026-11-17）：簽名路也照舊看滿六個月那天（annual_pt_half）→ 收下寫一列', [r.ok, m.rows().length], [true, 1]);
 }
 {
   const m = world(MINI);

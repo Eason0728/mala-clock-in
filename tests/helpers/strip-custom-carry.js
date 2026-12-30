@@ -180,7 +180,7 @@ PAIRS.push(["        if (fpF && payCarryOn_(ym)) out.run_ver = payRunVer_(ym, st
 const CUT = ['/* w6（2026-12-28；主管同日「薪資影子同步也一起做」）', '/* w5 item_label／memo 的允許清單（逐一列名；'];   // 從頭切到尾（不含尾）
 const cnt = (s, x) => s.split(x).length - 1;
 module.exports = function stripCustomCarry(src) {
-  let s = require('./strip-punch-syscap')(String(src));   // 打卡紀錄頁系統補卡標記（2026-12-30）：比本功能晚，先拿掉；原始碼本來就沒有＝原樣
+  let s = require('./strip-punch-syscap')(require('./strip-pt-annual-2027')(String(src)));   // 2026-12-30 兩個比本功能晚的改動先拿掉：打卡紀錄頁系統補卡標記、計時特休 2027/1/1（本來就沒有＝原樣）
   if (cnt(s, 'payCarry') === 0 && cnt(s, 'PAY_CARRY_') === 0) return s;
   const one = (x, what) => { const n = cnt(s, x); if (n !== 1) throw new Error('strip-custom-carry：' + what + ' 應該剛好 1 次，實際 ' + n + ' 次'); };
   one(BEGIN, '區段開頭'); one(END, '區段結尾');
