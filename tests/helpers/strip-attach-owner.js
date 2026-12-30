@@ -5,7 +5,7 @@
 'use strict';
 const OLD_FN = "function handlePayrollAttachGet(body) {\n  if (!checkAdmin(body)) return { ok: false, error: 'unauthorized' };\n  const st = payStore(body.store), id = String(body.attach_id || '');\n  if (!id || !payHasClock(st)) return { ok: false, error: 'not_found' };\n  if (!payClockRead(st, 'requests').some(function (q) { return String(q.attach_id || '') === id && String(q.status) === 'approved'; }))\n    return { ok: false, error: 'not_found' };\n  const file = reqAttachFile_(id);\n  if (!file) return { ok: false, error: 'not_found' };\n  const blob = file.getBlob();\n  return { ok: true, mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };\n}\n";
 module.exports = function stripAttachOwner(src) {
-  const s = String(src);
+  const s = require('./strip-overload-trip')(src);   // 超時通知補講出差時數（2026-12-30）：同樣接在根上先拿掉
   const a = s.indexOf('\nfunction handlePayrollAttachGet(body) {');
   if (a < 0) return s;
   const b = s.indexOf('\n}\n', a + 1);
