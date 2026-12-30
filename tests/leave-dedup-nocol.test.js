@@ -7,7 +7,7 @@ const fs = require('fs'), vm = require('vm'), path = require('path'), cp = requi
 const ROOT = path.join(__dirname, '..');
 const NEW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8');
 const C = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
-const git = (h) => { try { return cp.execFileSync('git', ['-C', ROOT, 'show', h + ':apps-script/Payroll.gs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { return null; } };
+const git = (h) => { try { return cp.execFileSync('git', ['-C', ROOT, 'show', h + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { return null; } };
 const PREV = git('0b80fb1'), PROD = git('02296c0');   // 上一版分支（整批略過）、改版前（＝正式機的算法，兩邊都加）
 let pass = 0, fail = 0;
 const chk = (n, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); ok ? pass++ : fail++; console.log((ok ? '✓ ' : '✗ ') + n + '：' + JSON.stringify(got) + (ok ? '' : ' ← 應為 ' + JSON.stringify(want))); };

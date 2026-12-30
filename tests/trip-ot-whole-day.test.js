@@ -68,7 +68,7 @@ chk('trip 旗標照舊', M['測試甲'].trip, { [D]: true });
 chk('加班單照舊', M['測試甲'].ot, { [D]: 1 });
 
 // 加班單缺單（missing，擋鎖月）與舊版逐筆相同；沒有出差的日子 trip_ot 也相同
-const OLD = execFileSync('git', ['-C', ROOT, 'show', 'origin/main:apps-script/Payroll.gs'], { encoding: 'utf8' });
+const OLD = execFileSync('git', ['-C', ROOT, 'show', 'origin/main:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
 const Cold = vm.runInContext('payOtFormCheck_', load(OLD));
 let same = 0, diffMiss = 0, diffNoTrip = 0, seed = 7;
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
