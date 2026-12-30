@@ -2166,6 +2166,9 @@ function payMasterAmountBad_(rows) {
  *  前 12 個月（不含本月）薪資結算過的月份，平均每月核定時數 ÷ 全時每月工時（全年 2088 小時÷12＝174，出勤規範 3-18），最多 1。
  *  沒有任何結算過的月份＝0（新人第一個月看不到額度，結算一個月之後才有）。 */
 var PAY_PT_FULL_MONTH_H = 2088 / 12;
+/** 各店開始用本系統算薪資的月份（主管 2026-12-31：美村、文心、瑞光 1/1 起，12 月薪資與打卡都不算）。這個月份以前、掛在這家店的薪資列（試用期草稿）
+ *  不進計時特休比例，時數與月數都不算；從算這個月份的薪資起才套用，更早的月份重算不變。沒列的店＝全部都算。新店開始算薪資時加一行，格式 YYYY-MM。 */
+var PAY_STORE_START_YM = { MZTMC: '2027-01', MZTWX: '2027-01', MZTRG: '2027-01' };
 /** 計時同仁有沒有投保勞保（主檔自付或公司負擔有填）：出勤規範 3-18 未投保者不適用特休。 */
 function payPtInsured_(e) { return payNum(e.labor_ins) > 0 || payNum(e.co_labor) > 0; }
 function payPtAnnualRatio(runRows, empId, ym) {
@@ -2174,6 +2177,7 @@ function payPtAnnualRatio(runRows, empId, ym) {
   const byYm = {};
   (runRows || []).forEach(function (r) {
     const k = String(r.ym);
+    const s0 = PAY_STORE_START_YM[payStore(r.store)]; if (s0 && k < s0 && ym >= s0) return;   // 這家店還沒開始用系統算薪資的月份
     if (String(r.emp_id) !== String(empId) || k >= ym || k < from) return;
     byYm[k] = (byYm[k] || 0) + payNum(r.total_hours) + payNum(r.support_hours);
   });

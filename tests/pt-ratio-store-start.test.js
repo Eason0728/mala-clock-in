@@ -1,0 +1,121 @@
+/* 計時特休比例：各店開始用本系統算薪資以前的薪資列不算（PAY_STORE_START_YM；紅燈：薪資金額，2026-12-31 主管「美村，文心，瑞光三家門市1/1起正式使用管理系統計算薪資。12月份薪資跟打卡紀錄都不算」）。
+ * 規則（白話）：
+ *   ① 計時特休額度＝天數×8×比例；比例＝前面月份薪資列的每月平均時數（本店＋支援）÷174，最多 1（原規則，不變）。
+ *   ② 掛在美村、文心、瑞光、月份早於 2027-01 的薪資列（試用期草稿，含 0 小時、含已鎖定）當作沒有那個月：時數不加、月數也不加。
+ *   ③ 看「那一列掛在哪家店」，不看同仁現在在哪家店：從光復調來的人，光復那幾個月照算；光復同仁 12 月去三店支援的時數記在光復那一列，照算。
+ *   ④ 計算月份 2026-12 以前（含重算）一律照舊；表裡沒有的店照舊；表是空的＝全部照舊。
+ * 手算（虛構同仁，時薪 200、加給 0、沒休過特休；離職當月折算看得到金額）：
+ *   H1 到職 2026-12-10、2027-06 滿半年 3 天＝24H；1～5 月每月 120H
+ *      12 月草稿 20H：不排除 620÷6＝103.33 → 24×103.33÷174＝14.25H＝2,850；排除 600÷5＝120 → 16.55H＝3,310（差 2.30H＝460）
+ *      12 月草稿 0H ：不排除 600÷6＝100 → 13.79H＝2,758；排除 → 16.55H＝3,310（差 2.76H＝552）
+ *   H2 到職 2026-03-10、2027-03 滿 1 年 7 天＝56H；1、2 月 120H、12 月 0H
+ *      不排除 240÷3＝80 → 25.75H＝5,150；排除 120 → 38.62H＝7,724（差 12.87H＝2,574）
+ *   H3 到職 2026-07-15、2027-01 滿半年 24H；只有 12 月草稿 20H：不排除 20 → 2.76H＝552；排除＝前面沒有任何月份 → 0H＝0 元（同新人第一個月）
+ *      2027-02：只有 1 月 120H → 16.55H＝3,310
+ *   H4 7～12 月在光復每月 100H、12 月瑞光又有一列草稿 10H、1～5 月瑞光 120H；到職 2026-12-10 的額度 24H、算 2027-06（往前收 2026-07～2027-05）：
+ *      排除 (600＋600)÷11＝109.09 → 15.05H＝3,010；不排除 (610＋600)÷11＝110 → 15.17H＝3,034
+ * 用法：node tests/pt-ratio-store-start.test.js */
+'use strict';
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const H = require('./helpers/payroll-vm');
+const NOW = fs.readFileSync(path.join(__dirname, '../apps-script/Payroll.gs'), 'utf8');
+const OLD = require('./helpers/strip-pt-ratio-start')(NOW);   // 改動前的寫法
+const J = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+let pass = 0, fail = 0;
+const eq = (n, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); ok ? pass++ : fail++; console.log((ok ? '✓ ' : '✗ ') + n + (ok ? '' : '｜實際 ' + JSON.stringify(got) + '｜應為 ' + JSON.stringify(want))); };
+const KEY = 'k', NEW3 = ['MZTMC', 'MZTWX', 'MZTRG'], REST6 = ['SSLGF', 'SSLHQ', 'MZTHQ', 'MZTJS', 'MZTGF', 'MZTLZL'];
+const monthsOf = (a, b) => { const o = []; let [y, m] = a.split('-').map(Number); for (;;) { const ym = y + '-' + String(m).padStart(2, '0'); o.push(ym); if (ym === b) return o; m++; if (m > 12) { m = 1; y++; } } };
+const R = (ym, store, h, o) => Object.assign({ ym, emp_id: 'T1', name: '代號T1', store, status: 'draft', net: 1, total_hours: h, support_hours: 0, is_full_time: false }, o || {});
+const HOL = monthsOf('2026-01', '2028-12').map((ym) => ({ ym, red_days: 9, note: '', dates: '', store: '' }));
+const SHOPS = REST6.concat(NEW3).map((c) => ({ code: c, name: c + '（虛構）', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: /^MZT/.test(c) ? 'mzt' : 'sxl' }));
+/** o：hire、leave、src（換一版 Payroll.gs）、table（換掉起算月表）、ft（正職） */
+function env(st, ym, run, o) {
+  o = o || {};
+  const emp = (o.ft ? H.ftEmp : H.ptEmp)({ emp_id: 'T1', name: '代號T1', store: st, labor_ins: 500, health_ins: 0, wage: 200, hire_date: o.hire, leave_date: o.leave || '' });
+  const s = H.load({ today: ym + '-28', payrollSrc: o.src, data: { master: [emp], holiday: HOL, run: J(run), config: [{ key: 'pt_attend_plus', value: 0, note: '', store: '' }, { key: 'pt_tenure_plus', value: 0, note: '', store: '' }],
+    item: [], input: [], bonus: [], audit: [], leave_type: [], xmap: [], leave_span: [], leave_event: [], cost_snapshot: [], store: SHOPS },
+    clock: { [st]: { roster: [{ emp_id: 'T1', name: '代號T1', active: true }], approved: [], events: [], leave: [], requests: [], managers: [{ key: 'MK', active: 'true' }] } } });
+  vm.runInContext(`CONFIG.ADMIN_KEY = 'k'; paySchedMissingAll_ = function(){ return []; }; payLeaveMismatch_ = function(){ return []; }; currentYmTaipei = function () { return __TODAY.slice(0, 7); };`
+    + (o.table ? 'PAY_STORE_START_YM = ' + JSON.stringify(o.table) + ';' : ''), s);
+  return s;
+}
+/** 這個月離職的折算 [時數, 金額]（走整條 handlePayrollCalc） */
+function payout(st, ym, run, o) {
+  const c = J(env(st, ym, run, Object.assign({ leave: ym + '-20' }, o)).call('handlePayrollCalc', { admin_key: KEY, ym, store: st, dry_run: true }));
+  if (!c.ok) throw new Error(ym + ' 計算失敗：' + JSON.stringify(c).slice(0, 200));
+  const it = ((c.results || [])[0] || { earn: [] }).earn.find((i) => i.item_key === 'annual_payout');
+  return it ? [it.qty, it.amount] : [0, 0];
+}
+const JAN_MAY = (st) => monthsOf('2027-01', '2027-05').map((m) => R(m, st, 120));
+
+console.log('══ 一、手算：三店 12 月不進比例 ══');
+NEW3.forEach((st) => {
+  const o = { hire: '2026-12-10' }, z = { hire: '2026-12-10', src: OLD };
+  eq('H1 ' + st + '：12 月草稿 20H → 16.55H＝3,310', payout(st, '2027-06', [R('2026-12', st, 20)].concat(JAN_MAY(st)), o), [16.55, 3310]);
+  eq('H1 ' + st + '：改動前 14.25H＝2,850（對照）', payout(st, '2027-06', [R('2026-12', st, 20)].concat(JAN_MAY(st)), z), [14.25, 2850]);
+  eq('H1 ' + st + '：12 月草稿 0H → 16.55H＝3,310', payout(st, '2027-06', [R('2026-12', st, 0)].concat(JAN_MAY(st)), o), [16.55, 3310]);
+  eq('H1 ' + st + '：改動前 13.79H＝2,758（對照）', payout(st, '2027-06', [R('2026-12', st, 0)].concat(JAN_MAY(st)), z), [13.79, 2758]);
+});
+{
+  const st = 'MZTMC', runs = [R('2026-12', st, 0), R('2027-01', st, 120), R('2027-02', st, 120)], o = { hire: '2026-03-10' };
+  eq('H2 滿 1 年 56H、前面只有 1、2 月 → 38.62H＝7,724', payout(st, '2027-03', runs, o), [38.62, 7724]);
+  eq('H2 改動前 25.75H＝5,150（對照）', payout(st, '2027-03', runs, Object.assign({ src: OLD }, o)), [25.75, 5150]);
+  eq('12 月那列已鎖定也一樣不算', payout(st, '2027-03', [R('2026-12', st, 0, { status: 'final' })].concat(runs.slice(1)), o), [38.62, 7724]);
+  eq('更早的試用月份（2026-10、11）一樣不算', payout(st, '2027-03', [R('2026-10', st, 5), R('2026-11', st, 60)].concat(runs), o), [38.62, 7724]);
+  eq('三店同仁 12 月那列的支援時數也不算（整列不算）', payout(st, '2027-03', [R('2026-12', st, 0, { support_hours: 40 })].concat(runs.slice(1)), o), [38.62, 7724]);
+  eq('起算月當月（2027-01）要算：1 月 60H、2 月 120H → 平均 90 → 28.97H＝5,794', payout(st, '2027-03', [R('2027-01', st, 60), runs[2]], o), [28.97, 5794]);
+}
+
+console.log('\n══ 二、月份不足 ══');
+{
+  const st = 'MZTRG', o = { hire: '2026-07-15' }, dec = [R('2026-12', st, 20)];
+  eq('H3 2027-01 前面只有 12 月草稿 → 沒有任何月份＝0H、0 元', payout(st, '2027-01', dec, o), [0, 0]);
+  eq('H3 改動前 2.76H＝552（對照）', payout(st, '2027-01', dec, Object.assign({ src: OLD }, o)), [2.76, 552]);
+  eq('H3 跟完全沒有 12 月那列一樣', J(env(st, '2027-01', dec, o).call('payAnnualInfo', '2027-01', st)), J(env(st, '2027-01', [], o).call('payAnnualInfo', '2027-01', st)));
+  eq('H3 2027-02 只有 1 月 120H → 16.55H＝3,310', payout(st, '2027-02', dec.concat([R('2027-01', st, 120)]), o), [16.55, 3310]);
+}
+
+console.log('\n══ 三、調店、同月跨店、支援 ══');
+{
+  const o = { hire: '2026-12-10' }, z = { hire: '2026-12-10', src: OLD };   // 到職日只用來決定額度 24H
+  const moved = monthsOf('2026-07', '2026-12').map((m) => R(m, 'SSLGF', 100, { status: 'final' })).concat([R('2026-12', 'MZTRG', 10)], JAN_MAY('MZTRG'));
+  eq('H4 光復調瑞光：光復 7～12 月照算、瑞光 12 月草稿不算 → 15.05H＝3,010', payout('MZTRG', '2027-06', moved, o), [15.05, 3010]);
+  eq('H4 改動前 15.17H＝3,034（對照）', payout('MZTRG', '2027-06', moved, z), [15.17, 3034]);
+  const back = [R('2026-11', 'MZTMC', 30), R('2026-12', 'MZTMC', 30)].concat(JAN_MAY('SSLGF'));
+  eq('三店調去光復：看列掛在哪家店，三店 11、12 月不算 → 16.55H＝3,310', payout('SSLGF', '2027-06', back, o), [16.55, 3310]);
+  const sup = [R('2026-12', 'SSLGF', 100, { support_hours: 30 })].concat(JAN_MAY('SSLGF'));
+  eq('光復同仁 12 月去支援：時數在光復那一列，照算（跟改動前相同）', payout('SSLGF', '2027-06', sup, o), payout('SSLGF', '2027-06', sup, z));
+  const two = [R('2027-01', 'MZTMC', 60), R('2027-01', 'SSLGF', 60)].concat(JAN_MAY('MZTMC').slice(1));
+  eq('起算月以後同一個月兩家店各一列：照舊相加 → 16.55H＝3,310', payout('MZTMC', '2027-06', two, o), [16.55, 3310]);
+}
+
+console.log('\n══ 四、其他店、2026 年的計算月份、空表都跟改動前相同 ══');
+{
+  let seed = 20261231; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const sNow = env('SSLGF', '2027-06', [], { hire: '2026-12-10' }), sOld = env('SSLGF', '2027-06', [], { hire: '2026-12-10', src: OLD }), sNil = env('SSLGF', '2027-06', [], { hire: '2026-12-10', table: {} });
+  const MS = monthsOf('2025-06', '2028-06');
+  const bag = (stores) => MS.filter(() => rnd() < 0.7).map((m) => R(m, pick(stores), pick([0, 20, 87.5, 120, 176]), { status: pick(['draft', 'final']), support_hours: pick([0, 0, 12.25]) }));
+  const cmp = (n, stores, yms, s) => { let bad = 0, used = 0; for (let i = 0; i < 2000; i++) { const b = bag(stores), ym = pick(yms), a = s.call('payPtAnnualRatio', b, 'T1', ym); if (a > 0) used++; if (a !== sOld.call('payPtAnnualRatio', b, 'T1', ym)) bad++; } eq(n + '：2,000 組 0 差異', [bad, used > 1500], [0, true]); return bad; };
+  cmp('其他六店（任何計算月份）', REST6.concat(['']), MS.slice(6), sNow);
+  cmp('三店，計算月份 2026-12 以前', NEW3, MS.filter((m) => m >= '2026-01' && m <= '2026-12'), sNow);
+  cmp('表是空的，九店混在一起', REST6.concat(NEW3), MS.slice(6), sNil);
+  cmp('三店，計算月份 2028-01 以後（往前收不到 2026 年）', NEW3, MS.filter((m) => m >= '2028-01'), sNow);
+  let diff = 0; for (let i = 0; i < 300; i++) { const b = bag(NEW3); if (sNow.call('payPtAnnualRatio', b, 'T1', '2027-06') !== sOld.call('payPtAnnualRatio', b, 'T1', '2027-06')) diff++; }
+  eq('反例：三店 2027-06 同樣的隨機資料大多會不同（比對抓得到差異）', diff > 200, true);
+  REST6.forEach((st) => { const r = [R('2026-12', st, 20)].concat(JAN_MAY(st)); eq(st + '：整條計算照舊算進 12 月 → 14.25H＝2,850', payout(st, '2027-06', r, { hire: '2026-12-10' }), [14.25, 2850]); });
+  const ftRun = [R('2026-12', 'MZTMC', 0, { is_full_time: true })].concat(JAN_MAY('MZTMC'));
+  eq('三店正職不看比例：整份計算結果逐字相同', ...[undefined, OLD].map((src) => J(env('MZTMC', '2027-06', ftRun, { hire: '2026-12-10', leave: '2027-06-20', ft: true, src }).call('handlePayrollCalc', { admin_key: KEY, ym: '2027-06', store: 'MZTMC', dry_run: true }).results)));
+}
+
+console.log('\n══ 五、起算月表 ══');
+{
+  const t = J(vm.runInContext('PAY_STORE_START_YM', env('SSLGF', '2027-01', [], { hire: '2026-12-10' })));
+  eq('只有美村、文心、瑞光，都是 2027-01', t, { MZTMC: '2027-01', MZTWX: '2027-01', MZTRG: '2027-01' });
+  eq('格式都是 YYYY-MM（寫錯會整段比錯）', Object.keys(t).every((k) => /^\d{4}-(0[1-9]|1[0-2])$/.test(t[k])), true);
+  const run = [R('2027-04', 'MZTXX', 10)].concat(monthsOf('2027-05', '2027-10').map((m) => R(m, 'MZTXX', 120)));
+  const r = (table) => env('SSLGF', '2027-11', [], { hire: '2026-12-10', table }).call('payPtAnnualRatio', run, 'T1', '2027-11');
+  eq('以後新店：加一行 2027-05 → 4 月試用不算', [r({ MZTXX: '2027-05' }), r({})], [120 / 174, (730 / 7) / 174]);
+}
+console.log(fail ? `\n❌ ${fail} 項失敗（通過 ${pass}）` : `\n✅ 計時特休比例不算各店起算月以前 (${pass}/${pass})`);
+process.exit(fail ? 1 : 0);
