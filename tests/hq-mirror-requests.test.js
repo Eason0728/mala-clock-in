@@ -27,7 +27,7 @@ const STUB = `payHasClock=function(){return true;};
 const mk = (src) => { const sb = load(src); vm.runInContext(STUB, sb); return sb; };
 const NEW = mk(read('Payroll.gs'));
 const BASE = '82f7c99';   // 改動前的主線（固定 commit，主線之後再變也照比這一版）
-const OLD = mk(execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8' }));
+const OLD = mk(execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 }));
 let p = 0, f = 0;
 const chk = (n, g, w) => { const ok = JSON.stringify(g) === JSON.stringify(w); ok ? p++ : f++; console.log((ok ? '✓ ' : '✗ ') + n + ': ' + JSON.stringify(g) + (ok ? '' : ' ← 應為 ' + JSON.stringify(w))); };
 const J = (x) => JSON.parse(JSON.stringify(x));
@@ -143,7 +143,7 @@ chk('⑥ 央廚的人（CF05）不會出現在總部', K['CF05'], undefined);
 
 // ⑦ 改動範圍：拿掉本功能（helpers/strip-hq-mirror-req）後跟改動前逐位元組相同（別支「跟舊基準比」的測試靠這個 helper）
 //    （PR 274 總監工號重複提醒的 dup_id 3 行也在 Payroll.gs 裡：先用 helpers/strip-dir-dup-warn 換回舊寫法）
-const OLD_SRC = execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8' });
+const OLD_SRC = execFileSync('git', ['-C', ROOT, 'show', BASE + ':apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
 chk('⑦ 拿掉 payRequestsFor_ 與兩處呼叫後，Payroll.gs 跟 ' + BASE + ' 逐位元組相同', require('./helpers/strip-hq-mirror-req')(require('./helpers/strip-dir-dup-warn')(require('./helpers/strip-health-dep')(read('Payroll.gs'))))   /* 2026-12-07：先拿掉健保眷屬人數 */ === OLD_SRC, true);
 
 console.log('\n' + (f ? '❌' : '✅') + ' hq-mirror-requests：' + p + ' 過、' + f + ' 失敗');

@@ -115,7 +115,7 @@ const BASE_REF = '45ccbec';
 console.log('══ a) 沒有名單：跟改版前（main ' + BASE_REF + '）逐欄相同 ══');
 {
   let before = null;
-  try { before = execFileSync('git', ['show', BASE_REF + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { before = null; }
+  try { before = execFileSync('git', ['show', BASE_REF + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { before = null; }
   chk('  找得到基準 ' + BASE_REF + ' 的 Payroll.gs', !!before, true);
   if (before) {
     for (const [lab, o] of [['沒有分頁', {}], ['分頁空白', { elec: [] }], ['另有國定假日 11/10', { hol: '2026-11-10' }]]) {
@@ -391,7 +391,7 @@ console.log('\n══ e5) 計時跨店支援整條鏈（主算、損益估算；
     chk('  採計 ' + (sup == null ? '自動 16' : sup) + 'H：勾選後差額 ' + want[sup][1] + '、截斷提醒', [b.gross - a.gross, b.ot_info.elec_sup_warn], [want[sup][1], want[sup][2]]);
   }
   chk('  採計 8H：國定假日加倍 8H 照舊、沒有選舉日那列', lab(run(mk({ elec: ['p'] }), 8)), ['國定假日加倍（支援支援店） 8=1600']);
-  let base = null; try { base = execFileSync('git', ['show', '45ccbec:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
+  let base = null; try { base = execFileSync('git', ['show', '45ccbec:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
   // 跨店請款 #210（2026-11-22）只在 ot_info 多 xr／xclaim（請款用、不進應發扣款）；其他欄位仍逐欄相同
   const noClaim = (r) => { const o = JSON.parse(JSON.stringify(r)); if (o.ot_info) { delete o.ot_info.xr; delete o.ot_info.xclaim; delete o.ot_info.xsup; } return JSON.stringify(o); };   // xsup：r7 草稿存的請款逐筆
   if (process.env.V) [null, 8, 12, 16].forEach((sup) => { const x = JSON.parse(JSON.stringify(run(mk({}), sup))).ot_info || {}; console.log('    #210 ot_info 請款欄', sup, JSON.stringify({ xr: x.xr, xclaim: x.xclaim })); });
@@ -502,7 +502,7 @@ console.log('\n══ e5) 計時跨店支援整條鏈（主算、損益估算；
     const lE = lockOf(wE, { cost_snapshot: snapIn() });
     chk('  #210 r8-1 草稿時沒有支援（xsup: []）→ 停用 → B 店之後才核定 8h → 直接鎖：鎖得下去、快照沒有這 1,600、沒有退路稽核', [Array.isArray(oiE.xsup) && oiE.xsup.length === 0, lE.ok, snapOf(wE).sup, snapOf(wE).sup_code, (wE.DB.audit || []).filter((x) => x.action === 'xclaim_snap_legacy').length], [true, true, [], null, 0]);
     // r8 擋項 1 反向：真正的舊草稿（正式版 1ab5655 算的、沒有記號）＋停用 → 走退路、稽核點名是誰
-    let mainSrc = null; try { mainSrc = execFileSync('git', ['show', '1ab5655:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
+    let mainSrc = null; try { mainSrc = execFileSync('git', ['show', '1ab5655:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
     const oldDraft = (clearInput) => {
       const wM = mk({ gs: mainSrc }); wM.sb.__AP = { SSLHQ: {} }; wM.DB.input = inp(2600); calcW(wM);
       const wN = mk({}); wN.sb.__AP = { SSLHQ: {} }; wN.DB.input = inp(2600); wN.DB.run = JSON.parse(JSON.stringify(wM.DB.run)); wN.DB.item = JSON.parse(JSON.stringify(wM.DB.item));
@@ -743,7 +743,7 @@ console.log('\n══ i) Codex 第三次（2026-11-22）：草稿過期、停用
   const w = world({ elec: ['a'], only: ['a'] }); w.calc(); failLeave(w);
   const lk = w.F('handlePayrollFinalize')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', lock: true });
   chk('  E1 名單上的人補休帳讀表失敗 → 不鎖', [lk.ok, lk.error, lk.message, w.DB.run[0].status], [false, 'recheck_failed', '選舉假名單上有 1 位同仁的補休帳沒讀到，這次沒有鎖定，請再按一次', 'draft']);
-  let base = null; try { base = execFileSync('git', ['show', BASE_REF + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
+  let base = null; try { base = execFileSync('git', ['show', BASE_REF + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
   const noList = (gs) => { const v = world({ only: ['a'], gs }); v.calc(); failLeave(v); const r = v.F('handlePayrollFinalize')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', lock: true }); return [r.ok, r.error, v.DB.run[0].status]; };
   chk('  E2 沒有名單、同樣讀表失敗：跟 45ccbec 結果相同', !!base && JSON.stringify(noList(undefined)) === JSON.stringify(noList(base)), true);
   const w2 = world({ elec: ['a'], only: ['a'] }); w2.calc();
@@ -809,7 +809,7 @@ console.log('\n══ k) Codex 第四次：明細寫入失敗不可讓新指紋�
   g.calc();
   const grp2 = g.F('handlePayrollGroup')({ admin_key: 'x', ym: '2026-11' }), tr2 = g.F('handlePayrollTrend')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', months: 2 });
   chk('  k5 重算後：集團總覽實付 35200、趨勢 11 月 has:true', [grp2.rows.find((x) => x.store === 'SSLGF').has, grp2.sum.net, tr2.months.find((x) => x.ym === '2026-11').has], [true, 35200, true]);
-  let base = null; try { base = execFileSync('git', ['show', BASE_REF + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
+  let base = null; try { base = execFileSync('git', ['show', BASE_REF + ':apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
   const gt = (gs) => { const v = world({ only: ['a', 'g'], gs }); v.calc(); return JSON.stringify([v.F('handlePayrollGroup')({ admin_key: 'x', ym: '2026-11' }), v.F('handlePayrollTrend')({ admin_key: 'x', ym: '2026-11', store: 'SSLGF', months: 3 })]); };
   chk('  k6 沒有名單：集團總覽、趨勢回應跟 45ccbec 逐字相同', !!base && gt(require('./helpers/strip-dash-xsup')(GS_NOW)) === gt(base), true);   // 趨勢 2026-11 起多的 xsup／as_of（2026-12-22）先拿掉，由 dash-xsup-cost.test.js 守
 }
