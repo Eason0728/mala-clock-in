@@ -4,15 +4,18 @@
  * 每一段［新寫法, 舊寫法］要剛好出現一次；一段都沒有＝原樣回傳；只剩一部分就丟錯，不會靜靜放過。 */
 'use strict';
 const PAIRS = [
-  ["（新人第一個月看不到額度，結算一個月之後才有）。\n *  name＝本人姓名（2026-12-30）：工號各店各自編，別家店同工號、姓名不同的列是別人的時數，不算（認人同 paidBefore 的 payKzNm_）；\n *  姓名相同（調店）照舊加總；列上或本人姓名空白＝認不出來，照舊算進來。 */\n",
+  ["（新人第一個月看不到額度，結算一個月之後才有）。\n *  name＝本人姓名（2026-12-30）：工號各店各自編，別家店同工號、姓名不同的列是別人的時數，不算（認人同 paidBefore 的 payKzNm_）；\n *  姓名相同（調店）照舊加總；列上或本人姓名空白＝認不出來，照舊算進來。\n"
+    + " *  calcYm＝正在算哪個月的薪資：2026-11 起才比姓名、才取滿 12 個月；更早的月份照舊算法（只比工號、ym−11 起）。\n"
+    + " *  看月份（payRules3On_）、不看 payOtDailyOn——payroll_ot_preview 會把後者強制打開。查舊紀錄分界時 ym 是那筆紀錄的月份，所以要另外帶。 */\n",
     "（新人第一個月看不到額度，結算一個月之後才有）。 */\n"],
-  ["function payPtAnnualRatio(runRows, empId, ym, name) {\n", "function payPtAnnualRatio(runRows, empId, ym) {\n"],
-  ["  const from = (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);   // 12 個月前的下個月\n",
-    "  const from = (y - 1) + '-' + pad2(m);   // 前 12 個月＝ym−12～ym−1（2026-12-30：原本從 ym−11 起，只取到 11 個月）\n"].reverse(),   // 前 12 個月取滿（獨立 commit）
-  ["  const byYm = {}, myNm = payKzNm_(name);\n", "  const byYm = {};\n"],
+  ["function payPtAnnualRatio(runRows, empId, ym, name, calcYm) {\n  const y = +ym.slice(0, 4), m = +ym.slice(5, 7), on = payRules3On_(calcYm || ym);\n",
+    "function payPtAnnualRatio(runRows, empId, ym) {\n  const y = +ym.slice(0, 4), m = +ym.slice(5, 7);\n"],
+  ["  const from = on ? (y - 1) + '-' + pad2(m)   // 前 12 個月＝ym−12～ym−1（2026-12-30：原本從 ym−11 起，只取到 11 個月）\n    : (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);\n",
+    "  const from = (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);   // 12 個月前的下個月\n"],
+  ["  const byYm = {}, myNm = on ? payKzNm_(name) : '';\n", "  const byYm = {};\n"],
   ["    if (myNm) { const nm = payKzNm_(r.name); if (nm && nm !== myNm) return; }   // 同工號不同人\n", ""],
-  ["payPtAnnualRatio(runRows, e.emp_id, x.ym, e.name)", "payPtAnnualRatio(runRows, e.emp_id, x.ym)"],
-  ["payPtAnnualRatio(runRows, e.emp_id, ym, e.name)", "payPtAnnualRatio(runRows, e.emp_id, ym)"],
+  ["payPtAnnualRatio(runRows, e.emp_id, x.ym, e.name, ym)", "payPtAnnualRatio(runRows, e.emp_id, x.ym)"],
+  ["payPtAnnualRatio(runRows, e.emp_id, ym, e.name, ym)", "payPtAnnualRatio(runRows, e.emp_id, ym)"],
   ["    /* 離職月份早於這個月（2026-12-30）：特休在離職當月結（下面 leavingNow），之後的月份不給額度、不折算。\n"
     + "       原本主檔「在職」還勾著的人，到了週年結算月會冒出一列只有特休折算的薪資。\n"
     + "       只從離職結算上線的月份起（payRules3On_，2026-11），更早的月份重算不變；2026-10 以前離職的人系統沒結過，要補走手動明細。\n"
