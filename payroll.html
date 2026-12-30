@@ -4051,6 +4051,11 @@ function renderPunch(r){
     const t=p.type==='in'?'上班':p.type==='out'?'下班':p.type;
     return `<span class="tag ${bad?'draft':'final'}" style="margin:1px 3px 1px 0">${esc(p.time)} ${esc(t)}${bad?'·未入帳':''}</span>`;
   };
+  const stCell=x=>{
+    const st=x.status_text?`<span class="${/遲到|早退|忘刷/.test(x.status_text)?'bad':''}">${esc(x.status_text)}</span>`:'';
+    const sys=x.punches.some(p=>p.sys&&p.type==='out'&&p.status==='ok');
+    return sys?`${st}${st?' ':''}<span class="tag ft">系統補下班卡</span>`:st||'—';
+  };
   box.innerHTML=sumHtml+`<h2 style="font-size:calc(15px * var(--fz));font-weight:900;margin:4px 0 10px">每日明細</h2><div class="scroll"><table>
     <thead><tr><th>日期</th><th style="text-align:left">姓名</th><th style="text-align:left">打卡事件</th>
       <th>核定時數</th><th style="text-align:left">核定時段</th><th style="text-align:left">狀態</th><th style="text-align:left">核定人</th></tr></thead>
@@ -4059,7 +4064,7 @@ function renderPunch(r){
       <td style="text-align:left;white-space:normal;min-width:230px">${x.punches.length?x.punches.map(pill).join(''):'<span style="color:var(--muted)">無打卡</span>'}</td>
       <td>${x.approved_hours===''?'<span style="color:var(--muted)">未核定</span>':'<b>'+x.approved_hours+'</b> H'}</td>
       <td style="text-align:left">${esc(x.periods||'—')}</td>
-      <td style="text-align:left">${x.status_text?`<span class="${/遲到|早退|忘刷/.test(x.status_text)?'bad':''}">${esc(x.status_text)}</span>`:'—'}</td>
+      <td style="text-align:left">${stCell(x)}</td>
       <td style="text-align:left">${esc(x.manager_name||'—')}</td></tr>`).join('')}</tbody></table></div>
     <div class="hint" style="margin-top:10px">共 ${rows.length} 筆</div>`;
 }
