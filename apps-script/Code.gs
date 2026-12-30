@@ -2537,9 +2537,8 @@ function handleMgrApprove(body) {
     // 不變式（2026-11-26 第六輪，Requests.gs reqLateLeadKeep_）：新規則讓這份送出在缺卡／核定比打卡多判不過、主線判得過 → 這份照主線。每天重算用同一支判斷
     if (lateLead && typeof reqLateLeadKeep_ === 'function'
         && !reqLateLeadKeep_(date, periods, llSegsMs, noPunchBreakWindow(date), lateLeadDayRows_(reqRowsAll, body.emp_id, date), '')) lateLead = false;      // 第十輪：遲到欄一律當空白判（跟營運系統預填當下一樣；主管填的遲到另由綁單第 4 題規則管）
-    statusFor = function (ll, bare) {      // bare＝不看緊接的忘打卡單（跟 statusText 不同＝有用到單子，記 miss_adj）
-      const segs = ll ? llSegsMs : punchWithMs;
-      let st = computeApprovalStatus(periods, bare ? missAdjBare_(segs) : segs,
+    statusFor = function (ll) {
+      let st = computeApprovalStatus(periods, ll ? llSegsMs : punchWithMs,
         unresolved,
         hasTrip,
         noPunchBreakWindow(date),
@@ -2639,7 +2638,7 @@ function handleMgrApprove(body) {
     empIdColText_(approvedSheet);
     appendApprovedRow_(approvedSheet, [date, body.emp_id, roster.name, periodsStr, approvedHours, statusText, actor, enteredAt],
       rawPeriods.length ? dupList : [],
-      rawPeriods.length && typeof reqCleanDiffReason_ === 'function' ? reqCleanDiffReason_(body.diff_reason) : '', docFlags, statusFor && statusFor(lateLead, true) !== statusText ? '1' : '');
+      rawPeriods.length && typeof reqCleanDiffReason_ === 'function' ? reqCleanDiffReason_(body.diff_reason) : '', docFlags);
     replaceLeaveRows(ss, date, String(roster.name), leaves);
     }
     if (mSeq) reqMSeqMark_(date, String(body.emp_id), mSeq);   // A1：寫完才記（寫失敗丟例外就不記）
@@ -2974,14 +2973,6 @@ function markMissAdj_(segs, okRows, date, manualLate, eventRows) {
   });
   return segs;
 }
-/** 同一份打卡段、拿掉緊接忘打卡單的標記＝改之前的算法 */
-function missAdjBare_(segs) { return segs.map(function (x) { return Object.assign({}, x, { missAfter: null, missBefore: null }); }); }
-/** 這列的「第N段無打卡」是不是忘打卡單換來的（申請表讀不到時才問）：核定、重算寫列時，狀態字有用到單子就在 approved 的 miss_adj 欄記 1。
- *  沒有記號但「上班無打卡」跟「下班無打卡」張數不同的也是：不看單子時這兩種一定成對出現（整段沒打、兩段配到同一條打卡都是一次標兩張）。 */
-function missAdjRow_(rec) {
-  const n = function (tail) { return String(rec.status_text || '').split('、').filter(function (x) { return x.slice(-tail.length) === tail; }).length; };
-  return String(rec.miss_adj || '') === '1' || n(SEG_MISS_IN) !== n(SEG_MISS_OUT);
-}
 
 /* ── 主管認定的重複打卡（2026-11-06 Eason）──────────────────────────────
  * 10 分鐘鎖過後同一顆鍵可以再按（例：17:26 上班、17:55 又按上班、21:00 下班），
@@ -3094,9 +3085,9 @@ function applyDupNote_(statusText, list) {
 function docFlagsCarry_(rec) {
   return typeof reqRelaxOn_ === 'function' && reqRelaxOn_('REQ_RELAX_DOC') ? String((rec && rec.doc_flags) || '') : '';
 }
-function appendApprovedRow_(sheet, row8, dupList, diffReason, docFlags, missAdj) {
+function appendApprovedRow_(sheet, row8, dupList, diffReason, docFlags) {
   const hasDup = !!(dupList && dupList.length), reason = String(diffReason || ''), flags = String(docFlags || '');
-  if (!hasDup && !reason && !flags && !missAdj) { sheet.appendRow(row8); return; }   // 沒有認定、沒有原因、沒有先放行的單據不符＝跟以前一模一樣，不碰表頭
+  if (!hasDup && !reason && !flags) { sheet.appendRow(row8); return; }   // 沒有認定、沒有原因、沒有先放行的單據不符＝跟以前一模一樣，不碰表頭
   const lastCol = Math.max(sheet.getLastColumn(), 1);
   const heads = (sheet.getRange(1, 1, 1, lastCol).getValues()[0] || []).map(String);
   const colOf = function (name) {
@@ -3116,7 +3107,6 @@ function appendApprovedRow_(sheet, row8, dupList, diffReason, docFlags, missAdj)
   put('dup_ignore', hasDup ? JSON.stringify(dupList) : '');
   if (reason) put('diff_reason', reason);
   if (flags) put('doc_flags', flags);
-  if (missAdj) put('miss_adj', missAdj);   // 狀態字有用到緊接的忘打卡單（missAdjRow_）；沒用到＝不碰，跟以前一樣
   sheet.appendRow(row);
 }
 
@@ -4274,10 +4264,12 @@ function lateLeadApprAtMap_(approvedRows) {
   return out;
 }
 function recheckReqRows_(ss, cache) {
-  if (cache.rows === undefined) {
-    try { cache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) { cache.rows = null; }
-    // noReq＝申請表讀不到，或整張分頁不見了（reqRows_ 也回空陣列，跟「確認沒有申請」分不出來）
-    try { cache.noReq = typeof reqRows_ === 'function' && (!cache.rows || (!cache.rows.length && !ss.getSheetByName(REQ_SHEET_))); } catch (e) { cache.noReq = true; }
+  // 讀失敗再試一次；還是失敗（或申請分頁不見）＝當作沒有單來算，跟沒有緊接忘打卡單這條規則時一樣。
+  // shortcut: 那晚有緊接單子的列會寫回早退／遲到，之後沒有別的「無打卡」就不會再被挑到、不會自動補回，要主管重新核定；真的常發生再想辦法記住哪些列要補算（approved 不能加欄，會跟 Mac mini 正本對不上）
+  for (let i = 0; cache.rows === undefined && i < 2; i++) {
+    try { cache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) {
+      if (i) { cache.rows = null; console.log('每天重算：申請表讀兩次都失敗，這次當作沒有單：' + e); }
+    }
   }
   return cache.rows;
 }
@@ -4364,32 +4356,20 @@ function recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, 
   const llRows = atData ? lateLeadReqRows_(ss, reqCache, date, periods, atData.segs) : null;
   const llMode = llRows ? lateLeadRecheck_(date, st0, periods, llRows, String(empId), eventRows, apprAt, casArgs.slice(2)) : 'off';
   // 緊接打卡的整段忘打卡單：同 handleMgrApprove，看重算當下已核准的單（之後作廢＝回到早退／遲到）
-  const rq = reqCache || {}, reqRowsNow = recheckReqRows_(ss, rq);
+  const reqRowsNow = recheckReqRows_(ss, reqCache || {});
   [punchWithMs, llSegs].forEach(function (x) { markMissAdj_(x, lateLeadDayRows_(reqRowsNow, empId, date), date, !!manualNote, eventRows); });
-  const segsNow = llMode === 'on' ? llSegs : punchWithMs;
-  const cas = function (segs) { return computeApprovalStatus.apply(null, [periods, segs].concat(casArgs.slice(2)).concat([llMode === 'on'])); };
-  let st = cas(segsNow);
-  const missAdj = cas(missAdjBare_(segsNow)) !== st;
-  // 申請表讀不到（含分頁不見）時，只擋一種列：原狀態的「第N段下班（上班）無打卡」是忘打卡單換來的（missAdjRow_），這次不見了、換成早退（遲到）→ 這次不動，明天再挑到；
-  // 其他列（含整段沒打、後來卡才入帳的）照常更新，跟沒有這條規則時一樣
-  const gone = function (tail, mark) {
-    const now = st.split('、');
-    return now.some(function (x) { return x.indexOf(mark) === 0; })
-      && st0.split('、').some(function (x) { return x.slice(-tail.length) === tail && now.indexOf(x) === -1; });
-  };
-  if (rq.noReq && missAdjRow_(rec) && (gone(SEG_MISS_OUT, '早退') || (!manualNote && gone(SEG_MISS_IN, '遲到')))) return { skip: 'no_requests' };
+  const casNew = [periods, llSegs].concat(casArgs.slice(2));
+  let st = computeApprovalStatus.apply(null, llMode === 'on' ? casNew.concat([true]) : casArgs.concat([false]));
   if (manualNote) {
     const kept = st.split('、').filter(function (x) { return x && x !== '正常' && x.indexOf('遲到') !== 0; });
     kept.push(manualNote);
     st = kept.join('、');
   }
-  const out = {
+  return {
     name: rosterNow ? rosterNow.name : rec.name,
     newStatusText: applyDupNote_(st, dupIgnoreList_(rec.dup_ignore)),
     manual_late: !!manualNote,   // 回填工具用：主管認定過的日子不自動改
   };
-  if (missAdj) out.miss_adj = '1';   // 有用到緊接的忘打卡單才帶（寫進 approved 的 miss_adj 欄）
-  return out;
 }
 
 function recheckPendingApprovalStatuses() {
@@ -4431,13 +4411,13 @@ function recheckPendingApprovalStatuses() {
       if (r.skip === 'no_periods') return;
       checked++;
       if (r.skip) return;
-      if (r.newStatusText === statusText && (r.miss_adj || '') === String(rec.miss_adj || '')) return; // 還是沒打卡，維持原樣，下次再檢查（字一樣、只差 miss_adj 記號也要寫，讀不到申請表那天才分得出來）
+      if (r.newStatusText === statusText) return; // 還是沒打卡，維持原樣，下次再檢查
 
       empIdColText_(approvedSheet);
       appendApprovedRow_(approvedSheet, [
         date, empId, r.name, rec.periods, rec.approved_hours,
         r.newStatusText, String(rec.manager_name || '') + RECHECK_MARK, nowTaipeiIso(),
-      ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec), r.miss_adj);   // 主管填的差異原因要帶到新列；第 4 批先放行的單據不符（doc_flags）開關開才帶
+      ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec));   // 主管填的差異原因要帶到新列；第 4 批先放行的單據不符（doc_flags）開關開才帶
       fixed++;
     });
   });
@@ -4557,7 +4537,7 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
         appendApprovedRow_(approvedSheet, [
           date, empId, r.name, rec.periods, rec.approved_hours,
           r.newStatusText, String(rec.manager_name || '') + RECHECK_MARK, nowTaipeiIso(),
-        ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec), r.miss_adj);
+        ], dupIgnoreList_(rec.dup_ignore), String(rec.diff_reason || ''), docFlagsCarry_(rec));
       }
     });
   }

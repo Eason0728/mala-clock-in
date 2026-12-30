@@ -15,11 +15,13 @@
  *   A6 卡 10:00–14:00、17:00–20:00，單 14:00–17:00 補中間，核定 10:00–20:00：早退360分 → 不早退，標第一段下班無打卡（多出的那段照列）
  *   A7 跨夜 22:00–23:30 的卡，單 23:30–02:00，核定 22:00–02:00：早退150分（跨午夜的核定時段不套，同 12/24；2026-12-31 外部審查第二輪 B2 起，原本是「第一段下班無打卡」）
  *   ⑤ 核定時段要在當天 06:00～24:00 之內、起頭那張卡要在核定時段之內，才套；重疊檢查連前後一天的打卡一起看。
- *   ⑥ 有用到單子的核定列在 approved 的 miss_adj 欄記 1；申請表讀不到（或分頁不見）那天，只有這種列不改回早退／遲到，其他列照改之前更新。
+ *   ⑥ 申請表讀不到（重試一次還是失敗）或申請分頁不見那晚，每天重算當作沒有單來算＝跟改之前逐列相同。
+ *      已知限制：那晚有緊接單子的列會寫回早退／遲到，之後不會自動補回，要主管重新核定（不在 approved 加記號欄：會跟 Mac mini 正本對不上）。
  *   ④ 主管認定遲到分鐘的日子：遲到那側照改之前（不多一天忘刷）；早退那側照新規則。
  * 名字、工號一律假的。 */
 'use strict';
 const { make, T, check, done } = require('./helpers/gs-sandbox');
+const fs = require('fs'), path = require('path'), DIR = path.join(process.env.GS_ROOT || path.join(__dirname, '..'), 'apps-script'), GS = fs.readdirSync(DIR).filter((f) => /\.gs$/.test(f)).map((f) => ({ f, src: fs.readFileSync(path.join(DIR, f), 'utf8') }));
 const D = '2026-12-10', ME = { emp_id: 'E01', name: '測試一', key: 'K1', device_id: 'D1', active: 'TRUE' };
 const P = (s) => s.split(',').map((x) => ({ start: x.split('-')[0], end: x.split('-')[1] }));
 const segsEv = (s) => [].concat(...s.split(',').map((x) => { const [a, b] = x.split('-'); return [].concat(a ? [[a, 'in']] : [], b ? [[b, 'out']] : []); }));
@@ -95,12 +97,13 @@ console.log('════ 四、真的核定 → 每天重算 → 薪資 ══�
   check('F2', '薪資 payCollect：忘刷 1 天（本店、支援店都是 1 張）、早退 0、遲到 0', pay(m), { forget_day: 1, cards: 1, xsup: 1, early: 0, late: 0 });
   m.setNow('2026-12-12T05:00:00');
   check('F3', '每天重算：同一個結果，不多寫列', [m.sb.recheckPendingApprovalStatuses().fixed, m.approved().length], [0, 1]);
-  const keep = m.run('reqRows_');
-  m.run('reqRows_ = function () { throw new Error("讀不到"); };');
-  check('F4', '每天重算讀不到申請表：這筆不動（不會改回早退）', [m.sb.recheckPendingApprovalStatuses().fixed, m.approved().length], [0, 1]);
-  m.sb.__keep = keep; m.run('reqRows_ = __keep;');
   const rq = m.self.sh.requests.values; rq[1][rq[0].indexOf('status')] = 'voided';
   check('F5', '單子事後作廢 → 每天重算改回早退75分', [m.sb.recheckPendingApprovalStatuses().fixed, m.approved()[1][5]], [1, EARLY]);
+}
+{
+  const m = env(CARD, [both('18:45', '20:00')], { payroll: true }); approve(m, PER);
+  m.setNow('2026-12-12T05:00:00'); m.run('reqRows_ = function () { throw new Error("讀不到"); };');
+  check('F4', '（已知限制）每天重算讀不到申請表：當作沒有單，寫回早退75分＝改之前的結果', [m.sb.recheckPendingApprovalStatuses().fixed, m.approved()[1][5]], [1, EARLY]);
 }
 {
   const m = env('12:00-18:00', [both('10:00', '12:00')], { payroll: true });
@@ -136,7 +139,7 @@ console.log('════ 五、外部審查第一輪（重現輸入；除了特
   const re = (st0) => recheck(m, st0, '10:00-18:00');
   check('B3a', '申請表讀不到、原狀態「上班中」：照常更新成早退60分', re('上班中').newStatusText, '早退60分');
   check('B3b', '申請表讀不到、原狀態「下班忘刷卡」「該段無打卡」「上班無打卡」：照常更新', ['下班忘刷卡', '該段無打卡', '第一段上班無打卡'].map((x) => re(x).newStatusText), ['早退60分', '早退60分', '早退60分']);
-  check('B3c', '申請表讀不到、原狀態「第一段下班無打卡」：可能是單子換來的，這次不動', re('第一段下班無打卡'), { skip: 'no_requests' });
+  check('B3c', '申請表讀不到、原狀態「第一段下班無打卡」：也照常更新（當作沒有單，2026-12-31 起）', re('第一段下班無打卡').newStatusText, '早退60分');
 }
 {
   // 一天累計 15 分鐘（主管 2026-12-30，比照 12/24）：忘打卡單用到的空檔＋班中間離開的空檔，合計超過 15 分 → 這天有空檔的單都不套、照改之前
@@ -182,7 +185,7 @@ console.log('════ 六、外部審查第二輪（2026-12-31；數字寫�
   /** 已核定列（原狀態自己給）→ 真的每天重算 → 薪資 */
   const night = (cards, slips, per, st0, opt) => { const m = env(cards, slips.map((x) => both(...x.split('-'))), { payroll: true }); setRow(m, per, st0, opt && opt.row); if (opt && opt.before) opt.before(m); m.sb.recheckPendingApprovalStatuses(); return m; };
   const broken = (m) => m.run('reqRows_ = function () { throw new Error("讀不到"); };');
-  const gone = (m) => { m.__rq = m.self.sh.requests; delete m.self.sh.requests; };
+  const gone = (m) => { m.__rq = m.self.sh.requests; delete m.self.sh.requests; }, back = (m) => { m.self.sh.requests = m.__rq; };
 
   console.log('── B1 起頭那張卡在班外 ──');
   check('R2-B1a', '只有下班卡 09:40、單 09:45–10:00、核定 10–12（單子整張在班首以前）', got(night('-09:40', ['09:45-10:00'], '10:00-12:00', '該段無打卡')), ['早退140分、上班忘刷卡', 0, 140, 1]);
@@ -207,36 +210,24 @@ console.log('════ 六、外部審查第二輪（2026-12-31；數字寫�
   check('R2-B3a', '沒有任何單、原本整段沒卡、卡後來入帳：照改之前更新', got(night('10:00-13:00,14:30-17:00', [], PER2, NONE, { before: broken })), ['早退60分', 0, 60, 0]);
   check('R2-B3b', '同上、兩側都差：照改之前更新', got(night('11:00-13:00,14:30-17:00', [], PER2, NONE, { before: broken })), ['遲到60分、早退60分', 60, 60, 0]);
   check('R2-B3c', '同一段打卡配到兩段核定（第一段下班、第二段上班）、中間的卡後來入帳：照改之前更新', got(night('10:00-13:00,15:00-17:00', [], PER2, '第一段下班無打卡、第二段上班無打卡', { before: broken })), ['早退60分、遲到30分', 30, 60, 0]);
-  // 真的有單：字跟 R2-B3b 一模一樣，靠 approved 的 miss_adj 分得出來
-  const m = env('11:00-13:00,14:30-17:00', [both('10:00', '11:00'), both('13:00', '14:00')], { payroll: true });
-  check('R2-B3d', '兩側都有單：核定寫同一串字、多記 miss_adj', [approve(m, PER2).ok, got(m), last(m).miss_adj], [true, [NONE, 0, 0, 1], '1']);
-  m.setNow('2026-12-12T05:00:00'); m.sb.__keep = m.run('reqRows_'); broken(m);
-  check('R2-B3e', '每天重算讀不到申請表：這列不動', [m.sb.recheckPendingApprovalStatuses().fixed, got(m)], [0, [NONE, 0, 0, 1]]);
-  m.run('reqRows_ = __keep;');
-  check('R2-B3f', '讀得到了：還是同一個結果、不多寫列', [m.sb.recheckPendingApprovalStatuses().fixed, m.approved().length], [0, 1]);
-  const rq = m.self.sh.requests.values; rq.slice(1).forEach((r) => { r[rq[0].indexOf('status')] = 'voided'; });
-  check('R2-B3g', '單子作廢：改回遲到早退、新列沒有記號', [m.sb.recheckPendingApprovalStatuses().fixed, got(m), last(m).miss_adj || ''], [1, ['遲到60分、早退60分', 60, 60, 0], '']);
-  const n = night('11:00-13:00,14:30-17:00', ['10:00-11:00', '13:00-14:00'], PER2, NONE);
-  check('R2-B3h', '原本是整段沒卡（沒記號）、卡跟單後來都有了：字沒變也補上記號，之後讀不到申請表才不會改回早退', [got(n), last(n).miss_adj, (broken(n), n.sb.recheckPendingApprovalStatuses().fixed), got(n)], [[NONE, 0, 0, 1], '1', 0, [NONE, 0, 0, 1]]);
-  const p = env('10:00-17:00', [], { payroll: true });
-  check('R2-B3i', '沒有單的核定：approved 不多欄', [approve(p, '10:00-17:00').ok, p.self.getSheetByName('approved').values[0].indexOf('miss_adj')], [true, -1]);
-  // 沒有記號的舊列靠「上班、下班無打卡張數不同」認：前提是不看單子時兩種一定一樣多。亂數驗這個前提
-  let sd = 5, odd = 0, seen = 0; const R = (a, b) => { sd = (sd * 48271) % 2147483647; return a + (sd % (b - a + 1)); };
-  const C = (x) => m.sb.hmToMs(D, '00:00') + x * 60000, cnt = (st, w) => st.split('段' + w + '無打卡').length;
-  for (let i = 0; i < 6000; i++) {
-    const cut = (k, t0) => { const o = []; let t = t0; for (let j = 0; j < k; j++) { const s = t + R(0, 6) * 15, e = s + R(2, 16) * 15; o.push([s, e]); t = e; } return o; };
-    const cards = cut(R(1, 4), 480).map(([a, b]) => { const x = R(0, 9); return { inMs: x === 0 ? null : C(a), outMs: x === 1 ? null : C(b) }; }), per = cut(R(1, 4), 480).map(([a, b]) => ({ startMs: C(a), endMs: C(b) }));
-    const st = m.sb.computeApprovalStatus(per, cards, false, false, R(0, 1) ? { startMs: C(720), endMs: C(780) } : null, R(0, 3) === 0, R(0, 1) === 1);
-    if (/段..無打卡/.test(st)) seen++;
-    if (cnt(st, '上班') !== cnt(st, '下班')) odd++;
-  }
-  check('R2-B3j', '前提：不看單子時，上班無打卡跟下班無打卡一定一樣多（6,000 組）', [odd, seen > 1000], [0, true]);
+  // 已知限制：真的有單的列，讀不到那晚寫回改之前的結果；字只剩「早退60分」，隔天讀得到了也不會再被挑到（每天重算只挑有無打卡／忘刷卡／上班中的列），要主管重新核定
+  const m = env('10:00-17:00', [both('17:00', '18:00')], { payroll: true }), ok = approve(m, '10:00-18:00', { diff_reason: '忘打卡單補' }).ok, first = got(m);
+  m.setNow('2026-12-12T05:00:00'); m.sb.__keep = m.run('reqRows_'); broken(m); m.sb.recheckPendingApprovalStatuses();
+  check('R2-B3d', '（已知限制）有單、讀表失敗那晚：結果等於改之前（早退 60、忘刷 0）', [ok, first, got(m)], [true, ['第一段下班無打卡', 0, 0, 1], ['早退60分', 0, 60, 0]]);
+  m.run('reqRows_ = __keep;'); m.setNow('2026-12-13T05:00:00');
+  check('R2-B3e', '（已知限制）隔天讀得到了：不自動補回；主管重新核定才回到不算早退、忘刷 1 天',
+    [m.sb.recheckPendingApprovalStatuses(), got(m), approve(m, '10:00-18:00', { diff_reason: '忘打卡單補' }).ok, got(m)], [{ checked: 0, fixed: 0 }, ['早退60分', 0, 60, 0], true, ['第一段下班無打卡', 0, 0, 1]]);
+  const n = night('10:00-17:00', ['17:00-18:00'], '10:00-18:00', '該段無打卡', { before: (x) => { x.sb.__keep = x.run('reqRows_'); x.run('var __n = 0; reqRows_ = function (ss) { if (!__n++) throw new Error("第一次讀失敗"); return __keep(ss); };'); } });
+  check('R2-B3f', '第一次讀失敗、重試成功：跟一直讀得到一樣', got(n), ['第一段下班無打卡', 0, 0, 1]);
+  // approved 一欄都不能多（多一欄，Mac mini 正本會把所有舊列判成有人手改）：有用到單子的核定、重算寫列之後，表頭還是主線那 10 欄
+  const HEAD = ['date', 'emp_id', 'name', 'periods', 'approved_hours', 'status_text', 'manager_name', 'entered_at', 'dup_ignore', 'diff_reason'], v = (x) => x.self.getSheetByName('approved').values;
+  check('R2-B3g', 'approved 表頭跟主線相同、每列不超過 10 格；程式裡沒有記號欄', [v(m)[0], v(n)[0], v(m).concat(v(n)).every((x) => x.length <= HEAD.length), m.run('JSON.stringify(APPROVED_HEADERS)'), GS.filter((x) => /miss_adj/.test(x.src)).map((x) => x.f)], [HEAD, HEAD, true, JSON.stringify(HEAD), []]);
 
   console.log('── M2 申請分頁不見 ──');
   const g = night('10:00-17:00', ['17:00-18:00'], '10:00-18:00', '第一段下班無打卡', { before: gone });
-  check('R2-M2a', '分頁不見那次：不寫入', [g.approved().length, got(g)], [1, ['第一段下班無打卡', 0, 0, 1]]);
-  g.self.sh.requests = g.__rq; g.sb.recheckPendingApprovalStatuses();
-  check('R2-M2b', '分頁回來再重算：還挑得到、結果跟一直讀得到一樣', got(g), ['第一段下班無打卡', 0, 0, 1]);
+  check('R2-M2a', '（已知限制）有單、分頁不見那晚：等於改之前', got(g), ['早退60分', 0, 60, 0]);
+  back(g);
+  check('R2-M2b', '（已知限制）分頁回來再重算：不會再被挑到＝等於改之前', [g.sb.recheckPendingApprovalStatuses(), got(g)], [{ checked: 0, fixed: 0 }, ['早退60分', 0, 60, 0]]);
   check('R2-M2c', '分頁不見、整段沒卡的人卡後來入帳：照改之前更新', got(night('10:00-13:00,14:30-17:00', [], PER2, NONE, { before: gone })), ['早退60分', 0, 60, 0]);
   check('R2-M2d', '分頁在、裡面沒有單＝確認沒有申請：照常更新', got(night('10:00-17:00', [], '10:00-18:00', '第一段下班無打卡')), ['早退60分', 0, 60, 0]);
 
