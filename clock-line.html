@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>鼎兆元打卡</title>
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32-mzt.png">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link id="leafletCss" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" media="print" onload="this.media='all';this.dataset.ok=1">
 <!--
   LINE 單一打卡入口（v3 畫面，2026-10-08 Eason 指定：仿傳統打卡 App——日期、大時鐘、地圖、店家、班別、上班／下班兩顆鍵）
   官方帳號「鼎兆元打卡」選單「打卡」打開這頁（LIFF 2011292256-QFXEwFh4，Tall）。
@@ -178,7 +178,7 @@
     <div class="date" id="date">—</div>
     <div class="clock" id="clock">--:--</div>
     <div id="map"></div>
-    <div class="store"><span id="storeName">定位中…</span><span class="who" id="who"></span></div>
+    <div class="store"><span id="storeName">LINE 登入中…</span><span class="who" id="who"></span></div>
     <div class="shift" id="shift">上班時間 -- / 下班時間 --</div>
     <div class="today" id="today"></div>
 
@@ -199,6 +199,7 @@
     <div class="msg" id="msg"></div>
     <div class="hint" id="hint"></div>
     <button class="ghost" id="btnRetry" type="button" hidden>重新定位</button>
+    <button class="ghost" id="btnReload" type="button" hidden>重新載入</button>
     <button class="ghost" id="btnHelp" type="button" hidden>看排除步驟</button>
     <button class="ghost" id="btnMissReq" type="button" hidden>申請補登</button>
     <div class="ot-hint" id="otHint" hidden></div>
@@ -218,7 +219,7 @@
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script id="leafletJs" async src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="clock-line-core.js"></script>
 <script src="req-line.js"></script>
 <script src="sched-line.js"></script>
@@ -304,20 +305,29 @@
   }
 
   /* ── 地圖（OpenStreetMap，不需要金鑰）── */
-  var map = null, meMarker = null, storeCircle = null;
+  // 地圖只是輔助，cdnjs 不回應不能擋打卡（2026-12-30）：JS 用 async、CSS 先掛 media=print，兩個都到了才畫（少了 CSS 圖磚會蓋到按鍵）。
+  // 還沒畫出來時記住最後一次的位置／店家，畫的時候補上；永遠載不到＝地圖留灰。
+  var map = null, meMarker = null, storeCircle = null, mapWanted = false, mapMe = null, mapStore = null;
   function initMap() {
-    if (!window.L) return;
+    mapWanted = true;
+    if (map || !window.L || !$('leafletCss').dataset.ok) return;
     map = L.map('map', { zoomControl: false, attributionControl: true }).setView([24.7863, 121.0157], 15);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
+    if (mapMe) showMe(mapMe[0], mapMe[1]);
+    if (mapStore) showStore(mapStore);
   }
+  ['leafletCss', 'leafletJs'].forEach(function (id) { $(id).addEventListener('load', function () { if (mapWanted) initMap(); }); });
   function showMe(lat, lng) {
+    mapMe = [lat, lng];
     if (!map) return;
     if (!meMarker) meMarker = L.circleMarker([lat, lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#d93025', fillOpacity: 1 }).addTo(map);
     else meMarker.setLatLng([lat, lng]);
     if (!storeCircle) map.setView([lat, lng], 17);
   }
   function showStore(st) {
-    if (!map || !st || typeof st.lat !== 'number') return;
+    if (!st || typeof st.lat !== 'number') return;
+    mapStore = st;
+    if (!map) return;
     if (storeCircle) map.removeLayer(storeCircle);
     storeCircle = L.circle([st.lat, st.lng], { radius: st.radius_m, color: '#2a6b5e', weight: 2, fillOpacity: 0.12 }).addTo(map);
     if (meMarker) map.fitBounds(L.featureGroup([meMarker, storeCircle]).getBounds(), { padding: [24, 24], maxZoom: 18 });
@@ -361,6 +371,7 @@
   }
 
   /* ── LINE 身分 ── */
+  /* 回傳：'ok'＝登入好了／'sdk'＝LINE 的元件沒載到／'init'＝登入被拒絕／'out'＝沒登入（外部瀏覽器，轉去登入頁） */
   function initLiff() {
     if (isLocalHost && qs('mock_uid')) {
       var uid = qs('mock_uid');
@@ -368,7 +379,7 @@
         getIDToken: function () { return 'MOCK_ID_TOKEN_' + uid; }, getDecodedIDToken: function () { return { sub: uid }; }, login: function () {}, isInClient: function () { return !!qs('in_client'); },
         sendMessages: function (m) { window.__sent = (window.__sent || []).concat(m); return Promise.resolve(); },
         closeWindow: function () { window.__closed = true; } };
-      return Promise.resolve(true);
+      return Promise.resolve('ok');
     }
     return new Promise(function (resolve) {
       var s = document.createElement('script');
@@ -376,14 +387,23 @@
       s.onload = function () { resolve(true); };
       s.onerror = function () { resolve(false); };
       document.head.appendChild(s);
-    }).then(function (ok) {
-      if (!ok) return false;
+    }).then(function (loaded) {
+      if (!loaded || !window.liff) return 'sdk';
       return liff.init({ liffId: LIFF_ID }).then(function () {
-        if (!liff.isLoggedIn()) { liff.login(); return false; }
-        return true;
-      }, function () { return false; });
+        if (!liff.isLoggedIn()) { liff.login(); return 'out'; }
+        return 'ok';
+      }).catch(function () { return 'init'; });
     });
   }
+  function inLineApp() {
+    try { if (window.liff && liff.isInClient && liff.isInClient()) return true; } catch (e) { /* 還沒初始化好：看瀏覽器標示 */ }
+    return /\bLine\//.test(navigator.userAgent);
+  }
+  /* LINE 登入卡住要講（2026-12-30：4G 訊號弱的同仁，畫面停在「定位中…」、兩鍵灰、沒有任何字）。
+     SDK 載入＋liff.init 合計 LOGIN_SLOW_MS 還沒好 → 提示換網路、給「重新載入」；LOGIN_STUCK_MS → 改說關掉重開。
+     之後才登入成功就收掉提示照常走，不自動重整。「重新載入」不可以沿用「重新定位」（那顆會在沒登入時跑 start()）。 */
+  var LOGIN_SLOW_MS = (isLocalHost && +qs('login_slow_ms')) || 8000;
+  var LOGIN_STUCK_MS = (isLocalHost && +qs('login_stuck_ms')) || 20000;
 
   /* ── 定位：開頁就持續追蹤，送出時用手上最好的那筆（合格＝誤差 ≤40m 且 30 秒內；合格的一律勝過不合格的）── */
   var GOOD_ACC = 40, STALE_MS = 30000, lastFix = null, watchId = null;
@@ -1307,6 +1327,7 @@
   $('btnIn').addEventListener('click', function () { punch('in'); });
   $('btnOut').addEventListener('click', function () { punch('out'); });
   $('btnRetry').addEventListener('click', function () { $('btnRetry').hidden = true; start(); });
+  $('btnReload').addEventListener('click', function () { location.reload(); });
   $('btnHelp').addEventListener('click', sendHelp);
 
   function start() {
@@ -1348,9 +1369,23 @@
   if (flagOn('geo_early', GEO_EARLY) && !param('qr') && param('view') !== 'req' && param('view') !== 'sched') {
     geoEarly = startGeo(); geoEarly.catch(function () {});   // 失敗留給 start() 接（那裡會顯示原因）；這裡只是避免「沒人接的錯誤」
   }
-  initLiff().then(function (ok) {
-    if (!ok) { geoEarly = null; if (watchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(watchId); watchId = null; }
-      initMap(); say('請從 LINE 官方帳號「鼎兆元打卡」的選單打開這一頁。', 'warn'); return; }
+  var loginTimers = [
+    setTimeout(function () {
+      say('LINE 登入較慢，請稍候…', 'warn', '網路不穩時，可以換 Wi‑Fi 或改用行動網路，再按「重新載入」。');
+      $('btnReload').hidden = false;
+    }, LOGIN_SLOW_MS),
+    setTimeout(function () { say('LINE 登入沒有回應', 'warn', '請關掉這頁，從選單按「打卡」重開；一直這樣請告知主管。'); }, LOGIN_STUCK_MS)];
+  initLiff().then(function (result) {
+    loginTimers.forEach(clearTimeout);
+    $('btnReload').hidden = true;
+    if (result !== 'ok') { geoEarly = null; if (watchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+      initMap(); $('storeName').textContent = '尚未登入';
+      if (result === 'sdk') { say('連線失敗，LINE 登入沒有載入', 'warn', '請檢查網路（可換 Wi‑Fi 或行動網路），再按「重新載入」。'); $('btnReload').hidden = false; }
+      else if (result === 'init' && inLineApp()) { say('LINE 登入失敗', 'warn', '請按「重新載入」再試一次；一直這樣請告知主管。'); $('btnReload').hidden = false; }
+      else say('請從 LINE 官方帳號「鼎兆元打卡」的選單打開這一頁。', 'warn');
+      return; }
+    say('', '', '');   // 收掉「登入較慢」的字（申請、班表頁不會再經過 start()）
+    $('storeName').textContent = '定位中…';
     om.liff = tmNow();
     if (param('view') === 'req') { showReq({ tab: param('tab'), date: param('date'), miss: param('miss') }); return; }
     if (param('view') === 'sched') { $('punchCard').hidden = true; window.SchedLine.open(); return; }   // 出勤班表（2026-10-10）

@@ -4,6 +4,7 @@
  *      鎖完不重讀的畫面要換成鎖定回應帶的 run_ver，不然第一次匯出、列印會被誤擋。
  *   ② 沿用清單跟畫面不同（carry_confirm）要再按一次確定時，特休折算的確認框不重問。
  *   ③ 草稿列的 ot_info 同時有 annual_check 與 carry：名稱不寫進 ot_info、管理端讀得回兩樣、同仁端不帶提醒。
+ *   ④ 確認後自動再鎖的那一次在前端檢查被擋回 →「已經確認過」的記號不能留下來，下一次按鎖定照樣問特休折算。
  * 用法：node tests/custom-carry-r7.test.js
  */
 'use strict';
@@ -79,6 +80,36 @@ async function page(s) {
     p.CARRY = null;   // 畫面沒有沿用清單 → 後端回 carry_confirm，確認後再送一次
     await p.toggleLock();
     eq([asked.filter((t) => /特休折算/.test(t)).length, s.__DATA.run.some((r) => r.ym === '2026-12' && r.status === 'final'), asked.length], [1, true, 2], '② 特休確認 1 次＋沿用清單 1 次，最後鎖定成功');
+  }
+  console.log('── ④ 再鎖那一次被前端擋回，下一次照樣問特休折算 ──');
+  /* first＝第一次送出鎖定後要人確認的原因；block／unblock＝在那個確認框按確定的同時，讓再鎖那一次被某一關擋回 */
+  const blocked = async (first, block, unblock) => {
+    const s = world(); const { p, asked } = await page(s); await p.doCalc();
+    const sent = [], post0 = p.post;
+    p.post = async (a, b) => {
+      if (a !== 'payroll_finalize') return post0(a, b);
+      sent.push(J(b));
+      if (first === 'health_changed' && sent.length === 1) return { ok: false, error: 'health_changed', sig: 'H1', message: '健保變動' };
+      return post0(a, b);
+    };
+    if (first === 'carry_confirm') p.CARRY = null;
+    const trigger = first === 'carry_confirm' ? /沿用/ : /健保變動/;
+    let armed = true;
+    p.confirm = (t) => { asked.push(String(t)); if (armed && !/特休折算/.test(t) && trigger.test(t)) { armed = false; block(p); } return true; };
+    if (first === 'health_changed') p.CARRY = Object.assign({}, p.CARRY, { list: [] });   // 不跳沿用清單，只走健保那一路
+    await p.toggleLock();
+    const before = [sent.length, asked.filter((t) => /特休折算/.test(t)).length, armed];
+    unblock(p); asked.length = 0;
+    await p.toggleLock();
+    return [before, asked.filter((t) => /特休折算/.test(t)).length];
+  };
+  const CASES = [
+    ['沿用清單', 'carry_confirm', '沿用值過期', (p) => { p.CARRY_STALE = true; }, (p) => { p.CARRY_STALE = false; }],
+    ['沿用清單', 'carry_confirm', '月資料正在讀', (p) => { p.LOAD_INFLIGHT = { key: 'x' }; }, (p) => { p.LOAD_INFLIGHT = null; }],
+    ['健保變動', 'health_changed', '存過還沒重算', (p) => { p.CALC_STALE = true; }, (p) => { p.CALC_STALE = false; }],
+  ];
+  for (const [name, first, why, block, unblock] of CASES) {
+    eq(await blocked(first, block, unblock), [[1, 1, false], 1], '④ ' + name + '確認後再鎖被擋（' + why + '）→ 下一次鎖定仍問特休折算');
   }
   finished = true;
   console.log('\n通過 ' + pass + '、失敗 ' + fail);

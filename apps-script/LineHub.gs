@@ -2143,8 +2143,36 @@ function lineHubFtOf_(userId) {
     return payFtOfMe_(pk.me, pk.store);   // is_full_time 空白、雙店主檔說法不一＝null（不擋）
   } catch (e) { return null; }
 }
-/** 假別額度＋本月補休帳（line_hub_req_init 與 line_hub_req_quota 共用）。comp 一定有值（算不出來＝known:false）。 */
-function lineHubReqQuota_(userId) {
+/** 特休資格（可以請特休的第一天）看哪一筆薪資主檔（2026-12-30；同一支 LINE 可能綁正職、計時兩個身分，不能拿別家的來擋）：
+ *  at＝{store 送單那家的薪資店碼, me 那家名冊上綁這支 LINE 的那一列} → 照送單那家店＋工號；支援帳號（有 src_emp_id）看原單位（同 reqHolFtOfRow_）。
+ *  沒有 at（申請頁開頁、還沒換版的店）或那家沒有使用中的主檔 → 看這支 LINE 的薪資身分（使用中的優先）：日期都一樣才算數，不一樣＝不知道（null，不擋）；不挑第一筆，跟門市排序無關。
+ *  回 {from, half} 或 null。 */
+function lineHubAnnualOf_(userId, at) {
+  var look = function (st, emp, name) {
+    var m = payAnnualMaster_(st, emp);
+    if (!m || !lineHubPaySameName_(m.name, name)) return null;   // 同店同工號但姓名不同＝工號後來給了別人
+    return { on: String(m.active).toLowerCase() === 'true', from: payAnnualFromOf_(st, emp) || '', half: payAnnualPtHalfOf_(st, emp) };
+  };
+  if (at && at.me) {
+    var src = String(at.me.src_emp_id || '').trim(), home = String(at.me.src_store || '').trim();
+    var own = src && !home ? null : look(reqHolStore_(src ? home : at.store), src || at.me.emp_id, at.me.name);
+    if (own && own.on) return own;
+  }
+  var pk = lineHubPayPick_(userId);
+  var all = (pk ? [pk].concat(pk.ids || []) : []).map(function (h) { return look(h.store, h.me.emp_id, h.me.name); }).filter(function (x) { return x; });
+  if (all.some(function (x) { return x.on; })) all = all.filter(function (x) { return x.on; });
+  return all.length && all.every(function (x) { return x.from === all[0].from && x.half === all[0].half; }) ? all[0] : null;
+}
+/** 別家店帶來的送單店碼＋工號：那家名冊上要真的是這支 LINE 綁的在職帳號才算（同 lineHubHolFt_），不是＝null（當沒帶）。 */
+function lineHubAnnualAt_(userId, store, empId) {
+  if (!store || !empId) return null;
+  var st = reqHolStore_(store), rows = payClockRead(st, 'roster').filter(function (r) {
+    return r.line_user_id && String(r.line_user_id) === String(userId) && lineHubActive_(r) && String(r.emp_id) === String(empId);
+  });
+  return rows.length === 1 ? { store: st, me: rows[0] } : null;
+}
+/** 假別額度＋本月補休帳（line_hub_req_init 與 line_hub_req_quota 共用）。comp 一定有值（算不出來＝known:false）。at＝特休資格看哪個身分（lineHubAnnualOf_）；額度、補休帳不看它。 */
+function lineHubReqQuota_(userId, at) {
   var quota = [], comp = { allowed: false, known: false, ot_h: 0, used_h: 0, balance_h: 0 };
   try {
     var j = lineHubPayslipFor_(userId);
@@ -2159,22 +2187,29 @@ function lineHubReqQuota_(userId) {
     if (c && c.allowed) comp = { allowed: true, known: true, ot_h: Number(c.ot_h) || 0, used_h: Number(c.used_h) || 0, balance_h: Number(c.balance_h) || 0, ym: String(c.ym || '') };
     else if (c && c.known !== false) comp.known = true;
   } catch (e) { /* 算不出來＝known:false，照樣列補休，交給主管 */ }
-  /* 到職滿六個月那天（1113 紅燈 d3）：之前不能請特休；查不到＝''（不擋） */
-  var annualFrom = '';
+  /* 到職滿六個月那天（1113 紅燈 d3）；計時＝第一個可發放年度的起算日（2027/1/1 起；滿六個月那天另放 annual_pt_half）：之前不能請特休；查不到＝''（不擋） */
+  var annualFrom = '', ptHalf = '';
   try {
-    var pk = lineHubPayPick_(userId);
-    if (pk && typeof payAnnualFromOf_ === 'function') annualFrom = payAnnualFromOf_(pk.store, pk.me.emp_id) || '';
+    var an = typeof payAnnualFromOf_ === 'function' ? lineHubAnnualOf_(userId, at) : null;
+    if (an) { annualFrom = an.from; ptHalf = an.half; }
   } catch (e) { annualFrom = ''; }
-  return { quota: quota, comp: comp, annual_from: annualFrom, ft: lineHubFtOf_(userId) };
+  var out = { quota: quota, comp: comp, annual_from: annualFrom, ft: lineHubFtOf_(userId) };
+  if (ptHalf) out.annual_pt_half = ptHalf;   // 計時才帶
+  return out;
 }
-/** {action:'line_hub_req_quota', id_token} → {ok, quota, comp}（2026-11-06）：申請頁表單先出來，這支晚一點補上額度與補休帳。 */
+/** {action:'line_hub_req_quota', id_token} → {ok, quota, comp}（2026-11-06）：申請頁表單先出來，這支晚一點補上額度與補休帳。
+ *  別家店送特休單另帶 store（薪資店碼）、emp_id：annual_from 看那個身分（lineHubAnnualAt_ 驗過才用）。 */
 function handleLineHubReqQuota_(body) {
   var userId = verifyLineIdToken_(body.id_token);
   if (!userId) return { ok: false, error: 'invalid_id_token' };
   if (lineHubThrottled_('rqq', userId, 20, 60)) return { ok: false, error: 'too_many' };
   if (!lineHubMineFast_(userId, false).length) return { ok: false, error: 'not_bound' };
-  var qc = lineHubReqQuota_(userId);
-  return { ok: true, quota: lineHubQuotaOut_(qc.quota), comp: qc.comp, annual_from: qc.annual_from || '', ft: qc.ft === true || qc.ft === false ? qc.ft : null };
+  var at = null;
+  try { at = lineHubAnnualAt_(userId, body.store, body.emp_id); } catch (e) { at = null; }   // 那家名冊讀不到＝當沒帶
+  var qc = lineHubReqQuota_(userId, at);
+  var res = { ok: true, quota: lineHubQuotaOut_(qc.quota), comp: qc.comp, annual_from: qc.annual_from || '', ft: qc.ft === true || qc.ft === false ? qc.ft : null };
+  if (qc.annual_pt_half) res.annual_pt_half = qc.annual_pt_half;   // 計時才帶（各店擋特休用）
+  return res;
 }
 
 /** {action:'line_hub_hol_leave', store, date, id_token｜mgr_key＋emp_id＋name（支援帳號另帶 src_store）}
