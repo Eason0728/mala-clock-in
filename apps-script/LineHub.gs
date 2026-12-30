@@ -2018,7 +2018,7 @@ function lineHubBulletinFor_(userId) {
 
 /* ══ 打卡回覆提醒開通管理系統（2026-11-06 Eason：每次打卡都提醒，直到開通）══
  * 管理系統 Mac mini（dzy-minikit apps/dzy-platform/jobs.js pushLineRemind）每 15 分鐘把「在職、還沒開通」的同仁整包送來：
- *   { svc_key, v:1, at, map:{ <line_h>: { e:'DZY023', s:'open'|'wait' } } }，存 CacheService；機器人回覆「打卡」時只讀這包。
+ *   { svc_key, v:1, at, map:{ <line_h>: { e:'DZY823', s:'open'|'wait' } } }，存 CacheService；機器人回覆「打卡」時只讀這包。
  * 對人鍵＝HMAC-SHA256(LINE_MAP_KEY, LINE userId)（SvcStaff.gs svcLineHash_，與 svc_roster 的 line_h 同一把、同一個算法）；這裡不存姓名。
  * open＝還沒開通／被退回（給「開通管理系統」按鈕）；wait＝已送出等主管審核（只說明、不給按鈕）。
  * 資料超過 3 小時沒更新就不提醒（mini 停了不拿舊資料催已開通的人）。任何錯誤一律不提醒，絕不影響打卡回覆。

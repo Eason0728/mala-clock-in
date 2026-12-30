@@ -1659,7 +1659,7 @@ function reqEmpListProp_(name) {
 }
 function reqInList_(map, id) { return !!(map && (map[REQ_ALL_] || map[id])); }
 function reqDeptEmps_() { return reqEmpListProp_('REQ_DEPT_EMPS'); }
-/* 不算本店支援的人（2026-10-29 Eason：財務部一位同仁固定在央廚上班，不算支援、薪水算總部）：
+/* 不算本店支援的人（2026-10-29 Eason：固定在別單位上班的部門同仁，不算支援、薪水算原單位）：
    工時與申請都由所屬部門在管理系統核（管理系統 allow_acting＋acting_name 放行），本店值班核定頁看不到、核不了。
    名單＝Script Property REQ_HOME_EMPS（JSON 陣列的本店 emp_id），手動設；緊急關＝刪屬性。申請部分自動算進部門同仁。 */
 var REQ_LIST_BAD_MSG_ = '本店的部門同仁名單讀不到，暫時不能在這裡核定，請通知系統管理者（指令碼屬性 REQ_HOME_EMPS／REQ_DEPT_EMPS）';
@@ -2348,7 +2348,7 @@ function finalOrphanScan_(ss, from, to) {
   (ash ? readSheetAsObjects(ash).rows : []).forEach(function (x) {
     var d = normCellDate(x.date); if (d < from || d > to) return;
     var o = day(d, String(x.emp_id), String(x.name || '').trim());
-    // 總部鏡像列（mirror_src，從央廚等原店抄來）：原店有核定＝這天有核定，假別也是照規則一起抄的，不算孤兒（2026-11-14 吳佳宜誤報）。
+    // 總部鏡像列（mirror_src，從央廚等原店抄來）：原店有核定＝這天有核定，假別也是照規則一起抄的，不算孤兒（2026-11-14 曾因此誤報）。
     //   鏡像的核定時間是抄寫時間、作廢的單在原店，所以不拿來比「作廢晚於核定」
     if (String(x.mirror_src || '').trim()) { o.has_approved = true; o.mirror = true; return; }
     var t = String(normCellTs(x.entered_at) || '');
@@ -4014,7 +4014,7 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   }
   var diffMin = strict ? reqPunchDiffMin_(periods, segs, breakWindow) : null;
   // 2026-11-14 Eason「打卡＋單＝核定時數」：不再「差 30 分鐘寫原因」，只看核定比打卡多（沒打卡卻要算的時間），要有單；早到晚走不算、不用原因
-  // 已核准的忘打卡單補的卡算「有打卡」（2026-11-15 Eason：游家輝 11/11 忘打卡單補 18:30–20:15 仍被算成整段沒打卡；
+  // 已核准的忘打卡單補的卡算「有打卡」（2026-11-15 Eason：忘打卡單補過的時段仍被算成整段沒打卡；
   // 同營運系統 core-calc.js 的「打卡＋單」）。只用在這條「核定比打卡多」，其他檢查照舊看真的卡
   var segsMiss = strict ? reqSegsWithMiss_(segs || [], ok, date) : null;
   var overMin = strict ? reqOverCreditMin_(bindPeriods, segsMiss, breakWindow, reqLateGiven_(opt.late_min), reqLeaveBackMs_(date, ok).concat(reqSchedStartMs_(date, opt.sched_spans)), reqLeaveStartMs_(date, ok).concat(reqSchedMidEndMs_(date, opt.sched_spans)),

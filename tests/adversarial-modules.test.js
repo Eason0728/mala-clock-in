@@ -778,7 +778,7 @@ ok('補休帳 payCompMonthBook：只算核准的加班（審核中／作廢不�
  * 第六節：總部鏡像 Mirror.gs
  * ════════════════════════════════════════════════════════════════════════════ */
 console.log('\n━━ 第六節：總部鏡像 ━━');
-/** 來源店 CF：HQ-01 測試甲（總部的人）、CF05 測試乙（央廚自己的人）；總部表自己有 HQ-02 的列 */
+/** 來源店 CF：測試甲（總部的人）、CF05 測試乙（央廚自己的人）；總部表自己有另一人的列 */
 function mirrorCtx(prefix, opts) {
   opts = opts || {};
   const m = make(Object.assign({ now: T('2026-11-10T04:00:00'), autoDate: !!opts.autoDate,
@@ -814,8 +814,8 @@ ok('鏡像：乾跑零寫入；套用只抄 HQ- 前綴的人（events／approved
   const r2 = J(sb.handleMirrorRun({ admin_key: 'ADM', apply: true }));
   assert.deepStrictEqual(r2.sources[0].tables, { events: { removed: 2, added: 2 }, approved: { removed: 2, added: 2 }, leave: { removed: 1, added: 1 } });
   assert.strictEqual(m.rows('events').length, 4); assert.strictEqual(m.rows('leave').length, 2);
-  // 薪資端（總部）讀到的：HQ-01 11/9 核定 9H、病假 1H；測試乙的事假不會混進來。
-  // emp_id 空白那筆核定（11/8 測試甲 4H）鏡像過來了，但 payCollect 以 emp_id 歸集 → 歸到 '' 不是 HQ-01（來源資料本來就缺工號，照實反映）
+  // 薪資端（總部）讀到的：測試甲 11/9 核定 9H、病假 1H；測試乙的事假不會混進來。
+  // emp_id 空白那筆核定（11/8 測試甲 4H）鏡像過來了，但 payCollect 以 emp_id 歸集 → 歸到 '' 不是測試甲的工號（來源資料本來就缺工號，照實反映）
   const c = J(sb.payCollect('2026-11', 6, 'SSLGF', [], null));
   assert.strictEqual(c['HQ-01'].hours, 9); assert.strictEqual(c['HQ-01'].sick_h, 1); assert.strictEqual(c['HQ-01'].personal_h, 0);
   assert.strictEqual(c[''] && c[''].hours, 4);

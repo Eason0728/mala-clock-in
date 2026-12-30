@@ -77,7 +77,7 @@ function scene(over) {
   const master = over.master || [
     ftEmp({ emp_id: 'D01', name: '總監甲', store: 'MZTHQ', base: 60000 }),               // 總監，0 小時
     ftEmp({ emp_id: 'D02', name: '總監戊', store: 'MZTHQ', base: 55000 }),               // 總監，有核定時數
-    ftEmp({ emp_id: 'HQ-13', name: '總監丁', store: 'MZTHQ', base: 52000 }),             // 撞號：HQ-13 同時是別人的總部打卡代號
+    ftEmp({ emp_id: 'HQ-13', name: '總監丁', store: 'MZTHQ', base: 52000 }),             // 撞號：這個工號同時是別人的總部打卡代號
     ftEmp({ emp_id: 'N01', name: '同仁乙', store: 'MZTHQ' }),                             // 不是總監：有排班沒來照列
     ptEmp({ emp_id: 'P01', name: '計時丙', store: 'MZTHQ' }),
     ftEmp({ emp_id: 'S01', name: '總監辛', store: 'MZTHQ' }), ftEmp({ emp_id: 'S02', name: '總監辛', store: 'SSLHQ', active: 'false' }),   // 同名兩列（一列停用）
@@ -91,7 +91,7 @@ function scene(over) {
   ];
   const appr = over.approved || [
     AP('2026-12-01', 'D02', 8), AP('2026-12-02', 'D02', 8),
-    AP('2026-12-05', 'HQ-13', 8),                                                        // 撞號：別人在週六的核定落在 HQ-13
+    AP('2026-12-05', 'HQ-13', 8),                                                        // 撞號：別人在週六的核定落在這個工號
     AP('2026-12-01', 'N01', 8), AP('2026-12-03', 'P01', 6),
   ];
   const clock = { MZTHQ: { roster: over.roster || [], events: [], leave: over.leave || [], requests: [], approved: appr } };

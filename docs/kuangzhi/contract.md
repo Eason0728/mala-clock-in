@@ -41,7 +41,7 @@
   "mgr_key": "<營運系統代管的主管鑰匙>",          // allow_acting=TRUE 那把
   "acting_name": "<按的人，管理系統姓名>",        // 必填：只收個人帳號代轉（第 2 題＋第 1 題「誰按的有紀錄」）
   "date": "2026-12-03",
-  "emp_id": "MZTJS07",
+  "emp_id": "MZTJS87",
   "base_ver": "<既有>",
   "periods": [],                                   // 一定要空
   "leaves": [{ "type": "曠職", "hours": 8 }],      // 一定只有這一種；hours 打卡端不採用（以 kz_sched.hours 為準）
@@ -83,7 +83,7 @@
 
 成功：
 ```jsonc
-{ "ok": true, "date": "2026-12-03", "emp_id": "MZTJS07", "name": "…", "periods": [],
+{ "ok": true, "date": "2026-12-03", "emp_id": "MZTJS87", "name": "…", "periods": [],
   "approved_hours": 0, "leaves": [{ "type": "曠職", "hours": 8 }], "leave_type": "曠職", "leave_hours": 8,
   "status_text": "全天請假", "manager_name": "<acting_name>", "entered_at": "<ISO>", "dup_ignore": [],
   "kz": { "hours": 8 },

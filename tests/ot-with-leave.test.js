@@ -3,7 +3,7 @@
  *     → 當月有請假的正職，零星超時（例：某天 8.5H）永遠拿不到加班費。
  * 新：淨時數＝上班＋支援＋可抵扣的假（假別表 offset_shortfall）− 基本工時
  *     加班＝max(0, 淨時數)＋逐日加班；不足倒扣＝max(0, −淨時數)（與舊算法數學上相同）。
- * 實例：A 君 2026-09 上班 119.75＋事假 24.5＋病假 16.25 ＝ 160.5，基本 160 → 加班 0.5H。 */
+ * 實例：上班 119.75＋事假 24.5＋病假 16.25 ＝ 160.5，基本 160 → 加班 0.5H。 */
 const fs=require('fs');
 const __ROOT = require('path').join(__dirname, '..');
 const GS=fs.readFileSync(__ROOT + '/apps-script/Payroll.gs','utf8');

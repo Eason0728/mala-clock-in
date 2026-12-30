@@ -1,7 +1,7 @@
 /* 一次性回填「少刷N組卡」（2026-09-21）
  *
  * 反向檢查（computeApprovalStatus）只在主管按下核定的當下跑，所以新規則只對**之後**的核定
- * 生效。已經核定完的日子（金山案例 9/21 停在「遲到2分、早退1分」）不會自己變，
+ * 生效。已經核定完的日子（例如停在「遲到2分、早退1分」的舊核定）不會自己變，
  * recheckPendingApprovalStatuses 的前置篩選也篩不到它。這支把歷史補回來。
  *
  * 這個測試驗三件事：抓得到該補的、不亂改不該動的、dry-run 真的不寫。 */
@@ -35,7 +35,7 @@ function install(sheets){
   `,sb);
 }
 const run=(from,to,apply)=>vm.runInContext('backfillMissingPunchGroups',sb)(from,to,apply);
-// 金山案例：只刷了第一段的上班卡與第二段的下班卡
+// 情境：只刷了第一段的上班卡與第二段的下班卡
 const HSU_EVENTS=[
   {emp_id:'E01',type:'in', status:'ok',ts:D+'T11:02:00+08:00'},
   {emp_id:'E01',type:'out',status:'ok',ts:D+'T21:44:00+08:00'}];

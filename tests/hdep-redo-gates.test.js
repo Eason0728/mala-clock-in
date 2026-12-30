@@ -10,10 +10,10 @@
  *     同一份清單的指紋在重核之後照樣有效（清單變了指紋就對不上，要重新確認）。
  *   都沒中（沒人填眷屬、健保跟上月相同、沒有核定後才核准的單）：計算、鎖定、重送鎖定、解鎖的回應與 run／audit／item 跟 main cdeeb63 逐位元組相同。
  *
- * 手算對照（台中美村 MZTMC，代號甲 MZTMC01；11 月已鎖定、健保 1,000）：
+ * 手算對照（台中美村 MZTMC，代號甲；11 月已鎖定、健保 1,000）：
  *   G1 12 月 1,000＋眷屬 1＝2,000、有 12/2、12/4 兩天要重核 → 鎖定回 redo_days（不是 health_changed），仍草稿、沒寫稽核
  *   G2 同 G1 帶正確指紋→ 仍 redo_days
- *   G3 重核、重算 → 鎖定回 health_changed、指紋仍是同一份（MZTMC|2026-12|MZTMC01:diff:1000>2000=2x1000）；帶 G2 那個指紋 → 鎖定，稽核寫「MZTMC01 1000→2000」
+ *   G3 重核、重算 → 鎖定回 health_changed、指紋仍是同一份（MZTMC|2026-12|<工號>:diff:1000>2000=2x1000）；帶 G2 那個指紋 → 鎖定，稽核寫「<工號> 1000→2000」
  *   G4 同 G1 但 PAY_REDO_BYPASS＝'1' → 回 health_changed（緊急關閉不繞過健保）；帶指紋 → 鎖定
  *   G5 只有要重核的日子（健保 1,000、沒眷屬＝跟上月相同）→ redo_days，回應跟 main 逐位元組相同；重核後鎖定，稽核沒有健保字樣
  *   G6 只有健保變動（沒有要重核的日子）→ health_changed；main 同樣資料直接鎖（對照：這道是 #332 新加的）；帶指紋 → 鎖定
@@ -41,7 +41,7 @@ const NOW_GS = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'ut
 const NOW_CMP = require('./helpers/strip-fx1223-pay1')(NOW_GS);   // 2026-12-23 薪資 PAY-1（特休折算備註、x.5 進位）先拿掉再跟 main 比：由 tests/fx1223-pay1.test.js 守
 eq([/payRedoLock_/.test(MAIN_GS), /payHchgList_/.test(MAIN_GS), /payRedoLock_/.test(NOW_GS), /payHchgList_/.test(NOW_GS)], [true, false, true, true], '對照基準 ' + BASE + ' 有 #329 鎖月擋、沒有 #332 健保確認；本版兩道都有');
 
-/* 場景沿用 tests/redo-lock.test.js（美村計薪：代號甲＝美村 01＋總部 HQ-16；12/2 跨店重疊、12/4 加班單沒算進核定） */
+/* 場景沿用 tests/redo-lock.test.js（美村計薪：代號甲＝美村＋總部兩個帳號；12/2 跨店重疊、12/4 加班單沒算進核定） */
 const STORES = () => [
   { code: 'SSLGF', name: '小辛辣光復', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: 'sxl' },
   { code: 'HQ', name: '總部', clock_ss_id: 'ck-hq', emp_prefix: '', active: 'true', support_group: '*' },
