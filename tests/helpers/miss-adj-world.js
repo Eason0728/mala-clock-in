@@ -1,16 +1,19 @@
 /* 緊接忘打卡單（miss-both-adjacent）固定種子亂數測試共用：同一個行程載入兩版程式、產生資料、建沙盒、跑每天重算。
- *   before＝主線 003f3b0 的 apps-script（git show 匯出到暫存資料夾，結束時刪掉）；new＝這個 repo（MISS_ADJ_ROOT 可換成別版，拿來確認測試抓得到舊版的錯）。
+ *   before＝這個 repo 的 apps-script 複製到暫存資料夾（結束時刪掉），Code.gs 用 strip-miss-adj 拿掉本功能；不用 git（淺層 clone 也能跑），
+ *   一律取自本 repo、不跟著 MISS_ADJ_ROOT。new＝這個 repo（MISS_ADJ_ROOT 可換成別版，拿來確認測試抓得到舊版的錯）。
  * 名字、工號一律假的。 */
 'use strict';
-const cp = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
-const REPO = path.join(__dirname, '..', '..'), BASE = '003f3b0';
+const fs = require('fs'), os = require('os'), path = require('path');
+const REPO = path.join(__dirname, '..', '..');
 
 function baseDir() {
+  const src = path.join(REPO, 'apps-script');
+  const code = fs.readFileSync(path.join(src, 'Code.gs'), 'utf8'), stripped = require('./strip-miss-adj')(code);
+  if (stripped === code) throw new Error('沒有拿掉任何一段，基準等於新版');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miss-adj-base-'));
   process.on('exit', () => { fs.rmSync(dir, { recursive: true, force: true }); });
-  const git = (args) => cp.execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   fs.mkdirSync(path.join(dir, 'apps-script'));
-  git(['ls-tree', '--name-only', BASE, 'apps-script/']).split('\n').filter(Boolean).forEach((f) => fs.writeFileSync(path.join(dir, f), git(['show', BASE + ':' + f])));
+  fs.readdirSync(src).filter((f) => f.endsWith('.gs')).forEach((f) => fs.writeFileSync(path.join(dir, 'apps-script', f), f === 'Code.gs' ? stripped : fs.readFileSync(path.join(src, f), 'utf8')));
   return dir;
 }
 /** 每版各自一份 gs-sandbox（它的根目錄在載入那一刻就固定） */
