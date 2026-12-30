@@ -2106,7 +2106,7 @@ def phase_coarse(ctx):
         if pre:
             p.add_init_script(pre)
         p.on('pageerror', lambda e: errs.append(str(e)))
-        p.goto(BASE + '/clock-line.html?mock_uid=U1&api=/api' + extra)
+        p.goto(BASE + '/clock-line.html?mock_uid=U1&api=/api' + extra, wait_until='domcontentloaded')   # 不等地圖檔（async）：等了會吃掉定位上限的計時
         wait_msg(p, '定位中')
         return p
 
