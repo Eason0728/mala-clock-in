@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>鼎兆元打卡</title>
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32-mzt.png">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link id="leafletCss" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" media="print" onload="this.media='all';this.dataset.ok=1">
 <!--
   LINE 單一打卡入口（v3 畫面，2026-10-08 Eason 指定：仿傳統打卡 App——日期、大時鐘、地圖、店家、班別、上班／下班兩顆鍵）
   官方帳號「鼎兆元打卡」選單「打卡」打開這頁（LIFF 2011292256-QFXEwFh4，Tall）。
@@ -219,7 +219,7 @@
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script id="leafletJs" async src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="clock-line-core.js"></script>
 <script src="req-line.js"></script>
 <script src="sched-line.js"></script>
@@ -305,20 +305,29 @@
   }
 
   /* ── 地圖（OpenStreetMap，不需要金鑰）── */
-  var map = null, meMarker = null, storeCircle = null;
+  // 地圖只是輔助，cdnjs 不回應不能擋打卡（2026-12-30）：JS 用 async、CSS 先掛 media=print，兩個都到了才畫（少了 CSS 圖磚會蓋到按鍵）。
+  // 還沒畫出來時記住最後一次的位置／店家，畫的時候補上；永遠載不到＝地圖留灰。
+  var map = null, meMarker = null, storeCircle = null, mapWanted = false, mapMe = null, mapStore = null;
   function initMap() {
-    if (!window.L) return;
+    mapWanted = true;
+    if (map || !window.L || !$('leafletCss').dataset.ok) return;
     map = L.map('map', { zoomControl: false, attributionControl: true }).setView([24.7863, 121.0157], 15);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
+    if (mapMe) showMe(mapMe[0], mapMe[1]);
+    if (mapStore) showStore(mapStore);
   }
+  ['leafletCss', 'leafletJs'].forEach(function (id) { $(id).addEventListener('load', function () { if (mapWanted) initMap(); }); });
   function showMe(lat, lng) {
+    mapMe = [lat, lng];
     if (!map) return;
     if (!meMarker) meMarker = L.circleMarker([lat, lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#d93025', fillOpacity: 1 }).addTo(map);
     else meMarker.setLatLng([lat, lng]);
     if (!storeCircle) map.setView([lat, lng], 17);
   }
   function showStore(st) {
-    if (!map || !st || typeof st.lat !== 'number') return;
+    if (!st || typeof st.lat !== 'number') return;
+    mapStore = st;
+    if (!map) return;
     if (storeCircle) map.removeLayer(storeCircle);
     storeCircle = L.circle([st.lat, st.lng], { radius: st.radius_m, color: '#2a6b5e', weight: 2, fillOpacity: 0.12 }).addTo(map);
     if (meMarker) map.fitBounds(L.featureGroup([meMarker, storeCircle]).getBounds(), { padding: [24, 24], maxZoom: 18 });
