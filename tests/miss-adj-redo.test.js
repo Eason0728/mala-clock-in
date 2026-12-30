@@ -127,4 +127,66 @@ const newRun = (m) => m.run('MISS_ADJ_REDO_BUF_.length = 0');
   const hit = (a) => a.filter((s) => /補算清單已滿/.test(s));
   check('M1-20', '清單滿 300 有丟棄：印一行 log（沒滿不印）', [hit(logs), hit(quiet)], [['緊接忘打卡單：補算清單已滿 300 筆，1 筆沒記到（要主管重新核定）'], []]);
 }
+/* ── 補算自己中途出錯、與手動重算重疊（2026-12-31）：清單「做完一筆才拿掉一筆」，寫清單前重讀屬性 ── */
+{
+  // 清單有舊項＋這晚每天重算讀不到（第 1 次讀）＋補算讀得到但準備資料時丟例外
+  const m = env({ props: { MISS_ADJ_REDO: JSON.stringify(['2026-12-09|E09']) } }); let rebuilt = 0;
+  m.sb.__n = 0; m.run('reqRows_ = function (ss) { if (++__n === 1) throw new Error("第一次讀不到"); return __keep(ss); };');
+  m.sb.__ds = m.run('dupIgnoreSet_'); m.sb.__k = 0; m.sb.__seen = '';
+  m.run('dupIgnoreSet_ = function (x) { if (++__k === 2) { __seen = PropertiesService.getScriptProperties().getProperty("MISS_ADJ_REDO"); throw new Error("補算中途出錯"); } return __ds(x); };');
+  m.sb.__rb = () => { rebuilt++; }; m.run('var __rm = rebuildMonth; rebuildMonth = function (ym) { __rb(); return __rm(ym); };');
+  night(m, '12'); newRun(m);
+  const a = [st(m), JSON.parse(m.sb.__seen || '[]'), JSON.parse(list(m)), rebuilt > 0];
+  m.run('dupIgnoreSet_ = __ds;'); fixed(m); night(m, '13');
+  check('M1-21', '補算中途丟例外：這晚新記的人日在出錯前就已寫進清單、舊項保留、月彙總照常；隔晚恢復', [a, st(m), list(m)],
+    [[[2, OLD], ['2026-12-09|E09', KEY], ['2026-12-09|E09', KEY], true], [3, NEW], '[]']);
+}
+{
+  // 清單兩筆，第一筆（E02）補算時丟例外：第二筆（E01）照補、出錯那筆留著下次再補
+  const m = env({ others: ['E02'] }); broken(m); night(m, '12'); newRun(m); fixed(m);
+  m.props.MISS_ADJ_REDO = JSON.stringify([D + '|E02', KEY]);
+  m.sb.__rc = m.run('recomputeApprovalStatusOf'); m.run('recomputeApprovalStatusOf = function (ss, ev, ro, d, e) { if (e === "E02") throw new Error("這筆算不出來"); return __rc.apply(null, arguments); };');
+  const logs = []; m.sb.console = { log: (s) => logs.push(String(s)), warn() {}, error() {} };
+  night(m, '13'); newRun(m);
+  const a = [st(m), st(m, 'E02'), list(m), logs.filter((s) => /補算失敗/.test(s)).length];
+  m.run('recomputeApprovalStatusOf = __rc;'); night(m, '14');
+  check('M1-22', '一筆出錯不擋別筆：好的那筆補回並拿掉、出錯那筆留在清單（有 log），下一晚清掉', [a, st(m), st(m, 'E02'), list(m)],
+    [[[3, NEW], [2, OLD], JSON.stringify([D + '|E02']), 1], [3, NEW], [2, OLD], '[]']);
+}
+{
+  // 列已寫進去才丟例外（那筆留在清單）→ 下一晚再算一次：結果與現有列相同，不多寫
+  const m = env(); broken(m); night(m, '12'); newRun(m); fixed(m);
+  m.sb.__ap = m.run('appendApprovedRow_'); m.run('appendApprovedRow_ = function () { __ap.apply(null, arguments); throw new Error("寫完才出錯"); };');
+  night(m, '13'); newRun(m); m.run('appendApprovedRow_ = __ap;');
+  const a = [st(m), list(m)]; night(m, '14'); const b = [st(m), list(m)];
+  m.props.MISS_ADJ_REDO = JSON.stringify([KEY, KEY]); night(m, '15');
+  check('M1-23', '多補一次無害：補過的人日留在清單（或重複出現）再跑，不多寫列、清單清空', [a, b, st(m), list(m), pay(m)],
+    [[[3, NEW], JSON.stringify([KEY])], [[3, NEW], '[]'], [3, NEW], '[]', [0, 0, 1]]);
+}
+{
+  // 補算進行中，另一個執行（沒拿鎖的手動重算）往清單記了別的人日：寫回時不可以蓋掉
+  const m = env(); broken(m); night(m, '12'); newRun(m); fixed(m);
+  m.sb.__rc = m.run('recomputeApprovalStatusOf'); m.sb.__p = m.props; m.sb.__other = JSON.stringify([KEY, '2026-12-11|E77']);
+  m.run('recomputeApprovalStatusOf = function () { __p.MISS_ADJ_REDO = __other; return __rc.apply(null, arguments); };');
+  night(m, '13');
+  check('M1-24', '與另一個執行重疊：只拿掉自己補完的那筆，別人剛記的留著', [st(m), list(m)], [[3, NEW], JSON.stringify(['2026-12-11|E77'])]);
+}
+{
+  // 手動 recheck_approvals 本身中途丟例外：例外照樣往外丟（主線行為），但讀不到的人日要先記進清單
+  const m = env(); broken(m);
+  m.sb.__ap = m.run('appendApprovedRow_'); m.run('appendApprovedRow_ = function () { throw new Error("寫入失敗"); };');
+  let threw = false; try { m.sb.handleRecheckApprovals({ admin_key: 'ADM' }); } catch (e) { threw = /寫入失敗/.test(e.message); }
+  m.run('appendApprovedRow_ = __ap;'); newRun(m);
+  const a = [threw, st(m), list(m)]; fixed(m); night(m, '13');
+  check('M1-25', '手動 recheck_approvals 重算中途丟例外：例外往外丟、清單有記到（那列沒被寫壞，隔晚不用補、清單清掉）', [a, st(m), list(m)], [[true, [1, NEW], JSON.stringify([KEY])], [1, NEW], '[]']);
+}
+{
+  const m = env(); broken(m); night(m, '12'); newRun(m); fixed(m); m.props.MISS_ADJ_REDO = JSON.stringify([KEY, KEY]); night(m, '13');
+  check('M1-27', '清單裡同一人日重複出現：只補寫一列', [st(m), list(m)], [[3, NEW], '[]']);
+}
+{
+  const m = env(); broken(m); m.run('missAdjRedo_ = function () { throw new Error("壞"); };');
+  const r = m.sb.handleRecheckApprovals({ admin_key: 'ADM' });
+  check('M1-26', '手動 recheck_approvals：補算本身出錯不影響回傳（同主線）', [r.ok, r.checked, r.fixed, st(m)], [true, 1, 1, [2, OLD]]);
+}
 done();
