@@ -10630,7 +10630,7 @@ function payRestOverList_(date) {
  *  每人一筆：store／store_name＝核定時數最多那家（一樣多取店序前面），hours＝核定＋請假合計，approved_h、leave_h 分開帶；
  *  periods：只有一家＝那家的時段（同以前）；跨店＝各家「店名 時段」用「；」接。 */
 function payDayLoadOver_(date, stores) {
-  const by = {}, order = [];
+  const by = Object.create(null), order = [];   // 用姓名當鍵：不繼承原型，姓名叫 constructor、__proto__ 之類也不會出錯
   const nmOf = function (v) { return String(v == null ? '' : v).replace(/\s/g, ''); };
   const r2 = function (x) { return Math.round(x * 100) / 100; };
   stores.forEach(function (s, si) {
@@ -10638,27 +10638,76 @@ function payDayLoadOver_(date, stores) {
     const day = buildLatestApprovedMap(own)[date] || {};
     Object.keys(day).forEach(function (emp) {
       const r = day[emp], nm = nmOf(r.name || emp);
-      if (!by[nm]) { by[nm] = { name: String(r.name || emp), parts: [], leave_h: 0 }; order.push(nm); }
+      if (!by[nm]) { by[nm] = { name: String(r.name || emp), parts: [], leave_h: 0, trip: {} }; order.push(nm); }
       by[nm].parts.push({ si: si, store: s.store, store_name: s.store_name, emp_id: emp, h: payNum(r.approved_hours), periods: String(r.periods || '') });
     });
   });
-  stores.forEach(function (s) {
+  stores.forEach(function (s, si) {
     (s.leave || []).forEach(function (l) {
       if (payIsMirrorRow_(l) || normCellDate(l['日期']) !== date) return;
       const t = String(l['假別'] || '').trim(), h = Number(l['時數']);
+      if (t === '出差' && h > 0 && isFinite(h)) {   // 只給通知的說明文字用，不加進任何時數
+        const q = by[nmOf(l['姓名'])];
+        if (q) q.trip[si] = (q.trip[si] || 0) + h;
+      }
       if (!t || t === '出差' || l['時數'] === '' || l['時數'] == null || !isFinite(h) || h <= 0) return;   // 出差時數已在核定時數裡
       const nm = nmOf(l['姓名']);
       if (by[nm]) by[nm].leave_h += h;   // 只看那天有核定的人（沒核定＝還沒進「核定」通知）
     });
   });
+  /* 核定時數比時段合計多的部分要在通知裡講出來（2026-12-30；只加說明文字，時數、門檻、誰列入都不看這段）：
+     出差欄的時數加在核定時數裡、核定列的 periods 沒有它。時段格式看不懂（回 null）＝無法確認合計，那個人整筆不標。 */
+  const spanMin = function (periods) {   // 回整數分鐘
+    let min = 0;
+    const ok = periods.split(',').every(function (seg) {
+      if (!seg.trim()) return true;
+      const m = /^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/.exec(seg);
+      if (!m) return false;
+      const d = (Number(m[3]) * 60 + Number(m[4])) - (Number(m[1]) * 60 + Number(m[2]));
+      min += d > 0 ? d : d + 1440;   // 跨夜同核定時的算法
+      return true;
+    });
+    return ok ? min : null;
+  };
+  const noteOf = function (p) {
+    /* 通知顯示的是跨店合併後的核定與時段，所以看整個人的淨差額（多的少的互抵）；合計對得上就什麼都不標。
+       一律用分鐘比，最後才換成小時（逐筆換小時再捨入，加起來會差出 0.01）。
+       核定時數是每筆四捨五入到兩位小數：換回整分鐘後再捨入一次等於原值的，就用整分鐘；對不回去的（手填等）照原值算 */
+    const gapBy = {};
+    let net = 0, hSum = 0, span = 0;
+    const known = p.parts.every(function (x) {
+      const w = spanMin(x.periods);
+      if (w === null) return false;
+      const m = Math.round(x.h * 60);
+      const g = (r2(m / 60) === x.h ? m : x.h * 60) - w;
+      net += g; hSum += x.h; span += w;
+      if (g > 0) gapBy[x.si] = (gapBy[x.si] || 0) + g;
+      return true;
+    });
+    if (!known || net < 0.5 || Math.round(hSum * 60) <= span) return '';   // 不到半分鐘、或核定合計沒有比時段合計多＝不標
+    /* 出差只算登記那家、最多講到那家的差額，合起來也不超過淨差額 */
+    let tripH = 0, tripMin = 0;
+    Object.keys(gapBy).forEach(function (si) {
+      const t = p.trip[si] || 0;
+      tripH += Math.min(r2(gapBy[si] / 60), t);
+      tripMin += Math.min(gapBy[si], t * 60);
+    });
+    const all = r2(net / 60), trip = r2(Math.min(tripH, all));
+    const rest = net - tripMin < 0.5 ? 0 : r2(all - trip);   // 出差以分鐘算已蓋滿，就不再冒出 0.01
+    if (trip > 0) return '，含出差 ' + trip + (rest > 0 ? '、時段外 ' + rest : '');
+    return rest > 0 ? '（含時段外 ' + rest + '）' : '';
+  };
   const out = [];
   order.forEach(function (nm) {
     const p = by[nm], ap = p.parts.reduce(function (a, x) { return a + x.h; }, 0), tot = r2(ap + p.leave_h);
     if (tot < PAY_DAY_MAX_H) return;
     const main = p.parts.slice().sort(function (a, b) { return (b.h - a.h) || (a.si - b.si); })[0];
-    out.push({ store: main.store, store_name: main.store_name, emp_id: main.emp_id, name: p.name, hours: tot,
-               approved_h: r2(ap), leave_h: r2(p.leave_h),
-               periods: p.parts.length > 1 ? p.parts.map(function (x) { return x.store_name + ' ' + x.periods; }).join('；') : main.periods });
+    const row = { store: main.store, store_name: main.store_name, emp_id: main.emp_id, name: p.name, hours: tot,
+                  approved_h: r2(ap), leave_h: r2(p.leave_h),
+                  periods: p.parts.length > 1 ? p.parts.map(function (x) { return x.store_name + ' ' + x.periods; }).join('；') : main.periods };
+    const note = noteOf(p);
+    if (note) row.approved_note = note;   // 沒有差額就不帶這欄（回傳與通知字跟以前一樣）
+    out.push(row);
   });
   return out;
 }
@@ -10699,7 +10748,7 @@ function payRestOverRun_(date) {
 /* 09:00 通知匣的字（2026-11-23 主管定第 9 點：標題「M/D 當日出勤滿 10 小時：N 人」、每人「X 小時（核定 a＋請假 b；時段）」）。
    內文第一行、最後一句是跟著新定義改的建議字（待主管看）。 */
 function payRestOverLine_(x) {
-  return x.name + ' ' + x.hours + ' 小時（核定 ' + x.approved_h + '＋請假 ' + x.leave_h + (x.periods ? '；' + x.periods : '') + '）';
+  return x.name + ' ' + x.hours + ' 小時（核定 ' + x.approved_h + (x.approved_note || '') + '＋請假 ' + x.leave_h + (x.periods ? '；' + x.periods : '') + '）';
 }
 function payRestOverText_(md, n, lines) {
   return { title: md + ' 當日出勤滿 ' + PAY_DAY_MAX_H + ' 小時：' + n + ' 人',
