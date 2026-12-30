@@ -16,7 +16,7 @@
  *
  * 已知差異（照規格算與系統不符，2026-12-30 本檔首次發現，薪資金額＝只回報、未改產品）。不是放寬預期：本檔另照「那個錯法」再算一份，
  * 系統必須剛好等於那一份才歸類為已知差異，兩份都不符就是失敗。
- *   K1 別店同工號、姓名不同的人在「工時」分頁手填的特休時數，被算成本人已休（本人折算少發）。apps-script/Payroll.gs payAnnualInfo 的 usedIn（savedRows 只比 emp_id）。
+ *   K1 別店同工號、姓名不同的人在「工時」分頁手填的特休時數，被當成本人的：本人那個月的請假紀錄整個換成那一列的時數（折算可能少發，也可能多發）。apps-script/Payroll.gs payAnnualInfo 的 usedIn（savedRows 只比 emp_id）。
  *   K2 別店同工號的人的結算列（工時，或只有折算的 0 工時列），被算進本人（計時）的特休工時比例。apps-script/Payroll.gs payPtAnnualRatio（只比 emp_id）。
  *   K3 計時特休比例的「前 12 個月」實際只取 11 個月（起點少算一個月）。apps-script/Payroll.gs payPtAnnualRatio 的 from。
  *   K4 2026-11（含以前）取一位小數用浮點 Math.round，剛好 x.x5 的值會往下（例 3.8−3.25 → 0.5，四捨五入應是 0.6）。apps-script/Payroll.gs payR1。
