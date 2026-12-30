@@ -119,12 +119,64 @@ console.log('\n══ j) 姓名撞到 Object 原型屬性名（Codex B2）══
   });
 }
 
+console.log('\n══ k) 分鐘級時段：整個人用分鐘算，不可逐筆換小時再捨入（Codex B3）══');
+{
+  const hm = (n) => String(Math.floor(n / 60) % 24).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
+  const seg = (min) => '08:00-' + hm(480 + min);
+  const three = (hours, mins, leave) => hours.map((h, i) => st('S' + i, ['甲店', '乙店', '丙店'][i], [ap('E' + i, '王一', h, seg(mins[i]))], leave && leave[i]));
+  const same = (s) => [JSON.stringify(list(N, s)) === JSON.stringify(list(O, s)), lines(N, s)[0] === lines(O, s)[0], lines(N, s).length];
+  chk('k 外審案例 3／3／4、182／182／236 分＝600 分：回傳與通知字跟改版前一字不差',
+    same([st('A', '甲店', [ap('A1', '王一', 3, '08:00-11:02')]), st('B', '乙店', [ap('B1', '王一', 3, '12:00-15:02')]), st('C', '丙店', [ap('C1', '王一', 4, '16:00-19:56')])]), [true, true, 1]);
+  chk('k 逐筆會進位的 178／178／244：合計 600 分，不帶說明', same(three([3, 3, 4], [178, 178, 244])), [true, true, 1]);
+  chk('k 進位方向、真的多 1 小時：剛好講 1（不是 0.99）', list(N, three([3, 3, 5], [178, 178, 244]))[0].approved_note, '（含時段外 1）');
+  chk('k 捨去方向、真的多 1 小時：剛好講 1（不是 1.01）', list(N, three([3, 3, 5], [182, 182, 236]))[0].approved_note, '（含時段外 1）');
+  chk('k 每筆核定＝自己時段四捨五入（3.17＋3.17＋3.67＝10.01）：不帶說明', same(three([3.17, 3.17, 3.67], [190, 190, 220])), [true, true, 1]);
+  chk('k 手填兩位小數、合計剛好等於時段（3.01＋3.01＋3.98＝10）：不帶說明', same(three([3.01, 3.01, 3.98], [200, 200, 200])), [true, true, 1]);
+  const tr = (h) => [[lv('王一', '出差', h)], [lv('王一', '出差', h)]];
+  chk('k 兩店各出差 0.33（核定 8.33×2）：講登記的 0.66、沒有時段外', list(N, three([8.33, 8.33], [480, 480], tr(0.33)))[0].approved_note, '，含出差 0.66');
+  chk('k 出差登記 1.01（不是整分鐘）：不冒出時段外 0.01', list(N, three([9.01, 3], [480, 180], [[lv('王一', '出差', 1.01)]]))[0].approved_note, '，含出差 1.01');
+  chk('k 同店三列出差 0.17（各約 10 分）＝核定多 0.51', list(N, three([10.51], [600], [[lv('王一', '出差', 0.17), lv('王一', '出差', 0.17), lv('王一', '出差', 0.17)]]))[0].approved_note, '，含出差 0.51');
+  chk('k 含出差、核定合計本來就大於時段合計（4.03＋6，時段 182＋360 分）：照樣講含出差 1', list(N, three([4.03, 6], [182, 360], [[lv('王一', '出差', 1)]]))[0].approved_note, '，含出差 1');
+  /* 手填、換回整分鐘對不上的核定（3.01、3.98、4.01…）：照原值算，講的就是「核定合計－時段合計」 */
+  chk('k 手填 3.01＋3.01＋4.01＝10.03、時段 10 小時：講 0.03（不是逐筆捨入的 0.05）', list(N, three([3.01, 3.01, 4.01], [180, 180, 240]))[0].approved_note, '（含時段外 0.03）');
+  chk('k 手填 3.98＋3.01＋3.01＝10、時段 602 分（核定較少）：不帶說明', same(three([3.98, 3.01, 3.01], [240, 181, 181])), [true, true, 1]);
+  chk('k 手填 3.34＋3.34＋3.32＝10、時段 600 分：不帶說明', same(three([3.34, 3.34, 3.32], [200, 200, 200])), [true, true, 1]);
+  chk('k 手填單筆 10.01、時段 600 分：講 0.01', list(N, three([10.01], [600]))[0].approved_note, '（含時段外 0.01）');
+
+  let seed = 1230003;
+  const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  let ran = 0, noteWhenEven = 0, wrongExtra = 0, notedDerived = 0;
+  while (ran < 3000) {
+    const n = 2 + rnd(2), K = 10 + rnd(4), mins = [];
+    for (let i = 0; i < n - 1; i++) mins.push(101 + rnd(200));
+    mins.push(K * 60 - mins.reduce((a, b) => a + b, 0));
+    if (mins.some((m) => m <= 0 || m >= 1440 || m % 60 === 0)) continue;
+    ran++;
+    /* 核定合計＝K 小時＝時段合計分鐘（以 15 分鐘為單位隨意分給各店） */
+    const hours = [];
+    let left = K * 4;
+    for (let i = 0; i < n - 1; i++) { const q = rnd(Math.floor(left / 2) + 1); hours.push(q / 4); left -= q; }
+    hours.push(left / 4);
+    const even = three(hours, mins);
+    if ('approved_note' in list(N, even)[0]) noteWhenEven++;
+    const extra = [0.25, 0.5, 1, 1.5][rnd(4)], more = hours.slice();
+    more[rnd(n)] += extra;
+    if (list(N, three(more, mins))[0].approved_note !== '（含時段外 ' + extra + '）') wrongExtra++;
+    /* 每筆核定＝自己時段四捨五入到兩位（系統核定的寫法）：沒有多的 */
+    const derived = list(N, three(mins.map((m) => Math.round(m / 60 * 100) / 100), mins))[0];
+    if (derived && 'approved_note' in derived) notedDerived++;
+  }
+  chk('k 3000 組分鐘級：核定合計＝時段合計分鐘時一律不帶說明', noteWhenEven, 0);
+  chk('k 3000 組分鐘級：多核 X 小時就剛好講 X', wrongExtra, 0);
+  chk('k 3000 組分鐘級：每筆照時段核定（逐筆兩位小數）不帶說明', notedDerived, 0);
+}
+
 console.log('\n══ 隨機對照：時數、誰列入、順序跟改版前完全相同 ══');
 {
   let seed = 20261230;
   const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
-  const PER = ['', '09:00-17:00', '12:00-13:30,16:00-23:30', '16:00-02:00', '早班'];
-  const HOURS = { '': 0, '09:00-17:00': 8, '12:00-13:30,16:00-23:30': 9, '16:00-02:00': 10 };
+  const PER = ['', '08:00-11:02', '09:00-17:10', '12:00-13:37,16:00-23:20', '16:00-02:09', '早班'];
+  const MINS = { '': 0, '08:00-11:02': 182, '09:00-17:10': 490, '12:00-13:37,16:00-23:20': 537, '16:00-02:09': 609 };
   let diff = 0, noted = 0, rows = 0, wrong = 0;
   for (let i = 0; i < 3000; i++) {
     const stores = ['A', 'B'].map((c) => st(c, c + '店',
@@ -135,9 +187,9 @@ console.log('\n══ 隨機對照：時數、誰列入、順序跟改版前完�
     b.forEach((x) => {
       /* 說明裡的數字合計＝整個人的淨差額（≤0 或有一筆時段看不懂＝不帶說明） */
       const mine = [].concat.apply([], stores.map((q) => q.approved.filter((r) => r.name === x.name)));
-      const net = mine.some((r) => r.periods === '早班') ? 0 : mine.reduce((n, r) => n + r.approved_hours - HOURS[r.periods], 0);
+      const net = mine.some((r) => r.periods === '早班') ? 0 : mine.reduce((n, r) => n + Math.round(r.approved_hours * 60) - MINS[r.periods], 0) / 60;
       const said = (String(x.approved_note || '').match(/[0-9.]+/g) || []).reduce((n, v) => n + Number(v), 0);
-      if (Math.abs(said - Math.max(net, 0)) > 0.005) wrong++;
+      if (Math.abs(said - Math.max(net, 0)) > 0.011) wrong++;   // 兩位小數的捨入最多差 0.01
       if (net <= 0 && 'approved_note' in x) wrong++;
       if (x.approved_note) noted++;
       delete x.approved_note;

@@ -5,7 +5,7 @@
 /* 整段新增的說明程式（spanH、noteOf）：逐字固定在這裡，改一個字凍結測試就會要求重看。不可改成測試時從 Payroll.gs 擷取。 */
 const NOTE_BLOCK = String.raw`  /* 核定時數比時段合計多的部分要在通知裡講出來（2026-12-30；只加說明文字，時數、門檻、誰列入都不看這段）：
      出差欄的時數加在核定時數裡、核定列的 periods 沒有它。時段格式看不懂（回 null）＝無法確認合計，那個人整筆不標。 */
-  const spanH = function (periods) {
+  const spanMin = function (periods) {   // 回整數分鐘
     let min = 0;
     const ok = periods.split(',').every(function (seg) {
       if (!seg.trim()) return true;
@@ -15,26 +15,33 @@ const NOTE_BLOCK = String.raw`  /* 核定時數比時段合計多的部分要在
       min += d > 0 ? d : d + 1440;   // 跨夜同核定時的算法
       return true;
     });
-    return ok ? r2(min / 60) : null;
+    return ok ? min : null;
   };
   const noteOf = function (p) {
-    /* 通知顯示的是跨店合併後的核定與時段，所以看整個人的淨差額（多的少的互抵）；合計對得上就什麼都不標 */
+    /* 通知顯示的是跨店合併後的核定與時段，所以看整個人的淨差額（多的少的互抵）；合計對得上就什麼都不標。
+       一律用分鐘比，最後才換成小時（逐筆換小時再捨入，加起來會差出 0.01）。
+       核定時數是每筆四捨五入到兩位小數：換回整分鐘後再捨入一次等於原值的，就用整分鐘；對不回去的（手填等）照原值算 */
     const gapBy = {};
-    let net = 0;
+    let net = 0, hSum = 0, span = 0;
     const known = p.parts.every(function (x) {
-      const w = spanH(x.periods);
+      const w = spanMin(x.periods);
       if (w === null) return false;
-      const g = r2(x.h - w);
-      net += g;
+      const m = Math.round(x.h * 60);
+      const g = (r2(m / 60) === x.h ? m : x.h * 60) - w;
+      net += g; hSum += x.h; span += w;
       if (g > 0) gapBy[x.si] = (gapBy[x.si] || 0) + g;
       return true;
     });
-    net = r2(net);
-    if (!known || net <= 0) return '';
-    let trip = 0;
-    Object.keys(gapBy).forEach(function (si) { trip += Math.min(gapBy[si], p.trip[si] || 0); });   // 出差只算登記那家、最多講到那家的差額
-    trip = r2(Math.min(trip, net));   // 合起來也不超過淨差額
-    const rest = r2(net - trip);
+    if (!known || net < 0.5 || Math.round(hSum * 60) <= span) return '';   // 不到半分鐘、或核定合計沒有比時段合計多＝不標
+    /* 出差只算登記那家、最多講到那家的差額，合起來也不超過淨差額 */
+    let tripH = 0, tripMin = 0;
+    Object.keys(gapBy).forEach(function (si) {
+      const t = p.trip[si] || 0;
+      tripH += Math.min(r2(gapBy[si] / 60), t);
+      tripMin += Math.min(gapBy[si], t * 60);
+    });
+    const all = r2(net / 60), trip = r2(Math.min(tripH, all));
+    const rest = net - tripMin < 0.5 ? 0 : r2(all - trip);   // 出差以分鐘算已蓋滿，就不再冒出 0.01
     if (trip > 0) return '，含出差 ' + trip + (rest > 0 ? '、時段外 ' + rest : '');
     return rest > 0 ? '（含時段外 ' + rest + '）' : '';
   };
