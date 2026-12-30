@@ -7,6 +7,11 @@
 # 操作（請求不變守門，改版前後都能跑）：
 #   獎金登記：加一筆→儲存、移除一筆→儲存、金額欄改數字→儲存；門市設定：改名稱→存、停用＋改順序→存、改收起來的欄位（編號前綴／dzy 節點）→存、改打卡試算表 ID→存、什麼都不改→存；
 #   出勤紀錄表：匯出 Excel（攔下 XLSX 的內容）、匯出 PDF（攔下列印當下的畫面內容）。每一步記下頁面送出的 action 與 body。
+# 拿舊版對照 3b（2026-12-24；舊版＝#369 之前的 payroll.html，78ce88d 的上一版；BEFORE 模式只跑到請求紀錄、門市表重畫不丟狀態的 7b (3b)、小標籤跟資料同步的 7b (6)，其餘畫面斷言都略過；3b 與 (6) 的結果只印「· 舊版對照 …」不算過不過）：
+#   rm -rf /tmp/b6-old && mkdir -p /tmp/b6-old/assets && git show 78ce88d^:payroll.html > /tmp/b6-old/payroll.html && git show 78ce88d^:payroll-guide.html > /tmp/b6-old/payroll-guide.html && git show 78ce88d^:assets/emblem.png > /tmp/b6-old/assets/emblem.png
+#   B6_ROOT=/tmp/b6-old B6_LOG=/tmp/b6-old.json /usr/bin/python3 tests/ui/payroll-b6-ui-e2e.py        舊版：預期 3b 兩行與 7b (6) 的「切走再回來」「存檔 payload」幾行印「與新版預期不同（修前行為）」（打到一半的字沒留住、小標籤沒跟著換；(6) 前置與「還沒切分頁」兩行舊版也會相同）
+#   /usr/bin/python3 tests/ui/payroll-b6-ui-e2e.py                                                     新版：3b 與 7b (6) 全部 ✓
+#   （路徑可自選，只要資料夾裡有 payroll.html、payroll-guide.html、assets/emblem.png；B6_PORT 預設 9341，只能用 9341–9349）
 # 畫面斷言（只跑改版後）：獎金登記一排＋工具列、門市表不橫向撐開＋試算表 ID 預設不露出、匯出鈕一藍一白、操作紀錄篩選列同高＋全部月份＋操作人靠左、儀表板先選門市；
 #   每一頁在 1166（嵌入電腦）／390／375／320 都沒有橫向捲動。
 import json, os, sys, threading, http.server, socketserver, functools, copy
@@ -277,16 +282,19 @@ try:
                 pg.context.close()
 
         # ═══ 3b 門市表重畫不丟狀態（2026-12-23 追加）：顯示試算表 ID、展開更多設定，移除／新增別列後仍在；離開分頁回來全部遮住 ═══
+        def st_state(fr):   # 每列：{shown:輸入框是否可見, open:更多設定是否展開, id:輸入框裡的字}
+            return fr.evaluate("""()=>[...document.querySelectorAll('#storeTbl .st-grp')].map(g=>{ const w=g.querySelector('.st-ss'), i=w.querySelector('input'), d=g.querySelector('tr.st-det');
+                return {shown:!w.classList.contains('masked')&&i.offsetParent!==null, open:!d.hidden, id:i.value, btn:w.querySelector('.st-ssbtn').textContent.trim(), nm:g.querySelector('.st-nm input').value}; })""")
+        def st_open_show(fr, i):
+            g = fr.locator('#storeTbl .st-grp').nth(i)
+            if g.locator('tr.st-det[hidden]').count(): g.locator('.st-more').click()
+            g.locator('.st-ssbtn').click()
+        def st_rm(fr, i): fr.locator('#storeTbl .st-grp').nth(i).locator('.st-rm button').click()
+        visible = "()=>document.getElementById('storeCard').innerText"
+        def chk(name, cond, extra=''):   # 舊版對照模式（BEFORE）：照樣執行並印出實際結果，但不算過／不過（舊版本來就不保留顯示狀態）；新版照常斷言
+            if BEFORE: print('· 舊版對照 ' + name + '：' + ('與新版預期相同' if cond else '與新版預期不同（修前行為）') + ('' if cond or extra == '' else '  ' + str(extra)), flush=True)
+            else: ok(name, cond, extra)
         if not BEFORE:
-            def st_state(fr):   # 每列：{shown:輸入框是否可見, open:更多設定是否展開, id:輸入框裡的字}
-                return fr.evaluate("""()=>[...document.querySelectorAll('#storeTbl .st-grp')].map(g=>{ const w=g.querySelector('.st-ss'), i=w.querySelector('input'), d=g.querySelector('tr.st-det');
-                    return {shown:!w.classList.contains('masked')&&i.offsetParent!==null, open:!d.hidden, id:i.value, btn:w.querySelector('.st-ssbtn').textContent.trim(), nm:g.querySelector('.st-nm input').value}; })""")
-            def st_open_show(fr, i):
-                g = fr.locator('#storeTbl .st-grp').nth(i)
-                if g.locator('tr.st-det[hidden]').count(): g.locator('.st-more').click()
-                g.locator('.st-ssbtn').click()
-            def st_rm(fr, i): fr.locator('#storeTbl .st-grp').nth(i).locator('.st-rm button').click()
-            visible = "()=>document.getElementById('storeCard').innerText"
             # (1) 第 2 家按顯示→移除第 1 家→原第 2 家（現在是第 1 列）仍顯示，沒有別家被打開
             pg, fr, errs = open_page(1166, 'cfg'); st_open_show(fr, 1); st_rm(fr, 0); pg.wait_for_timeout(150)
             S = st_state(fr)
@@ -312,15 +320,16 @@ try:
             sent = (calls[0]['body']['stores'] if calls else [])
             ok('7b (3) 存檔 payload 含剛打的新值、其他店的 ID 不變', len(sent) == 4 and sent[1].get('clock_ss_id') == 'DEMO-SHEET-ID-FAKE-TYPED-9999' and sent[2].get('clock_ss_id') == SHEET2 and sent[0].get('clock_ss_id') == '', [x.get('clock_ss_id') for x in sent])
             pg.context.close()
-            # (3b) 打字後直接移除別列（程式呼叫，不經 blur）：字也要留住
-            pg, fr, errs = open_page(1166, 'cfg'); st_open_show(fr, 2)
-            inp = fr.locator('#storeTbl .st-grp').nth(2).locator('.st-ss input'); inp.click(); inp.fill('DEMO-SHEET-ID-FAKE-TYPED-8888')
-            fr.evaluate("STORE_LIST.splice(0,1);renderStores()"); pg.wait_for_timeout(150)
-            S = st_state(fr)
-            ok('7b (3b) 打字不離開欄位時移除第 1 家：字還在、仍顯示（移到第 2 列）', len(S) == 2 and S[1]['shown'] and S[1]['id'] == 'DEMO-SHEET-ID-FAKE-TYPED-8888' and not S[0]['shown'], S)
-            calls = store_save(fr, pg); sent = (calls[0]['body']['stores'] if calls else [])
-            ok('7b (3b) 存檔 payload：剩兩家，第 2 家是新值', len(sent) == 2 and sent[1].get('clock_ss_id') == 'DEMO-SHEET-ID-FAKE-TYPED-8888' and sent[0].get('clock_ss_id') == SHEET1, [x.get('clock_ss_id') for x in sent])
-            pg.context.close()
+        # (3b) 打字後直接移除別列（程式呼叫，不經 blur）：字也要留住。舊版對照（B6_ROOT）下也會跑：只印實際結果、不算過不過
+        pg, fr, errs = open_page(1166, 'cfg'); st_open_show(fr, 2)
+        inp = fr.locator('#storeTbl .st-grp').nth(2).locator('.st-ss input'); inp.click(); inp.fill('DEMO-SHEET-ID-FAKE-TYPED-8888')
+        fr.evaluate("STORE_LIST.splice(0,1);renderStores()"); pg.wait_for_timeout(150)
+        S = st_state(fr)
+        chk('7b (3b) 打字不離開欄位時移除第 1 家：字還在、仍顯示（移到第 2 列）', len(S) == 2 and S[1]['shown'] and S[1]['id'] == 'DEMO-SHEET-ID-FAKE-TYPED-8888' and not S[0]['shown'], S)
+        calls = store_save(fr, pg); sent = (calls[0]['body']['stores'] if calls else [])
+        chk('7b (3b) 存檔 payload：剩兩家，第 2 家是新值', len(sent) == 2 and sent[1].get('clock_ss_id') == 'DEMO-SHEET-ID-FAKE-TYPED-8888' and sent[0].get('clock_ss_id') == SHEET1, [x.get('clock_ss_id') for x in sent])
+        pg.context.close()
+        if not BEFORE:
             # (4) 展開「更多設定」後移除別家店，展開狀態保留（沒展開的仍收著）
             pg, fr, errs = open_page(1166, 'cfg'); fr.locator('#storeTbl .st-grp').nth(2).locator('.st-more').click(); st_rm(fr, 0); pg.wait_for_timeout(150)
             S = st_state(fr)
@@ -344,6 +353,32 @@ try:
             S = st_state(fr)
             ok('7b (5b) 重新載入門市資料：全部遮住', len(S) == 3 and not any(x['shown'] for x in S), S)
             pg.context.close()
+        # (6) 2026-12-24：改值但「沒有 change」就直接切分頁再回來：「打卡來源」小標籤與上方提醒要跟資料一致（#369 的 stSsFlush 寫回資料時要一起換）。舊版對照（B6_ROOT）下也會跑，做法與 (3b) 一致：只印「· 舊版對照 …」實際結果、不算過不過。
+        # 為什麼不用 fill()＋click()：fill() 之後去點另一家的輸入框，前一家會失焦、瀏覽器補送 change → stSsSync 當場換掉小標籤，等於只有最後那一家真的走到「沒有 change 就切分頁」這條路（第一版的 (6) 因此幾乎必紅，也只測到一家）。
+        # 這裡兩家都改成「直接設輸入框的 value（不聚焦、不點、不送任何事件）」→ 只可能有 flush 寫回；切分頁也用 JS click（不移動焦點）。這樣兩家都確定沒有 change，「還沒切分頁：照舊」才有意義。
+        # 兩家先後獨立判斷（各自一個斷言），哪一家沒換一眼看得出來。
+        pg, fr, errs = open_page(1166, 'cfg')
+        chips = lambda: fr.evaluate("[...document.querySelectorAll('#storeTbl .st-src')].map(e=>e.textContent.trim()+'|'+e.className)")
+        warn_txt = lambda: fr.evaluate("(()=>{ const w=document.getElementById('storeWarn'); return w&&w.style.display!=='none'?w.innerText:''; })()")
+        ON_, OFF_ = '已設定|tag st-src st-src-on', '未設定|tag st-src st-src-off'
+        chk('7b (6) 前置：第 1 家未設定、第 2、3 家已設定、沒有提醒', chips() == [OFF_, ON_, ON_] and warn_txt() == '', chips())
+        st_open_show(fr, 0); st_open_show(fr, 1)
+        set_quiet = lambda i, v: fr.evaluate("([i,v])=>{ document.querySelectorAll('#storeTbl .st-grp')[i].querySelector('.st-ss input').value=v; }", [i, v])   # 只改 value：不聚焦、不送 input／change 事件
+        set_quiet(0, 'DEMO-SHEET-ID-FAKE-TYPED-6001')   # 第 1 家：補上
+        set_quiet(1, '')                                # 第 2 家：清空
+        chk('7b (6) 還沒切分頁：兩列小標籤照舊（證明 change 真的沒觸發，兩家都一樣）', chips() == [OFF_, ON_, ON_], chips())
+        fr.evaluate("document.querySelector('#nav button[data-p=\"bonus\"]').click()"); pg.wait_for_timeout(150)
+        fr.evaluate("document.querySelector('#nav button[data-p=\"cfg\"]').click()"); pg.wait_for_timeout(150)
+        c6 = chips()
+        chk('7b (6) 切走再回來：第 1 家（補上）小標籤「已設定」、文字與樣式都對', c6[:1] == [ON_], c6)
+        chk('7b (6) 切走再回來：第 2 家（清空）小標籤「未設定」、文字與樣式都對；第 3 家不變', c6[1:] == [OFF_, ON_], c6)
+        chk('7b (6) 上方提醒列出第 2 家（沒填）、不含第 1、3 家', '示範二店' in warn_txt() and '示範一店' not in warn_txt() and '示範三店' not in warn_txt(), warn_txt())
+        S = st_state(fr)
+        chk('7b (6) 回來後全部遮住、畫面文字不含完整 ID（遮住行為沒變）', len(S) == 3 and not any(x['shown'] for x in S) and 'DEMO-SHEET' not in fr.evaluate(visible), S)
+        calls = store_save(fr, pg); sent = (calls[0]['body']['stores'] if calls else [])
+        chk('7b (6) 存檔 payload：第 1 家是剛補的值、第 2 家空白、第 3 家不變', len(sent) == 3 and sent[0].get('clock_ss_id') == 'DEMO-SHEET-ID-FAKE-TYPED-6001' and sent[1].get('clock_ss_id') == '' and sent[2].get('clock_ss_id') == SHEET2, [x.get('clock_ss_id') for x in sent])
+        pg.context.close()
+        if not BEFORE:
             # 截圖（假資料）：顯示中的第 2 家，新增別家店前後各一張；獨立開啟 1384、手機 390
             if OUT:
                 for w, mode, lab in ((1384, 'solo', '1384'), (390, 'solo', '390')):
