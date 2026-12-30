@@ -189,4 +189,67 @@ const newRun = (m) => m.run('MISS_ADJ_REDO_BUF_.length = 0');
   const r = m.sb.handleRecheckApprovals({ admin_key: 'ADM' });
   check('M1-26', '手動 recheck_approvals：補算本身出錯不影響回傳（同主線）', [r.ok, r.checked, r.fixed, st(m)], [true, 1, 1, [2, OLD]]);
 }
+/* ── 屬性讀寫本身出錯（2026-12-31）：讀不到清單一律不寫（不拿空清單蓋掉原有的）；一次執行裡只壞一次，舊項與新記的都不掉 ── */
+/** 把屬性服務包起來：hit(種類, 第幾次) 回 true 就丟例外。種類 svc＝取得屬性服務、get＝讀清單、set＝寫清單 */
+const propFault = (m, hit) => {
+  const g = m.sb.PropertiesService.getScriptProperties, n = { svc: 0, get: 0, set: 0 };
+  const bang = (kind) => { if (hit(kind, ++n[kind])) throw new Error('屬性服務暫時出錯'); };
+  m.sb.PropertiesService.getScriptProperties = () => { bang('svc'); const p = g(); return Object.assign({}, p, {
+    getProperty: (k) => { if (k === 'MISS_ADJ_REDO') bang('get'); return p.getProperty(k); },
+    setProperty: (k, v) => { if (k === 'MISS_ADJ_REDO') bang('set'); return p.setProperty(k, v); } }); };
+  return () => { m.sb.PropertiesService.getScriptProperties = g; };
+};
+{
+  // 清單有舊項、這晚仍讀不到申請表，寫回前那次重讀屬性丟例外：不可以把清單寫成只剩新記的（或空的）
+  const m = env(); broken(m); night(m, '12'); newRun(m);
+  const off = propFault(m, (kind, i) => kind === 'get' && i === 2); night(m, '13'); newRun(m); off();
+  const a = [st(m), list(m)]; fixed(m); night(m, '14');
+  check('M1-28', '重讀清單丟例外：不寫、原有的留著；恢復正常那晚補回', [a, st(m), list(m)], [[[2, OLD], JSON.stringify([KEY])], [3, NEW], '[]']);
+}
+{
+  // 窮舉：失敗那晚（清單有舊項＋這晚新記一筆）與補回那晚，屬性的每一次讀／寫／取得服務各壞一次
+  const OLDK = '2026-12-09|E09', lostA = [], lostB = [];
+  ['svc', 'get', 'set'].forEach((kind) => { for (let i = 1; i <= 4; i++) {
+    const m = env({ props: { MISS_ADJ_REDO: JSON.stringify([OLDK]) } }); broken(m);
+    const off = propFault(m, (k, n) => k === kind && n === i); night(m, '12'); newRun(m); off();
+    const l = JSON.parse(list(m));
+    if (l.indexOf(OLDK) === -1 || l.indexOf(KEY) === -1) lostA.push(kind + i + ' ' + list(m));
+    const n = env(); broken(n); night(n, '12'); newRun(n); fixed(n);
+    const off2 = propFault(n, (k, c) => k === kind && c === i); night(n, '13'); newRun(n); off2();
+    const mid = [st(n), list(n)]; night(n, '14'); night(n, '15');
+    const okMid = JSON.stringify(mid) === JSON.stringify([[2, OLD], JSON.stringify([KEY])]) || JSON.stringify(mid) === JSON.stringify([[3, NEW], JSON.stringify([KEY])]) || JSON.stringify(mid) === JSON.stringify([[3, NEW], '[]']);
+    if (!okMid || JSON.stringify([st(n), list(n)]) !== JSON.stringify([[3, NEW], '[]'])) lostB.push(kind + i + ' ' + JSON.stringify([mid, st(n), list(n)]));
+  } });
+  check('M1-29', '屬性的讀／寫／取得服務各壞一次（每個位置都試）：失敗那晚舊項與新記的都在；補回那晚最多晚一天補、不多寫列', [lostA, lostB], [[], []]);
+}
+{
+  // 已知限制：同一次執行裡清單一直讀不到 → 新記的記不進去（有 log），但原有的清單一個字都不動
+  const m = env({ props: { MISS_ADJ_REDO: JSON.stringify(['2026-12-09|E09']) } }), logs = []; broken(m);
+  m.sb.console = { log: (s) => logs.push(String(s)), warn() {}, error() {} };
+  const off = propFault(m, (kind) => kind === 'get'); night(m, '12'); off();
+  check('M1-30', '（已知限制）清單整晚讀不到：原有清單不動、新記的沒記到並印 log', [list(m), logs.filter((s) => /讀寫失敗，這次 1 筆沒記到/.test(s)).length],
+    [JSON.stringify(['2026-12-09|E09']), 1]);
+}
+{
+  // 補算有時間上限：超過就停，沒輪到的留在清單，下一晚接著做（不拖到後面的月彙總重建）
+  const m = env({ others: ['E02'] }); broken(m); night(m, '12'); newRun(m); fixed(m); let rebuilt = 0;
+  m.props.MISS_ADJ_REDO = JSON.stringify([D + '|E02', KEY]);
+  m.sb.__rc = m.run('recomputeApprovalStatusOf'); m.sb.__tick = () => { m.sb.__now += 61000; };
+  m.run('recomputeApprovalStatusOf = function () { __tick(); return __rc.apply(null, arguments); };');
+  m.sb.__rb = () => { rebuilt++; }; m.run('var __rm = rebuildMonth; rebuildMonth = function (ym) { __rb(); return __rm(ym); };');
+  night(m, '13'); newRun(m);
+  const a = [st(m), list(m), rebuilt > 0]; m.run('recomputeApprovalStatusOf = __rc;'); night(m, '14');
+  check('M1-31', '補算超過時間上限：做完的拿掉、沒輪到的留著、月彙總照常；下一晚補回', [a, st(m), list(m)], [[[2, OLD], JSON.stringify([KEY]), true], [3, NEW], '[]']);
+}
+{
+  const m = env(), logs = []; broken(m); m.run('missAdjRedo_ = function () { throw new Error("壞"); };');
+  m.sb.console = { log: (s) => logs.push(String(s)), warn() {}, error() {} };
+  const r = m.sb.handleRecheckApprovals({ admin_key: 'ADM' });
+  check('M1-32', '手動 recheck_approvals：補算本身出錯要印一行 log（回傳照舊）', [r.ok, logs.filter((s) => /^緊接忘打卡單補算失敗/.test(s)).length], [true, 1]);
+}
+{
+  const m = env(); broken(m); night(m, '12'); newRun(m); fixed(m);
+  m.props.MISS_ADJ_REDO = JSON.stringify([null, 5, { a: 1 }, KEY, ['x']]); night(m, '13');
+  check('M1-33', '清單裡混進不是字串的東西：丟掉，正常的那筆照補', [st(m), list(m)], [[3, NEW], '[]']);
+}
 done();
