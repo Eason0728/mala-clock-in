@@ -843,7 +843,7 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
         <button class="btn" id="empAddBtn" onclick="addEmpRow()">＋ 新增同仁</button>
       </div>
     <p class="hint" data-short="填一次就固定，之後只有調薪或新人才要動；正職用底薪＋加班費率，計時用時薪。">員工的基本固定資料（底薪／時薪／加班費率／各津貼／勞健保／宿舍／到職日）填一次就固定在這裡，之後只有調薪或新人才要動。正職用「底薪＋加班費率」，計時用「時薪」。填了到職／離職日才會做月中折算。</p>
-    <p class="hint">第一次或有新人時按「<b>從打卡名冊建立</b>」——會用打卡系統的名冊自動帶出同仁（含正確員工編號，對得上工時），欄位先給空白／0，你再逐一填上金額後按「儲存主檔」。已存在的人不會被覆蓋。</p>
+    <p class="hint">新人不用自己建：打開這家店的薪資頁時，會依同仁名單自動帶入（金額留空）。沒帶入的，在上面「同仁名單 N 人／薪資主檔 M 人」那一行按「<b>看清單 ›</b>」，到「① 新人」按「<b>帶入</b>」。帶入後點那位同仁，填好金額按「<b>儲存</b>」。<br>「從打卡名冊建立」平常不要按：打卡名冊裡還沒在這家店主檔的人會全部加進來，連來支援的別店同仁也算，同一個人可能領兩份薪水。</p>
     </div>
     <div id="empList" class="emp-list"></div>
   </div>
@@ -1761,7 +1761,7 @@ function showClockMode(){
   if(HAS_CLOCK){ el.style.display='none'; return; }
   el.innerHTML='ℹ️ <b>這個門市尚未連結打卡系統，目前是手動輸入模式</b>：'
     +'請在「員工設定」手動新增同仁、在「出勤資料」直接填工時後按<b>儲存工時</b>，即可計算薪資。'
-    +'<br><span style="color:var(--muted)">「打卡紀錄」與「從打卡名冊建立」要等填入打卡試算表 ID 後才能用。</span>';
+    +'<br><span style="color:var(--muted)">「打卡紀錄」要等填入打卡試算表 ID 後才能用。</span>';
   el.style.display='';
 }
 // 切月份／切門市／任何寫入後都要讓分頁快取失效，否則會看到舊數字
@@ -4565,7 +4565,7 @@ function renderEmp(){
   }).join('');
   const list=`<div class="card emp-listcard"><div class="scroll"><table class="emp-tbl">
     <thead><tr><th class="l">同仁</th><th>底薪</th><th>時薪</th><th>職務加給</th><th>勞保</th><th>健保</th><th class="l">匯款帳戶</th></tr></thead>
-    <tbody>${rows||'<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:30px">還沒有同仁。按「從打卡名冊建立」或「＋ 新增同仁」。</td></tr>'}</tbody></table></div></div>
+    <tbody>${rows||'<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:30px">還沒有同仁。在上面的同仁名單比對按「帶入」，或按「＋ 新增同仁」。</td></tr>'}</tbody></table></div></div>
     <div class="emp-back" data-act="close"></div>`;
   // 編輯欄分四段：薪資／扣項／公司負擔／日期與帳戶；EF 裡有、四段沒列到的欄位自動加在最下面「其他」（欄位一個不少）
   const SECT=[['薪資',['name','wage','base','ot_rate','skill_allow','job_allow','night_allow','mgr_allow','attend_cap','meal_allow','yearend_months']],
