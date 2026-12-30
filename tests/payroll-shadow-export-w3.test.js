@@ -148,7 +148,7 @@ console.log('══ 1) 沒呼叫 w3 時，其餘行為與改版前（' + BASE.sl
     ['w1 匯出 2026-11', { action: 'payroll_shadow_export', admin_key: ADMIN, ym: '2026-11', whitelist_version: 'w1' }],
     ['w2 錯金鑰', { action: 'payroll_shadow_export', admin_key: 'WRONG', ym: '2026-11', whitelist_version: 'w2' }],
     ['w2 壞月份', { action: 'payroll_shadow_export', admin_key: ADMIN, ym: '2026-13', whitelist_version: 'w2' }],
-    ['不認得的版本 w6（w4 2026-12-12、w5 2026-12-17 起認得）', { action: 'payroll_shadow_export', admin_key: ADMIN, ym: '2026-11', whitelist_version: 'w6' }],
+    ['不認得的版本 w7（w4 2026-12-12、w5 2026-12-17、w6 2026-12-28 起認得）', { action: 'payroll_shadow_export', admin_key: ADMIN, ym: '2026-11', whitelist_version: 'w7' }],
     ['payroll_get', { action: 'payroll_get', admin_key: ADMIN, ym: '2026-11' }],
     ['payroll_calc 試算（dry_run）', { action: 'payroll_calc', admin_key: ADMIN, ym: '2026-11', store: 'SSLGF', dry_run: true }],
     ['payroll_month', { action: 'payroll_month', admin_key: ADMIN, ym: '2026-10', store: 'SSLGF' }],
@@ -159,13 +159,13 @@ console.log('══ 1) 沒呼叫 w3 時，其餘行為與改版前（' + BASE.sl
     try { ra = a.post(body); } catch (e) { ra = { threw: String(e && e.message) }; }
     try { rb = b.post(body); } catch (e) { rb = { threw: String(e && e.message) }; }
     chk('  ' + lab + '：回應逐字相同', JSON.stringify(rb) === JSON.stringify(ra), true);
-    if (!/錯金鑰|壞月份|w6/.test(lab)) chk('  ' + lab + '：是成功的回應（比的是有內容的東西）', [rb && rb.ok, JSON.stringify(rb).length > 200], [true, true]);
+    if (!/錯金鑰|壞月份|w7/.test(lab)) chk('  ' + lab + '：是成功的回應（比的是有內容的東西）', [rb && rb.ok, JSON.stringify(rb).length > 200], [true, true]);
     chk('  ' + lab + '：跑完後分頁、屬性、觸發器、寫入紀錄逐字相同', [snapOf(b) === snapOf(a), JSON.stringify(b.writes) === JSON.stringify(a.writes)], [true, true]);
   }
   const a = world(baseSheets(), OLD), b = world(baseSheets());
   chk('  w1／w2 白名單常數與改版前相同', [b.F('JSON.stringify(PAY_SHADOW_W1_)') === a.F('JSON.stringify(PAY_SHADOW_W1_)'), b.F('JSON.stringify(PAY_SHADOW_W2_)') === a.F('JSON.stringify(PAY_SHADOW_W2_)')], [true, true]);
   const fnSrc = (src, name) => { const i = src.indexOf('function ' + name + '('); return src.slice(i, src.indexOf('\n}\n', i)); };
-  chk('  handlePayrollShadowExport 本體只多 w3、w4、w5 三行分流（w4＝2026-12-12、w5＝2026-12-17 加；W3 上線前的基準版沒有這兩行）', fnSrc(GS, 'handlePayrollShadowExport').split('\n').filter((l) => fnSrc(OLD.P, 'handlePayrollShadowExport').split('\n').indexOf(l) < 0).map((l) => l.trim()),
+  chk('  handlePayrollShadowExport 本體只多 w3、w4、w5 三行分流（w4＝2026-12-12、w5＝2026-12-17 加；W3 上線前的基準版沒有這兩行；w6 那一行由 strip-custom-carry 拿掉再比，見 payroll-shadow-export-w6）', fnSrc(require('./helpers/strip-custom-carry')(GS), 'handlePayrollShadowExport').split('\n').filter((l) => fnSrc(OLD.P, 'handlePayrollShadowExport').split('\n').indexOf(l) < 0).map((l) => l.trim()),
     ["if (ver === 'w3') return payShadowExportW3_(ym, curYm);   // w3 另走一支（w1／w2 下面的程式一個字沒動）", "if (ver === 'w4') return payShadowExportW3_(ym, curYm, 'w4');   // w4＝w3 的讀法與轉換，只有白名單多 master.health_dep（同一支，傳版本）", "if (ver === 'w5') return payShadowExportW3_(ym, curYm, 'w5');   // w5＝w4 的讀法與轉換，白名單多 run.ot_info／elec_fp、item.item_label／memo（人工列不出名稱與備註）"]);
 }
 
@@ -405,7 +405,7 @@ console.log('══ 6) 變異：把對應的那一行拿掉或改壞，第 5 節
     ['marriage', 'marriage_event 工號不去空白', mut("const emp = String(r.emp_id || '').trim(), code", "const emp = String(r.emp_id || ''), code")],
     ['marriage_header', 'leave_event 不檢查必要表頭（缺欄回空陣列）', mut("p.reqRows ? (shs[i].lr >= 2 ? p.reqRows : []) :", 'p.reqRows ? [] :')],
     ['marriage_header', 'leave_event 只有表頭也要求必要欄', mut("p.reqRows ? (shs[i].lr >= 2 ? p.reqRows : []) :", 'p.reqRows ? p.reqRows :')],
-    ['marriage_cap', '拿掉 marriage_event 筆數上限', GS.replace("emp_stores: 20000, marriage_event: 5000 }", 'emp_stores: 20000, marriage_event: 1e9 }')],
+    ['marriage_cap', '拿掉 marriage_event 筆數上限', GS.replace("emp_stores: 20000, marriage_event: 5000,", 'emp_stores: 20000, marriage_event: 1e9,')],
     ['emp_stores_norm', 'emp_stores 門市不正規化', mut('const id = String(r.emp_id), st = payStore(r.store)', 'const id = String(r.emp_id), st = String(r.store)')],
   ];
   for (const [k, lab, P] of MUTS) { const r = CHECKS[k](P); chk('  變異「' + lab + '」→ ' + k + ' 檢查變紅', r.ok, false); }

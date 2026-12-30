@@ -1,4 +1,4 @@
-/* 本人確認 self_ok（2026-12-30，payroll_leave_options 的 self_check）從 Payroll.gs 拿掉之後的原始碼（還原成 origin/main d0e35b5）。
+/* 本人確認 self_ok（2026-12-30，payroll_leave_options 的 self_check）從 Payroll.gs 拿掉之後的原始碼（還原成併入的主線 4c13a8d）。
  * 給「跟某個舊基準逐字相同／頂層函式清單」那幾支守門測試用：它們守的是別的功能沒動到；本功能由 tests/leave-options-self-ok.test.js 守。
  * 接在 strip-attach-owner.js（每條 strip 鏈的根）最前面。三處要「剛好都在」或「全部都不在」，只在一部分＝丟錯。 */
 'use strict';

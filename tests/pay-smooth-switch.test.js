@@ -29,7 +29,7 @@ const noop = () => {};
 
 const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'writeBlocks', 'writeIdle', 'writeFence', 'doCalcAfterLoad', 'doCalc', 'loadMonth', 'setBusy', 'monUnsure', 'dataStop', 'bonusForeign', 'attForeign', 'saveFX',
   'saveBonus', 'saveMaster', 'saveMasterAfterSync', 'masterEditLock', 'autoSyncMaster', 'autoSyncMaster1', 'syncCurStore', 'switchStore', 'tabLoadsNow', 'loadDash', 'loadPunch', 'loadGroup', 'vKey', 'vGet', 'vSet', 'vClear', 'vDrop',
-  'ovLoadEvt', 'ovSwitch', 'ovWant', 'loadBarInfo', 'loadRetry', 'snapTime', 'monUnsureStop', 'readExportStop', 'exportCSV', 'exportExcel', 'exportPDF', 'printSlip', 'supDecide', 'saveAtt', 'clearAtt', 'toggleLock', 'saveCfg', 'saveStores', 'saveLeaveTypes', 'saveLeaveEvents', 'saveElec', 'bootstrapFromRoster'];
+  'ovLoadEvt', 'ovSwitch', 'ovWant', 'loadBarInfo', 'loadRetry', 'snapTime', 'monUnsureStop', 'readExportStop', 'exportCSV', 'exportExcel', 'exportPDF', 'printSlip', 'supDecide', 'saveAtt', 'clearAtt', 'toggleLock', 'saveCfg', 'saveStores', 'saveLeaveTypes', 'saveLeaveEvents', 'saveElec', 'bootstrapFromRoster', 'attClone', 'customOn', 'customApply', 'customBase', 'customVal', 'customNow', 'customBody', 'customLate', 'customConflict', 'attNoCustom', 'attStrip', 'calcPend', 'calcDone', 'calcFailed'];
 
 /* 假後端＋假畫面。
  *   hold：這些動作先不回（payroll_month 的回應內容＝「發出當下」的後端，最壞情況）；release(a,i) 放行第 i 支還沒回的。
@@ -49,7 +49,7 @@ function mk(opt) {
   const els = {};
   const body = { classList: { _on: false, toggle(c, v) { if (c === 'loading') { body.classList._on = !!v; log.loadingFlips = (log.loadingFlips || 0) + 1; } } } };
   const ctx = {
-    STORE: 'S', _ym: '2026-11', ym: () => ctx._ym, _panel: 'run', RES_GEN: {}, LOAD_SEQ: 0, LOAD_INFLIGHT: null, LOAD_WAITERS: [], VGEN: 0, VCACHE: {}, MON_UNSURE: {}, ELEC_PEND: {}, HOLEMP: [], HOLEMP_OTHER: [], ELEC_DAYS: null, ELEC_KEY: '', ELEC_STALE: false,
+    STORE: 'S', _ym: '2026-11', ym: () => ctx._ym, _panel: 'run', RES_GEN: {}, LOAD_SEQ: 0, LOAD_INFLIGHT: null, LOAD_WAITERS: [], VGEN: 0, VCACHE: {}, CUST0: null, CUST: {}, CARRY: null, CARRY_STALE: false, CALC_STALE: false, CALC_PEND: {}, CALC_PSEQ: 0, CALC_STALE_MSG: 'CS', ATT0: {}, MON_UNSURE: {}, ELEC_PEND: {}, HOLEMP: [], HOLEMP_OTHER: [], ELEC_DAYS: null, ELEC_KEY: '', ELEC_STALE: false,
     WRITING: 0, WRITE_WAITERS: [], WRITE_AS: {}, BOOT_BUSY: 0, BUSY_N: 0, MSYNC_RUN: null, MSYNC: null, MASTER_WAIT: false, setTimeout, setInterval: () => 0, clearInterval: noop, ONCE: {}, Date, Map, Object, JSON, Promise, Intl,
     OT_PERIOD: {}, HAS_CLOCK: true, SAME_NAME: [], DIR_WARN: [], NOT_IN_PAY: [], ZERO_RATIO: [], LEAVE_MM: [], DUPX_ON: false, HOL_GAP: [], ANNUAL: {}, SUPA: null, SUP_OPEN: {}, ROSTER_MISS: [], ATT_DIRTY: false, CFGSRC: {}, QUOTA: null, QUOTA_KEY: '', RESULTS: [], STATUS: 'draft', ASOF: null, COST_SNAP: null, RUN_FP: null,
     STORES_OK: true, LOCK_BUSY: false, LT_VER: 0, LEV_VER: 0, LT_LIST: [], LEV_LIST: [], LT_ST: '', LEV_ST: '', CFG_DIRTY: {}, PUNCH_STORE: '', DASH: [],

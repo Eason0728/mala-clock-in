@@ -64,7 +64,7 @@ console.log('══ ② 儲存工時 ● ══');
   ctx.ATT_DIRTY = false; ctx.attBtnIdle(btn);
   ok(btn.textContent === '儲存工時' && btn.title === '', 'attBtnIdle：沒有未存 → 不帶圓點');
   const sa = fnSrc('saveAtt');
-  ok(/if\(!r\.ok\)\{attBtnIdle\(b\);toast\('儲存失敗：'/.test(sa) && /setTimeout\(\(\)=>attBtnIdle\(b\),1800\)/.test(sa), 'saveAtt：存檔失敗與存好 1.8 秒後都走 attBtnIdle');
+  ok(/if\(!r\.ok\)\{attBtnIdle\(b\);if\(cu&&\(r\.error==='att_conflict'\|\|r\.error==='page_old'\)\) customConflict\(wk\);toast\('儲存失敗：'/.test(sa) && /setTimeout\(\(\)=>attBtnIdle\(b\),1800\)/.test(sa), 'saveAtt：存檔失敗與存好 1.8 秒後都走 attBtnIdle');
 }
 
 console.log('══ ③ 待辦 17（5A）鎖定被擋的視窗 ══');
@@ -86,11 +86,11 @@ console.log('══ ⑥ 同一類的其他資料：別店（月）的或沒讀�
   ok(/const st=STORE[,;][\s\S]*LT_ST=st;/.test(fnSrc('loadLeaveTypes1')) && /const st=STORE[,;][\s\S]*LEV_ST=st;/.test(fnSrc('loadLeaveEvents1')), '假別設定／事件日讀取成功才記門市（用發出時的門市）');
   ok(/MASTER_ST=CFG_ST=mStore;/.test(fnSrc('bootRun')) && /mStore=STORE; \}/.test(fnSrc('bootRun')), '開頁：主檔／參數記成實際讀的那家店');
   // 實跑：每支存檔在「資料是別店（月）的／沒讀到」時不送，對照組照送
-  const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'dataStop', 'bonusForeign', 'saveFX', 'saveBonus', 'saveMaster', 'saveCfg', 'setMode', 'saveLeaveTypes', 'saveLeaveEvents', 'saveStores'];
+  const FN = ['readBusy', 'loadingStop', 'wpost', 'wakeWriteWaiters', 'dataStop', 'bonusForeign', 'saveFX', 'saveBonus', 'saveMaster', 'saveCfg', 'setMode', 'saveLeaveTypes', 'saveLeaveEvents', 'saveStores', 'calcPend', 'calcFailed', 'doCalcAfterLoad'];
   const mk = (over) => {
     const log = { posts: [], toasts: [] };
     const btn = { disabled: false, textContent: '', classList: { add() {}, remove() {} }, checked: false };
-    const ctx = Object.assign({ console, setTimeout: () => 0, STORE: 'S', ym: () => '2026-10', LOAD_INFLIGHT: null, WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, MSYNC_RUN: null, MASTER_WAIT: false, syncCurStore: () => 'S', setTimeout, writeFence() {}, LT_VER: 0, LEV_VER: 0, ONCE: {}, MON_UNSURE_MSG: 'M', SAVE_UNSURE_MSG: 'U', STATUS: 'draft', RESULTS: [],
+    const ctx = Object.assign({ console, setTimeout: () => 0, STORE: 'S', ym: () => '2026-10', LOAD_INFLIGHT: null, WRITING: 0, WRITE_WAITERS: [], BOOT_BUSY: 0, MSYNC_RUN: null, MASTER_WAIT: false, syncCurStore: () => 'S', setTimeout, writeFence() {}, LT_VER: 0, LEV_VER: 0, ONCE: {}, MON_UNSURE_MSG: 'M', SAVE_UNSURE_MSG: 'U', STATUS: 'draft', RESULTS: [], CARRY: null, CALC_STALE: false, CALC_PEND: {}, CALC_PSEQ: 0, CALC_STALE_MSG: 'CS', renderRun() {}, renderSlipSel() {},
       BONUS_KEY: 'S|2026-10', MASTER_ST: 'S', CFG_ST: 'S', LT_ST: 'S', LEV_ST: 'S', STORES_OK: true,
       BONUS: [{ emp_id: 'E1', amount: 1 }], MASTER: [{ emp_id: 'E1' }], CFG: { daily_hours: 8 }, CFG_DIRTY: { daily_hours: 8 }, CFG_OBSOLETE: [], CFGSRC: {}, CFG_POS: {},
       CFG_CARDS: { cfg: { own: 'x', scope: 'y', keys: () => ['daily_hours'] } }, LT_LIST: [{ name: '事假', code: 'personal' }], LEV_LIST: [{ emp_id: 'E1', code: 'c', event_date: '2026-10-01' }], STORE_LIST: [{ code: 'S' }],

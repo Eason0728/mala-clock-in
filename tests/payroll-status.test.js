@@ -209,7 +209,7 @@ console.log('══ 5) 預查丟例外：不建分頁、不寫格子、回錯誤
 console.log('══ 4) 薪資金額不變：本次改動前（main 4f929d3）vs 現在，同一份資料整條 handlePayrollCalc 逐欄相同 ══');
 {
   let before = null;
-  try { before = require('child_process').execFileSync('git', ['show', '4f929d3:apps-script/Payroll.gs'], { cwd: path.join(__dirname, '..'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { before = null; }
+  try { before = require('child_process').execFileSync('git', ['show', '4f929d3:apps-script/Payroll.gs'], { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { before = null; }
   chk('  找得到基準 4f929d3 的 Payroll.gs', !!before, true);
   if (before) {
     for (const [lab, o] of [['沒有名單', {}], ['名單空白', { elec: [] }], ['勾 a b g m', { elec: ['a', 'b', 'g', 'm'] }], ['全部勾選', { elec: 'abcdefghijklm'.split('') }], ['11/28 同時是國定假日', { elec: ['a', 'g'], hol: '2026-11-28' }]]) {

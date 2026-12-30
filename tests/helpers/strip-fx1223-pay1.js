@@ -134,10 +134,26 @@ const PAIRS = [
 ""
 ]
 ];
+/* 併進自訂加扣每月沿用（2026-12-29）後，有三段的前後文多了該功能的字。原始碼裡還帶著該功能時（有的測試直接叫這支、只拿掉本修正、保留沿用），
+ * 上面每一對的新舊兩邊都先換成併線後的寫法再比；該功能已先被 strip-custom-carry 拿掉的原始碼不換。 */
+const CARRY_FORM = [
+  ["JSON.stringify(oiW);\n", "JSON.stringify(payCarryBare_(oiW));   // 沿用的名稱不寫進 ot_info（會被匯出）\n"],
+  ["JSON.stringify(r.ot_info);\n", "JSON.stringify(payCarryBare_(r.ot_info));   // 沿用的名稱不寫進 ot_info（會被匯出）\n"],
+  ["const oi = payParseOtInfo(run.ot_info);", "const oi = payRunOtInfo_(run);"],
+  ["runChanged = true; return; }   // 草稿在比對之後被換掉\n",
+    "runChanged = true; return; }   // 草稿在比對之後被換掉\n"
+    + "    /* 自訂加扣沿用（2026-12 起）：鎖外比對（payLockStale_）之後，上個月的自訂項、本月的「不沿用」、上個月的鎖定狀態或到離職日被改了 → 不鎖（同上面選舉假名單）。\n"
+    + "       三張表在這把鎖裡重讀，不用鎖外讀過的那份。 */\n"
+    + "    if (lock && payCarryOn_(ym)) { ['input', 'item', 'master'].forEach(payInvalidate); if (payRunCarryStale_(rows, ym, stF)) { carryChanged = true; return; } }\n"
+    + "    if (lock && payCarryOn_(ym) && (verStop = payRunVerGate_(body, rows, payRead('item'), ym, stF))) return;\n"],
+];
+const carryForm = (x) => CARRY_FORM.reduce((t, f) => t.split(f[0]).join(f[1]), x);
 module.exports = function stripFx1223Pay1(src) {
   let s = String(src);
   if (!/PAY_HALFUP_FROM/.test(s)) return s;   // 本來就沒有
-  PAIRS.forEach(function (p, i) {
+  const hasCarry = s.indexOf('payRunOtInfo_') >= 0;
+  PAIRS.forEach(function (q, i) {
+    const p = hasCarry ? q.map(carryForm) : q;
     const n = s.split(p[0]).length - 1;
     if (n !== 1) throw new Error('strip-fx1223-pay1：第 ' + (i + 1) + ' 段出現 ' + n + ' 次（要剛好 1 次）');
     s = s.replace(p[0], function () { return p[1]; });

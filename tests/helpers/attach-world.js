@@ -8,7 +8,7 @@ const ROOT = path.join(__dirname, '..', '..');
 const R = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 // 舊版基準（這包改動之前的主線）；設 ATTACH_BASE 可換
 const BASE = process.env.ATTACH_BASE || '31457a052f6ce58b191053c49ae3fe6126fab1ab';
-const gitShow = (f) => execFileSync('git', ['-C', ROOT, 'show', BASE + ':' + f], { encoding: 'utf8' });
+const gitShow = (f) => execFileSync('git', ['-C', ROOT, 'show', BASE + ':' + f], { encoding: 'utf8', maxBuffer: 64 << 20 });
 
 const STORES = [
   { code: '', name: '測試光復', ss_id: '', api: 'https://example.invalid/gf', lat: 0, lng: 0, radius_m: 20 },

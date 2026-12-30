@@ -72,11 +72,11 @@ chk('金鑰不對：帶了 self_check 也是 unauthorized', now(base(), B(ME, { 
 chk('lock_only 不受影響', now(base(), B(ME, { lock_only: true })), now(base(), B(undefined, { lock_only: true })));
 chk('回應不含任何姓名', /總部乙|總部丙|金山丁/.test(now(base(), B(ME))), false);
 
-// 跟改之前（origin/main 分岔點）逐位元組相同：沒帶 self_check、以及舊版收到 self_check 不理它
+// 跟改之前逐位元組相同（基準固定＝併入的主線 4c13a8d，2026-12-30 重併，含 #389 自訂加扣沿用）：沒帶 self_check、以及舊版收到 self_check 不理它
 let old = null;
-try { const OLD = execFileSync('git', ['show', 'd0e35b5:apps-script/Payroll.gs'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] });
+try { const OLD = execFileSync('git', ['show', '4c13a8d:apps-script/Payroll.gs'],{ cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] });
   chk('拿掉本人確認三處 ＝ 改之前的 Payroll.gs 逐位元組相同（沒動到任何計算）', require('./helpers/strip-self-ok')(fs.readFileSync(ROOT + '/apps-script/Payroll.gs', 'utf8')) === OLD, true);
-  old = load(OLD); } catch (e) { console.log('（沒有 d0e35b5 可比，略過新舊對照）'); }
+  old = load(OLD); } catch (e) { console.log('（沒有 4c13a8d 可比，略過新舊對照）'); }
 if (old) {
   for (const [n, db] of [['一般', base()], ['空主檔', { master: [] }], ['同號兩列', alt((m) => { m.push(M('HQ-01', '別人', 'HQ')); })], ['已鎖月', alt((m, d) => { d.run = [{ ym: '2026-11', store: 'HQ', status: 'final' }]; })]])
     chk('新舊相同（沒帶 self_check）：' + n, now(db, B()), old(db, B())),
