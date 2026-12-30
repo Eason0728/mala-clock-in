@@ -11535,8 +11535,8 @@ function handlePayrollLeaveOptions(body) {
   let locked;
   try { locked = payMonthLocked_(payRead('run'), ym, st); } catch (err) { locked = undefined; }
   payTmMark_('lo.locked');   // 請假選項計時
-  // self_ok（2026-12-30）：營運系統帶 self_check 問「這個工號那一列是不是登入者本人」，確認得了才多回這一欄；沒帶、確認不了＝回應跟以前一字不差
-  const selfOk = body.self_check !== undefined && paySelfOk_(body.self_check, st, payRead('master'));
+  // self_ok（2026-12-30）：營運系統帶 self_check 問「這個工號那一列是不是登入者本人」，確認得了才多回這一欄；沒帶、確認不了＝回應跟以前一字不差。只認營運伺服器的服務金鑰（payCompSvcOk_，同期間補休帳）：主管金鑰、管理金鑰自己帶 self_check＝當作沒帶，不能拿來猜別人的姓名工號
+  const selfOk = body.self_check !== undefined && payCompSvcOk_(body) && paySelfOk_(body.self_check, st, payRead('master'));
   payTmCnt_('lo.emp', master.length);   // 請假選項計時
   return Object.assign({ ok: true, store: st, ym: ym, types: types, quotas: quotas,
            day_hours: dayH, rule_parental: PAY_PARENTAL,
