@@ -4264,13 +4264,9 @@ function lateLeadApprAtMap_(approvedRows) {
   return out;
 }
 function recheckReqRows_(ss, cache) {
-  // 讀失敗再試一次；還是失敗（或申請分頁不見）＝當作沒有單來算，跟沒有緊接忘打卡單這條規則時一樣。
+  // 讀失敗（或申請分頁不見）＝當作沒有單來算，跟沒有緊接忘打卡單這條規則時一樣。
   // shortcut: 那晚有緊接單子的列會寫回早退／遲到，之後沒有別的「無打卡」就不會再被挑到、不會自動補回，要主管重新核定；真的常發生再想辦法記住哪些列要補算（approved 不能加欄，會跟 Mac mini 正本對不上）
-  for (let i = 0; cache.rows === undefined && i < 2; i++) {
-    try { cache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) {
-      if (i) { cache.rows = null; console.log('每天重算：申請表讀兩次都失敗，這次當作沒有單：' + e); }
-    }
-  }
+  if (cache.rows === undefined) { try { cache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) { cache.rows = null; console.log('每天重算：申請表讀取失敗，這次當作沒有單：' + e); } }
   return cache.rows;
 }
 function lateLeadReqRows_(ss, cache, date, periods, punchWithMs) {

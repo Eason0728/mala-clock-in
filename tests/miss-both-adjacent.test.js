@@ -15,7 +15,7 @@
  *   A6 卡 10:00–14:00、17:00–20:00，單 14:00–17:00 補中間，核定 10:00–20:00：早退360分 → 不早退，標第一段下班無打卡（多出的那段照列）
  *   A7 跨夜 22:00–23:30 的卡，單 23:30–02:00，核定 22:00–02:00：早退150分（跨午夜的核定時段不套，同 12/24；2026-12-31 外部審查第二輪 B2 起，原本是「第一段下班無打卡」）
  *   ⑤ 核定時段要在當天 06:00～24:00 之內、起頭那張卡要在核定時段之內，才套；重疊檢查連前後一天的打卡一起看。
- *   ⑥ 申請表讀不到（重試一次還是失敗）或申請分頁不見那晚，每天重算當作沒有單來算＝跟改之前逐列相同。
+ *   ⑥ 申請表讀不到或申請分頁不見那晚，每天重算當作沒有單來算＝跟改之前逐列相同。
  *      已知限制：那晚有緊接單子的列會寫回早退／遲到，之後不會自動補回，要主管重新核定（不在 approved 加記號欄：會跟 Mac mini 正本對不上）。
  *   ④ 主管認定遲到分鐘的日子：遲到那側照改之前（不多一天忘刷）；早退那側照新規則。
  * 名字、工號一律假的。 */
@@ -218,7 +218,7 @@ console.log('════ 六、外部審查第二輪（2026-12-31；數字寫�
   check('R2-B3e', '（已知限制）隔天讀得到了：不自動補回；主管重新核定才回到不算早退、忘刷 1 天',
     [m.sb.recheckPendingApprovalStatuses(), got(m), approve(m, '10:00-18:00', { diff_reason: '忘打卡單補' }).ok, got(m)], [{ checked: 0, fixed: 0 }, ['早退60分', 0, 60, 0], true, ['第一段下班無打卡', 0, 0, 1]]);
   const n = night('10:00-17:00', ['17:00-18:00'], '10:00-18:00', '該段無打卡', { before: (x) => { x.sb.__keep = x.run('reqRows_'); x.run('var __n = 0; reqRows_ = function (ss) { if (!__n++) throw new Error("第一次讀失敗"); return __keep(ss); };'); } });
-  check('R2-B3f', '第一次讀失敗、重試成功：跟一直讀得到一樣', got(n), ['第一段下班無打卡', 0, 0, 1]);
+  check('R2-B3f', '第一次讀失敗就照改之前算、同一批不再重讀（跟主線一樣）', [n.run('__n'), got(n)], [1, ['早退60分', 0, 60, 0]]);
   // approved 一欄都不能多（多一欄，Mac mini 正本會把所有舊列判成有人手改）：有用到單子的核定、重算寫列之後，表頭還是主線那 10 欄
   const HEAD = ['date', 'emp_id', 'name', 'periods', 'approved_hours', 'status_text', 'manager_name', 'entered_at', 'dup_ignore', 'diff_reason'], v = (x) => x.self.getSheetByName('approved').values;
   check('R2-B3g', 'approved 表頭跟主線相同、每列不超過 10 格；程式裡沒有記號欄', [v(m)[0], v(n)[0], v(m).concat(v(n)).every((x) => x.length <= HEAD.length), m.run('JSON.stringify(APPROVED_HEADERS)'), GS.filter((x) => /miss_adj/.test(x.src)).map((x) => x.f)], [HEAD, HEAD, true, JSON.stringify(HEAD), []]);

@@ -37,7 +37,7 @@ const HUNKS = [
    ""],
   ["  const given = lateLeadGivenOf_(st0);\n  const segs = (mode === 'on' ? d.segs : d.segsW).map(function (x) { return given === '' ? x : Object.assign({}, x, { missBefore: null }); });      // 同 markMissAdj_ 的 manualLate\n  let st = computeApprovalStatus.apply(null, [periods, segs].concat(rest).concat([mode === 'on']));\n  st = applyManualLate(st, given);\n",
    "  let st = computeApprovalStatus.apply(null, [periods, mode === 'on' ? d.segs : d.segsW].concat(rest).concat([mode === 'on']));\n  st = applyManualLate(st, lateLeadGivenOf_(st0));\n"],
-  ["function recheckReqRows_(ss, cache) {\n  // 讀失敗再試一次；還是失敗（或申請分頁不見）＝當作沒有單來算，跟沒有緊接忘打卡單這條規則時一樣。\n  // shortcut: 那晚有緊接單子的列會寫回早退／遲到，之後沒有別的「無打卡」就不會再被挑到、不會自動補回，要主管重新核定；真的常發生再想辦法記住哪些列要補算（approved 不能加欄，會跟 Mac mini 正本對不上）\n  for (let i = 0; cache.rows === undefined && i < 2; i++) {\n    try { cache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) {\n      if (i) { cache.rows = null; console.log('每天重算：申請表讀兩次都失敗，這次當作沒有單：' + e); }\n    }\n  }\n  return cache.rows;\n}\n",
+  ["function recheckReqRows_(ss, cache) {\n  // 讀失敗（或申請分頁不見）＝當作沒有單來算，跟沒有緊接忘打卡單這條規則時一樣。\n  // shortcut: 那晚有緊接單子的列會寫回早退／遲到，之後沒有別的「無打卡」就不會再被挑到、不會自動補回，要主管重新核定；真的常發生再想辦法記住哪些列要補算（approved 不能加欄，會跟 Mac mini 正本對不上）\n  if (cache.rows === undefined) { try { cache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) { cache.rows = null; console.log('每天重算：申請表讀取失敗，這次當作沒有單：' + e); } }\n  return cache.rows;\n}\n",
    ""],
   ["  return recheckReqRows_(ss, cache || {});\n",
    "  if (!cache) cache = {};\n  if (cache.rows === undefined) { try { cache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) { cache.rows = null; } }\n  return cache.rows;\n"],
