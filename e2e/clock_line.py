@@ -2219,9 +2219,9 @@ def phase_coarse(ctx):
     p = ctx.new_page(); p.add_init_script(LOG_JS); p.add_init_script(COARSE_GEO_JS)
     p.route('**/liff/edge/**', lambda r: r.abort())   # LINE 的元件載不到＝不是從 LINE 打開
     p.goto(BASE + '/clock-line.html?api=/api')
-    wait_msg(p, '請從 LINE 官方帳號', timeout=10000)
+    wait_msg(p, '連線失敗', timeout=10000)   # 2026-12-30：元件載不到＝連線問題，不再叫人「從 LINE 打開」
     g = p.evaluate('window.__geo2')
-    ok('定位提前 10：不是從 LINE 打開 → 提前開的定位已停掉', g['calls'] == 1 and g['clears'] >= 1, g)
+    ok('定位提前 10：LINE 登入不成 → 提前開的定位已停掉', g['calls'] == 1 and g['clears'] >= 1, g)
     p.close()
     p = ctx.new_page(); p.add_init_script(LOG_JS); p.add_init_script(COARSE_GEO_JS)
     p.goto(BASE + '/clock-line.html?mock_uid=U1&api=/api&view=req')
