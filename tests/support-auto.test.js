@@ -117,7 +117,7 @@ console.log('§1 schema');
   const s = ctx();
   const PS = s.F('PAY_SHEETS');
   chk('payroll_store 最後一欄是 support_group（append，不插中間）', PS.store[PS.store.length - 1] === 'support_group' && PS.store.indexOf('brand') === 7, PS.store);
-  chk('payroll_input 最後一欄是 hours_manual', PS.input[PS.input.length - 1] === 'hours_manual' && PS.input.indexOf('custom_add_more') === PS.input.length - 2, PS.input);
+  chk('payroll_input 最後兩欄是 hours_manual、custom_own（2026-12-28 自訂加扣沿用的記號接在最後面，不插中間）', PS.input[PS.input.length - 2] === 'hours_manual' && PS.input[PS.input.length - 1] === 'custom_own' && PS.input.indexOf('custom_add_more') === PS.input.length - 3, PS.input);
   chk('新表 payroll_xmap 欄位', JSON.stringify(PS.xmap) === JSON.stringify(['emp_no', 'pay_store', 'acct_store', 'emp_id', 'not_support', 'synced_at', 'state', 'acct_only']));
   chk('分頁名 payroll_xmap', s.F('PAY_SHEET_NAME').xmap === 'payroll_xmap');
   chk('生效常數 PAY_XSUP_FROM=2026-11', s.F('PAY_XSUP_FROM') === '2026-11');

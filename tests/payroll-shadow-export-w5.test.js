@@ -1,6 +1,6 @@
 /* 薪資影子匯出 w5（2026-12-17；主管 12/17 同意「Q3 選甲」：run 與 item 全欄，落地存放）
  * w5＝w4＋run.ot_info／elec_fp＋item.item_label／memo（人工加的明細列不出名稱與備註）。這包只多匯出欄位、不碰任何計算、寫入、鎖定、權限。守的事：
- *   1. 改版前（merge-base；拿不到就用 329c352＝w4 已進的 main）與這一版的 Payroll.gs 各跑一次同樣的請求：w1～w4 匯出（多個月份、錯誤情境）、不認得的版本（w6）、
+ *   1. 改版前（merge-base；拿不到就用 329c352＝w4 已進的 main）與這一版的 Payroll.gs 各跑一次同樣的請求：w1～w4 匯出（多個月份、錯誤情境）、不認得的版本（w7；w6 2026-12-28 起認得）、
  *      payroll_get／payroll_calc／payroll_month 的回應，跑完後的分頁、屬性、寫入紀錄，全部逐字相同；計算與鎖定函式本體逐字相同。
  *   2. 誰能呼叫（只有總管理金鑰）對 w5 與 w4 一樣：錯金鑰／沒金鑰／主管金鑰 → unauthorized，帶門市範圍 → scope_forbidden，都不讀分頁。
  *   3. 內容：w5 回應拿掉那四欄、版本改回 w4 後與 w4 回應逐字相同；run 不出 name；人工列（source 不是 auto）不出 item_label／memo；分頁多出的新欄不出。
@@ -169,7 +169,7 @@ console.log('══ 1) 舊版請求與改版前（' + BASE.slice(0, 7) + '）逐
     ['w3 匯出 2026-11', mk('w3')], ['w3 匯出 2026-10', mk('w3', '2026-10')],
     ['w4 匯出 2026-11', mk('w4')], ['w4 匯出 2026-10', mk('w4', '2026-10')], ['w4 匯出 2026-09', mk('w4', '2026-09')],
     ['w4 錯金鑰', mk('w4', '2026-11', { admin_key: 'WRONG' })], ['w4 壞月份', mk('w4', '2026-13')], ['w4 太早月份', mk('w4', '2026-06')],
-    ['w3 錯金鑰', mk('w3', '2026-11', { admin_key: 'WRONG' })], ['不認得的版本 w6', mk('w6')], ['沒帶版本', mk('')], ['w5 的大寫 W5（不認）', mk('W5')],
+    ['w3 錯金鑰', mk('w3', '2026-11', { admin_key: 'WRONG' })], ['不認得的版本 w7', mk('w7')], ['沒帶版本', mk('')], ['w5 的大寫 W5（不認）', mk('W5')],
     ['payroll_get', { action: 'payroll_get', admin_key: ADMIN, ym: '2026-11' }],
     ['payroll_calc 試算（dry_run）', { action: 'payroll_calc', admin_key: ADMIN, ym: '2026-11', store: 'SSLGF', dry_run: true }],
     ['payroll_month 2026-10', { action: 'payroll_month', admin_key: ADMIN, ym: '2026-10', store: 'SSLGF' }],
@@ -182,7 +182,7 @@ console.log('══ 1) 舊版請求與改版前（' + BASE.slice(0, 7) + '）逐
       try { ra = a.post(body); } catch (e) { ra = { threw: String(e && e.message) }; }
       try { rb = b.post(body); } catch (e) { rb = { threw: String(e && e.message) }; }
       chk('  [' + shape + '] ' + lab + '：回應逐字相同', JSON.stringify(rb) === JSON.stringify(ra), true);
-      if (!/錯金鑰|壞月份|太早|w6|W5|沒帶版本/.test(lab)) chk('  [' + shape + '] ' + lab + '：是成功的回應（比的是有內容的東西）', [rb && rb.ok, JSON.stringify(rb).length > 200], [true, true]);
+      if (!/錯金鑰|壞月份|太早|w7|W5|沒帶版本/.test(lab)) chk('  [' + shape + '] ' + lab + '：是成功的回應（比的是有內容的東西）', [rb && rb.ok, JSON.stringify(rb).length > 200], [true, true]);
       chk('  [' + shape + '] ' + lab + '：跑完後分頁、屬性、觸發器、寫入紀錄逐字相同', [snapOf(b) === snapOf(a), JSON.stringify(b.writes) === JSON.stringify(a.writes)], [true, true]);
     }
   }
@@ -192,14 +192,14 @@ console.log('══ 1) 舊版請求與改版前（' + BASE.slice(0, 7) + '）逐
   /* 計算、寫入、鎖定、權限的函式本體逐字相同（只動匯出那一小段） */
   const same = ['payCalcOne', 'handlePayrollCalc', 'handlePayrollFinalize', 'handlePayrollMonth', 'handlePayrollGet', 'payHealthDed_', 'handlePayrollItemUpsert', 'handlePayrollInputSet', 'payRunFp_',
     'payReplaceMany_', 'payWriteLocked_', 'payBuildRunResults', 'payItemRow', 'checkAdmin', 'payScopeWrap_', 'payShadowPick_', 'payShadowReadBounded_', 'payShadowVal_', 'handlePayrollShadowExport'];
-  const odd = [];
+  const odd = [], GS_CC = require('./helpers/strip-custom-carry')(GS);   // 自訂加扣每月沿用（2026-12-28）動了計算、存檔、開頁、鎖定四支：先拿掉那個功能再比（本功能由 custom-carry.test.js 守）
   for (const n of same) {
     let x, y;
     try { x = b.F('String(' + n + ')'); y = a.F('String(' + n + ')'); } catch (e) { odd.push(n + '(不存在:' + String(e && e.message).slice(0, 30) + ')'); continue; }
-    if (x !== y && n !== 'handlePayrollShadowExport') odd.push(n);
+    if (x !== y && fnSrc(GS_CC, n) + '\n}' !== y && n !== 'handlePayrollShadowExport') odd.push(n);
   }
   chk('  計算、寫入、鎖定、權限、讀取共用函式本體與改版前逐字相同（handlePayrollShadowExport 例外，下一行單獨驗）', odd, []);
-  const hs = fnSrc(GS, 'handlePayrollShadowExport').split('\n'), ho = fnSrc(OLD.P, 'handlePayrollShadowExport').split('\n');
+  const hs = fnSrc(GS_CC, 'handlePayrollShadowExport').split('\n'), ho = fnSrc(OLD.P, 'handlePayrollShadowExport').split('\n');
   chk('  handlePayrollShadowExport 本體只多一行 w5 分流，其餘一個字沒動', [hs.filter((l) => ho.indexOf(l) < 0).map((l) => l.trim().slice(0, 50)), ho.filter((l) => hs.indexOf(l) < 0)],
     [["if (ver === 'w5') return payShadowExportW3_(ym, curYm, 'w5');   // w5＝".slice(0, 50)], []]);
   chk('  Payroll.gs 與改版前相比，被刪掉／改掉的行只有 3 行（白名單登記、w3／w4 共用匯出的版本挑選與回應版本），逐一列',
@@ -290,7 +290,8 @@ console.log('══ 4) 白名單守門：日後多出來的新欄預設不匯出
     store: ['clock_ss_id', 'dzy_node', 'brand'],   // clock_ss_id 只出雜湊 clock_h
     run: ['name'],
     item: [],
-    leave_type: ['note'], input: ['updated_at', 'custom_add_label', 'custom_ded_label'], bonus: ['label', 'memo', 'updated_at'],
+    leave_type: ['note'], input: ['updated_at', 'custom_add_label', 'custom_ded_label', 'custom_own'],   // custom_own：不出；沿用判定做完的有效金額走 w6 的 custom_carry（decisions/0007、payroll-shadow-export-w6.test.js）
+    bonus: ['label', 'memo', 'updated_at'],
     leave_span: ['name', 'memo', 'updated_at'], xmap: ['synced_at'], hol_emp: ['name', 'note', 'updated_at'],
   };
   const unlisted = {}, drift = {};
