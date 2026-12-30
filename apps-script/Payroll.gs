@@ -8652,7 +8652,7 @@ function handlePayrollCalc(body) {
       // 年度上限用：本月之前已用幾日（病假 30 日、事假 14 日…）
       leave_usage: USAGE_BEFORE[String(e.emp_id)] || {},
       // 特休週年期與剩餘時數；週年期屆滿當月要折算工資（計時同仁為 null）
-      annual: ANNUAL_INFO[String(e.emp_id)] || null,
+      annual: payAnnualOf_(ANNUAL_INFO, e, ym),
       // 全勤門檻用（手動輸入工時的月份沒有這些資料→0／false→不會觸發歸零）
       forget_punch: o.forget_punch !== undefined ? payNum(o.forget_punch) : payNum(c.forget_punch),
       forget_day:   o.forget_day   !== undefined ? payNum(o.forget_day)   : payNum(c.forget_day),
@@ -9732,6 +9732,19 @@ function payAnnualOldSplit_(e, qp, r0, settleYm, usedFn) {
   const gap = payR1(Math.max(0, qp.days * 8 * r0 - usedFn(cut)));
   return { left_h: left, gap_h: gap, full_h: full, cut_h: Math.min(left + gap / 2, full) };
 }
+/** 主檔這一列的離職月早於 ym（2026-11 薪資起；離職日要是真實日期）→ 特休不給額度、不折算（2026-12-30）。 */
+function payAnnualGone_(e, ym) {
+  const d = payDateStr(e.leave_date);
+  return payRules3On_(ym) && !!d && payMasterDateCheck_(d).ok && d.slice(0, 7) < ym;
+}
+/** 主檔這一列要用的特休資料：payAnnualInfo 只以工號存一份，同店同工號有兩列（換人沿用工號）時，已離職那一列不可領到現職那位的。 */
+function payAnnualOf_(info, e, ym) { return payAnnualGone_(e, ym) ? null : (info[String(e.emp_id)] || null); }
+/** 查詢的人（工號＋姓名）在這家店主檔的列全部都已離職（payAnnualGone_）＝特休資料是沿用同工號的另一個人的，不給他看。對不到姓名＝false（照舊）。 */
+function payAnnualNotMine_(me, st, ym) {
+  const nm = payKzNm_(me.name);
+  const mine = nm ? payRead('master').filter(function (m) { return String(m.emp_id) === String(me.emp_id) && payStore(m.store) === st && payKzNm_(m.name) === nm; }) : [];
+  return mine.length > 0 && mine.every(function (m) { return payAnnualGone_(m, ym); });
+}
 /**
  * 員工自助查詢：以打卡專屬連結的 key 反查 emp_id。
  * 絕不接受前端傳入的 emp_id——否則改網址就能看別人的薪水。
@@ -9890,8 +9903,9 @@ function payAnnualInfo(ym, store) {
     /* 離職月份早於這個月（2026-12-30）：特休在離職當月結（下面 leavingNow），之後的月份不給額度、不折算。
        原本主檔「在職」還勾著的人，到了週年結算月會冒出一列只有特休折算的薪資。
        只從離職結算上線的月份起（payRules3On_，2026-11），更早的月份重算不變；2026-10 以前離職的人系統沒結過，要補走手動明細。
-       離職日不是真實日期＝當沒填，照舊。 */
-    if (payRules3On_(ym) && lastDay && payMasterDateCheck_(lastDay).ok && lastDay.slice(0, 7) < ym) { out[String(e.emp_id)] = null; return; }
+       離職日不是真實日期＝當沒填，照舊。
+       同店同工號還有別列（換人沿用工號）時，那一列的結果留著、不清掉；離職這一列自己不領＝呼叫端逐列用 payAnnualOf_ 擋。 */
+    if (payAnnualGone_(e, ym)) { if (!(String(e.emp_id) in out)) out[String(e.emp_id)] = null; return; }
     const leavingNow = payRules3On_(ym) && lastDay.slice(0, 7) === ym;
     if (leavingNow && q.ps && q.ps > lastDay) q = payAnnualQuota(e.hire_date, payDayBefore(ym + '-01').slice(0, 7));
     const ratio = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym, e.name);
@@ -12038,7 +12052,7 @@ function payMyPayslipFor_(me, meStore, ym) {
     return String(r.emp_id) === String(me.emp_id) && payStore(r.store) === stMy;
   });
   const run = mineRuns.filter(function (r) { return String(r.ym) === ym; })[0];
-  const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;
+  const annual = payAnnualNotMine_(me, stMy, ym) ? null : (payAnnualInfo(ym, stMy)[String(me.emp_id)] || null);
   if (annual) delete annual.payout_check;   // 給會計看的提醒（PAY-1 第 3 輪 2），不給同仁
   /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。
      回空陣列，前端 payLeaveCard 的 `if (!list || !list.length) return ''` 就整張卡不畫。
@@ -13640,7 +13654,7 @@ function handlePnlLaborEstimate_(body) {
       custom_add_label: c.custom_add_label || '', custom_add_amt: payNum(c.custom_add_amt),
       custom_ded_label: c.custom_ded_label || '', custom_ded_amt: payNum(c.custom_ded_amt),
       bonuses: bonusBy[String(e.emp_id)] || [], leaves: c.leaves || {},
-      leave_usage: USAGE_BEFORE[String(e.emp_id)] || {}, annual: ANNUAL_INFO[String(e.emp_id)] || null,
+      leave_usage: USAGE_BEFORE[String(e.emp_id)] || {}, annual: payAnnualOf_(ANNUAL_INFO, e, ym),
       forget_punch: payNum(c.forget_punch), forget_day: payNum(c.forget_day),
       late_min: payNum(c.late_min), early_min: payNum(c.early_min), attend_void: !!c.attend_void,
       menstrual_times: c.menstrual_times || null,

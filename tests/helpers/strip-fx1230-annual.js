@@ -16,8 +16,27 @@ const PAIRS = [
   ["    /* 離職月份早於這個月（2026-12-30）：特休在離職當月結（下面 leavingNow），之後的月份不給額度、不折算。\n"
     + "       原本主檔「在職」還勾著的人，到了週年結算月會冒出一列只有特休折算的薪資。\n"
     + "       只從離職結算上線的月份起（payRules3On_，2026-11），更早的月份重算不變；2026-10 以前離職的人系統沒結過，要補走手動明細。\n"
-    + "       離職日不是真實日期＝當沒填，照舊。 */\n"
-    + "    if (payRules3On_(ym) && lastDay && payMasterDateCheck_(lastDay).ok && lastDay.slice(0, 7) < ym) { out[String(e.emp_id)] = null; return; }\n", ""],
+    + "       離職日不是真實日期＝當沒填，照舊。\n"
+    + "       同店同工號還有別列（換人沿用工號）時，那一列的結果留著、不清掉；離職這一列自己不領＝呼叫端逐列用 payAnnualOf_ 擋。 */\n"
+    + "    if (payAnnualGone_(e, ym)) { if (!(String(e.emp_id) in out)) out[String(e.emp_id)] = null; return; }\n", ""],
+  // 同店同工號兩列：已離職那一列不清掉、也不領到現職那位的（三個小函式＋三個呼叫端）
+  ["/** 主檔這一列的離職月早於 ym（2026-11 薪資起；離職日要是真實日期）→ 特休不給額度、不折算（2026-12-30）。 */\n"
+    + "function payAnnualGone_(e, ym) {\n"
+    + "  const d = payDateStr(e.leave_date);\n"
+    + "  return payRules3On_(ym) && !!d && payMasterDateCheck_(d).ok && d.slice(0, 7) < ym;\n"
+    + "}\n"
+    + "/** 主檔這一列要用的特休資料：payAnnualInfo 只以工號存一份，同店同工號有兩列（換人沿用工號）時，已離職那一列不可領到現職那位的。 */\n"
+    + "function payAnnualOf_(info, e, ym) { return payAnnualGone_(e, ym) ? null : (info[String(e.emp_id)] || null); }\n"
+    + "/** 查詢的人（工號＋姓名）在這家店主檔的列全部都已離職（payAnnualGone_）＝特休資料是沿用同工號的另一個人的，不給他看。對不到姓名＝false（照舊）。 */\n"
+    + "function payAnnualNotMine_(me, st, ym) {\n"
+    + "  const nm = payKzNm_(me.name);\n"
+    + "  const mine = nm ? payRead('master').filter(function (m) { return String(m.emp_id) === String(me.emp_id) && payStore(m.store) === st && payKzNm_(m.name) === nm; }) : [];\n"
+    + "  return mine.length > 0 && mine.every(function (m) { return payAnnualGone_(m, ym); });\n"
+    + "}\n", ""],
+  ["      annual: payAnnualOf_(ANNUAL_INFO, e, ym),\n", "      annual: ANNUAL_INFO[String(e.emp_id)] || null,\n"],
+  ["|| {}, annual: payAnnualOf_(ANNUAL_INFO, e, ym),\n", "|| {}, annual: ANNUAL_INFO[String(e.emp_id)] || null,\n"],
+  ["  const annual = payAnnualNotMine_(me, stMy, ym) ? null : (payAnnualInfo(ym, stMy)[String(me.emp_id)] || null);\n",
+    "  const annual = payAnnualInfo(ym, stMy)[String(me.emp_id)] || null;\n"],
 ];
 module.exports = function stripFx1230Annual(src) {
   let s = String(src);

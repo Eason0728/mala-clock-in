@@ -1214,6 +1214,8 @@ var LINE_HUB_PAY_ANNUAL_FAIL_TTL = 600;
 function lineHubPayAnnualRaw_(pick) {
   try {
     var eid = String(pick.me.emp_id), st = lineHubPaySt_(pick);
+    // 已離職、工號給了別人用：快取與 payAnnualInfo 都只認工號，會拿到現職那位的 → 不列（要在讀快取之前，也不寫快取；2026-12-30）
+    if (typeof payAnnualNotMine_ === 'function' && payAnnualNotMine_(pick.me, st, currentYmTaipei())) return null;
     var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
     var c = CacheService.getScriptCache(), key = 'payann:' + eid + ':' + st + ':' + today, hit = null;
     try { hit = c.get(key); } catch (e) { hit = null; }
