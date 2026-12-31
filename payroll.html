@@ -3197,7 +3197,7 @@ function storeOptions(s){
   let h='<option value="">選擇門市</option>';
   // 舊列只有中文名、沒有代碼：照原樣顯示（不自動改寫，認不認得出來由後端判斷）
   if(!code && String(s.store||'').trim()) h+=`<option value="" selected>${esc(s.store)}（舊資料）</option>`;
-  return h+list.map(x=>`<option value="${esc(x.code)}" ${String(x.code).trim().toUpperCase()===code?'selected':''}>${esc(x.name||x.code)}</option>`).join('');
+  return h+unitSorted(list,x=>x.code).map(x=>`<option value="${esc(x.code)}" ${String(x.code).trim().toUpperCase()===code?'selected':''}>${esc(x.name||x.code)}</option>`).join('');
 }
 /** 手填列換門市：存代碼＋中文名（請款區顯示用） */
 function setSupStore(emp,i,val){
@@ -3649,7 +3649,7 @@ function tabLoadsNow(){
 function renderStoreSel(){
   const sel=$('storeSel'); if(!sel||!STORE_LIST.length) return;
   if(!STORE||!STORE_LIST.some(s=>String(s.code)===String(STORE))) STORE=String(STORE_LIST[0].code);
-  sel.innerHTML=STORE_LIST.map(s=>`<option value="${esc(s.code)}" ${String(s.code)===String(STORE)?'selected':''}>${esc(s.name||s.code)}</option>`).join('');
+  sel.innerHTML=unitSorted(STORE_LIST,s=>s.code).map(s=>`<option value="${esc(s.code)}" ${String(s.code)===String(STORE)?'selected':''}>${esc(s.name||s.code)}</option>`).join('');
   sel.style.display=STORE_LIST.length>1?'':'none';
   applyBrand();
   const lbl=sel.previousElementSibling; if(lbl) lbl.style.display=STORE_LIST.length>1?'':'none';
@@ -3814,12 +3814,20 @@ function alRows(){
     return (nx||ny)?nx-ny:(sort==='desc'?y-x:x-y); });
   return fail.concat(data,empty);
 }
+/* 門市下拉的固定順序（總部→品牌辦公室→央廚→各品牌門市由北到南），比門市代碼；回傳排好的副本，STORE_LIST 本身不可排（用索引編輯並整份存回）。
+   沒列到的排最後。順序正本：dzy modules/staff-shared/unit-order.js
+   放在特休總覽這一段裡：tests/annual-overview 只抽這段出來執行（函式宣告會提升，上面的下拉一樣用得到）。 */
+function unitSorted(list, codeOf){
+  const UORD=['HQ','MZTHQ','SSLHQ','CF','MZTRG','MZTLZL','MZTGF','MZTJS','MZTWX','MZTMC','SSLGF'];
+  const rank=x=>{ const i=UORD.indexOf(String(codeOf(x)||'').trim().toUpperCase()); return i<0?UORD.length:i; };
+  return list.slice().sort((a,b)=>rank(a)-rank(b));
+}
 function renderAnnualAll(){
   const box=$('alBody'); if(!box) return;
   const sel=$('alStore'), sig=JSON.stringify(STORE_LIST.map(s=>[s.code,s.name]));
   if(sel.dataset.sig!==sig){
     const was=sel.value;
-    sel.innerHTML='<option value="">全部單位</option>'+STORE_LIST.map(s=>`<option value="${esc(s.code)}">${esc(alName(s))}</option>`).join('');
+    sel.innerHTML='<option value="">全部單位</option>'+unitSorted(STORE_LIST,s=>s.code).map(s=>`<option value="${esc(s.code)}">${esc(alName(s))}</option>`).join('');
     sel.value=STORE_LIST.some(s=>String(s.code)===was)?was:'';
     sel.dataset.sig=sig;
   }
@@ -6046,7 +6054,7 @@ async function loadOplog(force){
   const stores=[...new Set(r.items.map(x=>x.store).filter(Boolean))].sort();
   const acts=[...new Set(r.items.map(x=>x.action))].sort();
   const ps=$('olStore').value, pa=$('olAct').value;
-  $('olStore').innerHTML='<option value="">全部門市</option>'+stores.map(c=>{ const o=(STORE_LIST||[]).find(s=>String(s.code).toUpperCase()===c); return `<option value="${esc(c)}">${esc(o&&o.name?o.name:c)}</option>`; }).join('');
+  $('olStore').innerHTML='<option value="">全部門市</option>'+unitSorted(stores,c=>c).map(c=>{ const o=(STORE_LIST||[]).find(s=>String(s.code).toUpperCase()===c); return `<option value="${esc(c)}">${esc(o&&o.name?o.name:c)}</option>`; }).join('');
   $('olAct').innerHTML='<option value="">全部</option>'+acts.map(a=>`<option value="${esc(a)}">${esc(oplogActName(a))}</option>`).join('');
   if(stores.includes(ps)) $('olStore').value=ps;
   if(acts.includes(pa)) $('olAct').value=pa;
