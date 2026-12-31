@@ -22,9 +22,11 @@ function env(run) {
   return s;
 }
 const s0 = env([]), ALL = monthsOf('2024-01', '2028-12');
-const got = (ym) => ALL.filter((k) => s0.call('payPtAnnualRatio', [R(k, 87)], 'X', ym, '代號X') > 0);
+const got = (ym) => ALL.filter((k) => s0.call('payPtAnnualRatio', [R(k, 87)], 'X', ym, false, '代號X') > 0);
 [['2026-12', '2025-12', '2026-11'], ['2027-01', '2026-01', '2026-12'], ['2027-02', '2026-02', '2027-01'], ['2026-11', '2025-11', '2026-10']].forEach(([ym, a, b]) =>
   eq('W ' + ym + ' 收 ' + a + '～' + b + ' 剛好 12 個月', got(ym), monthsOf(a, b)));
+// 認舊紀錄那一路（hist）照原本的 11 個月、只比工號（2026-12-31 外部審查）
+eq('W hist 2027-02 照原本收 2026-03～2027-01', ALL.filter((k) => s0.call('payPtAnnualRatio', [Object.assign(R(k, 87), { name: '別人' })], 'X', '2027-02', true) > 0), monthsOf('2026-03', '2027-01'));
 const payOf = (run) => { const r = J(env(run).call('handlePayrollCalc', { admin_key: 'k', store: ST, ym: '2028-12', dry_run: true })); const i = ((r.results || [])[0] || { earn: [] }).earn.find((x) => x.item_key === 'annual_payout'); return i ? [Number(i.qty), Number(i.amount)] : r.error || [0, 0]; };
 const base = monthsOf('2028-01', '2028-11').map((m) => R(m, 100));
 eq('P1 第 12 個月 40H（比平均低）→ 30.57H＝6,420', payOf(base.concat([R('2027-12', 40)])), [30.57, 6420]);

@@ -14,6 +14,8 @@
  * 第 5 節（2026-12-31 驗收擋項）：舊人那一列是「未投保的計時」或「沒填到職日」，原本在離職判斷之前就寫成空的、照樣蓋掉現職那位 → 離職判斷排到最前面。
  *   U1 現職計時 2027-01-10 到職、2028-02-20 離職，算 2028-02：滿 1 年那期 7 天 56H、每月 87H → 56×87÷174＝28H×200（加給設 0）＝5,600；半年那期在 2028-01 屆滿，不在這個月
  *   U2 現職正職 2025-02-10 到職，2028-02 結滿 2 年那期 10 天＝80H×162.5＝13,000
+ * 第 6 節（2026-12-31 外部審查）：同工號兩列時，本人查特休（網頁 payMyPayslipFor_、LINE 薪資卡 lineHubPayAnnualRaw_ 都實跑）只給「額度所屬那一列」姓名相同的人；
+ *   舊人主檔姓名空白也看不到現職的（修之前：現職 2025-02-10 到職、算 2028-02 → 舊人看到剩餘 112H、折算 80H；origin/main 是 null）
  * 用法：node tests/fx1230-dup-empid.test.js */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -89,7 +91,8 @@ Object.keys(ORDER).forEach((ord) => {
   eq(ord + '：薪資頁月份、剩餘特休端點都是新人的', [JSON.stringify(s.month().annual.X) === JSON.stringify(x), (J(s.call('handlePayrollAnnualLeft', { admin_key: 'k', store: ST, ym })).annual.X || {}).left_h], [true, x.left_h]);
   const y = Object.assign({}, x); delete y.payout_check;
   eq(ord + '：新人查自己的薪資看得到自己的；舊人查不到新人的', [s.slip(NEW), s.slip(EX)], [y, null]);
-  eq(ord + '：名冊姓名跟主檔對不上＝照舊只看工號', s.slip('另一種寫法'), y);
+  eq(ord + '：主檔有兩列、名冊姓名跟現職那一列對不上或空白＝認不出是誰，不給（origin/main 會給；2026-12-31 外部審查）', [s.slip('另一種寫法'), s.slip('')], [null, null]);
+  eq(ord + '：主檔只有一列、名冊姓名對不上＝照舊只看工號', a.slip('另一種寫法'), y);
 });
 {
   const ym = '2026-11', again = Object.assign(gone(ym, '2026-09-20', { active: 'false' }), { name: NEW });
@@ -140,6 +143,42 @@ console.log('\n══ 5. 舊人那一列未投保或沒填到職日：一樣不�
   });
   const slip = env([CUR['U2 現職正職'][0], EXES.計時未投保({})], ym, KEEP);
   eq('本人查薪資：現職看得到自己的 80H 那期之後的額度，舊人看不到', [!!slip.slip(NEW), slip.slip(EX)], [true, null]);
+}
+
+console.log('\n══ 6. 已離職的人看不到現職那位的特休（網頁、LINE） ══');
+{
+  const LINE = fs.readFileSync(path.join(__dirname, '../apps-script/LineHub.gs'), 'utf8');
+  /** 同一個世界加上 LineHub.gs，快取用真的 Map；回 [網頁 annual, LINE 特休列]。warm＝先讓現職那位查過（LINE 快取已經有他的） */
+  const look = (m, ym, name, o) => {
+    o = o || {};
+    const s = env(m, ym, { today: ym + '-20', src: o.src }), c = {};
+    vm.runInContext(LINE, s, { filename: 'LineHub.gs' });
+    s.__C = c; vm.runInContext(`CacheService = { getScriptCache: function () { return { get: function (k) { return k in __C ? __C[k] : null; }, put: function (k, v) { __C[k] = v; } }; } }; currentYmTaipei = function () { return __TODAY.slice(0, 7); };`, s);
+    const line = (n) => J(s.call('lineHubPayAnnualRaw_', { me: { emp_id: 'X', name: n }, store: ST }));
+    if (o.warm !== false) line(NEW);
+    const warmed = Object.keys(c).length;
+    return { web: s.slip(name), line: line(name), warmed };
+  };
+  const cur = (o) => H.ftEmp(Object.assign({ emp_id: 'X', name: NEW, health_ins: 0, store: ST, hire_date: '2025-02-10', leave_date: '' }, o));
+  const ex = (o) => H.ptEmp(Object.assign({ emp_id: 'X', name: EX, health_ins: 0, labor_ins: 0, wage: 200, store: ST, hire_date: '2024-03-10', leave_date: '2028-01-31', active: 'false' }, o));
+  const EXS = { '未投保': {}, '有投保': { labor_ins: 500 }, '沒到職日': { hire_date: '' }, '有投保、離職日多打字（認不出＝當沒離職）': { labor_ins: 500, leave_date: '2028-01-310' } };
+  const solo = look([cur()], '2028-02', NEW);
+  eq('只有現職一列：網頁剩 112H、折算 80H；LINE 剩 112H', [solo.web.left_h, solo.web.payout_h, solo.line.left_h], [112, 80, 112]);
+  Object.keys(EXS).forEach((ek) => ['舊人', '', ' 舊 人 '].forEach((nm) => Object.keys(ORDER).forEach((ord) => {
+    const m = ORDER[ord](cur(), ex(Object.assign({ name: nm }, EXS[ek]))), tag = `舊人${ek}、主檔姓名「${nm}」、${ord}`;
+    const ownRow = /多打字/.test(ek) && ord === '舊人在後';   // 這一種舊人不算已離職，資料是他自己那一列的（姓名對得上才給）
+    const a = look(m, '2028-02', EX), b = look(m, '2028-02', NEW), mine = ownRow ? look([ex(Object.assign({}, EXS[ek]))], '2028-02', EX, { warm: false }) : { web: null, line: null };
+    const wantEx = ownRow && nm ? [mine.web, mine.line] : [null, null];
+    eq(tag + '：舊人網頁、LINE 都看不到現職的（LINE 快取裡已經有現職的也一樣）', [a.web, a.line], wantEx);
+    eq(tag + '：現職自己' + (ownRow ? '看不到（資料是舊人那一列的，不可給他看）' : '照樣看得到'), [b.web, b.line], ownRow ? [null, null] : [solo.web, solo.line]);
+  })));
+  // 查「自己還在職的月份」：那時兩列都還沒離職，資料是排後面那一列的
+  Object.keys(ORDER).forEach((ord) => ['舊人', ''].forEach((nm) => ['2028-01', '2026-10'].forEach((ym) => {
+    const m = ORDER[ord](cur(), ex({ name: nm, labor_ins: 500 })), v = look(m, ym, EX).web, own = look([ex({ labor_ins: 500 })], ym, EX).web;
+    eq(`查 ${ym}、舊人姓名「${nm}」、${ord}：舊人頂多看到自己的，不會是現職的`, v, ord === '舊人在後' && nm ? own : null);
+  })));
+  // 現職那一列姓名空白：認不出來 → 兩邊都不給（寧可少顯示；origin/main 舊人排前面時兩邊都看得到現職的）
+  Object.keys(ORDER).forEach((ord) => { const m = ORDER[ord](cur({ name: '' }), ex()); eq('現職那一列姓名空白、' + ord + '：認不出是誰，兩邊都不給', [look(m, '2028-02', EX).web, look(m, '2028-02', EX).line, look(m, '2028-02', NEW).web], [null, null, null]); });
 }
 
 console.log(fail ? `\n❌ ${fail} 項失敗（通過 ${pass}）` : `\n✅ 同店同工號兩列的特休折算全部正確 (${pass}/${pass})`);

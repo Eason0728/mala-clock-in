@@ -8,7 +8,8 @@
  *   G3 2023-10-15 到職，滿 2 年那期 80H；2025-10 有一筆沒標年度的舊折算 40H，2025-09 本人 87H＋別人 87H：
  *      照舊比例 1 → 分界 min(56＋80÷2, 56)＝56，40 不超過＝上一年度的週年結算 → 照發 80H＝16,800（新算法 0.5 → 分界 28，40 超過＝已發 → 0）
  *   G4 同 G1、G2 平移到 2026-11：新算法照用 → 12H＝2,520；42H＝8,820
- *   G4b G3 平移到 2026-11：舊紀錄在 2025-11，但看的是計算月 → 用新算法 0.5 → 40 超過 28＝已發 → 0（只看舊紀錄的月份會變回照發 80H）
+ *   G4b G3 平移到 2026-11：認舊紀錄照原本的算法（比例 1 → 分界 56，40 不超過 → 照發，跟 origin/main 同一個判斷；2026-12-31 外部審查）；
+ *      發的時數用新算法：2026-10 174H、2025-11 10H → 平均 92 → 80×92÷174＝42.3H（2026-11 先取一位）＝8,883
  * 用法：node tests/fx1230-month-gate.test.js */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -54,7 +55,7 @@ console.log('══ 1. payroll_ot_preview：2026-10 用原本的比例算法 ═
 console.log('\n══ 2. 2026-11 起照用新算法（預覽與正式試算一樣） ══');
 {
   const w = W('2026-11'), calc = (s) => { const r = J(s.call('handlePayrollCalc', { admin_key: 'k', store: ST, ym: '2026-11', dry_run: true })).results[0], i = r.earn.find((x) => x.item_key === 'annual_payout'); return i ? [Number(i.qty), Number(i.amount)] : [0, 0]; };
-  ['G1', 'G2', 'G3'].forEach((k) => { const s = env(NOW, ...w[k]), want = { G1: [12, 2520], G2: [42, 8820], G3: [0, 0] }[k]; eq((k === 'G3' ? 'G4b ' : 'G4 ') + k + '：' + want[0] + 'H', [calc(s), payIn(preview(s, '2026-11').new)], [want, want]); });
+  ['G1', 'G2', 'G3'].forEach((k) => { const s = env(NOW, ...w[k]), want = { G1: [12, 2520], G2: [42, 8820], G3: [42.3, 8883] }[k]; eq((k === 'G3' ? 'G4b ' : 'G4 ') + k + '：' + want[0] + 'H', [calc(s), payIn(preview(s, '2026-11').new)], [want, want]); });
 }
 console.log('\n══ 3. 2026-05～2026-10 每一個入口都跟 origin/main 逐字相同 ══');
 {
@@ -67,11 +68,11 @@ console.log('\n══ 3. 2026-05～2026-10 每一個入口都跟 origin/main 逐
       const master = [FT({ emp_id: 'X', name: '舊人', hire_date: addYm(ym, -48) + '-10', leave_date: addYm(ym, -3) + '-20', active: k === 'G2' ? 'true' : 'false' })].concat(w[k][0], [FT({ hire_date: addYm(ym, -24) + '-15', leave_date: addYm(ym, -2) + '-20' })]);
       const all = (src) => { const s = () => env(src, master, w[k][1], w[k][2]), one = (fn, b) => { try { return J(s().call(fn, Object.assign({ admin_key: 'k', store: ST, ym }, b || {}))); } catch (e) { return 'ERR ' + e.message; } };
         return { calc: one('handlePayrollCalc', { dry_run: true }), preview: one('handlePayrollOtPreview'), month: one('handlePayrollMonth'), left: one('handlePayrollAnnualLeft'),
-          slip: ['本人', '舊人'].map((name) => J(s().call('payMyPayslipFor_', { emp_id: 'X', name }, ST, ym))), pnl: J(env(src, master, w[k][1], w[k][2], prevToday).call('handlePnlLaborEstimate_', { key: 'k', store: ST, ym })) }; };
+          slip: J(s().call('payMyPayslipFor_', { emp_id: 'X', name: '本人' }, ST, ym)), slipEx: Object.assign(J(s().call('payMyPayslipFor_', { emp_id: 'X', name: '舊人' }, ST, ym)), src === OLD ? { annual: null } : {}), pnl: J(env(src, master, w[k][1], w[k][2], prevToday).call('handlePnlLaborEstimate_', { key: 'k', store: ST, ym })) }; };
       const a = all(NOW), b = all(OLD);
       const good = (x) => [x, JSON.stringify(a[x]) === JSON.stringify(b[x]), typeof a[x] === 'object' && !(a[x].ok === false)], rest = Object.keys(a).filter((x) => x !== 'preview');
       eq(`${ym} ${k} 預覽（強制開關；6ddbe62 上會紅）：本人那一列在、整包相同`, [a.preview.new.some((r) => r.name === '本人'), good('preview')], [true, ['preview', true, true]]);
-      eq(`${ym} ${k} 試算、月份頁、剩餘特休、本人查薪資、人事成本估算（這幾項在 6ddbe62 也過，是防回退用，不是擋項一的證據）`, rest.map(good), rest.map((x) => [x, true, true]));
+      eq(`${ym} ${k} 試算、月份頁、剩餘特休、本人查薪資、人事成本估算；舊人查薪資除了特休改成不給（origin/main 看得到現職那位的，這裡比較嚴），其他相同（這幾項在 6ddbe62 也過，是防回退用，不是擋項一的證據）`, rest.map(good), rest.map((x) => [x, true, true]));
     });
   });
 }

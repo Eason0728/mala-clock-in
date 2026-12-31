@@ -4,42 +4,57 @@
  * 每一段［新寫法, 舊寫法］要剛好出現一次；一段都沒有＝原樣回傳；只剩一部分就丟錯，不會靜靜放過。 */
 'use strict';
 const PAIRS = [
-  ["（新人第一個月看不到額度，結算一個月之後才有）。\n *  name＝本人姓名（2026-12-30）：工號各店各自編，別家店同工號、姓名不同的列是別人的時數，不算（認人同 paidBefore 的 payKzNm_）；\n *  姓名相同（調店）照舊加總；列上或本人姓名空白＝認不出來，照舊算進來。\n"
-    + " *  calcYm＝正在算哪個月的薪資：2026-11 起才比姓名、才取滿 12 個月；更早的月份照舊算法（只比工號、ym−11 起）。\n"
-    + " *  看月份（payRules3On_）、不看 payOtDailyOn——payroll_ot_preview 會把後者強制打開。查舊紀錄分界時 ym 是那筆紀錄的月份，所以要另外帶。 */\n",
+  ["（新人第一個月看不到額度，結算一個月之後才有）。\n"
+    + " *  name＝本人姓名（2026-12-30）：工號各店各自編，別家店同工號、姓名不同的列是別人的時數，不算（認人同 paidBefore 的 payKzNm_）；\n"
+    + " *  姓名相同（調店）照舊加總；列上或本人姓名空白＝認不出來，照舊算進來。\n"
+    + " *  2026-11 起的薪資才比姓名、才取滿 12 個月；更早的月份照舊算法（只比工號、ym−11 起）。看月份（payRules3On_）、不看 payOtDailyOn——payroll_ot_preview 會把後者強制打開。\n"
+    + " *  hist＝認「舊的折算紀錄發過沒有」用（paidBefore）：一律照原本的算法（只比工號、ym−11 起、不看各店起算月）。沒標年度的舊紀錄當年就是照那個算法發的，\n"
+    + " *  換算法重建分界會把已發的認成沒發、連「請人工確認」都不見（2026-12-31 外部審查）。姓名、12 個月、起算月只影響這次發幾小時。 */\n",
     "（新人第一個月看不到額度，結算一個月之後才有）。 */\n"],
-  ["function payPtAnnualRatio(runRows, empId, ym, name, calcYm, hist) {   // hist＝給已付紀錄辨識用：不看各店起算月\n  const y = +ym.slice(0, 4), m = +ym.slice(5, 7), on = payRules3On_(calcYm || ym);\n",
-    "function payPtAnnualRatio(runRows, empId, ym, hist) {   // hist＝給已付紀錄辨識用：不看各店起算月\n  const y = +ym.slice(0, 4), m = +ym.slice(5, 7);\n"],
-  ["  const from = on ? (y - 1) + '-' + pad2(m)   // 前 12 個月＝ym−12～ym−1（2026-12-30：原本從 ym−11 起，只取到 11 個月）\n    : (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);\n",
+  ["function payPtAnnualRatio(runRows, empId, ym, hist, name) {",
+    "function payPtAnnualRatio(runRows, empId, ym, hist) {"],
+  ["  const y = +ym.slice(0, 4), m = +ym.slice(5, 7), on = !hist && payRules3On_(ym);\n",
+    "  const y = +ym.slice(0, 4), m = +ym.slice(5, 7);\n"],
+  ["  const from = on ? (y - 1) + '-' + pad2(m)   // 前 12 個月＝ym−12～ym−1（2026-12-30：原本從 ym−11 起，只取到 11 個月）\n"
+    + "    : (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);\n",
     "  const from = (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);   // 12 個月前的下個月\n"],
-  ["  const byYm = {}, myNm = on ? payKzNm_(name) : '';\n", "  const byYm = {};\n"],
-  ["    if (myNm) { const nm = payKzNm_(r.name); if (nm && nm !== myNm) return; }   // 同工號不同人\n", ""],
-  ["payPtAnnualRatio(runRows, e.emp_id, x.ym, e.name, ym, true)", "payPtAnnualRatio(runRows, e.emp_id, x.ym, true)"],
-  ["payPtAnnualRatio(runRows, e.emp_id, ym, e.name, ym)", "payPtAnnualRatio(runRows, e.emp_id, ym)"],
-  ["payPtAnnualRatio(runRows, e.emp_id, ym, e.name, ym, true)", "payPtAnnualRatio(runRows, e.emp_id, ym, true)"],
+  ["  const byYm = {}, myNm = on ? payKzNm_(name) : '';\n",
+    "  const byYm = {};\n"],
+  ["    if (myNm) { const nm = payKzNm_(r.name); if (nm && nm !== myNm) return; }   // 同工號不同人\n",
+    ""],
+  ["payPtAnnualRatio(runRows, e.emp_id, ym, false, e.name)",
+    "payPtAnnualRatio(runRows, e.emp_id, ym)"],
   ["    /* 離職月份早於這個月（2026-12-30）：特休在離職當月結（下面 leavingNow），之後的月份不給額度、不折算。\n"
     + "       原本主檔「在職」還勾著的人，到了週年結算月會冒出一列只有特休折算的薪資。\n"
     + "       只從離職結算上線的月份起（payRules3On_，2026-11），更早的月份重算不變；2026-10 以前離職的人系統沒結過，要補走手動明細。\n"
     + "       離職日不是真實日期＝當沒填，照舊。\n"
     + "       同店同工號還有別列（換人沿用工號）時，那一列的結果留著、不清掉；離職這一列自己不領＝呼叫端逐列用 payAnnualOf_ 擋。\n"
     + "       一定要排在最前面：下面每一個寫空值就返回的地方（未投保的計時、沒填到職日…）都會蓋掉別列（2026-12-31 驗收擋項）。 */\n"
-    + "    if (payAnnualGone_(e, ym)) { if (!(String(e.emp_id) in out)) out[String(e.emp_id)] = null; return; }\n", ""],
-  // 同店同工號兩列：已離職那一列不清掉、也不領到現職那位的（三個小函式＋三個呼叫端）
-  ["/** 主檔這一列的離職月早於 ym（2026-11 薪資起；離職日要是真實日期）→ 特休不給額度、不折算（2026-12-30）。 */\n"
+    + "    if (payAnnualGone_(e, ym)) { if (!(String(e.emp_id) in out)) out[String(e.emp_id)] = null; return; }\n",
+    ""],
+  // 同店同工號兩列：已離職那一列不清掉、也不領到現職那位的；本人查詢認人（三個小函式＋三個呼叫端）
+  ["/** 主檔這一列的離職月早於 ym（2026-11 薪資起）→ 特休不給額度、不折算（2026-12-30）。\n"
+    + " *  離職日整格要剛好是真實日期才算：payDateStr 會截成前 10 個字，2026-10-310 這種多打字的會變成 10/31，所以拿整格比（2026-12-31 外部審查）。不是＝當沒填，照舊。 */\n"
     + "function payAnnualGone_(e, ym) {\n"
-    + "  const d = payDateStr(e.leave_date);\n"
-    + "  return payRules3On_(ym) && !!d && payMasterDateCheck_(d).ok && d.slice(0, 7) < ym;\n"
+    + "  const v = e.leave_date, d = payDateStr(v);\n"
+    + "  return payRules3On_(ym) && !!d && (v instanceof Date || String(v).trim() === d) && payMasterDateCheck_(d).ok && d.slice(0, 7) < ym;\n"
     + "}\n"
     + "/** 主檔這一列要用的特休資料：payAnnualInfo 只以工號存一份，同店同工號有兩列（換人沿用工號）時，已離職那一列不可領到現職那位的。 */\n"
     + "function payAnnualOf_(info, e, ym) { return payAnnualGone_(e, ym) ? null : (info[String(e.emp_id)] || null); }\n"
-    + "/** 查詢的人（工號＋姓名）在這家店主檔的列全部都已離職（payAnnualGone_）＝特休資料是沿用同工號的另一個人的，不給他看。對不到姓名＝false（照舊）。 */\n"
+    + "/** 本人查特休（網頁、LINE 共用）：這家店主檔同工號有兩列以上（換人沿用工號）時，payAnnualInfo 只留一份＝最後一個還沒離職的那一列的。\n"
+    + " *  那一列的姓名跟查詢的人相同才給看；不同、或有一邊空白（認不出來）＝true，不給（2026-12-31 外部審查：舊人主檔姓名空白時看得到現職的）。\n"
+    + " *  只有一列＝false（照舊）；全都離職了＝false（本來就沒有資料）。 */\n"
     + "function payAnnualNotMine_(me, st, ym) {\n"
-    + "  const nm = payKzNm_(me.name);\n"
-    + "  const mine = nm ? payRead('master').filter(function (m) { return String(m.emp_id) === String(me.emp_id) && payStore(m.store) === st && payKzNm_(m.name) === nm; }) : [];\n"
-    + "  return mine.length > 0 && mine.every(function (m) { return payAnnualGone_(m, ym); });\n"
-    + "}\n", ""],
-  ["      annual: payAnnualOf_(ANNUAL_INFO, e, ym),\n", "      annual: ANNUAL_INFO[String(e.emp_id)] || null,\n"],
-  ["|| {}, annual: payAnnualOf_(ANNUAL_INFO, e, ym),\n", "|| {}, annual: ANNUAL_INFO[String(e.emp_id)] || null,\n"],
+    + "  const rows = payRead('master').filter(function (m) { return String(m.emp_id) === String(me.emp_id) && payStore(m.store) === st; });\n"
+    + "  if (rows.length < 2) return false;\n"
+    + "  const own = rows.filter(function (m) { return !payAnnualGone_(m, ym); }).pop(), nm = payKzNm_(me.name);\n"
+    + "  return !!own && (!nm || payKzNm_(own.name) !== nm);\n"
+    + "}\n",
+    ""],
+  ["      annual: payAnnualOf_(ANNUAL_INFO, e, ym),\n",
+    "      annual: ANNUAL_INFO[String(e.emp_id)] || null,\n"],
+  ["|| {}, annual: payAnnualOf_(ANNUAL_INFO, e, ym),\n",
+    "|| {}, annual: ANNUAL_INFO[String(e.emp_id)] || null,\n"],
   ["  const annual = payAnnualNotMine_(me, stMy, ym) ? null : (payAnnualInfo(ym, stMy, true)[String(me.emp_id)] || null);\n",
     "  const annual = payAnnualInfo(ym, stMy, true)[String(me.emp_id)] || null;\n"],
 ];
