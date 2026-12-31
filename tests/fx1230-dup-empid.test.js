@@ -38,7 +38,7 @@ function env(master, ym, o) {
   const data = { master: J(master), holiday, config: o.config || [], run, item, input: J(o.input || []), bonus: [], audit: [], leave_type: [], xmap: [], leave_span: [], leave_event: [], cost_snapshot: [],
     store: [{ code: ST, name: '甲店（虛構）', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: 'sxl' }] };
   const clock = { [ST]: { roster: master.map((m) => ({ emp_id: m.emp_id, name: m.name, active: true })), approved: [], events: [], leave: [], requests: [] } };
-  const s = H.load({ data, clock, today: o.today || '2028-06-05', payrollSrc: o.src || NOW, props: { PNL_KEY: 'k' } });
+  const s = H.load({ data, clock, today: o.today || '2028-06-05', payrollSrc: o.src || NOW, props: { PNL_KEY: 'k' }, now: o.now });
   vm.runInContext(`CONFIG.ADMIN_KEY = 'k'; paySchedMissingAll_ = function(){ return []; }; payLeaveMismatch_ = function(){ return []; }; checkPnlKey_ = function () { return null; }; pnlEstimateSheetsReady_ = function () { return true; };
     currentYmTaipei = function () { return __TODAY.slice(0, 7); };`, s);
   s.rows = () => { const r = J(s.call('handlePayrollCalc', { admin_key: 'k', store: ST, ym, dry_run: true })); if (!r.ok) throw new Error(JSON.stringify(r)); return r.results; };
@@ -151,7 +151,7 @@ console.log('\n══ 6. 已離職的人看不到現職那位的特休（網頁�
   /** 同一個世界加上 LineHub.gs，快取用真的 Map；回 [網頁 annual, LINE 特休列]。warm＝先讓現職那位查過（LINE 快取已經有他的） */
   const look = (m, ym, name, o) => {
     o = o || {};
-    const s = env(m, ym, { today: ym + '-20', src: o.src }), c = {};
+    const s = env(m, ym, { today: ym + '-20', now: ym + '-20T12:00:00+08:00', src: o.src }), c = {};   // now：LINE 那支直接看「現在」（只取一次），時鐘要跟查詢月份一致
     vm.runInContext(LINE, s, { filename: 'LineHub.gs' });
     s.__C = c; vm.runInContext(`CacheService = { getScriptCache: function () { return { get: function (k) { return k in __C ? __C[k] : null; }, put: function (k, v) { __C[k] = v; } }; } }; currentYmTaipei = function () { return __TODAY.slice(0, 7); };`, s);
     const line = (n) => J(s.call('lineHubPayAnnualRaw_', { me: { emp_id: 'X', name: n }, store: ST }));
