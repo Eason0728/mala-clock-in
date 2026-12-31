@@ -1751,7 +1751,12 @@ function reqMgrApproveHomeIn_(body, cfg) {
   // 只檢查（dry_run）＝核定檢查乙可以沿用班表、別家申請表快取；其他（真的寫入）一律重讀（2026-12-05 第 3 輪後擋項 3、4）。結束一定歸 false（mini 全域變數跨請求不歸零）
   if (typeof CAP8_AP_DRY_ !== 'undefined') CAP8_AP_DRY_ = !!(body && body.dry_run === true);
   var res;
-  try { res = handleMgrApprove(body); } finally { if (typeof CAP8_AP_DRY_ !== 'undefined') CAP8_AP_DRY_ = false; }
+  try { res = handleMgrApprove(body); }
+  catch (errM) {      // 撤銷曠職搬列前發現會丟值（reqMoveLossMsg_）：回白話訊息；其他例外照舊往上丟
+    if (!errM || !errM.userMessage) throw errM;
+    console.log('mgr_approve 撤銷沒做：' + errM.userMessage);
+    return { ok: false, error: 'revoke_failed', message: errM.userMessage };
+  } finally { if (typeof CAP8_AP_DRY_ !== 'undefined') CAP8_AP_DRY_ = false; }
   if (typeof CAP8_AP_NOTE_ !== 'undefined' && CAP8_AP_NOTE_ && res && typeof res === 'object') res.cap8_note = CAP8_AP_NOTE_;
   return res;
 }
@@ -2142,7 +2147,7 @@ function handleMgrReqDecide_(body, viaAuth) {
         rj = reqReopenJudge_(ss, r, {}, reqReopenCtx_(body, mgr, r));      // 班表事實（休息日／例假、跨店）：營運系統個人帳號代轉才帶（2026-12-17）
         judged = true;
         if (rj.act === 'reopen') rj.revoked = reqReopenDay_(ss, r, actor);
-      } catch (errR) { console.log('mgr_req_decide 打回核定失敗：' + errR); return { ok: false, error: 'revoke_failed', message: judged ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_ }; }
+      } catch (errR) { console.log('mgr_req_decide 打回核定失敗：' + errR); return { ok: false, error: 'revoke_failed', message: errR.userMessage || (judged ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_) }; }
     }
     reqSetCells_(sh, r.__rowIndex, { status: decision === 'approve' ? 'approved' : 'rejected', decided_at: nowTaipeiIso(),
                                      decided_by: actor, reject_reason: decision === 'reject' ? reason : '' });
@@ -2197,7 +2202,7 @@ function handleMgrReqVoid_(body, viaAuth) {
     // 那天的核定一起打回待核定（2026-11-14 Eason 1A 2A）：工時核定＋假別紀錄搬到留底分頁，搬完才標作廢；搬的時候出錯＝單子不作廢、請主管再按一次
     var revoked;
     try { revoked = reqRevokeFinal_(ss, String(r.emp_id), reqFinalName_(ss, r), String(r.date), '作廢申請 ' + String(r.id) + '（' + actor + '）：' + reason); }
-    catch (err) { console.log('mgr_req_void 打回核定失敗：' + err); return { ok: false, error: 'revoke_failed', message: '這天的核定沒有打回成功，申請也還沒作廢，請再按一次' }; }
+    catch (err) { console.log('mgr_req_void 打回核定失敗：' + err); return { ok: false, error: 'revoke_failed', message: err.userMessage || '這天的核定沒有打回成功，申請也還沒作廢，請再按一次' }; }
     reqHeads_(sh);   // 舊分頁沒有 voided_* 欄，先補表頭
     reqSetCells_(sh, r.__rowIndex, { status: 'voided', voided_at: nowTaipeiIso(), voided_by: actor, void_reason: reason });
     return { ok: true, id: String(r.id), status: 'voided', date: String(r.date), revoked: revoked };
@@ -2273,10 +2278,32 @@ function reqBakRow_(heads, srcHead, vals, extraHead, extraVals) {
   extraHead.forEach(function (h, i) { o[h] = extraVals[i]; });
   return heads.map(function (h) { return h && Object.prototype.hasOwnProperty.call(o, h) && o[h] !== null && o[h] !== undefined ? o[h] : ''; });
 }
-/** 照 plans 搬列；drop[] 可各自帶 extraVals（沒帶用 plan 的）。drop 要由上往下排（刪的時候由下往上）。 */
+/* 搬之前先看會不會丟值（2026-12-31）：照欄名寫只帶得走有欄名、名字不重複的格，原列接著會刪掉、丟了救不回來，所以寧可整個不搬。
+   系統寫不出這種列，是有人在試算表手打字才會有：有內容卻沒欄名；欄名重複（含撞到留底專用欄）且內容會被蓋掉。
+   判法＝照 reqBakRow_ 實際會寫出的值比一次；空白的格、內容一樣的重複欄不擋。回白話訊息（只講哪張分頁、第幾欄，不印內容）；沒問題回 ''。 */
+function reqMoveLossMsg_(plans) {
+  for (var n = 0; n < plans.length; n++) {
+    var p = plans[n];
+    if (!p) continue;
+    var keys = p.head.map(function (h) { return h === null || h === undefined ? '' : String(h); });
+    for (var d = 0; d < p.drop.length; d++) {
+      var vals = p.drop[d].vals, out = reqBakRow_(keys, p.head, vals, p.extraHead, p.drop[d].extraVals || p.extraVals);
+      for (var c = 0; c < keys.length; c++) {
+        if (vals[c] === '' || vals[c] === null || vals[c] === undefined || String(out[c]) === String(vals[c])) continue;
+        return (p.bakName === REQ_LEAVE_REVOKE_SHEET_ ? '假別登記' : '核定資料') + '第 ' + (c + 1) + ' 欄' + (keys[c] ? '欄名重複、內容會被蓋掉' : '沒有欄名卻有內容')
+          + '，為避免資料遺失先不處理，請通知資訊部';
+      }
+    }
+  }
+  return '';
+}
+/** 照 plans 搬列；drop[] 可各自帶 extraVals（沒帶用 plan 的）。drop 要由上往下排（刪的時候由下往上）。
+ *  會丟值＝一格都不寫就丟例外（err.userMessage＝給主管看的話）。 */
 function reqMoveApply_(ss, plans) {
   var undo = [];
   if (!plans.some(function (p) { return p && p.drop.length; })) return plans.map(function () { return 0; });   // 沒有要搬的＝什麼都不寫（同以前）
+  var loss = reqMoveLossMsg_(plans);      // 要在任何寫入之前：兩張表（核定、假別）都看過才開始
+  if (loss) { var lossErr = new Error(loss); lossErr.userMessage = loss; throw lossErr; }
   try {
     plans.forEach(function (p) {
       if (!p || !p.drop.length) return;
@@ -2400,7 +2427,9 @@ function handleFinalOrphanScan_(body) {
       if (!it || /^\?/.test(it.emp_id)) { skipped.push({ key: k, reason: it ? '姓名對不到名冊' : '不在這次清單裡（可能已經處理過）' }); return; }
       var payLock = reqPayLock_(it.date, false, ss);   // 薪資鎖月後不可以再動（2026-11-15）：鎖定月的人日略過，要清先到薪資頁解鎖
       if (payLock) { skipped.push({ key: k, reason: payLock.message, error: payLock.error }); return; }
-      var r = reqRevokeFinal_(ss, it.emp_id, it.name, it.date, '舊資料清理（' + it.probs.join('、') + '）');
+      var r;
+      try { r = reqRevokeFinal_(ss, it.emp_id, it.name, it.date, '舊資料清理（' + it.probs.join('、') + '）'); }
+      catch (errO) { if (!errO || !errO.userMessage) throw errO; skipped.push({ key: k, reason: errO.userMessage, error: 'revoke_failed' }); return; }      // 會丟值的那一天略過、其他照做
       done.push({ key: k, moved: r });
     });
     return { ok: true, apply: true, from: from, to: to, done: done, skipped: skipped };
@@ -2480,7 +2509,7 @@ function handleMgrReqDecideBatch_(body, viaAuth) {
         if (g.act === 'reopen') g.revoked = reqReopenDay_(ss, first, actor, g.items.map(function (it) { return it.r; }));
       } catch (errB) {
         console.log('mgr_req_decide_batch 打回核定失敗：' + errB);
-        g.items.forEach(function (it) { failIds[it.id] = true; skipped.push({ id: it.id, reason: judgedG ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_ }); });
+        g.items.forEach(function (it) { failIds[it.id] = true; skipped.push({ id: it.id, reason: errB.userMessage || (judgedG ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_) }); });
       }
     });
     oks.forEach(function (it) {
@@ -4341,7 +4370,8 @@ function bindRevokeRun_(from, to, cand, apply) {
       drop.push({ row: i + 1, vals: keep, extraVals: [now, it.probs.join('；')] });
     }
     // 跟作廢、補單打回走同一條（2026-12-31）：照欄名寫留底，中途失敗整批倒回
-    reqMoveApply_(ss, [{ sh: sh, bakName: BIND_REVOKE_SHEET_, head: head, extraHead: ['revoked_at', 'revoke_reason'], drop: drop }]);
+    try { reqMoveApply_(ss, [{ sh: sh, bakName: BIND_REVOKE_SHEET_, head: head, extraHead: ['revoked_at', 'revoke_reason'], drop: drop }]); }
+    catch (errL) { if (!errL || !errL.userMessage) throw errL; return { ok: false, error: 'revoke_failed', message: errL.userMessage }; }
     return Object.assign({ ok: true, apply: true, from: from, to: to, scanned: scan.scanned, items: scan.items, moved: drop.length }, lockedOut || {});
   } finally { lock.releaseLock(); }
 }

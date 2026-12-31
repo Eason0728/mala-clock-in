@@ -4,6 +4,7 @@
  *   ‧留底缺的欄補在「整張分頁有資料的最右邊」再右一格起，不是表頭的最右邊（舊版照位置寫的列，尾端落在沒表頭的格）。
  *   ‧舊列一格都不動；分頁在但完全空白＝表頭從第 1 欄寫起。
  *   ‧中途任何一次寫入失敗＝原列都還在、沒有多出留底列；再做一次跟一次成功逐格相同。
+ *   ‧照欄名搬會丟值（有內容沒欄名、欄名重複內容會被蓋掉）＝什麼都不寫、單子狀態不變，回白話訊息。
  * 四個入口：作廢申請、補單打回、撤銷認定曠職、bind_revoke。全部虛構姓名工號。 */
 'use strict';
 const { make, T, check, done } = require('./helpers/gs-sandbox');
@@ -200,6 +201,87 @@ else {
   check('grid-1', '有資料到第 12 欄、格線只有 10 欄 → 先補到 14 欄再寫表頭', [calls, heads], [[[10, 4]], AH8.concat(AX, GAP2, ['dup_ignore', 'diff_reason'])]);
   m.sb.reqBakHeads_(sh, AH10.concat(AX));
   check('grid-2', '欄都在了 → 不再補', calls.length, 1);
+}
+
+console.log('\n══ 五、照欄名搬會丟值＝整個不做（有內容沒欄名、欄名重複內容會被蓋掉）══');
+{
+  const post = (m, b) => JSON.parse(m.sb.doPost({ postData: { contents: JSON.stringify(b) } }).text);      // 走正式路由（撤銷曠職的正式入口是 reqMgrApproveHome_）
+  const BODY = {
+    void: { action: 'mgr_req_void', mgr_key: 'MK', id: 'V1', reason: '改單' },
+    reopen: Object.assign({ action: 'mgr_req_decide', mgr_key: 'MK', id: 'R1', decision: 'approve' }, PU),
+    batch: Object.assign({ action: 'mgr_req_decide_batch', mgr_key: 'MK', ids: ['R1'], decision: 'approve' }, PU),
+    kz: { action: 'mgr_approve', mgr_key: 'AK', acting_name: '店長乙', date: D, emp_id: 'E01', periods: [], leaves: [], late_min: '' },
+    bind: { action: 'bind_revoke', admin_key: 'ADM', from: '2026-11-01', to: '2026-11-07', apply: true },
+  };
+  const BASE = { void: 'void', reopen: 'reopen', batch: 'reopen', kz: 'kz', bind: 'bind' };
+  const failMsg = (ek, r) => (ek === 'batch' ? (r.ok === true && r.done.length === 0 && r.skipped.length === 1 ? r.skipped[0].reason : '') : (r.ok === false && r.error === 'revoke_failed' ? r.message : ''));
+  const passed = (ek, r) => (ek === 'batch' ? r.ok === true && r.done.length === 1 && r.skipped.length === 0 : ENTRIES[BASE[ek]].ok(r));
+  const snap = (m) => JSON.stringify(Object.keys(m.self.sh).sort().map((nm) => [nm, m.self.sh[nm].values]));
+  /* 在原表右邊多加欄：cols＝[欄名, …]，cell(列物件, 第幾個新欄)＝要放的值 */
+  const widen = (m, nm, cols, cell) => {
+    const v = m.self.sh[nm].values, h0 = v[0].slice();
+    v.forEach((row, i) => {
+      if (i === 0) { row.push(...cols); return; }
+      const o = {}; h0.forEach((h, c) => { o[h] = row[c]; });
+      cols.forEach((_, k) => row.push(cell(o, k)));
+    });
+  };
+  const target = (nm, e) => (o) => (nm === 'approved' ? o.date === e.date && o.emp_id === e.emp : o['日期'] === e.date && o['姓名'] === '測試甲');
+  const WHERE = { approved: '核定資料', leave: '假別登記' };
+  const NOHEAD = '沒有欄名卻有內容', DUP = '欄名重複、內容會被蓋掉';
+  const tail = '，為避免資料遺失先不處理，請通知資訊部';
+  /* 擋的情形：[名稱, 欄名, 要搬那列在各新欄的值, 出問題的是第幾個新欄（0 起）, 訊息] */
+  const BLOCK = [
+    ['沒欄名有字', [''], ['手打字'], 0, NOHEAD],
+    ['沒欄名有 0', [''], [0], 0, NOHEAD],
+    ['重複欄名、後面空白', ['備註', '備註'], ['手打字', ''], 0, DUP],
+    ['重複欄名、兩邊不同', ['備註', '備註'], ['甲', '乙'], 0, DUP],
+    ['撞到留底專用欄', ['revoked_at'], ['手打字'], 0, DUP],
+  ];
+  /* 照常搬的情形：要搬的列在那些欄都空白、或重複欄內容一樣、或只有後面那欄有字（值帶得走） */
+  const PASS = [
+    ['沒欄名但要搬的列空白', [''], ['']],
+    ['重複欄名都空白', ['備註', '備註'], ['', '']],
+    ['重複欄名內容一樣', ['備註', '備註'], ['同', '同']],
+    ['重複欄名只有後面有字', ['備註', '備註'], ['', '後']],
+  ];
+  Object.keys(BODY).forEach((ek) => {
+    const e = ENTRIES[BASE[ek]], sheets = e.leave ? ['approved', 'leave'] : ['approved'];
+    ['less2', 'none'].forEach((sk) => sheets.forEach((nm) => {
+      BLOCK.forEach(([label, cols, put, at, why]) => {
+        const m = e.mk(SHAPES[sk]), col = m.self.sh[nm].values[0].length + at + 1;
+        widen(m, nm, cols, (o, k) => (target(nm, e)(o) ? put[k] : ''));
+        const before = snap(m), r = post(m, BODY[ek]);
+        check('loss/' + ek + '/' + sk + '/' + nm + '/' + label, '回失敗＋白話訊息；原表、留底分頁、申請單逐格不變',
+          [failMsg(ek, r), snap(m) === before], [WHERE[nm] + '第 ' + col + ' 欄' + why + tail, true], failMsg(ek, r) ? '' : JSON.stringify(r));
+      });
+    }));
+    sheets.forEach((nm) => PASS.forEach(([label, cols, put]) => {
+      // 別人的列（不搬）在那些欄有字：不影響
+      const m = e.mk(SHAPES.less2), ref = e.mk(SHAPES.less2);
+      widen(m, nm, cols, (o, k) => (target(nm, e)(o) ? put[k] : '別人的字'));
+      const r = post(m, BODY[ek]), r0 = post(ref, BODY[ek]);
+      const moved = (w) => ['approved_revoked', 'leave_revoked'].map((b) => (vals(w, b) ? objs(vals(w, b)).map((o) => { const x = Object.assign({}, o); delete x['備註']; delete x['']; delete x.undefined; return JSON.stringify(Object.keys(x).sort().filter((h) => x[h] !== '' && x[h] !== undefined).map((h) => [h, x[h]])); }) : null));
+      const carried = put.filter((x) => x !== '').pop();
+      const kept = carried === undefined ? true : objs(vals(m, nm === 'approved' ? 'approved_revoked' : 'leave_revoked')).some((o) => o['備註'] === carried);
+      check('keep/' + ek + '/' + nm + '/' + label, '照常搬、其餘內容跟沒多這些欄一樣、有字的值帶得走',
+        [passed(ek, r), passed(ek, r0), mine(m, nm, e).length, JSON.stringify(moved(m)) === JSON.stringify(moved(ref)), kept], [true, true, 0, true, true], passed(ek, r) ? '' : JSON.stringify(r));
+    }));
+  });
+}
+
+console.log('\n══ 六、舊資料清理：會丟值的那一天略過、列在 skipped ══');
+{
+  const m = world();
+  seed(m, SHAPES.aligned, [], [lvRec(D, '測試甲', '事假', 8), lvRec('2026-11-21', '測試甲', '事假', 8)]);
+  const lv = m.self.sh.leave.values;
+  lv[0].push(''); lv[1].push('手打字'); lv[2].push('');
+  const q = { admin_key: 'ADM', from: '2026-11-01', to: '2026-11-30' };
+  addReq(m, { id: 'O1', date: D, status: 'voided', voided_at: '2026-11-27T10:00:00+08:00' });
+  addReq(m, { id: 'O2', date: '2026-11-21', status: 'voided', voided_at: '2026-11-27T10:00:00+08:00' });
+  const r = J(m.sb.handleFinalOrphanScan_(Object.assign({ apply: true, keys: [D + '|E01', '2026-11-21|E01'] }, q)));
+  check('orphan', '有問題那天略過、另一天照清、原列還在', [r.ok, r.skipped, r.done.map((x) => x.key), lv.slice(1).map((x) => x[0])],
+    [true, [{ key: D + '|E01', reason: '假別登記第 5 欄沒有欄名卻有內容，為避免資料遺失先不處理，請通知資訊部', error: 'revoke_failed' }], ['2026-11-21|E01'], [D]]);
 }
 
 done();
