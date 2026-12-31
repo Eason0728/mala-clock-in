@@ -588,12 +588,23 @@ console.log('\n══ 拿掉本修正後跟改版前逐位元組相同（別支�
 {
   const fs = require('fs'), path = require('path'), cp = require('child_process');
   const NOW = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
-  let base = null; try { base = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', '3e10a07:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) {}
+  /* 2026-12-31：取舊版失敗要看得到原因；瞬時失敗（別的行程正在動同一個 .git 之類）隔 1 秒再試，共 3 次 */
+  let base = null;
+  for (let i = 1; i <= 3 && base === null; i++) {
+    try { base = cp.execFileSync('git', ['-C', path.join(__dirname, '..'), 'show', '3e10a07:apps-script/Payroll.gs'], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (e) {
+      console.log('• git show 第 ' + i + ' 次失敗：結束碼 ' + e.status + (e.signal ? '、訊號 ' + e.signal : '') + (e.code ? '、' + e.code : '') + '｜stderr：' + String(e.stderr || e.message).trim());
+      if (i < 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    }
+  }
   const strip = require('./helpers/strip-fx1223-pay1');
   /* 2026-12-25 併入主線：主線的 #366（附件收緊，只動 handlePayrollAttachGet）也在 NOW 裡，先用 strip-attach-owner 拿掉它再比（跟 strip-dash-xsup 鏈的順序一致） */
-  eq('S-1 Payroll.gs 拿掉附件收緊（#366）與本修正後跟 3e10a07 逐位元組相同', !!base && strip(require('./helpers/strip-attach-owner')(NOW)) === base, true);
-  eq('S-2 已經是舊寫法＝原樣回傳', !!base && strip(base) === base, true);
+  if (base === null) { fail += 2; console.log('✗ S-1／S-2 取不到 git 歷史（git show 3e10a07:apps-script/Payroll.gs 試 3 次都失敗），新舊比對沒有做'); }
+  else {
+    eq('S-1 Payroll.gs 拿掉附件收緊（#366）與本修正後跟 3e10a07 逐位元組相同', strip(require('./helpers/strip-attach-owner')(NOW)) === base, true);
+    eq('S-2 已經是舊寫法＝原樣回傳', strip(base) === base, true);
+  }
 }
 
 console.log('\n' + (fail ? '❌' : '✅') + ' PAY-1 特休折算＋x.5 元進位：' + pass + ' 過、' + fail + ' 失敗');
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0;   // 不用 process.exit：管線讀得慢時最後幾行（✗ 與總結）會被丟掉
