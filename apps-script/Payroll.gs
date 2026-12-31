@@ -10826,8 +10826,10 @@ function handlePayrollPunch(body) {
     if (d.slice(0, 7) !== ym) return;
     const emp = String(e.emp_id);
     if (only && only !== emp) return;
-    slot(d, emp).punches.push({ time: tsHm(ts), type: String(e.type || ''), status: String(e.status || ''),
-      within: String(e.within_range || ''), dist: e.distance_m === '' || e.distance_m == null ? '' : Number(e.distance_m) });
+    const p = { time: tsHm(ts), type: String(e.type || ''), status: String(e.status || ''),
+      within: String(e.within_range || ''), dist: e.distance_m === '' || e.distance_m == null ? '' : Number(e.distance_m) };
+    if (String(e.source || '') === 'system_cap') p.sys = true;   // 系統補的下班卡（同 Cap10.gs CAP_SRC）；一般卡不帶這個欄位
+    slot(d, emp).punches.push(p);
   });
   Object.keys(approvedMap).forEach(function (d) {
     if (String(d).slice(0, 7) !== ym) return;
