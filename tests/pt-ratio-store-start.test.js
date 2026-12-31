@@ -23,7 +23,7 @@ const OLD = require('./helpers/strip-pt-ratio-start')(NOW);   // 改動前的寫
 const J = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
 let pass = 0, fail = 0;
 const eq = (n, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); ok ? pass++ : fail++; console.log((ok ? '✓ ' : '✗ ') + n + (ok ? '' : '｜實際 ' + JSON.stringify(got) + '｜應為 ' + JSON.stringify(want))); };
-const KEY = 'k', NEW3 = ['MZTMC', 'MZTWX', 'MZTRG'], REST6 = ['SSLGF', 'SSLHQ', 'MZTHQ', 'MZTJS', 'MZTGF', 'MZTLZL'];
+const KEY = 'k', NEW3 = ['MZTMC', 'MZTWX', 'MZTRG'], REST6 = ['SSLGF', 'CF', 'HQ', 'MZTJS', 'MZTGF', 'MZTLZL'];   // 薪酬門市代碼＝manager.html 的 PAYROLL_STORE_MAP（央廚 CF、總部 HQ）
 const monthsOf = (a, b) => { const o = []; let [y, m] = a.split('-').map(Number); for (;;) { const ym = y + '-' + String(m).padStart(2, '0'); o.push(ym); if (ym === b) return o; m++; if (m > 12) { m = 1; y++; } } };
 const R = (ym, store, h, o) => Object.assign({ ym, emp_id: 'T1', name: '代號T1', store, status: 'draft', net: 1, total_hours: h, support_hours: 0, is_full_time: false }, o || {});
 const HOL = monthsOf('2026-01', '2028-12').map((ym) => ({ ym, red_days: 9, note: '', dates: '', store: '' }));
@@ -87,6 +87,25 @@ console.log('\n══ 三、調店、同月跨店、支援 ══');
   eq('光復同仁 12 月去支援：時數在光復那一列，照算（跟改動前相同）', payout('SSLGF', '2027-06', sup, o), payout('SSLGF', '2027-06', sup, z));
   const two = [R('2027-01', 'MZTMC', 60), R('2027-01', 'SSLGF', 60)].concat(JAN_MAY('MZTMC').slice(1));
   eq('起算月以後同一個月兩家店各一列：照舊相加 → 16.55H＝3,310', payout('MZTMC', '2027-06', two, o), [16.55, 3310]);
+}
+
+console.log('\n══ 三之二、同月跨店、月份沒補零、計算月份交界、表裡沒有的店 ══');
+{
+  const sNow = env('SSLGF', '2027-03', [], { hire: '2026-12-10' }), sOld = env('SSLGF', '2027-03', [], { hire: '2026-12-10', src: OLD });
+  const hours = (s, run, ym) => Math.round(s.call('payPtAnnualRatio', run, 'T1', ym) * 174 * 1000) / 1000;   // 回推成每月平均時數
+  const both = (run, ym) => [hours(sNow, run, ym), hours(sOld, run, ym)];   // [本版, 改動前]
+  eq('同一人 12 月美村 40H＋光復 100H → 平均 100（改動前 140）', both([R('2026-12', 'MZTMC', 40), R('2026-12', 'SSLGF', 100)], '2027-03'), [100, 140]);
+  eq('月份寫成 2026-9 也排除：剩 1 月 120H（改動前 80）', both([R('2026-9', 'MZTMC', 40), R('2027-01', 'MZTMC', 120)], '2027-03'), [120, 80]);
+  NEW3.forEach((st) => {
+    const run = [R('2026-11', st, 60), R('2026-12', st, 100)];
+    eq(st + '：計算月份 2026-12 不變（11 月照算）', both(run, '2026-12'), [60, 60]);
+    eq(st + '：計算月份 2027-01 剔除 12 月與更早（改動前 80）', both(run, '2027-01'), [0, 80]);
+    eq(st + '：計算月份 2027-01 只剔除三店的 12 月，光復 12 月照算', both([R('2026-12', st, 100), R('2026-12', 'SSLGF', 60)], '2027-01'), [60, 160]);
+  });
+  const run = [R('2026-12', 'MZTMC', 20), R('2027-01', 'MZTMC', 120)];
+  const sNo = env('SSLGF', '2027-03', [], { hire: '2026-12-10', table: { MZTWX: '2027-01', MZTRG: '2027-01' } });
+  eq('表裡沒有美村 → 美村跟改動前相同', [hours(sNo, run, '2027-03'), hours(sOld, run, '2027-03')], [70, 70]);
+  eq('同一份資料在完整的表下美村會不同（比對抓得到）', hours(sNow, run, '2027-03'), 120);
 }
 
 console.log('\n══ 四、其他店、2026 年的計算月份、空表都跟改動前相同 ══');
