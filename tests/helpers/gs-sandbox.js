@@ -9,7 +9,19 @@
 'use strict';
 const fs = require('fs'), vm = require('vm'), path = require('path'), crypto = require('crypto');
 const ROOT = process.env.GS_ROOT || path.join(__dirname, '..', '..');
-const R = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+// 同一份檔沒變就用上次讀的（late-lead-xcheck 幾十萬組、每組重建沙盒，重讀 .gs 占一大半時間）。
+// 有測試在 make() 前後暫時換掉 fs.readFileSync 塞改過的原始碼（att-ux-b4、clk2-peer-night-home-hide）：換掉期間一律照呼叫、不讀也不寫快取。
+// 檔案在執行中被改寫（mtime 或大小變了）就重讀。
+const realRead = fs.readFileSync, srcCache = new Map();
+const R = (f) => {
+  const p = path.join(ROOT, f);
+  if (fs.readFileSync !== realRead) return fs.readFileSync(p, 'utf8');
+  const st = fs.statSync(p), ver = st.mtimeMs + ':' + st.size, hit = srcCache.get(p);
+  if (hit && hit.ver === ver) return hit.src;
+  const src = fs.readFileSync(p, 'utf8');
+  srcCache.set(p, { ver, src });
+  return src;
+};
 
 const T = (s) => Date.parse(s + '+08:00');
 const z = (v) => ('0' + v).slice(-2);

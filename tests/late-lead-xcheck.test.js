@@ -12,7 +12,7 @@
  *   第八輪准許的「16 小時界線」拿掉——開卡與送出間隔拉到跨 16 小時、跨日，(b) 一律要 0，沒有例外類別（XCb16 移除）。
  * 輸入：休息帶（央廚 12–13、總部 14–15）× 日期（生效日後兩天、生效日前一天）× 班表三種寫法（一段休 60、一段沒填休息、兩段）
  *   × 打卡樣態 × 單據（無、補上班、補下班、補中間休息、兩張、上午整段假／部分假／開頭假、下午部分假、上午出差、整天出差、下午出差、補上班＋部分假、加班）
- *   × 主管遲到欄（空白、0、比系統少、比系統多）；另加亂數：LATE_XCHECK_SEEDS（逗號分隔，預設 5 個）× LATE_XCHECK_N（每個種子幾組，預設 15000）。
+ *   × 主管遲到欄（空白、0、比系統少、比系統多）；另加亂數：LATE_XCHECK_SEEDS（逗號分隔，預設 10 個）× LATE_XCHECK_N（每個種子幾組，預設 15000）。
  * 營運系統那份程式：有設 STOREOPS_ROOT（mala-store-ops 同一分支的資料夾）就讀那裡；沒設就用本 repo 的凍結副本 fixtures/storeops-core-calc.js
  *   （＋改動前 fixtures/storeops-core-calc-before.mjs）。凍結副本的 sha256 釘在下面，mala-store-ops test/server/late-lead.test.js 釘同一個值：
  *   營運系統改了 core-calc.js 沒同步過來，那邊就紅（預設 npm test 就會跑到）。
