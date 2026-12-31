@@ -9761,10 +9761,13 @@ function payAnnualOldSplit_(e, qp, r0, settleYm, usedFn) {
   return { left_h: left, gap_h: gap, full_h: full, cut_h: Math.min(left + gap / 2, full) };
 }
 /** 主檔這一列的離職月早於 ym（2026-11 薪資起）→ 特休不給額度、不折算（2026-12-30）。
- *  離職日整格要剛好是真實日期才算：payDateStr 會截成前 10 個字，2026-10-310 這種多打字的會變成 10/31，所以拿整格比（2026-12-31 外部審查）。不是＝當沒填，照舊。 */
+ *  離職日自己認，不經過 payDateStr（它會把 2026-10-310 截成 10/31，日期物件又照執行環境的時區取，台北 12/1 會變成 11/30；2026-12-31 外部審查）：
+ *  字串＝整格剛好是 YYYY-MM-DD（前後空白不計）而且真有這一天；日期物件＝換成台北日期；其他（多字少字、帶時間、數字、空白）＝當沒填，照舊。 */
 function payAnnualGone_(e, ym) {
-  const v = e.leave_date, d = payDateStr(v);
-  return payRules3On_(ym) && !!d && (v instanceof Date || String(v).trim() === d) && payMasterDateCheck_(d).ok && d.slice(0, 7) < ym;
+  const v = e.leave_date;
+  if (!payRules3On_(ym) || !(v instanceof Date || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())))) return false;
+  const c = payMasterDateCheck_(v);   // 日期物件在這裡用台北時區換（payTaipeiYmd_）
+  return c.ok && c.value.slice(0, 7) < ym;
 }
 /** 主檔這一列要用的特休資料：payAnnualInfo 只以工號存一份，同店同工號有兩列（換人沿用工號）時，已離職那一列不可領到現職那位的。 */
 function payAnnualOf_(info, e, ym) { return payAnnualGone_(e, ym) ? null : (info[String(e.emp_id)] || null); }
