@@ -130,6 +130,20 @@ th:first-child,td:first-child{text-align:left}
 th{background:#faf7f3;font-weight:800;font-size:calc(11.5px * var(--fz));color:#7a7067;text-transform:none}
 tbody tr:hover{background:#faf8f5}
 .scroll{overflow-x:auto;border-radius:10px}
+/* 集團總覽「同仁剩餘特休」：手機也要四欄一次看完，姓名欄可換行、數字欄兩行（小時／天） */
+.al-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}
+.al-bar select{width:auto;min-width:0;flex:1 1 110px;max-width:220px}
+.al-bar .btn,.al-bar select{min-height:36px}
+.al-bar select{height:36px;-webkit-appearance:menulist-button}   /* Safari 原生選單不吃高度，要換成 menulist-button */
+.al-bar .btn:disabled{opacity:.45;cursor:default}
+.al-stat{color:var(--muted);font-size:calc(12.5px * var(--fz));margin-bottom:6px}
+.al-tbl th,.al-tbl td{padding:8px 6px;vertical-align:top}
+.al-tbl td.al-who{white-space:normal;overflow-wrap:anywhere}
+.al-sub{color:var(--muted);font-size:calc(11px * var(--fz));font-weight:400;white-space:normal}
+.al-tbl td:not(.al-who) .al-sub{white-space:nowrap}
+.al-bad,.al-neg{color:var(--bad);font-weight:800}
+.al-tbl .btn{padding:6px 14px;min-height:36px}
+@media(max-width:480px){.al-card{padding:12px 8px}.al-tbl{font-size:calc(12px * var(--fz))}.al-tbl th,.al-tbl td{padding:7px 3px}}
 /* 儀表板：人事成本的跨店支援算式與趨勢圖例（2026-12-22） */
 .dx-calc{max-width:620px}
 .stat .v .dx-long{font-size:.8em}
@@ -680,6 +694,18 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
     <h2>集團總覽 <span id="groupYm" style="font-size:calc(12.5px * var(--fz));font-weight:700;color:var(--muted);margin-left:6px"></span></h2>
     <p class="hint" data-short="各門市當月人事成本並列與合計；本店付出未含跨店支援。">各門市當月人事成本並列與合計。薪資費用＝應收−(請假扣款＋不足倒扣)，算法與人事成本分類一致。本店付出＝薪資費用＋公司負擔，未含跨店支援；2026 年 11 月起，含支援加減的數字請看儀表板。</p>
     <div id="groupBody"></div>
+  </div>
+  <div class="card al-card">
+    <h2>同仁剩餘特休</h2>
+    <p class="hint" data-short="各單位在職同仁的特休額度、已用、剩餘；數字同薪資頁。">各單位啟用中、還沒離職的同仁（計時只列有投保勞保的）。額度、已用、剩餘跟「4 出勤資料」的「剩餘特休」是同一套算法，以本月計算；天＝小時÷8。按「讀取」才會讀，一個單位一個單位讀。</p>
+    <div class="al-bar">
+      <button type="button" class="btn" id="alLoadBtn" onclick="loadAnnualAll()">讀取</button>
+      <select id="alStore" onchange="renderAnnualAll()" aria-label="特休總覽：單位"><option value="">全部單位</option></select>
+      <select id="alSort" onchange="renderAnnualAll()" aria-label="特休總覽：排序"><option value="">依單位</option><option value="desc">剩餘多到少</option><option value="asc">剩餘少到多</option></select>
+      <button type="button" class="btn ghost" id="alXlsxBtn" onclick="exportAnnualAll()" disabled>匯出 Excel</button>
+    </div>
+    <div class="al-stat" id="alStat" role="status"></div>
+    <div id="alBody" onclick="alClick(event)"></div>
   </div>
 </section>
 
@@ -2648,6 +2674,9 @@ function renderOtInfo(t){
 }
 async function toggleLock(){
   if(loadingStop()) return;   // 月資料正在讀：不拿舊店月的 STATUS／ASOF／RESULTS 去鎖定或解鎖（2026-11-23）
+  /* 「已經確認過」的記號（健保變動 hchg、沿用清單 carry）只給確認後自動再鎖的那一次用：先取走並清掉。
+     後面在哪一關被擋回，都不會留到下一次按鎖定（留著＝下次不再問特休折算提示）。上一行的讀取中擋回由最後面自動再鎖那一行先擋掉。 */
+  const hc0=toggleLock.hchg, crOk=toggleLock.carry; toggleLock.hchg=null; toggleLock.carry=null;
   const lock=STATUS!=='final';
   // 名單存檔／存後重算還沒確認（只擋鎖定；已鎖定時 elecPending 為 false，解鎖不受影響），或畫面上的月資料不確定跟後端一致（重讀失敗）：重新載入成功前不鎖、不解鎖。鎖定鈕此時是停用的（Codex 第六次 13b；同 elecBtns 用 monBlocked）
   if(monBlocked()) return;
@@ -2659,11 +2688,10 @@ async function toggleLock(){
   if(lock&&typeof CARRY_STALE!=='undefined'&&CARRY_STALE){ toast(CARRY_STALE_MSG,true); return; }   // 沿用值是舊的（後端鎖定前重算比對也會擋 stale_run）
   if(lock&&typeof CALC_STALE!=='undefined'&&CALC_STALE){ toast(CALC_STALE_MSG,true); return; }   // 存過但還沒重算成功：畫面上沒有數字可看，不鎖
   if(lock&&typeof customDirty==='function'&&customDirty()){ toast(CUSTOM_UNSAVED_MSG,true); return; }   // 自訂加薪／扣款改了還沒存：先存、看過新金額再鎖（後端也會擋 custom_unsaved）
-  /* 特休折算有提醒（PAY-1 第 6 輪）：確認框寫人數與名單、不擋——按確定照舊鎖定、按取消先不鎖。健保變動或沿用清單確認後同店月再鎖的第二輪（toggleLock.hchg／toggleLock.carry 有值）已經問過、不再問。typeof：既有測試只抽 toggleLock 出來跑 */
-  if(lock&&!toggleLock.hchg&&!toggleLock.carry&&typeof annualLockMsg==='function'&&typeof confirm==='function'){ const am=annualLockMsg(); if(am&&!confirm(am)) return; }
+  /* 特休折算有提醒（PAY-1 第 6 輪）：確認框寫人數與名單、不擋——按確定照舊鎖定、按取消先不鎖。健保變動或沿用清單確認後同店月再鎖的第二輪（hc0／crOk 有值）已經問過、不再問。typeof：既有測試只抽 toggleLock 出來跑 */
+  if(lock&&!hc0&&!crOk&&typeof annualLockMsg==='function'&&typeof confirm==='function'){ const am=annualLockMsg(); if(am&&!confirm(am)) return; }
   /* 自訂加扣沿用上個月（2026-12-28）：鎖定前先給會計看本月沿用清單，按確定才送出並帶清單指紋；後端指紋對不上會再回一次最新清單（carry_confirm）。
      typeof：既有測試只抽 toggleLock 出來跑，沒有這幾個變數。 */
-  const crOk=toggleLock.carry; toggleLock.carry=null;
   let crSig=(lock&&crOk&&crOk.key===lockKey)?crOk.sig:'';
   if(lock&&!crSig&&typeof CARRY!=='undefined'&&CARRY&&(CARRY.list||[]).length&&!(CARRY.errors||[]).length){ if(!confirm(carryAsk(CARRY)+CARRY_OK)) return; crSig=String(CARRY.sig||''); }
   /* 結轉要跑幾秒（後端要寫 run／item／audit 三張表），按鈕沒有回饋會讓人以為按了沒反應
@@ -2682,8 +2710,7 @@ async function toggleLock(){
     if(lock&&typeof customOn==='function'&&customOn()) body.run_ver=String(RESULTS.ver||'');   // 畫面上這份薪資的版本：跟後端現在的草稿不同就不鎖（result_old）
     if(lock){ body.inputs=CALC_INPUTS(); Object.assign(body,attCalcBody(body.inputs)[0]); }   // 後端鎖定前重算要用和畫面相同的工時（新版頁面另帶 att_fmt／att_edit，後端同一條時數規則）
     // 健保扣款跟上月不同、會計已按確定（Codex 2026-12-11 擋項①）：送回後端給的那份清單指紋；只用一次、只認同一個店月
-    const hcOk=toggleLock.hchg; toggleLock.hchg=null;
-    if(lock&&hcOk&&hcOk.key===lockKey) body.confirm_health=hcOk.sig;
+    if(lock&&hc0&&hc0.key===lockKey) body.confirm_health=hc0.sig;
     if(crSig) body.confirm_carry=crSig;
     // 損益系統唯讀端點（T14）：只有在「鎖定」（不是解鎖）且畫面上已經有算好的結果時，
     // 才把 costStable() 的快照隨這次請求一起送出去；後端只存不算，見 costStable() 的註解。
@@ -2747,7 +2774,7 @@ async function toggleLock(){
     if(lb){ lb.disabled=false; lb.textContent=label(); }
     elecBtns();
   }
-  if(again&&STORE+'|'+ym()===again.key){ toggleLock.hchg=again.sig?again:null; toggleLock.carry=again.carry?{key:again.key,sig:again.carry}:null; return toggleLock(); }   // 健保變動已確認：同一個店月帶指紋再鎖一次（畫面已切到別的店月就不鎖）
+  if(again&&STORE+'|'+ym()===again.key&&!loadingStop()){ toggleLock.hchg=again.sig?again:null; toggleLock.carry=again.carry?{key:again.key,sig:again.carry}:null; return toggleLock(); }   // 健保變動已確認：同一個店月帶指紋再鎖一次（畫面已切到別的店月、或月資料正在讀就不鎖，記號也不設）
 }
 /* 鎖完不重讀（2026-12-06 主管選甲；不變式：畫面上顯示的一定等於鎖進去的那份）。
    以前鎖定成功一律再讀一次這個月（payroll_month，總部約 11 秒）。現在下面每一項都成立才不重讀，有一項不成立就回 false、照舊重讀：
@@ -3689,6 +3716,153 @@ function renderGroup(r){
     </tbody></table></div>`;
 }
 
+/* ═════ 集團總覽下的「同仁剩餘特休」（2026-12-30；只有讀取，不寫任何資料）═════
+   剩餘、已用照搬後端 payroll_annual_left（跟「4 出勤資料」同一支 payAnnualInfo），本頁不另寫特休算法；姓名、型態、到職離職日取自 payroll_master_get（薪資欄位不留、不顯示）。
+   不用 payroll_month：該月沒有草稿時它會自動試算並寫入。資料只放在這一頁的記憶體，不寫 localStorage。
+   shortcut: 一次一個單位依序讀（兩支同時送，留一個代轉名額給別人）；整輪太久時再談快取或後端彙整。
+   shortcut: 後端讀某店請假分頁失敗時目前照樣回成功（已用偏少、剩餘偏高），等後端回 read_bad（下面已接好）才看得出來。 */
+let AL={by:{}, ym:'', busy:false, started:false, restarted:false};   // by[單位代碼]＝{st:'ok'|'fail', rows, ym, at}；沒有＝還沒讀到
+const AL_SORT={'':'依單位', desc:'剩餘多到少', asc:'剩餘少到多'};
+const alTime=at=>new Date(at).toLocaleString('sv-SE',{timeZone:'Asia/Taipei'}).slice(0,16);
+const alName=s=>String(s.name||s.code);
+const alState=s=>(AL.by[s.code]||{}).st;
+const alComplete=()=>AL.started&&STORE_LIST.length>0&&STORE_LIST.every(s=>alState(s));
+/* 一個單位的兩支讀取 → 這個單位的列。讀不到、格式不對、回的不是問的單位、後端說有表讀失敗（read_bad）→ null（整個單位算讀取失敗，不猜、不當 0） */
+function alUnitRows(code,a,m,today){
+  if(!a||!a.ok||!m||!m.ok||String(a.store)!==code||String(m.store)!==code) return null;
+  if(!/^\d{4}-\d{2}$/.test(String(a.ym))||!a.annual||typeof a.annual!=='object'||Array.isArray(a.annual)||!Array.isArray(m.master)) return null;
+  if(a.read_bad&&(!Array.isArray(a.read_bad)||a.read_bad.length)) return null;
+  const rows=[];
+  for(const e of m.master){
+    if(String(e.active).toLowerCase()!=='true') continue;
+    const leave=elecLeaveYmd(e.leave_date);
+    if(/^\d{4}-\d{2}-\d{2}$/.test(leave)&&leave<today) continue;
+    const ft=String(e.is_full_time).toLowerCase()==='true', v=a.annual[String(e.emp_id)];
+    const none=v===null||v===undefined;
+    if(!ft&&none&&!(n(e.labor_ins)>0||n(e.co_labor)>0)) continue;   // 沒投保勞保的計時沒有特休，不列（判斷同後端 payPtInsured_）
+    const row={name:String(e.name||''), ft, v:null, note:'缺到職日或讀不到'};
+    if(!none){
+      if(![v.left_h,v.left_days,v.used_h,v.days].every(Number.isFinite)) return null;
+      const quota=ft?v.days*8:r1(v.left_h+v.used_h);   // 後端沒回額度小時：正職＝天數×8；計時＝剩餘＋已用
+      row.v=[quota,r1(quota/8),v.used_h,r1(v.used_h/8),v.left_h,v.left_days];
+      row.note=v.days===0?'未滿半年':'';
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+async function alFetch(code){
+  const o={noToast:true,quiet:true};
+  try{
+    const [a,m]=await Promise.all([post('payroll_annual_left',{store:code},o),post('payroll_master_get',{store:code},o)]);
+    const rows=alUnitRows(code,a,m,new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'}));
+    if(rows) return {st:'ok',rows,ym:a.ym,at:Date.now()};
+  }catch(e){}
+  return {st:'fail'};
+}
+/* 依序讀還沒讀到的單位；離開集團總覽就不送下一個。畫面上按「重試」＝把那個單位清掉再叫一次（正在跑就由它撿到） */
+async function alRun(){
+  if(AL.busy||!AL.started||scopeLimited()) return;
+  AL.busy=true;
+  try{
+    for(;;){
+      const s=$('p-group').classList.contains('on')&&STORE_LIST.find(x=>!alState(x));
+      if(!s) break;
+      renderAnnualAll();
+      let r=await alFetch(String(s.code));
+      if(r.st==='ok'&&AL.ym&&r.ym!==AL.ym){   // 後端的本月跨月了：整份重讀，不混兩個月（一輪只重來一次）
+        if(!AL.restarted){ AL.restarted=true; AL.by={}; AL.ym=''; continue; }
+        r={st:'fail'};
+      }
+      if(r.st==='ok') AL.ym=r.ym;
+      AL.by[s.code]=r;
+    }
+  } finally { AL.busy=false; renderAnnualAll(); }
+  if(alComplete()) attLoadXlsxLib().catch(()=>{});   // 先載好 Excel 元件，按匯出時當場產檔（手機瀏覽器較不會擋下載）
+}
+async function loadAnnualAll(){
+  if(scopeLimited()) return;   // 集團功能限系統管理者
+  try{ await BOOT_P; }catch(e){}
+  if(scopeLimited()||AL.busy) return;
+  if(!STORE_LIST.length){ $('alStat').textContent='讀不到單位清單，請重新整理頁面再試'; return; }
+  AL={by:{}, ym:'', busy:false, started:true, restarted:false};
+  await alRun();
+}
+function alClick(ev){
+  const b=ev.target.closest&&ev.target.closest('button[data-al]'); if(!b) return;
+  delete AL.by[b.dataset.al]; AL.restarted=false;
+  renderAnnualAll(); alRun();
+}
+/* 畫面與匯出檔共用的產列：篩選、排序、欄位、備註都在這裡。v＝[額度H,額度天,已用H,已用天,剩餘H,剩餘天] */
+function alRows(){
+  const pick=$('alStore').value, sort=$('alSort').value;
+  const key=name=>name.replace(/\s+/g,''), seen={};   // 同名在哪幾個單位（看全部單位，不受篩選影響）
+  STORE_LIST.forEach(s=>{ if(alState(s)==='ok') AL.by[s.code].rows.forEach(r=>{ (seen[key(r.name)]=seen[key(r.name)]||new Map()).set(String(s.code),alName(s)); }); });
+  const fail=[], data=[], empty=[];
+  STORE_LIST.filter(s=>!pick||String(s.code)===pick).forEach(s=>{
+    const u=AL.by[s.code]; if(!u) return;
+    const code=String(s.code), unit=alName(s);
+    if(u.st==='fail') fail.push({kind:'fail',code,unit,name:'讀取失敗',type:'讀取失敗',v:Array(6).fill('讀取失敗'),note:''});
+    else if(!u.rows.length) empty.push({kind:'empty',code,unit,name:'沒有啟用中的同仁',type:'',v:Array(6).fill(''),note:''});
+    else u.rows.forEach(r=>{
+      const others=[...seen[key(r.name)]].filter(x=>x[0]!==code).map(x=>x[1]);
+      data.push({kind:'row',code,unit,name:r.name,type:r.ft?'正職':'計時',v:r.v||Array(6).fill('—'),
+        note:[r.note, others.length?'另在'+others.join('、')+'也有同名':''].filter(Boolean).join('；')});
+    });
+  });
+  if(sort) data.sort((a,b)=>{ const x=a.v[4], y=b.v[4], nx=typeof x!=='number', ny=typeof y!=='number';   // 「—」排最後
+    return (nx||ny)?nx-ny:(sort==='desc'?y-x:x-y); });
+  return fail.concat(data,empty);
+}
+function renderAnnualAll(){
+  const box=$('alBody'); if(!box) return;
+  const sel=$('alStore'), sig=JSON.stringify(STORE_LIST.map(s=>[s.code,s.name]));
+  if(sel.dataset.sig!==sig){
+    const was=sel.value;
+    sel.innerHTML='<option value="">全部單位</option>'+STORE_LIST.map(s=>`<option value="${esc(s.code)}">${esc(alName(s))}</option>`).join('');
+    sel.value=STORE_LIST.some(s=>String(s.code)===was)?was:'';
+    sel.dataset.sig=sig;
+  }
+  const btn=$('alLoadBtn'); btn.disabled=AL.busy; btn.textContent=AL.started?'重新讀取':'讀取';
+  $('alXlsxBtn').disabled=AL.busy||!alComplete();
+  if(!AL.started){ $('alStat').textContent=''; box.innerHTML=''; return; }
+  const done=STORE_LIST.filter(s=>alState(s)).length, bad=STORE_LIST.filter(s=>alState(s)==='fail').length;
+  $('alStat').innerHTML=(alComplete()?'':'讀取中・')+'已讀 '+done+'／'+STORE_LIST.length+' 個單位'
+    +(AL.ym?'・以 '+esc(AL.ym)+' 計算':'')+(bad?'・<span class="al-bad">'+bad+' 個單位讀取失敗</span>':'');
+  const cell=(h,d)=>typeof h==='number'?`<td${h<0?' class="al-neg"':''}>${h} H<div class="al-sub${h<0?' al-neg':''}">${d} 天</div></td>`
+    :`<td>${esc(h)}</td>`;
+  const rows=alRows();
+  box.innerHTML=rows.length?`<div class="scroll"><table class="al-tbl"><thead><tr><th>姓名</th><th>額度</th><th>已用</th><th>剩餘</th></tr></thead><tbody>`
+    +rows.map(r=>{
+      if(r.kind==='empty') return `<tr><td class="al-who" colspan="4"><b>${esc(r.unit)}</b>　${esc(r.name)}</td></tr>`;
+      if(r.kind==='fail') return `<tr><td class="al-who"><b>${esc(r.unit)}</b></td><td colspan="3"><span class="al-bad">讀取失敗</span> <button type="button" class="btn ghost" data-al="${esc(r.code)}">重試</button></td></tr>`;
+      const who=`<b>${esc(r.name)}</b> <span class="tag ${r.type==='計時'?'pt':'ft'}">${r.type}</span><div class="al-sub">${esc(r.unit)}${r.note?'・'+esc(r.note):''}</div>`;
+      return `<tr><td class="al-who">${who}</td>${cell(r.v[0],r.v[1])}${cell(r.v[2],r.v[3])}${cell(r.v[4],r.v[5])}</tr>`;
+    }).join('')+'</tbody></table></div>':'';
+}
+/* 匯出＝畫面當下那份（同一支 alRows）＋資料時間；任一單位讀取失敗（不管目前篩哪個單位）第一列與檔名都要標 */
+async function exportAnnualAll(){
+  if(scopeLimited()||AL.busy||!alComplete()) return;
+  if(!window.XLSX){ try{ await attLoadXlsxLib(); }catch(e){ toast('無法載入 Excel 元件（需要連網），請稍後再試',true); return; } }
+  if(AL.busy||!alComplete()) return;
+  const failed=STORE_LIST.filter(s=>alState(s)==='fail').map(alName);
+  const times=STORE_LIST.map(s=>(AL.by[s.code]||{}).at).filter(Boolean).sort((x,y)=>x-y);
+  const pick=STORE_LIST.find(s=>String(s.code)===$('alStore').value);
+  const aoa=[];
+  if(failed.length) aoa.push([oplogCell('不完整資料：以下單位讀取失敗 — '+failed.join('、'))]);
+  aoa.push(['資料時間',times.length?alTime(times[0])+(alTime(times[0])===alTime(times[times.length-1])?'':' ～ '+alTime(times[times.length-1])):'—'],
+    ['計算月份',AL.ym||'—'], ['篩選',oplogCell(pick?alName(pick):'全部單位')], ['排序',AL_SORT[$('alSort').value]],
+    ['單位','姓名','型態','額度(小時)','額度(天)','已用(小時)','已用(天)','剩餘(小時)','剩餘(天)','備註']);
+  const rows=alRows();
+  rows.forEach(r=>aoa.push([oplogCell(r.unit),oplogCell(r.name),r.type,...r.v,oplogCell(r.note)]));
+  const ws=XLSX.utils.aoa_to_sheet(aoa), wb=XLSX.utils.book_new();
+  ws['!cols']=[{wch:18},{wch:16},{wch:10},{wch:11},{wch:9},{wch:11},{wch:9},{wch:11},{wch:9},{wch:30}];
+  XLSX.utils.book_append_sheet(wb,ws,'剩餘特休');
+  const stamp=alTime(Date.now()).replace(/[-:]/g,'').replace(' ','_');
+  XLSX.writeFile(wb,(failed.length?'【不完整】':'')+'同仁剩餘特休_'+stamp+'.xlsx');
+  toast('已匯出 Excel（'+rows.filter(r=>r.kind==='row').length+' 人）');
+}
+
 /* ═════ 獎金登記 ═════ */
 const BTYPE={sales:'門市業績獎金',perf:'個人績效獎金',project:'介紹／專案獎金'};
 const BDEF ={sales:'業績獎金',perf:'績效獎金',project:'專案獎金'};
@@ -4050,6 +4224,11 @@ function renderPunch(r){
     const t=p.type==='in'?'上班':p.type==='out'?'下班':p.type;
     return `<span class="tag ${bad?'draft':'final'}" style="margin:1px 3px 1px 0">${esc(p.time)} ${esc(t)}${bad?'·未入帳':''}</span>`;
   };
+  const stCell=x=>{
+    const st=x.status_text?`<span class="${/遲到|早退|忘刷/.test(x.status_text)?'bad':''}">${esc(x.status_text)}</span>`:'';
+    const sys=x.punches.some(p=>p.sys&&p.type==='out'&&p.status==='ok');
+    return sys?`${st}${st?' ':''}<span class="tag ft">系統補下班卡</span>`:st||'—';
+  };
   box.innerHTML=sumHtml+`<h2 style="font-size:calc(15px * var(--fz));font-weight:900;margin:4px 0 10px">每日明細</h2><div class="scroll"><table>
     <thead><tr><th>日期</th><th style="text-align:left">姓名</th><th style="text-align:left">打卡事件</th>
       <th>核定時數</th><th style="text-align:left">核定時段</th><th style="text-align:left">狀態</th><th style="text-align:left">核定人</th></tr></thead>
@@ -4058,7 +4237,7 @@ function renderPunch(r){
       <td style="text-align:left;white-space:normal;min-width:230px">${x.punches.length?x.punches.map(pill).join(''):'<span style="color:var(--muted)">無打卡</span>'}</td>
       <td>${x.approved_hours===''?'<span style="color:var(--muted)">未核定</span>':'<b>'+x.approved_hours+'</b> H'}</td>
       <td style="text-align:left">${esc(x.periods||'—')}</td>
-      <td style="text-align:left">${x.status_text?`<span class="${/遲到|早退|忘刷/.test(x.status_text)?'bad':''}">${esc(x.status_text)}</span>`:'—'}</td>
+      <td style="text-align:left">${stCell(x)}</td>
       <td style="text-align:left">${esc(x.manager_name||'—')}</td></tr>`).join('')}</tbody></table></div>
     <div class="hint" style="margin-top:10px">共 ${rows.length} 筆</div>`;
 }
@@ -6091,6 +6270,7 @@ $('nav').addEventListener('click',ev=>{
   if(b.dataset.p==='guide'){const f=$('guideFrame');if(f&&!f.src)f.src=f.dataset.src;}
   if(b.dataset.p==='dash') loadDash();
   if(b.dataset.p==='group'&&!scopeLimited()) loadGroup();
+  if(b.dataset.p==='group') alRun();   // 特休總覽讀到一半切走會停下，切回來接著讀（沒按過「讀取」不動作）
   if(b.dataset.p==='bonus') renderBonus();
   if(b.dataset.p==='cfg') cfgLeaveLoad();   // 假別設定／事件日用到才讀（2026-11-30）
   ovSync();   // 覆蓋層跟著分頁換：這個分頁有上次的複本就換那張，沒有就收起來（切換順暢包 E）

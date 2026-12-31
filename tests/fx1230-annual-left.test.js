@@ -2,7 +2,7 @@
  * A：主檔「在職」還勾著、離職日在以前月份的人，到了週年結算月會冒出一列只有特休折算的薪資（還會算到離職後才開始的年度）
  *    → 離職月之後的月份不給額度、不折算（2026-11 薪資起）；離職當月照舊。
  * B：計時的工時比例只比工號，別家店同工號的另一個人的時數也算進來 → 姓名不同的列不算；同名（調店）照舊加總；姓名空白照舊。
- * 引擎＝真程式（payroll-vm），資料全部虛構（代號）；OLD＝拿掉本修正的同一份原始碼，用來證明其他情況逐字不變。
+ * 引擎＝真程式（payroll-vm），資料全部虛構（代號）；OLD＝拿掉本修正的同一份原始碼（＝疊上來之前的 #406），用來證明其他情況逐字不變。
  * 手算：正職月工資 39,000 → 時薪 39,000÷240＝162.5。
  *   H1 2023-12-15 到職、滿 2 年 10 天＝80H×162.5＝13,000（12/14 屆滿，12 月結）
  *   H2 同上、12/31 離職：80H＋新年度（滿 3 年 14 天）112H＝192H×162.5＝31,200
@@ -10,6 +10,7 @@
  *   H4 計時：前 11 個月每月 100H → 100÷174，滿半年 24H×100÷174＝13.79H×有效時薪 210＝2,896
  *   H5 計時混進別人 180H/月：平均 280H 封頂比例 1 → 24H×210＝5,040（多 2,144）
  *   H6 計時自己 4 個月各 100H、別人 7 個月各 20H：平均 540÷11＝49.09 → 6.77H×210＝1,422（少 1,474）
+ * 計時的案例（A8、B 節）月份放在 2028 年：計時特休 2027/1/1 起算的年度才發（PAY_PT_ANNUAL_FROM），放 2026 年兩邊都是 0、驗不到東西。
  * 用法：node tests/fx1230-annual-left.test.js */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -60,8 +61,8 @@ eq('A6 主檔已停用、10/31 離職 → 本來就沒有這一列、整包不�
 eq('A6b 主檔已停用、12/10 離職 → 離職當月照發 80H、整包不變', both(X({ active: 'false', leave_date: '2026-12-10' }), '2026-12'), [[80, 13000], [80, 13000], true]);
 eq('A7 做不到 3 個月（2026-01-05～03-31）、2027-01 → 沒有（原本把離職後才滿的半年期 24H＝3,900 發出去）', both(E('X', { hire_date: '2026-01-05', leave_date: '2026-03-31' }), '2027-01'), [null, [24, 3900], false]);
 {
-  const run = monthsOf('2026-01', '2026-09').map((ym) => ({ ym, emp_id: 'X', name: '代號X', store: ST, status: 'final', net: 1, total_hours: 120, support_hours: 0, is_full_time: 'false' }));
-  const r = both(P('X', { hire_date: '2024-12-10', leave_date: '2026-09-30' }), '2026-12', { run });
+  const run = monthsOf('2028-01', '2028-09').map((ym) => ({ ym, emp_id: 'X', name: '代號X', store: ST, status: 'final', net: 1, total_hours: 120, support_hours: 0, is_full_time: 'false' }));
+  const r = both(P('X', { hire_date: '2026-12-10', leave_date: '2028-09-30' }), '2028-12', { run });
   eq('A8 計時同一套：9/30 離職、算 12 月 → 沒有這一列（原本 56H×120÷174＝38.62H）', [r[0], r[1][0]], [null, 38.62]);
 }
 eq('A9 離職後月份還有別的資料（手動工時 8H）→ 那一列照樣有、只是沒有特休折算', both(X({ leave_date: '2026-10-31' }), '2026-12', { input: [{ ym: '2026-12', emp_id: 'X', store: ST, hours: 8, extra_ot: 0, deduct_days: 0, support: '[]', hours_manual: '1' }] }).slice(0, 2), [[0, 0], [80, 13000]]);
@@ -109,11 +110,11 @@ console.log('\n══ 已鎖月份與舊草稿 ══');
 
 console.log('\n══ B 計時工時比例認人 ══');
 {
-  const MS = monthsOf('2026-01', '2026-11');
+  const MS = monthsOf('2028-01', '2028-11');
   const R = (ym, h, nm, st, sup) => ({ ym, emp_id: 'X', name: nm, store: st || ST, status: 'final', net: 1, total_hours: h, support_hours: sup || 0, is_full_time: 'false' });
-  const me = (o) => P('X', Object.assign({ hire_date: '2025-12-15' }, o || {}));
+  const me = (o) => P('X', Object.assign({ hire_date: '2027-12-15' }, o || {}));
   const own = MS.map((m) => R(m, 100, '代號X'));
-  const t = (run, o) => both(me(o), '2026-12', { run });
+  const t = (run, o) => both(me(o), '2028-12', { run });
   eq('B1 只有自己：13.79H＝2,896、整包不變', t(own), [[13.79, 2896], [13.79, 2896], true]);
   eq('B2 別家店同工號、姓名不同（180H／月）→ 不算：2,896（原本 24H＝5,040）', t(own.concat(MS.map((m) => R(m, 180, '別人', ST2)))).slice(0, 2), [[13.79, 2896], [24, 5040]]);
   eq('B3 別人的時數比較少、又補到自己沒有的月份 → 修完會變多：2,896（原本 1,422）', t(own.slice(7).concat(MS.slice(0, 7).map((m) => R(m, 20, '別人', ST2)))).slice(0, 2), [[13.79, 2896], [6.77, 1422]]);
@@ -123,12 +124,12 @@ console.log('\n══ B 計時工時比例認人 ══');
   eq('B6 別家店的列姓名空白 → 認不出來，照舊算進來、整包不變', t(own.concat(MS.map((m) => R(m, 180, '', ST2)))), [[24, 5040], [24, 5040], true]);
   eq('B7 主檔本人姓名空白 → 照舊、整包不變', t(own.concat(MS.map((m) => R(m, 180, '別人', ST2))), { name: '' }), [[24, 5040], [24, 5040], true]);
   eq('B8 已知限制：本人在主檔改過姓名、結算過的月份全是舊名 → 比例變 0、不折算，那一列照舊有（原本 2,896）', t(MS.map((m) => R(m, 100, '舊名'))).slice(0, 2), [[0, 0], [13.79, 2896]]);
-  eq('B9 正職不受影響（比例固定 1）、整包不變', both(E('X', { hire_date: '2025-12-15' }), '2026-12', { run: MS.map((m) => R(m, 180, '別人', ST2)) }), [[24, 3900], [24, 3900], true]);
-  // 沒有年度標記的舊紀錄分界（payAnnualOldSplit_）也用同一個比例：2025-06-15 到職、12/20 離職；2026-06 舊紀錄 20H
+  eq('B9 正職不受影響（比例固定 1）、整包不變', both(E('X', { hire_date: '2027-12-15' }), '2028-12', { run: MS.map((m) => R(m, 180, '別人', ST2)) }), [[24, 3900], [24, 3900], true]);
+  // 沒有年度標記的舊紀錄分界（payAnnualOldSplit_）也用同一個比例：2027-06-15 到職、2028-12-20 離職；2028-06 舊紀錄 20H
   // 本人比例 100÷174 → 上一年度整年額度 13.8H，20H 超過 → 當成已連新年度發過 → 這次 0；混進別人比例 1 時分界變 24H → 會重發
-  const it = [{ ym: '2026-06', emp_id: 'X', item_type: 'earning', item_key: 'annual_payout', item_label: '特休未休折算', qty: 20, rate: 210, amount: 4200, source: 'auto', memo: '', store: ST }];
-  const ms2 = monthsOf('2025-07', '2026-11'), run2 = ms2.map((m) => Object.assign(R(m, 100, '代號X'), { ratio: 1 })).concat(ms2.map((m) => R(m, 180, '別人', ST2)));
-  const r = both(me({ hire_date: '2025-06-15', leave_date: '2026-12-20' }), '2026-12', { run: run2, item: it });
+  const it = [{ ym: '2028-06', emp_id: 'X', item_type: 'earning', item_key: 'annual_payout', item_label: '特休未休折算', qty: 20, rate: 210, amount: 4200, source: 'auto', memo: '', store: ST }];
+  const ms2 = monthsOf('2027-07', '2028-11'), run2 = ms2.map((m) => Object.assign(R(m, 100, '代號X'), { ratio: 1 })).concat(ms2.map((m) => R(m, 180, '別人', ST2)));
+  const r = both(me({ hire_date: '2027-06-15', leave_date: '2028-12-20' }), '2028-12', { run: run2, item: it });
   eq('B10 舊紀錄分界也只看本人時數 → 不重發（原本會再發 56H）', [r[0], r[1][0]], [[0, 0], 56]);
 }
 

@@ -8,6 +8,7 @@
  *   G3 2023-10-15 到職，滿 2 年那期 80H；2025-10 有一筆沒標年度的舊折算 40H，2025-09 本人 87H＋別人 87H：
  *      照舊比例 1 → 分界 min(56＋80÷2, 56)＝56，40 不超過＝上一年度的週年結算 → 照發 80H＝16,800（新算法 0.5 → 分界 28，40 超過＝已發 → 0）
  *   G4 同 G1、G2 平移到 2026-11：新算法照用 → 12H＝2,520；42H＝8,820
+ *   G4b G3 平移到 2026-11：舊紀錄在 2025-11，但看的是計算月 → 用新算法 0.5 → 40 超過 28＝已發 → 0（只看舊紀錄的月份會變回照發 80H）
  * 用法：node tests/fx1230-month-gate.test.js */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -53,7 +54,7 @@ console.log('══ 1. payroll_ot_preview：2026-10 用原本的比例算法 ═
 console.log('\n══ 2. 2026-11 起照用新算法（預覽與正式試算一樣） ══');
 {
   const w = W('2026-11'), calc = (s) => { const r = J(s.call('handlePayrollCalc', { admin_key: 'k', store: ST, ym: '2026-11', dry_run: true })).results[0], i = r.earn.find((x) => x.item_key === 'annual_payout'); return i ? [Number(i.qty), Number(i.amount)] : [0, 0]; };
-  ['G1', 'G2'].forEach((k) => { const s = env(NOW, ...w[k]), want = { G1: [12, 2520], G2: [42, 8820] }[k]; eq('G4 ' + k + '：' + want[0] + 'H', [calc(s), payIn(preview(s, '2026-11').new)], [want, want]); });
+  ['G1', 'G2', 'G3'].forEach((k) => { const s = env(NOW, ...w[k]), want = { G1: [12, 2520], G2: [42, 8820], G3: [0, 0] }[k]; eq((k === 'G3' ? 'G4b ' : 'G4 ') + k + '：' + want[0] + 'H', [calc(s), payIn(preview(s, '2026-11').new)], [want, want]); });
 }
 console.log('\n══ 3. 2026-05～2026-10 每一個入口都跟 origin/main 逐字相同 ══');
 {

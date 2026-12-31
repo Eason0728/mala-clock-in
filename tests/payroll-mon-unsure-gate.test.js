@@ -41,7 +41,7 @@ console.log('══ 1) 讀取失敗旗標只在 monUnsure() 讀 ══');
 console.log('══ 2) 會把薪資數字送出去的入口都先經過 monUnsureStop() ══');
 {
   /* 不是這個月薪資數字的入口：出勤紀錄（打卡核定時數，另一支 API 讀的，有自己的讀取失敗處理）、操作紀錄、申請證明附件 */
-  const NOT_PAY = { exportAttPDF: '出勤紀錄 PDF（打卡資料，不是薪資金額）', exportAttExcel: '出勤紀錄 Excel（同上）', exportOplogExcel: '操作紀錄 Excel', attOpenProof: '出勤紀錄表的申請證明附件下載' };
+  const NOT_PAY = { exportAttPDF: '出勤紀錄 PDF（打卡資料，不是薪資金額）', exportAttExcel: '出勤紀錄 Excel（同上）', exportOplogExcel: '操作紀錄 Excel', attOpenProof: '出勤紀錄表的申請證明附件下載', exportAnnualAll:'同仁剩餘特休 Excel（時數天數，不是薪資金額；有自己的讀取失敗處理）' };
   const outs = [];
   const re = /window\.print\(\)|\.download\s*=|XLSX\.writeFile\(/g; let m;
   while ((m = re.exec(H))) {

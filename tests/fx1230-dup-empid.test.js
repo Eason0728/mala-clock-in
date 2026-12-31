@@ -2,13 +2,14 @@
  * payAnnualInfo 以工號存一份、後面的列蓋前面的（既有規則，不改）。「離職月之後不折算」原本也照蓋（寫成空的），
  * 舊人那一列排在後面時，現職那位的折算、剩餘特休、提醒整個消失 → 改成已離職那一列不蓋別人的；
  * 他自己也不可以反過來領到現職那位的（薪資試算、人事成本估算逐列擋；本人查薪資也不給看別人的）。
- * 引擎＝真程式（payroll-vm），資料全部虛構；OLD＝拿掉整個 fx1230 修正的同一份原始碼（＝origin/main 的算法）。
+ * 引擎＝真程式（payroll-vm），資料全部虛構；OLD＝拿掉整個 fx1230 修正的同一份原始碼（＝疊上來之前的 #406；這裡用的光復跟 origin/main 相同）。
+ * 計時的案例放 2028-04：計時特休 2027/1/1 起算的年度才發（PAY_PT_ANNUAL_FROM），放 2027-04 結的是 2026 年起算的那一期＝0。
  * 手算（正職月工資 39,000 → 時薪 39,000÷240＝162.5；計時有效時薪 210、每月 100H → 比例 100÷174）：
  *   N1 新人 2024-11-15 到職，2026-11 結滿 1 年那期 7 天＝56H×162.5＝9,100
- *   N2 新人 2024-04-15 到職，2027-04 結滿 2 年那期 10 天＝80H×162.5＝13,000
- *   N3 新人是計時：2026-11 先取一位 56×100÷174＝32.2H×210＝6,762；2027-04 取兩位 80×100÷174＝45.98H×210＝9,656
+ *   N2 新人 2025-04-15 到職，2028-04 結滿 2 年那期 10 天＝80H×162.5＝13,000
+ *   N3 新人是計時：2026-11 先取一位 56×100÷174＝32.2H×210＝6,762；2028-04 取兩位 80×100÷174＝45.98H×210＝9,656
  *   N4 新人 2024-10-15 到職，2026-10 結 56H＝9,100（2026-10 不套離職規則：舊人排後面＝照舊用舊人的）
- *   O1 舊人 2021-11-10 到職，2026-11 那期滿 4 年 14 天＝112H；2027-04（2021-04-10 到職）滿 5 年 15 天＝120H
+ *   O1 舊人 2021-11-10 到職，2026-11 那期滿 4 年 14 天＝112H；2028-04（2022-04-10 到職）滿 5 年 15 天＝120H
  *      → origin/main 舊人排後面時，新人拿到的是舊人的 112H×162.5＝18,200／120H×162.5＝19,500
  * 用法：node tests/fx1230-dup-empid.test.js */
 'use strict';
@@ -43,8 +44,8 @@ function env(master, ym, o) {
 const of = (rows, name) => rows.filter((r) => r.name === name);
 const payOf = (r) => { if (!r) return null; const i = r.earn.find((x) => x.item_key === 'annual_payout'); return i ? [Number(i.qty), Number(i.amount)] : [0, 0]; };
 
-const YMS = { '2026-10': ['2024-10-15', '2021-10-10'], '2026-11': ['2024-11-15', '2021-11-10'], '2027-04': ['2024-04-15', '2021-04-10'] };
-const WANT = { ft: { '2026-10': [56, 9100], '2026-11': [56, 9100], '2027-04': [80, 13000] }, pt: { '2026-10': null, '2026-11': [32.2, 6762], '2027-04': [45.98, 9656] } };
+const YMS = { '2026-10': ['2024-10-15', '2021-10-10'], '2026-11': ['2024-11-15', '2021-11-10'], '2028-04': ['2025-04-15', '2022-04-10'] };
+const WANT = { ft: { '2026-10': [56, 9100], '2026-11': [56, 9100], '2028-04': [80, 13000] }, pt: { '2026-10': null, '2026-11': [32.2, 6762], '2028-04': [45.98, 9656] } };
 const newbie = (ym, kind) => { const o = { emp_id: 'X', name: NEW, health_ins: 0, store: ST, hire_date: YMS[ym][0] }; return kind === 'ft' ? H.ftEmp(o) : H.ptEmp(Object.assign(o, { labor_ins: 500, wage: 200 })); };
 const gone = (ym, leave, o) => H.ftEmp(Object.assign({ emp_id: 'X', name: EX, health_ins: 0, store: ST, hire_date: YMS[ym][1], leave_date: leave }, o || {}));
 const LEAVE = { 早於: (ym) => addYm(ym, -2) + '-20', 等於: (ym) => ym + '-20', 晚於: (ym) => addYm(ym, 2) + '-20' };
@@ -69,7 +70,7 @@ Object.keys(YMS).forEach((ym) => ['ft', 'pt'].forEach((kind) => {
 }));
 
 console.log('\n══ 2. 舊人那一列因為別的資料還在（工號共用的手填工時） ══');
-['2026-11', '2027-04'].forEach((ym) => Object.keys(ORDER).forEach((ord) => {
+['2026-11', '2028-04'].forEach((ym) => Object.keys(ORDER).forEach((ord) => {
   const input = [{ ym, emp_id: 'X', store: ST, hours: 8, extra_ot: 0, deduct_days: 0, support: '[]', hours_manual: '1' }];
   const m = ORDER[ord](newbie(ym, 'ft'), gone(ym, LEAVE.早於(ym), { active: 'true' }));
   const now = env(m, ym, { input }).rows(), alone = env([newbie(ym, 'ft')], ym, { input }).rows();

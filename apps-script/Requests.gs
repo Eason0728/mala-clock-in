@@ -496,7 +496,7 @@ function reqAnnualFromWho_(who, body) {
   return reqAnnualFromLine_(who, body);
 }
 /** 簽名寫回、沒有 token、別家店的特休（Eason 2026-11-21 定案「比照鎖月」）：用主管金鑰問光復 payroll_annual_from。
- *  問到了（ok:true 且 annual_from 是字串）＝照舊判斷（空字串＝光復明確回這個人沒有到職日資料／不適用＝不擋；日期＝滿半年那天）；
+ *  問到了（ok:true 且 annual_from 是字串）＝照舊判斷（空字串＝光復明確回這個人沒有到職日資料／不適用＝不擋；日期＝滿半年那天、計時＝第一個可發放年度的起算日）；
  *  問不到（連不上、逾時、ok 不是 true、沒給 annual_from、給的不是日期）＝'retry'＝呼叫端回 busy 稍後重送、不寫入、不留記號。
  *  只有這條簽名路用；主管核准／代開仍用 reqAnnualFromEmp_（查不到＝不擋，不動）。 */
 function reqAnnualFromByMgr_(empId, mgrKey) {
@@ -504,7 +504,7 @@ function reqAnnualFromByMgr_(empId, mgrKey) {
     var j = reqPayPost_({ action: 'payroll_annual_from', store: CONFIG.PAYROLL_STORE || '', mgr_key: String(mgrKey || ''), emp_id: String(empId) });
     if (!j || j.ok !== true || typeof j.annual_from !== 'string') return 'retry';
     if (j.annual_from !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(j.annual_from)) return 'retry';
-    return j.annual_from;
+    return reqAnnualOut_(j);
   } catch (e) { return 'retry'; }
 }
 /** 沒有 token 時的鎖月（簽名寫回才會用）：用主管金鑰問光復 payroll_leave_options {lock_only:true}（光復同一個 payMonthLocked_）。
@@ -1378,33 +1378,45 @@ function reqCompAllowed_(me) {
 
 /* 到職未滿六個月不能請特休（1113 紅燈 d3，Eason 2026-11-13 選 B）：同仁送單、主管代開、主管核准都擋。
    「滿六個月那天」＝薪資的 payAnnualFirstPs_（到職日讀薪資主檔）；查不到到職日就不擋（照舊）。
-   和薪資同專案（光復）直接讀主檔；別家店：同仁送單打光復 line_hub_req_quota（LINE 身分），主管端打 payroll_annual_from（主管金鑰）。 */
+   和薪資同專案（光復）直接讀主檔；別家店：同仁送單打光復 line_hub_req_quota（LINE 身分），主管端打 payroll_annual_from（主管金鑰）。
+   計時同仁（主管 2026-12-30）：特休 2027/1/1 起依到職週年發放、不回溯，日期改成第一個可發放年度的起算日（Payroll.gs PAY_PT_ANNUAL_FROM）；
+     2027/1/1 起送的單才照這條擋，之前送的（含還在審核中的）照舊看滿六個月那天（光復另帶 annual_pt_half）。
+   查到的結果一律是 {from, half}（reqAnnualOut_；half 只有計時有值）。 */
+var REQ_PT_ANNUAL_FROM_ = '2027-01-01';
 var REQ_ANNUAL_TYPE_ = '特休假';
 function reqIsAnnual_(r) { return !!r && String(r.kind) === 'leave' && String(r.leave_type || '') === REQ_ANNUAL_TYPE_; }
+function reqAnnualOut_(j) { return { from: String((j && j.annual_from) || ''), half: String((j && j.annual_pt_half) || '') }; }
 function reqAnnualMsg_(from) { return '到職滿六個月（' + from + '）起才能請特休，這之前請改請事假或補休'; }
-/** 這張單日期早於可以請特休的日子 → 錯誤訊息；否則 ''。 */
-function reqAnnualBlockMsg_(r, from) {
-  return (reqIsAnnual_(r) && reqIsDate_(String(from || '')) && String(r.date).slice(0, 10) < from) ? reqAnnualMsg_(from) : '';
+/** 這張單日期早於可以請特休的日子 → 錯誤訊息；否則 ''。an＝{from, half}。 */
+function reqAnnualBlockMsg_(r, an) {
+  if (!reqIsAnnual_(r)) return '';
+  var d = String(r.date).slice(0, 10), made = String(r.created_at || '').slice(0, 10) || todayTaipeiStr();   // 還沒寫入的單沒有 created_at＝今天送的
+  var ptNew = !!an.half && made >= REQ_PT_ANNUAL_FROM_, from = an.half && !ptNew ? an.half : an.from;
+  if (!reqIsDate_(from) || d >= from) return '';
+  return ptNew ? '計時同仁特休自 2027/1/1 起依到職週年發放，可以請特休的第一天是 ' + from.replace(/-/g, '/') + '，這之前請改請事假'   // 計時不能請補休，不寫補休
+    : reqAnnualMsg_(from);
 }
 function reqPayPost_(payload) {
   var resp = UrlFetchApp.fetch(CONFIG.PAYROLL_API || REQ_HUB_API_DEFAULT_, { method: 'post', contentType: 'text/plain', muteHttpExceptions: true, payload: JSON.stringify(payload) });
   return JSON.parse(resp.getContentText());
 }
-/** 同仁送單：用 LINE 身分查（同額度表那一支）。查不到回 ''。 */
+/** 同仁送單：用 LINE 身分查（同額度表那一支），看這家店這個工號的主檔（who.me＝這家名冊驗過的那一列；同一支 LINE 可能在別家有另一個身分）。查不到＝from 空字串。 */
 function reqAnnualFromLine_(who, body) {
   try {
-    if (typeof lineHubReqQuota_ === 'function') return String((lineHubReqQuota_(who.userId) || {}).annual_from || '');
-    var j = reqPayPost_({ action: 'line_hub_req_quota', id_token: body.id_token });
-    return j && j.ok ? String(j.annual_from || '') : '';
-  } catch (e) { return ''; }
+    if (typeof lineHubReqQuota_ === 'function') return reqAnnualOut_(lineHubReqQuota_(who.userId, { store: CONFIG.PAYROLL_STORE || '', me: who.me }));
+    var j = reqPayPost_({ action: 'line_hub_req_quota', id_token: body.id_token, store: CONFIG.PAYROLL_STORE || '', emp_id: String(who.me.emp_id) });
+    return reqAnnualOut_(j && j.ok ? j : null);
+  } catch (e) { return reqAnnualOut_(null); }
 }
-/** 主管代開、核准：用工號查（和薪資同專案直接讀主檔；別家店用主管金鑰打 payroll_annual_from）。查不到回 ''。 */
+/** 主管代開、核准：用工號查（和薪資同專案直接讀主檔；別家店用主管金鑰打 payroll_annual_from）。查不到＝from 空字串。 */
 function reqAnnualFromEmp_(empId, mgrKey) {
   try {
-    if (typeof payAnnualFromOf_ === 'function' && typeof payRead === 'function') return String(payAnnualFromOf_(CONFIG.PAYROLL_STORE || '', empId) || '');
+    if (typeof payAnnualFromOf_ === 'function' && typeof payRead === 'function') {
+      return reqAnnualOut_({ annual_from: payAnnualFromOf_(CONFIG.PAYROLL_STORE || '', empId), annual_pt_half: payAnnualPtHalfOf_(CONFIG.PAYROLL_STORE || '', empId) });
+    }
     var j = reqPayPost_({ action: 'payroll_annual_from', store: CONFIG.PAYROLL_STORE || '', mgr_key: String(mgrKey || ''), emp_id: String(empId) });
-    return j && j.ok ? String(j.annual_from || '') : '';
-  } catch (e) { return ''; }
+    return reqAnnualOut_(j && j.ok ? j : null);
+  } catch (e) { return reqAnnualOut_(null); }
 }
 
 /* ── 國定假日當天不能另外請假（2026-12-26 主管：「國定假日當天沒出勤就是國定假日假，不可以排其他假別」「同仁在 line 送單這塊要擋」）──
