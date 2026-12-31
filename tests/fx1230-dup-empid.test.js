@@ -11,6 +11,9 @@
  *   N4 新人 2024-10-15 到職，2026-10 結 56H＝9,100（2026-10 不套離職規則：舊人排後面＝照舊用舊人的）
  *   O1 舊人 2021-11-10 到職，2026-11 那期滿 4 年 14 天＝112H；2028-04（2022-04-10 到職）滿 5 年 15 天＝120H
  *      → origin/main 舊人排後面時，新人拿到的是舊人的 112H×162.5＝18,200／120H×162.5＝19,500
+ * 第 5 節（2026-12-31 驗收擋項）：舊人那一列是「未投保的計時」或「沒填到職日」，原本在離職判斷之前就寫成空的、照樣蓋掉現職那位 → 離職判斷排到最前面。
+ *   U1 現職計時 2027-01-10 到職、2028-02-20 離職，算 2028-02：滿 1 年那期 7 天 56H、每月 87H → 56×87÷174＝28H×200（加給設 0）＝5,600；半年那期在 2028-01 屆滿，不在這個月
+ *   U2 現職正職 2025-02-10 到職，2028-02 結滿 2 年那期 10 天＝80H×162.5＝13,000
  * 用法：node tests/fx1230-dup-empid.test.js */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -27,10 +30,10 @@ const addYm = (ym, n) => { const k = +ym.slice(0, 4) * 12 + +ym.slice(5, 7) - 1 
 function env(master, ym, o) {
   o = o || {};
   const run = [];
-  for (let i = -12; i < 0; i++) run.push({ ym: addYm(ym, i), emp_id: 'X', name: NEW, store: ST, status: 'final', net: 1, ratio: 1, total_hours: 100, support_hours: 0, is_full_time: 'false' });
+  for (let i = -12; i < 0; i++) run.push({ ym: addYm(ym, i), emp_id: 'X', name: NEW, store: ST, status: 'final', net: 1, ratio: 1, total_hours: o.hours || 100, support_hours: 0, is_full_time: 'false' });
   const item = [{ ym: addYm(ym, -2), emp_id: 'X', item_type: 'earning', item_key: 'annual_payout', item_label: '特休未休折算', qty: 8, rate: 1, amount: 8, source: 'manual', memo: '', store: ST }];
   const holiday = []; for (let i = -14; i < 3; i++) holiday.push({ ym: addYm(ym, i), red_days: 9, note: '', dates: '', store: '' });
-  const data = { master: J(master), holiday, config: [], run, item, input: J(o.input || []), bonus: [], audit: [], leave_type: [], xmap: [], leave_span: [], leave_event: [], cost_snapshot: [],
+  const data = { master: J(master), holiday, config: o.config || [], run, item, input: J(o.input || []), bonus: [], audit: [], leave_type: [], xmap: [], leave_span: [], leave_event: [], cost_snapshot: [],
     store: [{ code: ST, name: '甲店（虛構）', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: 'sxl' }] };
   const clock = { [ST]: { roster: master.map((m) => ({ emp_id: m.emp_id, name: m.name, active: true })), approved: [], events: [], leave: [], requests: [] } };
   const s = H.load({ data, clock, today: o.today || '2028-06-05', payrollSrc: o.src || NOW, props: { PNL_KEY: 'k' } });
@@ -101,11 +104,42 @@ Object.keys(ORDER).forEach((ord) => {
   eq(ord + '、舊人還勾在職：合計跟沒有舊人時相同（折算只算一份 9,100）', [est(ORDER[ord](n, gone(ym, '2026-09-20', { active: 'true' }))), alone[1] - none[1]], [alone, 9100]);
 });
 
-console.log('\n══ 5. 沒有改到的既有規則（寫成測試，免得以後誤以為有修） ══');
+console.log('\n══ 5. 舊人那一列未投保或沒填到職日：一樣不可蓋掉現職那位 ══');
 {
-  const ym = '2026-11', m = [newbie(ym, 'ft'), Object.assign(H.ptEmp({ emp_id: 'X', name: EX, health_ins: 0, labor_ins: 0, store: ST, hire_date: '2021-11-10', leave_date: '2026-09-20', active: 'false' }))];
-  const f = (src) => payOf(of(env(m, ym, { src }).rows(), NEW)[0]);
-  eq('舊人是未投保的計時、排在後面：origin/main 本來就把新人蓋成沒有特休（投保判斷在離職規則之前），維持相同', [f(NOW), f(OLD)], [[0, 0], [0, 0]]);
+  const ym = '2028-02', KEEP = { hours: 87, config: ['pt_attend_plus', 'pt_tenure_plus'].map((key) => ({ key, value: 0, note: '', store: '' })) };
+  const CUR = {
+    'U1 現職計時': [H.ptEmp({ emp_id: 'X', name: NEW, health_ins: 0, labor_ins: 500, wage: 200, store: ST, hire_date: '2027-01-10', leave_date: '2028-02-20' }), [28, 5600]],
+    'U2 現職正職': [H.ftEmp({ emp_id: 'X', name: NEW, health_ins: 0, store: ST, hire_date: '2025-02-10' }), [80, 13000]],
+  };
+  const pt = (o) => H.ptEmp(Object.assign({ emp_id: 'X', name: EX, health_ins: 0, labor_ins: 500, wage: 200, store: ST, hire_date: '2024-03-10', leave_date: '2027-03-31' }, o));
+  const EXES = {
+    '計時未投保': (o) => pt(Object.assign({ labor_ins: 0 }, o)),
+    '計時有投保、到職日空白': (o) => pt(Object.assign({ hire_date: '' }, o)),
+    '計時未投保、到職日空白': (o) => pt(Object.assign({ labor_ins: 0, hire_date: '' }, o)),
+    '正職、到職日空白': (o) => H.ftEmp(Object.assign({ emp_id: 'X', name: EX, health_ins: 0, store: ST, hire_date: '', leave_date: '2027-03-31' }, o)),
+    '正職、到職日不是日期': (o) => H.ftEmp(Object.assign({ emp_id: 'X', name: EX, health_ins: 0, store: ST, hire_date: '不詳', leave_date: '2027-03-31' }, o)),
+    '計時有投保（對照，原本就對）': (o) => pt(o),
+  };
+  const info = (m, src, y) => env(m, y || ym, Object.assign({ src }, KEEP)).call('payAnnualInfo', y || ym, ST);
+  const hand = [{ ym, emp_id: 'X', store: ST, hours: 8, extra_ot: 0, deduct_days: 0, support: '[]', hours_manual: '1' }];
+  Object.keys(CUR).forEach((ck) => {
+    const [c, want] = CUR[ck], alone = env([c], ym, KEEP).rows(), aloneH = env([c], ym, Object.assign({ input: hand }, KEEP)).rows(), solo = JSON.stringify(info([c]));
+    eq(ck + ' 只有自己（手算）', payOf(alone[0]), want);
+    Object.keys(EXES).forEach((ek) => Object.keys(ORDER).forEach((ord) => {
+      const both = ['false', 'true'].map((active) => { const m = ORDER[ord](c, EXES[ek]({ active })); return [env(m, ym, KEEP).rows(), JSON.stringify(info(m)), env(m, ym, Object.assign({ input: hand }, KEEP)).rows()]; });
+      eq(`${ck}、舊人${ek}、${ord}（停用／還勾在職）：現職整列與額度跟沒有舊人時逐字相同`, both.map(([rows, inf]) => [payOf(of(rows, NEW)[0]), JSON.stringify(rows) === JSON.stringify(alone), inf === solo]), [[want, true, true], [want, true, true]]);
+      eq(`${ck}、舊人${ek}、${ord}：舊人因手填工時還有一列時也不領、沒有提醒；現職照舊`, [of(both[1][2], EX).map((r) => [payOf(r), r.annual_check || '']), JSON.stringify(of(both[1][2], NEW)) === JSON.stringify(aloneH)], [[[[0, 0], '']], true]);
+    }));
+  });
+  Object.keys(EXES).forEach((ek) => {
+    const g = EXES[ek]({ active: 'true' });
+    eq(`只有離職舊人那一列（${ek}）：沒有額度、沒有薪資列`, [J(info([g])), env([g], ym, KEEP).rows()], [{ X: null }, []]);
+    // 2026-10 不套離職規則：兩種順序都跟拿掉本修正時逐字相同（照舊後面蓋前面）
+    const old10 = EXES[ek]({ leave_date: '2026-08-20' }), c10 = newbie('2026-10', 'ft');
+    eq(`2026-10 照舊（${ek}）：兩種順序跟改動前逐字相同`, Object.keys(ORDER).map((ord) => { const m = ORDER[ord](c10, old10), f = (src) => JSON.stringify([env(m, '2026-10', { src }).rows(), info(m, src, '2026-10')]); return f(NOW) === f(OLD); }), [true, true]);
+  });
+  const slip = env([CUR['U2 現職正職'][0], EXES.計時未投保({})], ym, KEEP);
+  eq('本人查薪資：現職看得到自己的 80H 那期之後的額度，舊人看不到', [!!slip.slip(NEW), slip.slip(EX)], [true, null]);
 }
 
 console.log(fail ? `\n❌ ${fail} 項失敗（通過 ${pass}）` : `\n✅ 同店同工號兩列的特休折算全部正確 (${pass}/${pass})`);

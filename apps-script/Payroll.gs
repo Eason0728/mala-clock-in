@@ -9921,6 +9921,13 @@ function payAnnualInfo(ym, store, view) {
     return { ym: '', check: check || (moved ? { kind: 'hire_moved', ym: moved.ym, tag: moved.tag, ps: qp.ps } : null), extra: extra };
   }
   master.forEach(function (e) {
+    /* 離職月份早於這個月（2026-12-30）：特休在離職當月結（下面 leavingNow），之後的月份不給額度、不折算。
+       原本主檔「在職」還勾著的人，到了週年結算月會冒出一列只有特休折算的薪資。
+       只從離職結算上線的月份起（payRules3On_，2026-11），更早的月份重算不變；2026-10 以前離職的人系統沒結過，要補走手動明細。
+       離職日不是真實日期＝當沒填，照舊。
+       同店同工號還有別列（換人沿用工號）時，那一列的結果留著、不清掉；離職這一列自己不領＝呼叫端逐列用 payAnnualOf_ 擋。
+       一定要排在最前面：下面每一個寫空值就返回的地方（未投保的計時、沒填到職日…）都會蓋掉別列（2026-12-31 驗收擋項）。 */
+    if (payAnnualGone_(e, ym)) { if (!(String(e.emp_id) in out)) out[String(e.emp_id)] = null; return; }
     // 計時同仁：2026-10 以前沒有特休（Eason 2026-08 定案）；2026-11 起依工時比例給（出勤認定清單 E2、四週變形 C21：報到日起算）
     // 2026-12-30 主管改：起算日 2027/1/1 以後的年度才給，之前的不追認（下面 firstPs 那一行與 settleNow）
     const ft = String(e.is_full_time).toLowerCase() === 'true' || e.is_full_time === true;
@@ -9929,12 +9936,6 @@ function payAnnualInfo(ym, store, view) {
     if (!q) { out[String(e.emp_id)] = null; return; }
     /* 離職當月剩下的特休折算（6-10）：離職日在這個月，週年日還沒到就用上一個週年期 */
     const lastDay = payDateStr(e.leave_date);
-    /* 離職月份早於這個月（2026-12-30）：特休在離職當月結（下面 leavingNow），之後的月份不給額度、不折算。
-       原本主檔「在職」還勾著的人，到了週年結算月會冒出一列只有特休折算的薪資。
-       只從離職結算上線的月份起（payRules3On_，2026-11），更早的月份重算不變；2026-10 以前離職的人系統沒結過，要補走手動明細。
-       離職日不是真實日期＝當沒填，照舊。
-       同店同工號還有別列（換人沿用工號）時，那一列的結果留著、不清掉；離職這一列自己不領＝呼叫端逐列用 payAnnualOf_ 擋。 */
-    if (payAnnualGone_(e, ym)) { if (!(String(e.emp_id) in out)) out[String(e.emp_id)] = null; return; }
     const leavingNow = payRules3On_(ym) && lastDay.slice(0, 7) === ym;
     if (leavingNow && q.ps && q.ps > lastDay) q = payAnnualQuota(e.hire_date, payDayBefore(ym + '-01').slice(0, 7));
     const ratio = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym, e.name, ym);
