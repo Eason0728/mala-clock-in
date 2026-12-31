@@ -130,9 +130,12 @@ function relayGFpVal_(v) {
   if (v === false) return 'false';
   return String(v);
 }
-/** 一列的正規字串：欄名排序後 [[欄名, 值], …]；不含 __row、空欄名、金鑰類欄 */
+/** 一列的正規字串：欄名排序後 [[欄名, 值], …]；不含 __row、空欄名、金鑰類欄、空的 doc_flags */
+// 空的 doc_flags＝沒有這一欄（2026-12-31）：打卡端 appendApprovedRow_ 第一次寫到才加這欄，加了以後舊列讀回來都多一格空字串；
+//   把空值算進去，那張表每一天的指紋都會變、舊核定全被當成手改。有值照算；其他欄的空值照舊算進去（既有指紋逐字不變）。
+//   三邊（這裡、快速通道 gstore.js rowCanon、營運系統 duty-master.js rowCanon）要一起改。
 function relayGCanon_(row) {
-  var ks = Object.keys(row).filter(function (k) { return k && k !== '__row' && k !== '__rowIndex' && !RELAYG_SECRET_COL_RE_.test(k); }).sort();
+  var ks = Object.keys(row).filter(function (k) { return k && k !== '__row' && k !== '__rowIndex' && !RELAYG_SECRET_COL_RE_.test(k) && !(k === 'doc_flags' && relayGFpVal_(row[k]) === ''); }).sort();
   return JSON.stringify(ks.map(function (k) { return [k, relayGFpVal_(row[k])]; }));
 }
 function relayGHex16_(s) {
