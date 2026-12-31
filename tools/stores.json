@@ -60,8 +60,8 @@
     "page": "clock-mztrg.html",
     "gas_dir": "mztrg-clock-in",
     "api": "https://script.google.com/macros/s/AKfycbycCVHMW6nLzNvVN5nt6V12pQ-7cZO4vVPQEEvVZiX9Jng1gfUuPZzxgpOl1wmRYqCG/exec",
-    "lat": 25.07576149513664,
-    "lng": 121.57662528711998,
+    "lat": 25.07562710441441,
+    "lng": 121.57643896922616,
     "radius_m": 50,
     "relay": false
   },

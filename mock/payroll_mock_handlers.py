@@ -133,6 +133,18 @@ def _locked(data, ym):
 
 
 # ── 各動作 ───────────────────────────────────────────────
+def h_annual_left(data, body):
+    """payroll_annual_left 的假資料（簡化：每位正職固定 7 天、沒休過；計時回 null）。真正的算法在 Payroll.gs payAnnualInfo。"""
+    st = str(body.get('store') or 'SSLGF')
+    annual = {}
+    for m in _pay(data, 'master'):
+        if str(m.get('store') or 'SSLGF') != st:
+            continue
+        ft = str(m.get('is_full_time', '')).lower() == 'true'
+        annual[str(m.get('emp_id'))] = {'left_days': 7, 'left_h': 56, 'days': 7, 'used_h': 0, 'pe': ''} if ft else None
+    return {'ok': True, 'store': st, 'ym': body.get('ym') or datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m'), 'annual': annual}
+
+
 def h_master_get(data, body):
     out = {'ok': True, 'store': body.get('store', ''),
            'master': _pay(data, 'master'), 'config': _cfg(data),
@@ -888,6 +900,7 @@ PAYROLL_ACTIONS = {
     'payroll_support_decide': h_support_decide,
     'payroll_bootstrap': h_bootstrap,
     'payroll_master_get': h_master_get,
+    'payroll_annual_left': h_annual_left,
     'payroll_master_set': h_master_set,
     'payroll_config_set': h_config_set,
     'payroll_holiday_set': h_holiday_set,
