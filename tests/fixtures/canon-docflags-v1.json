@@ -1,5 +1,5 @@
 {
- "_note": "核定列指紋對照向量（空的 doc_flags＝沒有這一欄）。canon／fp 由三個 repo 2026-12-31 改動前的 origin/main 算出（mala-store-ops 56ed4d52、mala-clock-relay 782a206、mala-clock-in 9b2873d；三份結果相同）；有 same 的那幾條＝要跟指定那一條相同。三個 repo 的這個檔內容逐字相同，改算法要一起改。資料一律虛構。",
+ "_note": "核定列指紋對照向量（空的 doc_flags＝沒有這一欄；算空的只有 undefined、null、長度 0 的字串、長度 0 的陣列、沒有鍵的純物件）。canon／fp 由三個 repo 2026-12-31 改動前的 origin/main 算出（mala-store-ops 56ed4d52、mala-clock-relay 782a206、mala-clock-in 9b2873d；三份結果相同）；有 same 的那幾條＝要跟指定那一條相同。三個 repo 的這個檔內容逐字相同，改算法要一起改。資料一律虛構。",
  "vectors": [
   {
    "id": "approved_missing",
@@ -78,6 +78,110 @@
    "canon": "[[\"approved_hours\",\"8\"],[\"date\",\"2026-12-20T00:00:00+08:00\"],[\"diff_reason\",\"\"],[\"dup_ignore\",\"\"],[\"emp_id\",\"E01\"],[\"entered_at\",\"2026-12-20T19:00:00+08:00\"],[\"manager_name\",\"值班主管\"],[\"name\",\"測試一\"],[\"periods\",\"09:00-18:00\"],[\"status_text\",\"正常\"]]",
    "fp": "1:708857c00054638c",
    "same": "approved_missing"
+  },
+  {
+   "id": "approved_empty_object",
+   "sheet": "approved",
+   "row": {
+    "date": "2026-12-20T00:00:00+08:00",
+    "emp_id": "E01",
+    "name": "測試一",
+    "periods": "09:00-18:00",
+    "approved_hours": 8,
+    "status_text": "正常",
+    "manager_name": "值班主管",
+    "entered_at": "2026-12-20T19:00:00+08:00",
+    "dup_ignore": "",
+    "diff_reason": "",
+    "doc_flags": {}
+   },
+   "canon": "[[\"approved_hours\",\"8\"],[\"date\",\"2026-12-20T00:00:00+08:00\"],[\"diff_reason\",\"\"],[\"dup_ignore\",\"\"],[\"emp_id\",\"E01\"],[\"entered_at\",\"2026-12-20T19:00:00+08:00\"],[\"manager_name\",\"值班主管\"],[\"name\",\"測試一\"],[\"periods\",\"09:00-18:00\"],[\"status_text\",\"正常\"]]",
+   "fp": "1:708857c00054638c",
+   "same": "approved_missing"
+  },
+  {
+   "id": "approved_array_empty_string",
+   "sheet": "approved",
+   "row": {
+    "date": "2026-12-20T00:00:00+08:00",
+    "emp_id": "E01",
+    "name": "測試一",
+    "periods": "09:00-18:00",
+    "approved_hours": 8,
+    "status_text": "正常",
+    "manager_name": "值班主管",
+    "entered_at": "2026-12-20T19:00:00+08:00",
+    "dup_ignore": "",
+    "diff_reason": "",
+    "doc_flags": [
+     ""
+    ]
+   },
+   "canon": "[[\"approved_hours\",\"8\"],[\"date\",\"2026-12-20T00:00:00+08:00\"],[\"diff_reason\",\"\"],[\"doc_flags\",\"\"],[\"dup_ignore\",\"\"],[\"emp_id\",\"E01\"],[\"entered_at\",\"2026-12-20T19:00:00+08:00\"],[\"manager_name\",\"值班主管\"],[\"name\",\"測試一\"],[\"periods\",\"09:00-18:00\"],[\"status_text\",\"正常\"]]",
+   "fp": "1:a8cdea6319c1130c"
+  },
+  {
+   "id": "approved_array_null",
+   "sheet": "approved",
+   "row": {
+    "date": "2026-12-20T00:00:00+08:00",
+    "emp_id": "E01",
+    "name": "測試一",
+    "periods": "09:00-18:00",
+    "approved_hours": 8,
+    "status_text": "正常",
+    "manager_name": "值班主管",
+    "entered_at": "2026-12-20T19:00:00+08:00",
+    "dup_ignore": "",
+    "diff_reason": "",
+    "doc_flags": [
+     null
+    ]
+   },
+   "canon": "[[\"approved_hours\",\"8\"],[\"date\",\"2026-12-20T00:00:00+08:00\"],[\"diff_reason\",\"\"],[\"doc_flags\",\"\"],[\"dup_ignore\",\"\"],[\"emp_id\",\"E01\"],[\"entered_at\",\"2026-12-20T19:00:00+08:00\"],[\"manager_name\",\"值班主管\"],[\"name\",\"測試一\"],[\"periods\",\"09:00-18:00\"],[\"status_text\",\"正常\"]]",
+   "fp": "1:a8cdea6319c1130c"
+  },
+  {
+   "id": "approved_array_zero",
+   "sheet": "approved",
+   "row": {
+    "date": "2026-12-20T00:00:00+08:00",
+    "emp_id": "E01",
+    "name": "測試一",
+    "periods": "09:00-18:00",
+    "approved_hours": 8,
+    "status_text": "正常",
+    "manager_name": "值班主管",
+    "entered_at": "2026-12-20T19:00:00+08:00",
+    "dup_ignore": "",
+    "diff_reason": "",
+    "doc_flags": [
+     0
+    ]
+   },
+   "canon": "[[\"approved_hours\",\"8\"],[\"date\",\"2026-12-20T00:00:00+08:00\"],[\"diff_reason\",\"\"],[\"doc_flags\",\"0\"],[\"dup_ignore\",\"\"],[\"emp_id\",\"E01\"],[\"entered_at\",\"2026-12-20T19:00:00+08:00\"],[\"manager_name\",\"值班主管\"],[\"name\",\"測試一\"],[\"periods\",\"09:00-18:00\"],[\"status_text\",\"正常\"]]",
+   "fp": "1:399b36d024661421"
+  },
+  {
+   "id": "approved_object_with_key",
+   "sheet": "approved",
+   "row": {
+    "date": "2026-12-20T00:00:00+08:00",
+    "emp_id": "E01",
+    "name": "測試一",
+    "periods": "09:00-18:00",
+    "approved_hours": 8,
+    "status_text": "正常",
+    "manager_name": "值班主管",
+    "entered_at": "2026-12-20T19:00:00+08:00",
+    "dup_ignore": "",
+    "diff_reason": "",
+    "doc_flags": {
+     "a": 1
+    }
+   },
+   "canon": "[[\"approved_hours\",\"8\"],[\"date\",\"2026-12-20T00:00:00+08:00\"],[\"diff_reason\",\"\"],[\"doc_flags\",\"[object Object]\"],[\"dup_ignore\",\"\"],[\"emp_id\",\"E01\"],[\"entered_at\",\"2026-12-20T19:00:00+08:00\"],[\"manager_name\",\"值班主管\"],[\"name\",\"測試一\"],[\"periods\",\"09:00-18:00\"],[\"status_text\",\"正常\"]]",
+   "fp": "1:3e4fca47b7f44cf4"
   },
   {
    "id": "approved_one_flag",
