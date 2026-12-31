@@ -2221,26 +2221,6 @@ function reqFinalCount_(ss, emp, name, date) {
   if (lsh && name) readSheetAsObjects(lsh).rows.forEach(function (x) { if (normCellDate(x['日期']) === date && String(x['姓名'] || '').trim() === name) l++; });
   return { approved: a, leave: l };
 }
-/** 把一張分頁裡符合 match 的列搬到留底分頁（先寫留底、再由下往上刪）。回搬了幾列。 */
-function reqMoveRows_(ss, sh, bakName, extraHead, match, extraVals) {
-  if (!sh) return 0;
-  var vals = sh.getDataRange().getValues();
-  if (!vals.length) return 0;
-  var head = vals[0], drop = [];
-  for (var i = 1; i < vals.length; i++) {
-    if (!match(vals[i], head)) continue;
-    var keep = vals[i].slice(0, head.length); while (keep.length < head.length) keep.push('');
-    drop.push({ row: i + 1, vals: keep });
-  }
-  if (!drop.length) return 0;
-  var bak = ss.getSheetByName(bakName);
-  if (!bak) { bak = ss.insertSheet(bakName); bak.appendRow(head.concat(extraHead)); }
-  drop.forEach(function (d) { bak.appendRow(d.vals.concat(extraVals)); });
-  SpreadsheetApp.flush();
-  for (var j = drop.length - 1; j >= 0; j--) sh.deleteRow(drop[j].row);   // 由下往上刪，列號不會跑掉
-  SpreadsheetApp.flush();
-  return drop.length;
-}
 /** 打回某人某天的核定。why＝留底理由。回 {approved, leave}＝各搬了幾列。 */
 /** 這個姓名的假別紀錄算不算這個編號的：名冊裡同名（去頭尾空白後完全相同）的最後一位就是；名冊裡沒有這個姓名＝照舊當他的 */
 function reqLeaveOwner_(ss, emp, name) {
@@ -2255,8 +2235,8 @@ function reqLeaveOwner_(ss, emp, name) {
    「核定列已搬走、假別登記還在原處」——再按一次時那天看起來沒核定，單子直接核准，舊假別登記留著（重核又會再寫一筆）。
    現在：先讀好兩張表要搬的列（不寫）→ 寫留底（核定、假別）→ 刪原列（核定、假別，各自由下往上）；任何一步丟例外，
    就把已經做的倒回去（剛刪的原列照原順序補回表尾、剛寫的留底列刪掉）再丟出去，呼叫端回 revoke_failed、單子不核准／不作廢；
-   再按一次會從頭完整做一次。正常情況的寫入結果跟以前逐格相同（只是先寫兩邊的留底、再刪兩邊的原列）。
-   表頭只在新建留底分頁時寫（同以前）；這次新建的分頁倒回時整張刪掉。 */
+   再按一次會從頭完整做一次。搬哪些列、什麼時候刪跟以前一樣（只是先寫兩邊的留底、再刪兩邊的原列）。
+   留底照欄名寫、缺的欄補在最右邊（reqBakHeads_）；這次新建的分頁倒回時整張刪掉，原本就在的分頁補好的表頭不收回。 */
 function reqMovePlan_(sh, bakName, extraHead, match, extraVals) {
   if (!sh) return null;
   var vals = sh.getDataRange().getValues();
@@ -2269,14 +2249,39 @@ function reqMovePlan_(sh, bakName, extraHead, match, extraVals) {
   }
   return { sh: sh, bakName: bakName, head: head, extraHead: extraHead, extraVals: extraVals, drop: drop };
 }
+/* 留底分頁照欄名寫（2026-12-31）。以前照位置追加：approved 後來多了欄，時間、原因就擠到別格，mini 正本店被判成手改、擋鎖月。
+   need＝這次要寫的欄名（來源表頭＋留底自己的欄）。留底缺的欄補在「整張分頁有資料的最右邊」再右一格起——不是表頭的最右邊：
+   舊版寫的列，時間與原因落在沒有表頭的格，新欄名蓋到那幾格會讓舊值冒出來變成新欄的值。中間空下來的表頭格是刻意的，不要補字。
+   分頁在但完全空白（mini 正本把「沒有這張分頁」記成空表頭）＝整列表頭從第 1 欄寫起。
+   回表頭陣列（沒有字的格＝''）。撤銷曠職在 REQ_PEND_BLOCK=off 時不拿指令碼鎖：兩邊同時補會算出同樣的起點、寫同樣的字。 */
+function reqBakHeads_(bak, need) {
+  var last = bak.getLastRow() > 0 ? bak.getLastColumn() : 0;
+  var heads = last ? bak.getRange(1, 1, 1, last).getValues()[0].map(function (h) { return String(h === null || h === undefined ? '' : h); }) : [];
+  var missing = need.filter(function (h, i) { return h && need.indexOf(h) === i && heads.indexOf(h) < 0; });
+  if (missing.length) {
+    var want = heads.length + missing.length;
+    if (typeof bak.getMaxColumns === 'function' && typeof bak.insertColumnsAfter === 'function' && bak.getMaxColumns() < want) bak.insertColumnsAfter(bak.getMaxColumns(), want - bak.getMaxColumns());
+    bak.getRange(1, heads.length + 1, 1, missing.length).setValues([missing]);
+    heads = heads.concat(missing);
+  }
+  return heads;
+}
+/** 一列照留底表頭排好：來源欄照欄名、留底自己的欄（extraHead）後蓋；表頭沒字或對不到的格留空 */
+function reqBakRow_(heads, srcHead, vals, extraHead, extraVals) {
+  var o = {};
+  srcHead.forEach(function (h, i) { if (h !== '' && h !== null && h !== undefined) o[String(h)] = vals[i]; });
+  extraHead.forEach(function (h, i) { o[h] = extraVals[i]; });
+  return heads.map(function (h) { return h && Object.prototype.hasOwnProperty.call(o, h) && o[h] !== null && o[h] !== undefined ? o[h] : ''; });
+}
+/** 照 plans 搬列；drop[] 可各自帶 extraVals（沒帶用 plan 的）。drop 要由上往下排（刪的時候由下往上）。 */
 function reqMoveApply_(ss, plans) {
   var undo = [];
   if (!plans.some(function (p) { return p && p.drop.length; })) return plans.map(function () { return 0; });   // 沒有要搬的＝什麼都不寫（同以前）
   try {
     plans.forEach(function (p) {
       if (!p || !p.drop.length) return;
-      // 表頭只在「這次新建分頁」時寫（跟以前一樣；已存在的分頁不論空不空都不補表頭，2026-11-26 獨立審查第 3 項）。
-      //   倒回：這次新建的分頁整張刪掉（不留原本不存在的空分頁）；原本就在的分頁只刪這次追加的列
+      // 倒回：這次新建的分頁整張刪掉（不留原本不存在的空分頁）；原本就在的分頁只刪這次追加的列（補好的表頭留著：無害，
+      //   快速通道可能已經看到，收回反而變成少欄）
       var bak = ss.getSheetByName(p.bakName), base = 0;
       if (!bak) {
         bak = ss.insertSheet(p.bakName);
@@ -2286,7 +2291,8 @@ function reqMoveApply_(ss, plans) {
         base = bak.getLastRow();
         undo.push(function () { for (var r = bak.getLastRow(); r > base; r--) bak.deleteRow(r); });
       }
-      p.drop.forEach(function (d) { bak.appendRow(d.vals.concat(p.extraVals)); });
+      var heads = reqBakHeads_(bak, p.head.map(String).concat(p.extraHead));
+      p.drop.forEach(function (d) { bak.appendRow(reqBakRow_(heads, p.head, d.vals, p.extraHead, d.extraVals || p.extraVals)); });
     });
     SpreadsheetApp.flush();
     plans.forEach(function (p) {
@@ -4327,19 +4333,15 @@ function bindRevokeRun_(from, to, cand, apply) {
     var vals = sh.getDataRange().getValues(), head = vals[0];
     var iDate = head.indexOf('date'), iEmp = head.indexOf('emp_id');
     if (iDate < 0 || iEmp < 0) return { ok: false, error: 'bad_sheet' };
-    var bak = ss.getSheetByName(BIND_REVOKE_SHEET_);
-    if (!bak) { bak = ss.insertSheet(BIND_REVOKE_SHEET_); bak.appendRow(head.concat(['revoked_at', 'revoke_reason'])); }
     var now = nowTaipeiIso(), drop = [];
-    for (var i = vals.length - 1; i >= 1; i--) {
+    for (var i = 1; i < vals.length; i++) {
       var it = hit[normCellDate(vals[i][iDate]) + '|' + String(vals[i][iEmp])];
       if (!it) continue;
       var keep = vals[i].slice(0, head.length); while (keep.length < head.length) keep.push('');   // 留底欄位對齊表頭
-      drop.push({ row: i + 1, vals: keep, reason: it.probs.join('；') });
+      drop.push({ row: i + 1, vals: keep, extraVals: [now, it.probs.join('；')] });
     }
-    drop.slice().reverse().forEach(function (d) { bak.appendRow(d.vals.concat([now, d.reason])); });
-    SpreadsheetApp.flush();
-    drop.forEach(function (d) { sh.deleteRow(d.row); });   // 由下往上刪，列號不會跑掉
-    SpreadsheetApp.flush();
+    // 跟作廢、補單打回走同一條（2026-12-31）：照欄名寫留底，中途失敗整批倒回
+    reqMoveApply_(ss, [{ sh: sh, bakName: BIND_REVOKE_SHEET_, head: head, extraHead: ['revoked_at', 'revoke_reason'], drop: drop }]);
     return Object.assign({ ok: true, apply: true, from: from, to: to, scanned: scan.scanned, items: scan.items, moved: drop.length }, lockedOut || {});
   } finally { lock.releaseLock(); }
 }

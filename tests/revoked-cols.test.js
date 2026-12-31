@@ -1,0 +1,205 @@
+/* 核定作廢留底（approved_revoked／leave_revoked）照欄名寫（2026-12-31；設計 revoked-cols-1231）。
+ * 規則白話：
+ *   ‧搬去留底的每一格都放在同名欄底下（原列各欄＋revoked_at＋revoke_reason；假別另加 emp_id），對不到的格留空。
+ *   ‧留底缺的欄補在「整張分頁有資料的最右邊」再右一格起，不是表頭的最右邊（舊版照位置寫的列，尾端落在沒表頭的格）。
+ *   ‧舊列一格都不動；分頁在但完全空白＝表頭從第 1 欄寫起。
+ *   ‧中途任何一次寫入失敗＝原列都還在、沒有多出留底列；再做一次跟一次成功逐格相同。
+ * 四個入口：作廢申請、補單打回、撤銷認定曠職、bind_revoke。全部虛構姓名工號。 */
+'use strict';
+const { make, T, check, done } = require('./helpers/gs-sandbox');
+
+const J = (x) => JSON.parse(JSON.stringify(x));
+const AH10 = ['date', 'emp_id', 'name', 'periods', 'approved_hours', 'status_text', 'manager_name', 'entered_at', 'dup_ignore', 'diff_reason'];
+const AH11 = AH10.concat(['doc_flags']);
+const AH8 = AH10.slice(0, 8);
+const LH4 = ['日期', '姓名', '假別', '時數'];
+const LH5 = LH4.concat(['mirror_src']);
+const AX = ['revoked_at', 'revoke_reason'];
+const LX = ['emp_id', 'revoked_at', 'revoke_reason'];
+const OLD_AT = '2026-10-01T09:00:00+08:00';
+
+/* 舊版寫出來的留底：表頭是「建分頁當時」的欄，列是「寫入當時」的原列照位置接上時間、原因 */
+const oldA = (head, now) => [head.concat(AX),
+  now.map((h, i) => ({ date: '2026-09-01', emp_id: 'Z1', name: '舊甲', periods: '09:00-17:00', approved_hours: 8, status_text: '正常', manager_name: '店長', entered_at: '2026-09-01T20:00:00+08:00' }[h] || '')).concat([OLD_AT, '舊的作廢甲']),
+  now.map((h) => ({ date: '2026-09-02', emp_id: 'Z2', name: '舊乙', approved_hours: 4 }[h] || '')).concat([OLD_AT, '舊的作廢乙'])];
+const oldL = (head, now) => [head.concat(LX), now.map((h) => ({ '日期': '2026-09-01', '姓名': '舊甲', '假別': '事假', '時數': 2 }[h] || '')).concat(['Z1', OLD_AT, '舊的作廢甲'])];
+const GAP2 = ['', ''];
+
+/* 型態：ap／lv＝現在的原表表頭；ab／lb＝改之前的留底分頁（null＝沒有這張）；abHead／lbHead＝預期的最後表頭 */
+const SHAPES = {
+  aligned: { ap: AH10, lv: LH4, ab: oldA(AH10, AH10), lb: oldL(LH4, LH4), abHead: AH10.concat(AX), lbHead: LH4.concat(LX) },
+  less1: { ap: AH10, lv: LH5, ab: oldA(AH10.slice(0, 9), AH10), lb: oldL(LH4, LH5),
+    abHead: AH10.slice(0, 9).concat(AX, [''], ['diff_reason']), lbHead: LH4.concat(LX, [''], ['mirror_src']) },
+  less2: { ap: AH10, lv: LH4, ab: oldA(AH8, AH10), lb: null, abHead: AH8.concat(AX, GAP2, ['dup_ignore', 'diff_reason']), lbHead: LH4.concat(LX) },
+  none: { ap: AH10, lv: LH4, ab: null, lb: null, abHead: AH10.concat(AX), lbHead: LH4.concat(LX) },
+  none8: { ap: AH8, lv: LH4, ab: null, lb: null, abHead: AH8.concat(AX), lbHead: LH4.concat(LX) },
+  blank: { ap: AH10, lv: LH4, ab: [], lb: [], abHead: AH10.concat(AX), lbHead: LH4.concat(LX) },
+  docflags: { ap: AH11, lv: LH4, ab: oldA(AH10, AH10), lb: oldL(LH4, LH4), abHead: AH10.concat(AX, ['doc_flags']), lbHead: LH4.concat(LX) },
+  docflags_less2: { ap: AH11, lv: LH4, ab: oldA(AH8, AH10), lb: null, abHead: AH8.concat(AX, GAP2, ['dup_ignore', 'diff_reason', 'doc_flags']), lbHead: LH4.concat(LX) },
+  docflags_has: { ap: AH11, lv: LH4, ab: oldA(AH11, AH11), lb: oldL(LH4, LH4), abHead: AH11.concat(AX), lbHead: LH4.concat(LX) },
+};
+
+const ROSTER = [{ emp_id: 'E01', name: '測試甲', key: 'K1', active: 'TRUE' }, { emp_id: 'E02', name: '測試乙', key: 'K2', active: 'TRUE' }];
+const rowOf = (head, o) => head.map((h) => (o[h] === undefined ? '' : o[h]));
+/* 把原表換成這個型態的表頭（已有的列照欄名重排），並放好改之前的留底分頁 */
+function shape(m, s) {
+  [['approved', s.ap], ['leave', s.lv]].forEach(([nm, head]) => {
+    const v = m.self.sh[nm].values, h0 = v[0].slice(), rows = v.slice(1).map((r) => { const o = {}; h0.forEach((h, i) => { o[h] = r[i]; }); return rowOf(head, o); });
+    v.length = 0; v.push(head.slice(), ...rows);
+  });
+  [['approved_revoked', s.ab], ['leave_revoked', s.lb]].forEach(([nm, vals]) => { if (vals) m.self.insertSheet(nm).values.push(...J(vals)); });
+}
+/* 原表放進列：欄位值盡量填滿，才看得出有沒有放錯格 */
+const apRec = (date, emp, name, x) => Object.assign({ date, emp_id: emp, name, periods: '10:00-13:00', approved_hours: 3, status_text: '正常', manager_name: '店長丙',
+  entered_at: date + 'T21:00:00+08:00', dup_ignore: '["' + date + 'T10:01:00+08:00"]', diff_reason: '原因字', doc_flags: '["D1"]' }, x || {});
+const lvRec = (date, name, type, hours) => ({ '日期': date, '姓名': name, '假別': type, '時數': hours });
+function seed(m, s, recs, leaves) {
+  shape(m, s);
+  recs.forEach((r) => m.self.sh.approved.values.push(rowOf(s.ap, r)));
+  leaves.forEach((r) => m.self.sh.leave.values.push(rowOf(s.lv, r)));
+}
+
+/* ── 四個入口 ── */
+const PU = { pay_unlocked: ['2026-11', '2026-12'], pay_unlocked_at: T('2026-11-28T10:00:00') };
+function addReq(m, q) {
+  const sh = m.sb.reqSheet_(m.sb.getSS(), true), r = Object.assign({ created_at: '2026-11-27T09:00:00+08:00', emp_id: 'E01', name: '測試甲', kind: 'trip', leave_type: '出差', hours: 8 }, q);
+  sh.appendRow(m.run('REQ_HEADERS_').map((k) => (r[k] === undefined ? '' : r[k])));
+}
+function world(props, events) {
+  return make({ now: T('2026-11-28T10:00:00'), props: Object.assign({ REQ_BIND_FROM: 'off' }, props || {}), self: { roster: ROSTER, events: events || [], approved: [], leave: [] } });
+}
+const D = '2026-11-20';
+const OTHER = () => apRec(D, 'E02', '測試乙');
+const ENTRIES = {
+  void: { label: '作廢申請', emp: 'E01', date: D, leave: true,
+    mk: (s) => { const m = world(); seed(m, s, [OTHER(), apRec(D, 'E01', '測試甲')], [lvRec(D, '測試乙', '事假', 1), lvRec(D, '測試甲', '出差', 8)]); addReq(m, { id: 'V1', date: D, status: 'approved' }); return m; },
+    act: (m) => J(m.sb.handleMgrReqVoid_({ mgr_key: 'MK', id: 'V1', reason: '改單' })), ok: (r) => r.ok === true && r.status === 'voided' },
+  reopen: { label: '補單打回', emp: 'E01', date: D, leave: true,
+    mk: (s) => { const m = world({ REQ_REOPEN_ON: '1' }); seed(m, s, [OTHER(), apRec(D, 'E01', '測試甲')], [lvRec(D, '測試乙', '事假', 1), lvRec(D, '測試甲', '事假', 2)]); addReq(m, { id: 'R1', date: D, status: 'pending' }); return m; },
+    act: (m) => J(m.sb.handleMgrReqDecide_(Object.assign({ mgr_key: 'MK', id: 'R1', decision: 'approve' }, PU))), ok: (r) => r.ok === true && r.reopened === true },
+  kz: { label: '撤銷認定曠職', emp: 'E01', date: D, leave: true,
+    mk: (s) => { const m = world({ KUANGZHI_FROM: '2026-11-01' }); seed(m, s, [OTHER(), apRec(D, 'E01', '測試甲', { periods: '', approved_hours: 0, status_text: '曠職' })], [lvRec(D, '測試乙', '事假', 1), lvRec(D, '測試甲', '曠職', 8)]); return m; },
+    act: (m) => J(m.sb.handleMgrApprove({ mgr_key: 'AK', acting_name: '店長乙', date: D, emp_id: 'E01', periods: [], leaves: [], late_min: '' })), ok: (r) => r.ok === true && r.kz_revoked === true },
+  bind: { label: 'bind_revoke', emp: 'E01', date: '2026-11-02', leave: false,
+    mk: (s) => { const m = world({ REQ_BIND_FROM: '2026-10-01', REQ_STRICT_FROM: '2026-11-08' }, [['2026-11-02T10:00:00', 'E01', 'in']]);
+      seed(m, s, [apRec('2026-11-02', 'E01', '測試甲', { dup_ignore: '' })], []); return m; },
+    act: (m) => J(m.sb.handleBindRevoke_({ admin_key: 'ADM', from: '2026-11-01', to: '2026-11-07', apply: true })), ok: (r) => r.ok === true && r.moved === 1 },
+};
+
+const fill = (row, n) => Array.from({ length: Math.max(n, row ? row.length : 0) }, (_, i) => (!row || row[i] === undefined ? '' : row[i]));
+const vals = (m, nm) => (m.self.sh[nm] ? m.self.sh[nm].values : null);
+const objs = (v) => v.slice(1).map((r) => { const o = {}; v[0].forEach((h, i) => { o[h] = r[i]; }); return o; });
+const mine = (m, nm, e) => objs(vals(m, nm) || [[]]).filter((o) => (nm === 'approved' ? o.date === e.date && o.emp_id === e.emp : o['日期'] === e.date && o['姓名'] === '測試甲'));
+
+/* 一張留底分頁：表頭、舊列、新列 */
+function judge(tag, m, nm, before, orig, head, extra) {
+  const old = before ? before.slice(1) : [];
+  const v = vals(m, nm);
+  if (!orig.length) { check(tag + '-none', nm + ' 沒有要搬的列 → 跟原本一樣', J(v), J(before)); return; }
+  check(tag + '-head', nm + ' 表頭（缺的欄補在有資料的最右邊再右一格）', fill(v[0], head.length), head);
+  const widest = before ? Math.max(0, ...before.map((r) => r.length)) : 0;
+  const added = head.filter((h) => h && (!before || !before[0] || before[0].indexOf(h) < 0));
+  check(tag + '-pos', nm + ' 新欄名都在舊資料最右邊之後', added.filter((h) => v[0].indexOf(h) < widest), []);
+  check(tag + '-old', nm + ' 舊列逐格不變、順序不變', J(v.slice(1, 1 + old.length)), J(old));
+  const want = orig.map((o) => head.map((h) => (h === '' ? '' : extra[h] !== undefined ? extra[h] : o[h] === undefined ? '' : o[h])));
+  check(tag + '-new', nm + ' 新列每格照欄名取出＝原列＋時間＋原因', v.slice(1 + old.length).map((r) => fill(r, head.length)).map((r) => r.map((x, i) => (head[i] === 'revoke_reason' ? String(x).length > 0 : x))),
+    want.map((r) => r.map((x, i) => (head[i] === 'revoke_reason' ? true : x))));
+}
+
+console.log('══ 一、每種表頭型態 × 四個入口 ══');
+Object.keys(SHAPES).forEach((sk) => {
+  const s = SHAPES[sk];
+  Object.keys(ENTRIES).forEach((ek) => {
+    const e = ENTRIES[ek], tag = sk + '/' + ek, m = e.mk(s);
+    const ap0 = mine(m, 'approved', e), lv0 = mine(m, 'leave', e), before = { a: J(vals(m, 'approved_revoked')), l: J(vals(m, 'leave_revoked')) };
+    const r = e.act(m);
+    check(tag, e.label + '（' + sk + '）成功、原列搬走', [e.ok(r), mine(m, 'approved', e).length, e.leave ? mine(m, 'leave', e).length : 0], [true, 0, 0], e.ok(r) ? '' : JSON.stringify(r));
+    const stamp = { revoked_at: '2026-11-28T10:00:00+08:00' };
+    judge(tag + '/核定', m, 'approved_revoked', before.a, ap0, s.abHead, stamp);
+    judge(tag + '/假別', m, 'leave_revoked', before.l, e.leave ? lv0 : [], s.lbHead, Object.assign({ emp_id: 'E01' }, stamp));
+  });
+});
+
+console.log('\n══ 二、中途第 N 次寫入失敗 → 原列都在、沒有多出留底列 → 再做一次＝跟一次成功逐格相同 ══');
+{
+  // 寫入＝插分頁、加列、刪列、寫表頭
+  function hook(m, failAt) {
+    const st = { n: 0, fired: false };
+    const hit = () => { if (++st.n === failAt && !st.fired) { st.fired = true; throw new Error('注入失敗 #' + failAt); } };
+    const wrap = (sh) => {
+      if (sh.__hooked) return sh; sh.__hooked = true;
+      const ap = sh.appendRow, dl = sh.deleteRow, gr = sh.getRange;
+      sh.appendRow = (row) => { hit(); return ap(row); };
+      sh.deleteRow = (r) => { hit(); return dl(r); };
+      sh.getRange = (...a) => { const rng = gr(...a); if (/_revoked$/.test(sh.__name) && a[0] === 1) { const sv = rng.setValues; rng.setValues = (x) => { hit(); return sv(x); }; } return rng; };
+      return sh;
+    };
+    Object.keys(m.self.sh).forEach((k) => { m.self.sh[k].__name = k; wrap(m.self.sh[k]); });
+    const ins = m.self.insertSheet;
+    m.self.insertSheet = (nm) => { hit(); const sh = ins(nm); sh.__name = nm; return wrap(sh); };
+    return st;
+  }
+  const rows = (v) => (v ? v.slice(1).map((r) => JSON.stringify(r)).sort() : []);
+  const live = (m) => JSON.stringify([rows(vals(m, 'approved')), rows(vals(m, 'leave'))]);
+  const bakData = (m) => JSON.stringify(['approved_revoked', 'leave_revoked'].map((nm) => (vals(m, nm) || []).slice(1)));
+  const all = (m) => JSON.stringify(Object.keys(m.self.sh).sort().map((k) => [k, k === 'approved' || k === 'leave' ? [vals(m, k)[0], rows(vals(m, k))] : vals(m, k).map((r) => fill(r, 0))]));
+  ['less1', 'less2', 'none', 'blank'].forEach((sk) => {
+    Object.keys(ENTRIES).forEach((ek) => {
+      const e = ENTRIES[ek], s = SHAPES[sk];
+      const ref = e.mk(s), cnt = hook(ref, Infinity), r0 = e.act(ref), N = cnt.n, bad = [];
+      for (let k = 1; k <= N; k++) {
+        const m = e.mk(s), live0 = live(m), bak0 = bakData(m), had = ['approved_revoked', 'leave_revoked'].map((nm) => !!m.self.sh[nm]), h = hook(m, k);
+        let r1;
+        try { r1 = e.act(m); } catch (err) { r1 = { ok: false, thrown: true }; }
+        const clean = !e.ok(r1) && h.fired && live(m) === live0 && bakData(m) === bak0 && JSON.stringify(['approved_revoked', 'leave_revoked'].map((nm) => !!m.self.sh[nm])) === JSON.stringify(had);
+        const r2 = e.act(m);
+        const same = e.ok(r2) && all(m) === all(ref);
+        if (!clean || !same) bad.push({ k, clean, same });
+      }
+      check('fail/' + sk + '/' + ek, e.label + '（' + sk + '）第 1～' + N + ' 次寫入各失敗一次', [e.ok(r0), N > 0, bad], [true, true, []]);
+    });
+  });
+}
+
+console.log('\n══ 三、撤銷曠職沒拿指令碼鎖（REQ_PEND_BLOCK=off）時兩筆同時補表頭（設計 2.4）══');
+{
+  const s = SHAPES.less2, e = ENTRIES.kz;
+  const m = world({ KUANGZHI_FROM: '2026-11-01', REQ_PEND_BLOCK: 'off' });
+  // 甲的列排在乙上面：乙先做完刪掉自己的列，不會動到甲的列號
+  seed(m, s, [apRec(D, 'E01', '測試甲', { periods: '', approved_hours: 0, status_text: '曠職' }), apRec(D, 'E02', '測試乙', { periods: '', approved_hours: 0, status_text: '曠職' })],
+    [lvRec(D, '測試甲', '曠職', 8), lvRec(D, '測試乙', '曠職', 8)]);
+  let locks = 0;
+  m.sb.LockService = { getScriptLock: () => ({ tryLock: () => { locks++; return true; }, releaseLock: () => {} }) };
+  const revoke = (emp) => J(m.sb.handleMgrApprove({ mgr_key: 'AK', acting_name: '店長乙', date: D, emp_id: emp, periods: [], leaves: [], late_min: '' }));
+  const ab = m.self.sh.approved_revoked, gr = ab.getRange, before = J(ab.values);
+  let inner = null;
+  ab.getRange = (...a) => {
+    const rng = gr(...a);
+    if (a[0] === 1) { const sv = rng.setValues; rng.setValues = (x) => { if (!inner) { inner = 'running'; inner = revoke('E02'); } return sv(x); }; }
+    return rng;
+  };
+  const outer = revoke('E01');
+  check('lk-1', '兩筆都成功、真的沒拿鎖、乙是在甲補表頭的中間做完的', [e.ok(outer), inner && e.ok(inner), locks], [true, true, 0]);
+  check('lk-2', '表頭沒有重複、位置同單獨做', fill(ab.values[0], s.abHead.length), s.abHead);
+  check('lk-3', '舊列不變', J(ab.values.slice(1, before.length)), before.slice(1));
+  check('lk-4', '兩列新資料各自照欄名', ab.values.slice(before.length).map((r) => { const o = {}; ab.values[0].forEach((h, i) => { if (h) o[h] = r[i]; }); return [o.emp_id, o.status_text, o.diff_reason, o.revoked_at]; }),
+    [['E02', '曠職', '原因字', '2026-11-28T10:00:00+08:00'], ['E01', '曠職', '原因字', '2026-11-28T10:00:00+08:00']]);
+  check('lk-5', '兩人的核定列都搬走', vals(m, 'approved').length, 1);
+}
+
+console.log('\n══ 四、格線欄數不夠先補欄 ══');
+if (typeof world().sb.reqBakHeads_ !== 'function') check('grid-0', '有照欄名寫留底的 reqBakHeads_', false, true);
+else {
+  const m = world();
+  let max = 10; const calls = [];
+  const sh = m.self.insertSheet('approved_revoked');
+  sh.values.push(...oldA(AH8, AH10));
+  sh.getMaxColumns = () => max;
+  sh.insertColumnsAfter = (at, n) => { calls.push([at, n]); max += n; };
+  const heads = J(m.sb.reqBakHeads_(sh, AH10.concat(AX)));
+  check('grid-1', '有資料到第 12 欄、格線只有 10 欄 → 先補到 14 欄再寫表頭', [calls, heads], [[[10, 4]], AH8.concat(AX, GAP2, ['dup_ignore', 'diff_reason'])]);
+  m.sb.reqBakHeads_(sh, AH10.concat(AX));
+  check('grid-2', '欄都在了 → 不再補', calls.length, 1);
+}
+
+done();
