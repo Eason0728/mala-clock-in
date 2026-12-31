@@ -9760,14 +9760,24 @@ function payAnnualOldSplit_(e, qp, r0, settleYm, usedFn) {
   const gap = payR1(Math.max(0, qp.days * 8 * r0 - usedFn(cut)));
   return { left_h: left, gap_h: gap, full_h: full, cut_h: Math.min(left + gap / 2, full) };
 }
-/** 主檔這一列的離職月早於 ym（2026-11 薪資起）→ 特休不給額度、不折算（2026-12-30）。
- *  離職日自己認，不經過 payDateStr（它會把 2026-10-310 截成 10/31，日期物件又照執行環境的時區取，台北 12/1 會變成 11/30；2026-12-31 外部審查）：
- *  字串＝整格剛好是 YYYY-MM-DD（前後空白不計）而且真有這一天；日期物件＝換成台北日期；其他（多字少字、帶時間、數字、空白）＝當沒填，照舊。 */
+/** 離職日 → 'YYYY-MM'（台北）；認不出來回 ''＝當沒填。只給 payAnnualGone_ 用；自己認、跟執行環境的時區無關（2026-12-31 外部審查三輪），所以不借用：
+ *  payDateStr（會把 2026-10-310 截成 10/31，日期物件又照執行環境的時區取）、payMasterDateCheck_（月底天數照執行環境的時區算，當地跳過一天的地方會認錯）。
+ *  字串＝整格剛好是 YYYY-MM-DD（前後空白不計）而且真有這一天；日期物件＝加 8 小時取 UTC 年月；其他（多字少字、帶時間、數字、空白）＝''。 */
+function payLeaveYm_(v) {
+  if (v instanceof Date) {
+    const t = new Date(v.getTime() + 8 * 3600000), y = t.getUTCFullYear();
+    return y >= 0 && y <= 9999 ? ('000' + y).slice(-4) + '-' + pad2(t.getUTCMonth() + 1) : '';   // 壞掉的日期物件 y＝NaN → ''
+  }
+  const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim()) : null;
+  if (!m) return '';
+  const y = +m[1], mo = +m[2], d = +m[3], leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const last = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];   // 月份不是 1～12＝undefined，下面比較不成立
+  return d >= 1 && d <= last ? m[1] + '-' + m[2] : '';
+}
+/** 主檔這一列的離職月早於 ym（2026-11 薪資起）→ 特休不給額度、不折算（2026-12-30）。離職日空白或不是真實日期＝當沒填，照舊。 */
 function payAnnualGone_(e, ym) {
-  const v = e.leave_date;
-  if (!payRules3On_(ym) || !(v instanceof Date || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())))) return false;
-  const c = payMasterDateCheck_(v);   // 日期物件在這裡用台北時區換（payTaipeiYmd_）
-  return c.ok && c.value.slice(0, 7) < ym;
+  const lm = payLeaveYm_(e.leave_date);
+  return payRules3On_(ym) && lm !== '' && lm < ym;
 }
 /** 主檔這一列要用的特休資料：payAnnualInfo 只以工號存一份，同店同工號有兩列（換人沿用工號）時，已離職那一列不可領到現職那位的。 */
 function payAnnualOf_(info, e, ym) { return payAnnualGone_(e, ym) ? null : (info[String(e.emp_id)] || null); }
