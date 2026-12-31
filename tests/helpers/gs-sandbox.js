@@ -170,6 +170,7 @@ function show(id, desc, actual) { console.log('• ' + id + ' ' + desc + '\n    
 function summary() { console.log('\n── 小計：相符 ' + nPass + '、不符 ' + nFail + ' ──'); return { nPass, nFail, rows }; }
 
 /** 測試檔最後叫一次：印小計，有不符就以非零結束 */
-function done() { const r = summary(); if (r.nFail) process.exit(1); return r; }
+// 不直接 process.exit：stdout 接管線、讀的那頭慢時，還沒寫出去的行（✗ 與小計）會被丟掉。先設 exitCode，前面的輸出寫完才結束（有沒收掉的計時器也照樣結束）。
+function done() { const r = summary(); if (r.nFail) { process.exitCode = 1; process.stdout.write('', () => process.exit(1)); } return r; }
 
 module.exports = { make, T, iso, fmt, at, check, show, summary, done, EH, RH, ROOT, R, M_PER_DEG_LAT };
