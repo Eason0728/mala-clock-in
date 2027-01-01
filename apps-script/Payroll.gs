@@ -3204,8 +3204,8 @@ function payOtKindOf(cell, isHol) {
  * 沒動的：28 天週期加班（ot_days，36／46 小時）照實際核定時數；補休帳、加班單缺單檢查也沒動。 */
 var PAY_COMP_SD_FROM = '2026-12';
 function payCompSdOn_(ym) { return String(ym || '') >= PAY_COMP_SD_FROM; }
-/* 〈加班單上限〉主管還沒拍板（2027-01-01）：加回後的加班最多算到當天已核准的加班單時數。為什麼：12 月實際資料裡多數是補休多登記、沒有加班單，不是真的加班。
- *   forms＝{日期: 時數}；沒有或讀不到（null）＝0＝照舊算法。要拿掉：這支改成 return over; 其他地方不用動。 */
+/* 〈加班單上限〉主管 2027-01-01 定案「有加班單才補」：加回後的加班最多算到當天已核准的加班單時數。為什麼：12 月實際資料裡多數是補休多登記、沒有加班單，不是真的加班。
+ *   forms＝{日期: 時數}；沒有或讀不到（null）＝0＝照舊算法。 */
 function payCompSdCap_(over, forms, date) {
   return Math.min(over, Math.max(0, payNum((forms || {})[date])));
 }
