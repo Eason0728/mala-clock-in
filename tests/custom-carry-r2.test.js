@@ -242,8 +242,9 @@ if (!process.env.CC_REF) {
   eq([/讀取失敗/.test(cell('E2', 'ded')), /<input/.test(cell('E2', 'ded')), /<input/.test(cell('E2', 'add'))], [true, false, true], 'F3 當月讀不出來的那一邊 → 不給填、不顯示 0；另一邊照常');
   p.type('E1', 'add', 1, '', ''); p.type('E1', 'add', 1, 'c', 'abc'); eq([vals(cell('E1', 'add')).slice(2), p.customBody().by.E1.add.v[1]], [['c', 'abc'], ['c', 'abc']], 'F4 打了不是數字的字 → 原樣留著、原樣送給後端擋，不會默默變 0');
   p.customSet('E1', 'add', 1, 1, { value: '', validity: { badInput: true } }); eq(p.customBody().by.E1.add.v[1][1], '?', 'F5 瀏覽器說輸入不合法（value 是空的）→ 送「?」給後端擋，不當成空白');
-  const list = (fw, o) => { const m = /MASTER\.filter\((e=>String\(e\.active\)==='true'\|\|[^\n]*?)\)\.forEach\(e=>\{\n\s*const A=ATT\[/.exec(HTML); return m[1]; };
+  const list = (fw, o) => { const m = /MASTER\.filter\((e=>elecInRoster\(e,listYm\)\|\|[^\n]*?)\)\.forEach\(e=>\{\n\s*const A=ATT\[/.exec(HTML); return m[1]; };
   const M = [{ emp_id: 'E1', active: 'true' }, { emp_id: 'E2', active: 'false' }, { emp_id: 'E3', active: 'false' }], f = vm.runInContext('(' + list() + ')', p);
+  vm.runInContext(['elecLeaveYmd', 'elecInRoster'].map((n) => fnSrc(n)).join('\n') + "\nvar listYm='2026-12';", p);   // 名單判斷（離職月份含以前也列，見 payroll-left-by-month.test.js）
   p.CUST0 = { none: 'n', by: { E2: {} } }; const a1 = M.filter(f).map((e) => e.emp_id); p.CUST0 = null; const a2 = M.filter(f).map((e) => e.emp_id);
   eq([a1, a2], [['E1', 'E2'], ['E1']], 'F6 已停用但這個月有自訂加扣的人也列出來（才按得到「本月不沿用」）；2026-11 以前照舊只列在職');
 }

@@ -10826,8 +10826,10 @@ function handlePayrollPunch(body) {
     if (d.slice(0, 7) !== ym) return;
     const emp = String(e.emp_id);
     if (only && only !== emp) return;
-    slot(d, emp).punches.push({ time: tsHm(ts), type: String(e.type || ''), status: String(e.status || ''),
-      within: String(e.within_range || ''), dist: e.distance_m === '' || e.distance_m == null ? '' : Number(e.distance_m) });
+    const p = { time: tsHm(ts), type: String(e.type || ''), status: String(e.status || ''),
+      within: String(e.within_range || ''), dist: e.distance_m === '' || e.distance_m == null ? '' : Number(e.distance_m) };
+    if (String(e.source || '') === 'system_cap') p.sys = true;   // 系統補的下班卡（同 Cap10.gs CAP_SRC）；一般卡不帶這個欄位
+    slot(d, emp).punches.push(p);
   });
   Object.keys(approvedMap).forEach(function (d) {
     if (String(d).slice(0, 7) !== ym) return;
@@ -12269,6 +12271,21 @@ function payLeaveAuth_(body, st) {
   return hit ? null : { ok: false, error: 'unauthorized' };
 }
 
+/** 本人確認（2026-12-30 主管選「薪資端加本人確認」；營運系統補休明細「看得到自己那一列」用）。純函式，唯讀，不影響任何計算。
+ *  sc＝{emp_id, name}：營運系統伺服器從管理系統的登入身分取的（工號＝本人已確認的打卡帳號）；st＝薪酬門市；all＝主檔全部列。
+ *  三項都成立才回 true：這家店在職主檔這個工號只有一列；那一列姓名就是他；全部門市在職主檔沒有第二個同名（補休帳照姓名對單，同名會混到別人）。
+ *  工號：查重用寬的（去空白、去前導零，同 payXsupId_），認人用嚴的（要跟主檔工號一字不差＝quotas 的鍵）；姓名照同仁名單對主檔那支 payMsyncNorm_（只去空白）。
+ *  只回真假，不回姓名、不說原因。 */
+function paySelfOk_(sc, st, all) {
+  if (!sc || typeof sc !== 'object' || typeof sc.emp_id !== 'string' || typeof sc.name !== 'string') return false;
+  const id = sc.emp_id, nm = payMsyncNorm_(sc.name);
+  if (!payXsupId_(id) || !nm) return false;
+  const on = (all || []).filter(payMsyncOn_);
+  const hit = on.filter(function (m) { return payStore(m.store) === st && payXsupId_(m.emp_id) === payXsupId_(id); });
+  return hit.length === 1 && String(hit[0].emp_id) === id && payMsyncNorm_(hit[0].name) === nm
+    && on.filter(function (m) { return payMsyncNorm_(m.name) === nm; }).length === 1;
+}
+
 function handlePayrollLeaveOptions(body) {
   const st = payStore(body.store);
   const deny = payLeaveAuth_(body, st);
@@ -12331,11 +12348,13 @@ function handlePayrollLeaveOptions(body) {
   let locked;
   try { locked = payMonthLocked_(payRead('run'), ym, st); } catch (err) { locked = undefined; }
   payTmMark_('lo.locked');   // 請假選項計時
+  // self_ok（2026-12-30）：營運系統帶 self_check 問「這個工號那一列是不是登入者本人」，確認得了才多回這一欄；沒帶、確認不了＝回應跟以前一字不差。只認營運伺服器的服務金鑰（payCompSvcOk_，同期間補休帳）：主管金鑰、管理金鑰自己帶 self_check＝當作沒帶，不能拿來猜別人的姓名工號
+  const selfOk = body.self_check !== undefined && payCompSvcOk_(body) && paySelfOk_(body.self_check, st, payRead('master'));
   payTmCnt_('lo.emp', master.length);   // 請假選項計時
   return Object.assign({ ok: true, store: st, ym: ym, types: types, quotas: quotas,
            day_hours: dayH, rule_parental: PAY_PARENTAL,
            // 期限規則要用：某人某假別的事件日（結婚登記日／分娩日…），前端據此擋過期的假
-           events: payLeaveEventMap(st) }, typeof locked === 'boolean' ? { locked: locked } : {});
+           events: payLeaveEventMap(st) }, typeof locked === 'boolean' ? { locked: locked } : {}, selfOk ? { self_ok: true } : {});
 }
 
 /** {action:'payroll_annual_left', store, mgr_key|admin_key, ym?} → 每位正職的剩餘特休（唯讀）。
