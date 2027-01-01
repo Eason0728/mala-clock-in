@@ -1,0 +1,149 @@
+/* 同一天有補休又有加班：補休不扣兩次（2027-01-01，2026-12 薪資起；Payroll.gs PAY_COMP_SD_FROM）
+ * 規則（白話）：正職、上班日，當天加班＝max(舊算法 max(核定−8,0)，min(max(核定＋當天補休−8,0)，當天已核准沒作廢的加班單))；月底照舊扣補休。絕不低於舊算法。
+ * 手算（寫死）：月工資 M＝30000＋3000＋3000＋3000＝39000，R＝M÷240＝162.5，1.34R＝217.75，1.67R＝271.375
+ *   A  12/07 核定 8.25、補休 0.25、單 0.5：加班 0.5−0.25＝0.25 → 54.44→54（舊 0）
+ *   B  12/07 核定 7.5、補休 1、單 0.5，另 12/09 核定 10、單 2：2＋0.5−1＝1.5 → 326.63→327（舊／沒單 1 → 218）
+ *   C  12/07 核定 6、補休 2：沒有加班，抵不掉 2（不變）
+ *   D  12/07 核定 10、補休 1、單 3：1.34×2＋1.67×1，先扣 1.34 段 1 → 218＋271（舊 218）
+ *   E  12/07 核定 10、補休 0.5、單 2：仍是 2，扣 0.5 → 1.5 → 327（不變）
+ *   F  12/07 核定 6、補休 3、單被退回：0，抵不掉 3（不變）
+ *   G  12/07 核定 8.25、補休 0.5、單 0.5：min(0.75, 0.5)＝0.5，扣 0.5 → 0、抵不掉 0（舊 0.25−0.5 → 抵不掉 0.25）
+ *   X  跨店：本店 8＋支援 1、補休 1、單 2（本店 1＋支援 1）：加班 2，支援最多吸收自己的 1 → 一半；扣 1 後剩 1 → 支援請款 0.5 */
+'use strict';
+const fs = require('fs'), vm = require('vm'), path = require('path');
+const { load, ftEmp, ptEmp, cfg, baseAtt } = require('./helpers/payroll-vm');
+const ROOT = path.join(__dirname, '..');
+const NEW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8'), OLD = require('./helpers/strip-comp-same-day')(NEW);
+const J = (x) => JSON.parse(JSON.stringify(x)), KEY = 'k';
+let pass = 0, fail = 0;
+const eq = (g, w, n) => { const ok = JSON.stringify(g) === JSON.stringify(w); ok ? pass++ : fail++; if (!ok || n) console.log((ok ? '✓ ' : '✗ ') + n + (ok ? '' : '\n    得到 ' + JSON.stringify(g) + '\n    應為 ' + JSON.stringify(w))); };
+
+const AP = (date, id, h) => ({ date, emp_id: id, name: '', periods: '09:00-' + (9 + Math.ceil(h)) + ':00', approved_hours: h, status_text: '', manager_name: '主管', entered_at: date + 'T23:00:00+08:00' });
+const LV = (date, h, type, o) => Object.assign({ '日期': date, '姓名': '甲員', '假別': type || '補休', '時數': h }, o);
+let seq = 0;
+const OT = (date, h, o) => Object.assign({ id: 'r' + (++seq), emp_id: 'Z10', name: '甲員', kind: 'ot', date, hours: h, status: 'approved', voided_at: '' }, o);
+/** ck＝打卡表（hq 本店、lzl 支援店）。o：ap／lv／rq（本店）、sap／slv／srq（支援店）、sched、hol、pt、ym、throwOn */
+function world(o) {
+  const ym = o.ym || '2026-12', x = (id, acct, emp) => ({ emp_no: 'E1', pay_store: 'MZTHQ', acct_store: acct, emp_id: emp, not_support: 'false', state: 'confirmed', synced_at: '2026-12-20T09:00:00+08:00' });
+  return {
+    today: o.today || (ym === '2026-11' ? '2026-12-02' : '2027-01-02'), ym, throwOn: o.throwOn || [], sched: { Z10: o.sched || {} },
+    data: { master: [(o.pt ? ptEmp : ftEmp)({ emp_id: 'Z10', name: '甲員', store: 'MZTHQ' })], xmap: [x(1, 'HQ', 'Z10'), x(2, 'MZTLZL', 'LZ13')],
+      store: [{ code: 'HQ', name: '總部', clock_ss_id: 'hq', emp_prefix: '', active: 'true', support_group: '*' }, { code: 'MZTHQ', name: '墨竹亭總部', clock_ss_id: 'hq', emp_prefix: '', active: 'true', support_group: 'mzt' },
+        { code: 'MZTLZL', name: '墨竹亭六張犁', clock_ss_id: 'lzl', emp_prefix: '', active: 'true', support_group: 'mzt' }],
+      holiday: [{ ym, red_days: 9, note: '', dates: o.hol || '', store: '' }], config: [], run: [], item: [], input: o.input || [], bonus: [], audit: [], leave_type: [], leave_span: [], leave_event: [], cost_snapshot: [], hol_emp: [] },
+    ck: { hq: { roster: [{ emp_id: 'Z10', name: '甲員', active: true }], events: [], approved: o.ap || [], leave: o.lv || [], requests: o.rq || [] },
+      lzl: { roster: [{ emp_id: 'LZ13', name: '甲員', active: true }], events: [], approved: o.sap || [], leave: o.slv || [], requests: o.srq || [] } },
+  };
+}
+function env(w, src) {
+  const s = load({ data: J(w.data), clock: {}, today: w.today, payrollSrc: src || NEW });
+  s.__CK = J(w.ck); s.__SCHED = J(w.sched); s.__THROW = w.throwOn; s.__READS = [];
+  vm.runInContext(`CONFIG.ADMIN_KEY = '${KEY}'; getSS = function () { return null; };
+    payClockRead = function (store, sheet) { var r = __DATA.store.filter(function (x) { return x.code === String(store); })[0], id = r ? r.clock_ss_id : '';
+      __READS.push(id + '|' + sheet);
+      if (__THROW.indexOf(id + '|' + sheet) >= 0) throw new Error('打不開');
+      return ((__CK[id] || {})[sheet] || []).map(function (x) { return Object.assign({}, x); }); };
+    paySchedIndex_ = function () { return {}; };
+    paySchedMonth_ = function (ym, st, emps) { var o = {}; emps.forEach(function (e) { o[e.emp_id] = JSON.parse(JSON.stringify(__SCHED[e.emp_id] || {})); }); return o; };
+    checkPnlKey_ = function () { return null; }; pnlEstimateSheetsReady_ = function () { return true; };`, s);
+  return s;
+}
+const calc = (w, src) => J(env(w, src).call('handlePayrollCalc', { admin_key: KEY, ym: w.ym, store: 'MZTHQ', dry_run: true }));
+const view = (r) => { const x = r.results[0]; return { ot: x.earn.filter((i) => /^ot_/.test(i.item_key)).map((i) => [i.item_key, i.qty, i.amount]), used: x.ot_info.comp_h, over: x.ot_info.comp_over_h }; };
+const V = (o, src) => view(calc(world(o), src));
+const same = (o, n) => { const w = world(o); eq(calc(w), calc(w, OLD), n); };
+const D = '2026-12-07', D2 = '2026-12-09', W = { [D]: { t: 'W' }, [D2]: { t: 'W' } };
+const w43 = (q, a) => [['ot_w43', q, a]];
+
+console.log('══ 1) 手算案例 ══');
+const A = { sched: W, ap: [AP(D, 'Z10', 8.25)], lv: [LV(D, 0.25)], rq: [OT(D, 0.5)] };
+eq([V(A, OLD), V(A)], [{ ot: [], used: 0.25, over: 0 }, { ot: w43(0.25, 54), used: 0.25, over: 0 }], 'A 實例：8.25、補休 0.25、單 0.5 → 0.25 小時 54 元（舊 0）');
+eq(V(Object.assign({}, A, { sched: {} })).ot, w43(0.25, 54), 'A 班表查不到＝先當上班日，一樣');
+eq(V(Object.assign({}, A, { sched: { [D]: { t: 'L', l: '補' } } })).ot, w43(0.25, 54), 'A 班表排請假日＝照上班日，一樣');
+const B = { sched: W, ap: [AP(D, 'Z10', 7.5), AP(D2, 'Z10', 10)], lv: [LV(D, 1)], rq: [OT(D, 0.5), OT(D2, 2)] };
+eq([V(B, OLD), V(B)], [{ ot: w43(1, 218), used: 1, over: 0 }, { ot: w43(1.5, 327), used: 1, over: 0 }], 'B 7.5＋補休 1、單 0.5 → 那天加班 0.5，月底扣 1');
+same(Object.assign({}, B, { rq: [OT(D2, 2)] }), 'B 沒有那天的加班單 → 那天加班 0，跟舊算法逐字相同');
+eq(V({ sched: W, ap: [AP(D, 'Z10', 7.5)], lv: [LV(D, 1)], rq: [OT(D, 0.5)] }), { ot: [], used: 0.5, over: 0.5 }, 'B2 只有那一天：加班 0.5 全抵，抵不掉 0.5（跟補休帳 0.5−1 一致，照舊擋鎖月）');
+const C = { sched: W, ap: [AP(D, 'Z10', 6)], lv: [LV(D, 2)], rq: [OT(D, 2)] };
+eq(V(C), { ot: [], used: 0, over: 2 }, 'C 6＋補休 2：沒有加班'); same(C, 'C 跟舊算法逐字相同');
+const Dd = { sched: W, ap: [AP(D, 'Z10', 10)], lv: [LV(D, 1)], rq: [OT(D, 3)] };
+eq([V(Dd, OLD).ot, V(Dd).ot], [w43(1, 218), [['ot_w43', 1, 218], ['ot_w53', 1, 271]]], 'D 10＋補休 1、單 3 → 3 小時跨 1.67');
+const E = { sched: W, ap: [AP(D, 'Z10', 10)], lv: [LV(D, 0.5)], rq: [OT(D, 2)] };
+eq(V(E), { ot: w43(1.5, 327), used: 0.5, over: 0 }, 'E 10＋補休 0.5、單 2 → 仍是 2（扣 0.5 剩 1.5）'); same(E, 'E 跟舊算法逐字相同');
+const F = { sched: W, ap: [AP(D, 'Z10', 6)], lv: [LV(D, 3)], rq: [OT(D, 1, { status: 'rejected' })] };
+eq(V(F), { ot: [], used: 0, over: 3 }, 'F 6＋補休 3、單被退回 → 0'); same(F, 'F 跟舊算法逐字相同');
+eq([V({ sched: W, ap: [AP(D, 'Z10', 8.25)], lv: [LV(D, 0.5)], rq: [OT(D, 0.5)] }, OLD), V({ sched: W, ap: [AP(D, 'Z10', 8.25)], lv: [LV(D, 0.5)], rq: [OT(D, 0.5)] })],
+  [{ ot: [], used: 0.25, over: 0.25 }, { ot: [], used: 0.5, over: 0 }], 'G 單不夠加回後的時數：照單認 0.5');
+
+console.log('\n══ 2) 不變的：日別、假別、月份、計時、沒有補休、單據狀態 ══');
+[['休息日', { t: 'H' }, ''], ['例假', { t: 'R' }, ''], ['國定假日（節日清單）', { t: 'W' }, D], ['國定假日（班表 L國）', { t: 'L', l: '國' }, '']].forEach(([n, c, hol]) => same(Object.assign({}, A, { sched: { [D]: c }, hol, rq: [OT(D, 9)] }), n + '不加回'));
+['特休', '事假', '病假'].forEach((t) => same(Object.assign({}, A, { lv: [LV(D, 0.25, t)] }), t + '不加回'));
+eq(V(Object.assign({}, A, { lv: [LV(D, 0.25), LV(D, 2, '特休')], rq: [OT(D, 5)] })).ot, w43(0.25, 54), '同一天另有特休 2：只加回補休 0.25（不是 2.25）');
+{ const N = { ym: '2026-11', sched: { '2026-11-17': { t: 'W' } }, ap: [AP('2026-11-17', 'Z10', 8.25)], lv: [LV('2026-11-17', 0.25)], rq: [OT('2026-11-17', 0.5)] };
+  same(N, '2026-11 整包回應跟舊算法逐字相同');
+  const w = world(N), g = (src) => J(env(w, src).call('handlePayrollInputs', { admin_key: KEY, ym: '2026-11', store: 'MZTHQ' }));
+  eq(g(), g(OLD), '2026-11 出勤資料回應也逐字相同（不多 day_comp）'); }
+same(Object.assign({}, A, { pt: true }), '計時不變');
+same(Object.assign({}, A, { lv: [] }), '沒有補休不變');
+same(Object.assign({}, A, { lv: [LV(D2, 0.25)] }), '補休在別天不變');
+[['待審', { status: 'pending' }], ['已核准但作廢', { voided_at: '2026-12-08T10:00:00+08:00' }], ['別人的單', { name: '乙員', emp_id: 'Z99' }], ['出差單', { kind: 'trip' }], ['別天的單', { date: D2 }]].forEach(([n, o]) => same(Object.assign({}, A, { rq: [OT(D, 0.5, o)] }), '加班單' + n + '：照舊算法'));
+{ const r = OT(D, 0.5); eq(V(Object.assign({}, A, { ap: [AP(D, 'Z10', 8.25)], lv: [LV(D, 1)], rq: [r, r] })), { ot: [], used: 0.5, over: 0.5 }, '同一張單（同 id）出現兩次只算一次'); }
+
+console.log('\n══ 3) 支援門市 ══');
+const S0 = { sched: W, ap: [AP(D, 'Z10', 8.25)], sap: [AP(D2, 'LZ13', 4)], rq: [OT(D, 0.5)] };
+eq([V(Object.assign({}, S0, { slv: [LV(D, 0.25)] }), OLD).ot, V(Object.assign({}, S0, { slv: [LV(D, 0.25)] })).ot], [[], w43(0.25, 54)], '補休登記在支援門市帳號 → 也加回');
+eq(V(Object.assign({}, S0, { lv: [LV(D, 0.25, '補休', { mirror_src: 'MZTLZL' })], slv: [LV(D, 0.25)] })), { ot: w43(0.25, 54), used: 0.25, over: 0 }, '本店已有支援店抄來的鏡像列：同一筆只算一次');
+eq(V(Object.assign({}, S0, { lv: [LV(D, 0.25)], slv: [LV(D, 0.25)], rq: [OT(D, 1)] })), { ot: w43(0.25, 54), used: 0.5, over: 0 }, '兩家各請 0.25（不同打卡表）：加回 0.5、也扣 0.5');
+const Sf = Object.assign({}, S0, { lv: [LV(D, 0.25)], rq: [], srq: [OT(D, 0.5, { emp_id: 'LZ13' })] });
+eq(V(Sf).ot, w43(0.25, 54), '加班單開在支援門市帳號 → 算進上限');
+same(Object.assign({}, Sf, { srq: [OT(D, 0.5, { emp_id: 'LZ99' })] }), '支援門市別的帳號的單不算');
+same(Object.assign({}, S0, { lv: [LV(D, 0.25)], throwOn: ['lzl|requests'] }), '支援門市申請單讀不到 → 整個人照舊算法');
+{ const X = { sched: W, ap: [AP(D, 'Z10', 8)], sap: [AP(D, 'LZ13', 1)], lv: [LV(D, 1)], rq: [OT(D, 1)], srq: [OT(D, 1, { emp_id: 'LZ13' })] }, r = calc(world(X)).results[0];
+  eq([view({ results: [r] }).ot, r.ot_info.cross_ot, r.ot_info.xclaim.map((c) => [c.code, c.h43])], [w43(1, 218), [{ code: 'MZTLZL', name: '墨竹亭六張犁', h43: 0.5, h53: 0 }], [['MZTLZL', 0.5]]], 'X 跨店請款：支援最多吸收自己那天 1 小時 → 0.5'); }
+
+console.log('\n══ 4) 手動工時列、月中草稿、損益估算、28 天週期 ══');
+{ const inp = [{ ym: '2026-12', emp_id: 'Z10', store: 'MZTHQ', hours: 8.25, hours_manual: '1', support: '[]' }];
+  eq(V(Object.assign({}, A, { input: inp })).ot, w43(0.25, 54), '有存過手動工時：逐日補休仍取打卡歸集'); }
+{ const w = world(Object.assign({}, A, { today: '2026-12-09' })); eq(view(calc(w)).ot, w43(0.25, 54), '月中草稿（算到 12/08）也一樣');
+  const p = (src) => J(env(w, src).call('handlePnlLaborEstimate_', { key: 'x', ym: '2026-12', store: 'MZTHQ' })), a = p(), b = p(OLD);
+  // load 的 now 是真時鐘，日期由 today 決定
+  eq([a.ok, a.rows.ot_ft - b.rows.ot_ft], [true, 54], '損益估算跟薪資同一套（多 54）'); }
+{ const days = (src) => { const s = env(world(A), src); return J(s.call('payCalcOne', ftEmp({ store: 'MZTHQ' }), '2026-12', baseAtt({ hours: 8.25, leaves: { comp: 0.25 }, comp_sd_forms: { [D]: 0.5 },
+    daily: { dates: [D], sched: W, day_h: { [D]: 8.25 }, day_leave: {}, hol: {}, day_comp: { [D]: 0.25 } } }), cfg, 9, null)._ot_days); };
+  eq([days(), days(OLD)], [{ [D]: 0.25 }, { [D]: 0.25 }], '28 天週期加班（36／46 小時）照實際核定時數，不變'); }
+{ const s = env(world(A)), f = (comp, forms) => J(s.call('payCalcOne', ftEmp({ store: 'MZTHQ' }), '2026-12', baseAtt({ hours: 8.25, leaves: { comp }, comp_sd_forms: forms,
+    daily: { dates: [D], sched: W, day_h: { [D]: 8.25 }, day_leave: {}, hol: {}, day_comp: { [D]: 0.25 } } }), cfg, 9, null)).ot_paid_hours;
+  eq([f(0.25, { [D]: 0.5 }), f(0.25, null), f(0.2, { [D]: 0.5 })], [0.25, 0, 0.05], '逐日補休跟月合計對不起來、或讀不到加班單 → 照舊算法'); }
+{ const s = env(world(Object.assign({}, A, { lv: [] }))); s.call('handlePayrollCalc', { admin_key: KEY, ym: '2026-12', store: 'MZTHQ', dry_run: true });
+  const o = env(world(Object.assign({}, A, { lv: [] })), OLD); o.call('handlePayrollCalc', { admin_key: KEY, ym: '2026-12', store: 'MZTHQ', dry_run: true }); eq(s.__READS, o.__READS, '沒有同日補休的店：讀表順序、次數不變'); }
+
+console.log('\n══ 5) 隨機（逐日統計 20000 組＋整條鏈 300 組）══');
+{ let seed = 20270101; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, q = (m) => Math.round(rnd() * m * 4) / 4, pick = (a) => a[Math.floor(rnd() * a.length)], R2 = (x) => Math.round(x * 100) / 100;
+  const s = env(world(A)); let bad = 0, hit = 0;
+  for (let i = 0; i < 20000; i++) {
+    const dates = [], sched = {}, day_h = {}, days = {}, forms = {}, hol = {}; let comp = 0, exp = 0;
+    for (let d = 1; d <= 5; d++) {
+      const k = '2026-12-0' + d, t = pick(['W', 'W', 'W', 'L', 'H', 'R', '']); dates.push(k); if (t) sched[k] = { t }; if (rnd() < 0.1) hol[k] = true;
+      const h = pick([0, 6, 7.5, 8, 8.25, q(13)]), c = rnd() < 0.5 ? q(4) : 0, f = rnd() < 0.6 ? q(5) : 0;
+      day_h[k] = h; if (c) days[k] = c; if (f) forms[k] = f; comp = R2(comp + c);
+      const over = Math.max(h - 8, 0), w = !hol[k] && t !== 'H' && t !== 'R';
+      exp += w ? (h > 0 && c ? Math.max(over, Math.min(Math.max(h + c - 8, 0), f)) : over) : t === 'H' && !hol[k] ? h : over;
+    }
+    const base = { dates, sched, day_h, day_leave: {}, hol, extra_ot: 0 }, o = s.call('payOtDailySum', Object.assign({ comp_h: comp }, base)), n = s.call('payOtDailySum', Object.assign({ comp_h: comp, comp_sd: { days, forms } }, base)), raw = s.call('payOtDailySum', Object.assign({ comp_h: 0, comp_sd: { days, forms } }, base)), none = s.call('payOtDailySum', Object.assign({ comp_h: 0 }, base));
+    if (n.ot_month_h > o.ot_month_h + 0.001) hit++;
+    if (Math.abs(raw.ot_month_h - exp) > 0.001 || n.ot_month_h < o.ot_month_h - 0.001 || n.comp_over_h > o.comp_over_h + 0.001 || n.ot_month_h - n.comp_over_h > none.ot_month_h + 0.001 || JSON.stringify(n.ot_days) !== JSON.stringify(o.ot_days)) { if (!bad++) console.log(JSON.stringify(base), days, forms); }
+  }
+  eq(bad, 0, '加班＝公式、不低於舊算法、抵不掉不變多、扣完不超過「完全沒登記補休」的加班、28 天時數不變（其中 ' + hit + ' 組加班變多）');
+  let diff = 0, hits = 0;
+  for (let i = 0; i < 300; i++) {
+    const nov = i % 3 === 0, pt = i % 3 === 1, ym = nov ? '2026-11' : '2026-12', o = { ym, pt, sched: {}, ap: [], lv: [], rq: [], sap: [], slv: [], srq: [] };
+    for (let d = 16; d < 26; d++) { const k = ym + '-' + d; o.sched[k] = { t: pick(['W', 'W', 'H', 'R']) };
+      if (rnd() < 0.8) o.ap.push(AP(k, 'Z10', pick([7.5, 8.25, 10, 11]))); if (rnd() < 0.3) o.sap.push(AP(k, 'LZ13', pick([1, 4])));
+      if (rnd() < 0.3) o.lv.push(LV(k, pick([0.25, 1]), i % 3 === 2 ? pick(['特休', '事假']) : '補休')); if (rnd() < 0.2 && i % 3 !== 2) o.slv.push(LV(k, 0.5));
+      if (rnd() < 0.6) o.rq.push(OT(k, pick([0.5, 2, 4]))); }
+    const w = world(o); if (JSON.stringify(calc(w)) !== JSON.stringify(calc(w, OLD))) diff++; else hits++;
+  }
+  eq([diff, hits], [0, 300], '11 月／計時／12 月只有特休事假：整包回應跟舊算法逐字相同'); }
+
+console.log('\n' + (fail ? '❌ ' : '✅ ') + pass + ' 通過、' + fail + ' 失敗');
+process.exit(fail ? 1 : 0);

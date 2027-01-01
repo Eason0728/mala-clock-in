@@ -1477,6 +1477,7 @@ function payCollect(ym, minH, store, holidayDates, cutoffDate) {
     const kzDay = kzLeave && !!code;
     const lt = code ? LTMAP[code] : null;
     if (code) s.leaves[code] = payR2((s.leaves[code] || 0) + h);
+    if (code && h > 0 && typeof payCompSdOn_ === 'function' && payCompSdOn_(ym) && (code === PAY_COMP_CODE || payIsCompType(LTMAP[code]))) { const dc = s.day_comp = s.day_comp || {}; dc[d] = payR2((dc[d] || 0) + h); }   // 逐日補休（同日補休＋加班用；跟 payCalcOne 的 comp_h 同一個判斷、同一批列）
     if (kzDay) (s.kz_days = s.kz_days || []).push({ date: d, h: payR2(h) });   // 扣款（payKzDeduct_）與薪資頁「已認定」用
     // 舊的五個欄位繼續維護：工時分頁的手動輸入欄與既有報表都還在讀它們
     if (code === 'personal')       s.personal_h += h;
@@ -3193,6 +3194,55 @@ function payOtKindOf(cell, isHol) {
   if (t === 'W' || t === 'L') return 'W';
   return '';
 }
+/* ═══ 同一天有補休又有加班：補休不扣兩次（2027-01-01 主管同意改算法方向）BEGIN ═══
+ * 問題：那天補休 0.25（提早走）、加班單 0.5、核定 8.25 → 原本只看核定，加班認 8.25−8＝0.25，月底再扣補休 0.25＝0；正確是 0.5−0.25＝0.25。
+ * 規則（正職、上班日 W〔含請假日、班表查不到先當上班日〕、PAY_COMP_SD_FROM 薪資起）：
+ *   那天的加班＝max(舊算法 max(核定−8, 0)，min(max(核定＋當天補休−8, 0)，當天已核准、沒作廢的加班單時數))；前 2 小時 1.34、其後 1.67，月底照舊從加班扣補休。
+ *   絕不低於舊算法。休息日、例假、國定假日、選舉日、計時、其他假別（特休、事假…）都不動。
+ * 逐日補休來源（跟 comp_h 同一批 leave 列，不另外認人）：本店＝payCollect 的 day_comp；支援店帳號＝payCompXotH_ 的 days（att.comp_xsup_day）。
+ *   兩邊合計跟這次要扣的 comp_h 對不起來 → 整個人都不加回（照舊算法，寧可不加也不多給）。
+ * 沒動的：28 天週期加班（ot_days，36／46 小時）照實際核定時數；補休帳、加班單缺單檢查也沒動。 */
+var PAY_COMP_SD_FROM = '2026-12';
+function payCompSdOn_(ym) { return String(ym || '') >= PAY_COMP_SD_FROM; }
+/* 〈加班單上限〉主管還沒拍板（2027-01-01）：加回後的加班最多算到當天已核准的加班單時數。為什麼：12 月實際資料裡多數是補休多登記、沒有加班單，不是真的加班。
+ *   forms＝{日期: 時數}；沒有或讀不到（null）＝0＝照舊算法。要拿掉：這支改成 return over; 其他地方不用動。 */
+function payCompSdCap_(over, forms, date) {
+  return Math.min(over, Math.max(0, payNum((forms || {})[date])));
+}
+/** payCalcOne 用：→ { comp_sd: { days:{日期: 補休時數}, forms } }；沒有逐日補休、或合計跟 compH 對不起來 → {}（照舊算法）。 */
+function payCompSdIn_(att, compH) {
+  const days = {}; let sum = 0;
+  [(att.daily || {}).day_comp, att.comp_xsup_day].forEach(function (m) {
+    Object.keys(m || {}).forEach(function (d) { const h = payNum(m[d]); if (h > 0) { days[d] = payR2((days[d] || 0) + h); sum += h; } });
+  });
+  if (!(sum > 0) || Math.abs(sum - payNum(compH)) > 0.005) return {};
+  return { comp_sd: { days: days, forms: att.comp_sd_forms || null } };
+}
+/** payOtDailySum 每天呼叫一次：要加回的上班日把分段 b 換成加回後的，合計 S 一起補上差額；S.comp_sd_add＝{日期: 多認的加班時數}（有加才有）。 */
+function payCompSdApply_(S, b, sd, date, kind, h) {
+  const c = payNum(sd.days[date]);
+  if (kind !== 'W' || !(h > 0) || !(c > 0)) return;
+  const old = payR2(b.w43 + b.w53), over = payR2(payCompSdCap_(Math.max(payR2(h + c - 8), 0), sd.forms, date));
+  if (!(over > old)) return;
+  const nb = payOtDayBreak('W', 8 + over);
+  ['w43', 'w53'].forEach(function (k) { S[k] = payR2(S[k] + nb[k] - b[k]); b[k] = nb[k]; });
+  (S.comp_sd_add = S.comp_sd_add || {})[date] = payR2(over - old);
+}
+/** 跨店請款：加回的那幾天，吸收的時數照加回後的加班重分（規則同 payOtCrossDays_：支援單位最多吸收它自己那天的時數，其餘留本店）。沒有加回＝原樣回傳。 */
+function payCompSdCross_(cross, xdays, S) {
+  if (!cross || !xdays || !S || !S.comp_sd_add) return cross;
+  const out = Object.assign({}, cross);
+  Object.keys(S.comp_sd_add).forEach(function (d) {
+    const x = xdays[d], b = S.day_break[d];
+    if (!x || !b) return;
+    const need = payR2(b.w43 + b.w53), sup = x.abs ? payR2(Math.min(need, x.abs.h)) : 0, home = payR2(need - sup), res = [];
+    if (home > 0) res.push({ code: '', name: '', acct: '', home: true, need: home });
+    if (sup > 0) res.push({ code: x.abs.code, name: x.abs.name, acct: x.abs.acct, home: false, need: sup });
+    out[d] = res;
+  });
+  return out;
+}
+/* ═══ 同一天有補休又有加班 END ═══ */
 /** 逐日統計（純函式）。d＝{ dates:[…本月在職日…], sched:{date:cell}, day_h:{date:時數}, day_leave:{date:時數},
  *    hol:{date:true}, until:'YYYY-MM-DD'（之後的日子還沒到，不判沒來）, comp_h, extra_ot }
  *  回 { w43,w53,r43,r53,r83, rdo_days,hol_days, rdo_dates:[], missing:[], no_show:[], ot_month_h } */
@@ -3216,6 +3266,7 @@ function payOtDailySum(d) {
     const b = payOtDayBreak(kind || 'W', h);   // 班表查不到的日子先當上班日算（鎖定會被擋，補發布後重算）
     ['w43', 'w53', 'r43', 'r53', 'r83'].forEach(function (k) { S[k] = payR2(S[k] + b[k]); });
     { const dayOt = payR2(b.w43 + b.w53 + b.r43 + b.r53 + b.r83); if (dayOt > 0) S.ot_days[date] = dayOt; }
+    if (d.comp_sd) payCompSdApply_(S, b, d.comp_sd, date, kind || 'W', h);   // 同日補休＋加班（上面 ot_days 照實際核定，不含加回）
     // 選舉假（d.elec，見 payElecApply_）：日別、補休都照國定假日（超過 8 小時的加班不能抵補休，Eason 2026-11-22 00:40）；elec 只用來把明細名稱分開
     const isElec = !!(d.elec || {})[date];
     // 逐日分段（2026-11-22 跨店請款 N4 用；不影響任何金額）：kind 空白＝班表查不到，金額照上班日算
@@ -3503,7 +3554,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
       // 支援店帳號 leave 分頁的補休（handlePayrollCalc 算好放 att.comp_xsup_h，2026-11 起；沒有＝不加，跟改版前逐位元組相同）
       if (payNum(att.comp_xsup_h) > 0 && payCompXotOn_(ym)) compH = payR2(compH + payNum(att.comp_xsup_h));
       otS = payOtDailySum(Object.assign({}, att.daily, {
-        comp_off: /^MZT/.test(String(e.store || '')) && String(ym) < PAY_MZT_COMP_FROM, extra_ot: att.extra_ot, comp_h: compH }));
+        comp_off: /^MZT/.test(String(e.store || '')) && String(ym) < PAY_MZT_COMP_FROM, extra_ot: att.extra_ot, comp_h: compH }, payCompSdOn_(ym) ? payCompSdIn_(att, compH) : null));
       otPaid = otS.ot_month_h;
       payOtDailyItems(otS, true, MW, 0, function (k, l, q, r, a, m) { push(earn, k, l, q, r, otAmt(a), m); });
     } else {
@@ -3764,11 +3815,12 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     const chk = payOtFormCheck_(att, { ft: ft });   // D5（2026-11-22）：跨店那天照打卡端現行要求
     out._ot_days = otS.ot_days;   // 實際加班（補休前），給 28 天週期加總（payOtMonthSync_）；不進 run 表
     out.ot_info.ot_form_missing = chk.missing;
-    if (att.ot_cross) { const cp = payOtCrossPremium_(otS, att.ot_cross); if (cp.length) out.ot_info.cross_ot = cp; }   // 跨店請款加班加成（2026-11-18）
+    const xNeed = payCompSdCross_(att.ot_cross, att.ot_xdays, otS);   // 同日補休＋加班：請款照加回後的加班分（沒有加回＝att.ot_cross 本身）
+    if (att.ot_cross) { const cp = payOtCrossPremium_(otS, xNeed); if (cp.length) out.ot_info.cross_ot = cp; }   // 跨店請款加班加成（2026-11-18）
     // 跨店請款含休息日／例假／國定假日／選舉日（2026-11-22 N4、D2–D4）：有 xr 戳記的 ot_info 前端才用新公式，沒有（舊月份、鎖定時存的舊 ot_info）照舊公式
     if (att.ot_xdays && payXclaimOn_(ym)) {
       out.ot_info.xr = PAY_XCLAIM_VER;
-      const xc = payOtCrossClaim_(otS, att.ot_xdays, att.ot_cross, ft, att.sup_hol, payElecSupPaid_(att), ym);   // 選舉日讀實際加發（手填衝突停發的不請，#209 r3）
+      const xc = payOtCrossClaim_(otS, att.ot_xdays, xNeed, ft, att.sup_hol, payElecSupPaid_(att), ym);   // 選舉日讀實際加發（手填衝突停發的不請，#209 r3）
       if (xc.length) out.ot_info.xclaim = xc;
     }
     out.ot_info.trip_ot = chk.trip_ot;
@@ -6952,6 +7004,7 @@ function payInputsBase(ym, store, cutoffDate, opt) {   // opt.punch（2026-12-01
     // 病假 30 天內不扣全勤也改了缺勤天數的算法，有打卡資料的人一律取歸集值
     if (payOtDailyOn(ym)) {
       sv.day_h = col.day_h || {}; sv.day_leave = col.day_leave || {};
+      if (col.day_comp) sv.day_comp = col.day_comp;   // 逐日補休（同日補休＋加班用）
       if (base[emp]) sv.deduct_days = payNum(col.deduct_days);
     }
     if (fwSet) {   // 給畫面：_fmt＝2 是逐欄手填列；_hm＝實際採用手填值的欄位（缺勤天數被上面換回打卡值的就不算）
@@ -7464,6 +7517,7 @@ function payDailyFor_(e, ym, col, xEntry, sched, holDates, until, supportH, elec
   (holDates || []).forEach(function (d) { hol[String(d).trim()] = true; });
   const out = { dates: payEmpDates_(e, ym), sched: sched || {}, day_h: dayH, day_leave: (col && col.day_leave) || {},
            hol: hol, until: until || '', manual_sup_h: payR2(Math.max(0, payNum(supportH) - autoH)) };
+  if (col && col.day_comp) out.day_comp = col.day_comp;   // 逐日補休（同日補休＋加班用；沒有就不加欄位）
   // 選舉假（payElecApply_ 過濾後的日子）：日別當國定假日（hol），另記 elec 讓明細用「選舉日出勤」；補休也照國定假日（不能抵，Eason 2026-11-22）。沒有就不加欄位
   if (elecDates && elecDates.length) {
     out.elec = {};
@@ -8635,6 +8689,7 @@ function handlePayrollCalc(body) {
   const cxBad = function (c, sh) { return !!CX_FAIL[payStore(c) + '|' + sh] || payClockMissing_(c, sh); };
   const cxIn = function (d) { return String(d).slice(0, 7) === ym && (!ASOF || String(d) <= ASOF); };
   payTmMark_('calc.xsup_forms');   // 支援店的加班單、請假表
+  const SD_ROWS = {};   // 同日補休＋加班：各店申請單（payCompSdForms_ 的快取）
   const results = [], SUP_BY = {};   // SUP_BY：每人這次計算實際用的支援列（r7：存成草稿列的請款逐筆 ot_info.xsup）
   let SF_CTX = null;   // 班表查不到放行（paySchedFreeCtx_）：第一次有人查不到班表才建
   (AM.day1 ? [] : master).forEach(function (e) {
@@ -8728,9 +8783,11 @@ function handlePayrollCalc(body) {
       if (XSUP && payCompXotOn_(ym) && XSUP.byEmp[id.trim()] && (XSUP.byEmp[id.trim()].stores || []).length) {   // 支援店帳號的補休也從加班抵（2026-11 起；這次有自動帶入支援帳號的人才做，其他人一張表都不多讀）；計時不抵、不讀（accts 先看正職）
         const cx = payCompXotH_(CXS || (CXS = payCompXsup_()), e, st, ym, XSUP.byEmp[id.trim()], cxRows, cxBad, cxIn, CX_BYNAME);
         if (cx.h > 0) att.comp_xsup_h = cx.h;
+        if (cx.h > 0 && payCompSdOn_(ym)) att.comp_xsup_day = cx.days;   // 同日補休＋加班用
         if (cx.err) att.comp_xerr = true;
         else if (cx.h > 0) cxUsed = cx.used;
       }
+      if (payCompSdNeed_(e, ym, att)) att.comp_sd_forms = payCompSdForms_(SD_ROWS, st, ym, e.name, XSUP ? XSUP.byEmp[id.trim()] : null);   // 同日補休＋加班：當天加班單（用得到的人才讀）
       const HS = PTN ? payHolKeep_(HL, MV) : HOLD;   // 計時去別店支援的加倍：節日當天、抵掉的那天不補發（正職照舊 HOLD）
       if (XSUP) att.sup_hol = ASOF ? paySupportHolDouble_(att.support, XSUP.byEmp[id.trim()], HS, XCTX.storeBy, ASOF)
                                    : paySupportHolDouble_(att.support, XSUP.byEmp[id.trim()], HS, XCTX.storeBy);
@@ -10295,8 +10352,42 @@ function payCompXotH_(XS, e, st, ym, entry, rowsOf, bad, inRange, byName) {
   });
   let h = 0;
   Object.keys(groups).forEach(function (k) { h = payR2(h + payCompMonthCalc([], groups[k].leaves, [], null).used_h); });
-  return { h: h, err: err, used: used };
+  const days = {};   // 逐日補休（同日補休＋加班用）：跟上面 h 同一批列
+  Object.keys(groups).forEach(function (k) { groups[k].leaves.forEach(function (x) { days[x.date] = payR2((days[x.date] || 0) + x.h); }); });
+  return { h: h, err: err, used: used, days: days };
 }
+/* ── 同一天有補休又有加班：讀當天加班單（規則在引擎區段 payCompSdCap_）BEGIN ── */
+/** 這個人這個月有沒有「上班＋補休超過 8 小時」的日子（正職、PAY_COMP_SD_FROM 起）。沒有＝不讀申請單。日別由引擎判斷，這裡只決定要不要讀。 */
+function payCompSdNeed_(e, ym, att) {
+  if (!payCompSdOn_(ym) || !payIsFt(e)) return false;
+  const a = (att.daily || {}).day_comp || {}, b = att.comp_xsup_day || {}, H = (att.daily || {}).day_h || {};
+  return Object.keys(a).concat(Object.keys(b)).some(function (d) { return payNum(H[d]) > 0 && payR2(payNum(H[d]) + payNum(a[d]) + payNum(b[d])) > 8; });
+}
+/** 這個人本月每天已核准、沒作廢的加班單時數 {日期: 時數}：本店照姓名（同加班單缺單檢查、補休帳）＋有帶時數進來的支援店帳號照帳號代號（同補休帳）。
+ *  讀表走 payRequestsFor_（payClockRead 請求內快取，跟缺單檢查、補休帳同一份；總部鏡像門市連央廚裡本店同仁的單），同一張單不重複算。
+ *  任一家沒連打卡或讀不到 → null（整個人照舊算法，不拿半份單據算）。rowsBy＝同一次計算共用的各店列。 */
+function payCompSdForms_(rowsBy, st, ym, name, entry) {
+  const out = {}, seen = {}, nm = String(name || '').trim();
+  const take = function (code, mine) {
+    if (!(code in rowsBy)) { try { rowsBy[code] = payHasClock(code) ? (payRequestsFor_(code) || []) : null; } catch (err) { rowsBy[code] = null; } }
+    if (!rowsBy[code]) return false;
+    rowsBy[code].forEach(function (r) {
+      if (String(r.kind) !== 'ot' || String(r.status) !== 'approved' || payReqVoided_(r) || !mine(r)) return;
+      const d = normCellDate(r.date), h = payNum(r.hours), id = String(r.id == null ? '' : r.id).trim(), k = id + '|' + payXsupId_(r.emp_id) + '|' + d;
+      if (String(d).slice(0, 7) !== ym || !(h > 0) || (id && seen[k])) return;
+      seen[k] = true;
+      out[d] = payR2((out[d] || 0) + h);
+    });
+    return true;
+  };
+  let ok = take(payStore(st), function (r) { return !!nm && String(r.name || '').trim() === nm; });
+  ((entry && entry.stores) || []).forEach(function (s) {
+    const acct = payXsupId_(s.acct);
+    if (!take(payStore(s.code), function (r) { return !!acct && payXsupId_(r.emp_id) === acct; })) ok = false;
+  });
+  return ok ? out : null;
+}
+/* ── 同一天有補休又有加班：讀當天加班單 END ── */
 /** 支援店記的假提醒（paySupportLeaveList_）拿掉「補休、而且已經被 payCompXotH_ 算進抵加班」的列（主管 2026-12-01 甲案：補休不再提醒，其他假別照舊）。
  *  used＝payCompXotH_ 回的 used；null＝這人這次沒有抵支援補休（沒有支援帳號、計時、補休讀不全 comp_xerr、時數 0）＝原樣回傳。
  *  跟抵扣同一個判斷：payCompXotH_ 沒算進去的補休列（名冊同名兩列、帳號不在帶入名單、本店已有鏡像列、不在本月／截止日內）都會留著。 */
@@ -13718,6 +13809,7 @@ function handlePnlLaborEstimate_(body) {
   var PNL_HOLMV = {};
   var PNL_HOLD_PT = null, PNL_HOLMV_PT = {};
   var PNL_ELEC = null;
+  var PNL_SD_ROWS = {};   // 同日補休＋加班：各店申請單
   var results = master.map(function (e) {
     var c = att[String(e.emp_id)] || {};
     var a = {
@@ -13765,6 +13857,7 @@ function handlePnlLaborEstimate_(body) {
         if (XS) a.sup_elec = paySupportElecDouble_(a.support, XS.byEmp[String(e.emp_id).trim()], PTN ? payHolKeep_(HL, MV) : holDates, elecOn, payXsupStoreBy_(payRead('store')), asOf);   // 與國定假日共用採計時數（Codex B2）
       }
       if (PTN && MV) a.holiday_h = payR2(Math.max(0, payNum(a.holiday_h) - payPtHolMovedOwnH_(c, MV, ym)));   // 同 handlePayrollCalc（計時同期排 L國 抵掉的那天不加倍）
+      if (payCompSdNeed_(e, ym, a)) a.comp_sd_forms = payCompSdForms_(PNL_SD_ROWS, st, ym, e.name, XS ? XS.byEmp[String(e.emp_id).trim()] : null);   // 同日補休＋加班（同 handlePayrollCalc）
       // 跨店請款的加班加成（2026-11-22 a6）：月中估算原本沒有 ot_cross，請款一直少了加成；跟 handlePayrollCalc 同一套（XS 已截到 asOf）
       if (XS && XS.byEmp[String(e.emp_id).trim()]) {
         a.ot_xdays = payOtCrossDays_(c, XS.byEmp[String(e.emp_id).trim()]);
