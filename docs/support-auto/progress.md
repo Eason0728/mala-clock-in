@@ -9,7 +9,7 @@
 - Payroll.gs payCollect 只讀本店打卡表；跨店支援只吃 payroll_input.support 手填 JSON（store 存中文名、rate 手填）。
 - payroll.html 支援門市下拉寫死 5 家（無美村、瑞光）。
 - 對人：薪資主檔沒有 DZY 編號；dzy staff_clock（payrollStaffRoster ids）有 DZY ↔ 各店打卡帳號（state confirmed）。
-- 10 月：光復 A 君 金山 打卡 62.5＝手填 62.5；B 君 金山 54.5 vs 手填 57、墨竹亭光復 8.5 vs 12.5。
+- 實掃：別店打卡與手填有相同的，也有兩家別店都對不上的。
 - 個人例外（總部薪資、央廚打卡）已由總部 Mirror 自動抄打卡，要排除；SSLHQ／MZTHQ 打卡表與 HQ 同一份，要依打卡表去重。
 
 ## Eason 決定（2026-11-05）

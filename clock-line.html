@@ -347,7 +347,7 @@
             function (e) { if (timer) clearTimeout(timer); throw e; });
   }
 
-  /* 讀取（liff_status／line_hub_status，唯讀、可安全重送）：Apps Script 偶發很慢或回非 JSON（2026-10-09 央廚同仁開頁就「連線失敗」），
+  /* 讀取（liff_status／line_hub_status，唯讀、可安全重送）：Apps Script 偶發很慢或回非 JSON（實際遇過開頁就「連線失敗」），
      每次 12 秒、最多 3 次（間隔 2／4 秒）。後端明確回的錯誤（沒綁定、太頻繁…）是最終答案，不重試。同 clock.html 的 whoami 重試。 */
   var READ_TIMEOUT_MS = 12000, READ_RETRY_MS = [2000, 4000];
   if (isLocalHost && qs('read_timeout')) READ_TIMEOUT_MS = +qs('read_timeout');

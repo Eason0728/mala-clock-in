@@ -1,5 +1,5 @@
 // 出差地點跟「單位」不同時提醒（2026-12-15）。
-// 起因：2026-12-12 一位總部同仁在 LINE 申請頁送出差單，出差地點選台中美村、單位停在預設（最後一次打卡）的金山，單子進了金山。
+// 起因：實際遇過在 LINE 申請頁送出差單時，出差地點選了 A 店、單位停在預設（最後一次打卡）的 B 店，單子進了 B 店。
 // 前端 req-line.js：tripPlaceCodes／tripPlaceCheck（純函式）、tripPlaceGuard（送出前提醒框）、tripPlaceSameAsPunch（和 storeGuard 不重複問）、tripPlaceNote（黃字）。
 const assert = require('assert');
 const fs = require('fs');

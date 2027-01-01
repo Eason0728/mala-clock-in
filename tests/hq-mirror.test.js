@@ -2,7 +2,7 @@
  *
  * 從真檔載入 Code.gs＋Mirror.gs（＋第 B 節的 Payroll.gs）進 vm，試算表用假的記憶體版本。
  * 一～七節測鏡像本身；八節是最重要的驗收：改線前後（總部讀央廚表 vs 總部讀自己的表＋鏡像列）
- * 用 Payroll.gs 的真函式 payCollect／payAttendanceBuild 算出來的 HQ-01 工時、請假、出勤天數必須完全相同。
+ * 用 Payroll.gs 的真函式 payCollect／payAttendanceBuild 算出來的鏡像同仁工時、請假、出勤天數必須完全相同。
  * 假資料全部虛構（測試甲～戊），不含任何真實姓名／ID。
  */
 'use strict';
@@ -143,7 +143,7 @@ function buildTarget(w, opts) {
   opts = opts || {};
   const hq = w.mkSS('HQ_SS');
   hq.add('roster', RO_H, [
-    ['HQ-01', '測試甲', 'kk1', '', '', false, '', ''],   // 總部名冊裡 HQ-01 停用
+    ['HQ-01', '測試甲', 'kk1', '', '', false, '', ''],   // 總部名冊裡這列停用
     ['HQ-02', '測試乙', 'kk2', '', '', true, '', ''],
     ['HQ-03', '測試丙', 'kk3', '', '', true, '', ''],
     ['HQ-04', '測試丁', 'kk4', '', '', true, '', ''],
@@ -382,7 +382,7 @@ console.log('\n══ 八、薪資驗收：A（總部讀央廚表，現況）vs 
   w.call('mirrorCore_', true);
   chk('央廚自己的薪資歸集（emp_prefix CF）不受影響：鏡像前後相同', strip(collect('CF')), cfBefore);
 
-  // 出勤紀錄表匯出（payAttendanceBuild）：HQ-01 逐日完全相同
+  // 出勤紀錄表匯出（payAttendanceBuild）：鏡像同仁逐日完全相同
   const rd = (ss, n) => w.call('readSheetAsObjects', ss.sheets[n]).rows.map(r => { const o = {}; Object.keys(r).forEach(k => { o[k] = r[k]; }); return o; });
   const att = ss => strip(w.call('payAttendanceBuild', '2026-09', rd(ss, 'roster'), rd(ss, 'events'), rd(ss, 'approved'), rd(ss, 'leave'), 'HQ-01'));
   const aA = att(w.book.CF_SS), aB = att(w.book.HQ_SS);
@@ -391,7 +391,7 @@ console.log('\n══ 八、薪資驗收：A（總部讀央廚表，現況）vs 
   chk('  匯出的月彙總相同（active 欄是各店名冊自己的狀態，不比）', JSON.stringify(Object.assign({}, hq01(aB), { days: 0, active: 0 })), JSON.stringify(Object.assign({}, hq01(aA), { days: 0, active: 0 })));
   chk('  HQ-01 在總部名冊是停用，仍被匯出（有當月紀錄者一律列出）', !!hq01(aB), true);
 
-  // 前提依賴：B 要靠總部名冊保留 HQ-01 的姓名才能把請假（只有姓名）對回工號
+  // 前提依賴：B 要靠總部名冊保留這位的姓名才能把請假（只有姓名）對回工號
   const w2 = makeWorld(); buildSource(w2); const hq2 = buildTarget(w2); w2.cfg(CFG); w2.call('mirrorCore_', true);
   hq2.sheets.roster.rows = hq2.sheets.roster.rows.filter(r => r[0] !== 'HQ-01');
   vm.runInContext(PAYROLL, w2.sb); vm.runInContext("payRead = function () { return []; };", w2.sb);

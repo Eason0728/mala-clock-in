@@ -106,7 +106,7 @@ const EVENTS_HEADERS = [
   'device_id',
   'device_match',
   'status',
-  // 手機回報的定位精確度（公尺，越小越準）。2026-08-19 新增：A 君 8/11 當天 12 筆全被判超出範圍，
+  // 手機回報的定位精確度（公尺，越小越準）。2026-08-19 新增：實際遇過一天 12 筆全被判超出範圍，
   // 只能靠座標反推是 Wi-Fi 定位不是 GPS；存下這個數字，這類案子一眼就分得出來。
   // ⚠ 加在最後一欄，既有 10 欄資料不位移；舊列此欄為空。
   'accuracy_m',
@@ -114,7 +114,7 @@ const EVENTS_HEADERS = [
 
 // 判定「在不在店裡」時，可以拿定位誤差折抵多少距離（公尺）。
 // 起因：誤差 ±120m 卻報距離 80m 時，真實位置很可能就在店裡，拿那個距離擋人並不合理
-// （A 君 8/11 連按 12 次全被擋就是這種）。所以改判「距離扣掉誤差後」還超出半徑才擋。
+// （實際遇過連按 12 次全被擋，就是這種）。所以改判「距離扣掉誤差後」還超出半徑才擋。
 // 設上限 100 是為了避免誤差爆掉時變成誰都能過；折抵後最遠約落在同一個街廓內。
 // ⚠ 手機沒回報誤差時折抵 0，行為與加這條之前完全相同（舊版前端不受影響）。
 const ACCURACY_CREDIT_CAP_M = 100;
@@ -1283,7 +1283,7 @@ function handleSetShifts(body) {
   /* ⚠ 舊試算表的 roster 只有 6 欄（emp_id…active），沒有 shift_in／shift_out。
      原本的檢查看的是程式常數 ROSTER_HEADERS（一定有那兩欄），所以檢查永遠通過、
      值就被寫進「沒有表頭的欄位」——readSheetAsObjects 依表頭取值，於是永遠讀不回來，
-     而且不會報錯（2026-08-26 實際踩到：總部一位同仁寫進去回查是 undefined，
+     而且不會報錯（2026-08-26 實際踩到：寫進去回查是 undefined，
      光復也缺這兩欄、預填班別功能等於從沒生效過）。這裡照 handleClock 對 events 的做法就地自癒。*/
   const rosterRead = readSheetAsObjects(rosterSheet);
   if (rosterRead.headers.indexOf('shift_in') === -1 || rosterRead.headers.indexOf('shift_out') === -1) {
@@ -1317,7 +1317,7 @@ function handleSetShifts(body) {
   return { ok: true, updated: done.length, shifts: done, not_found: missed };
 }
 /** 依現有名冊推下一個員工編號：抓出「英數前綴＋數字」形式最常見的那種，取最大值 +1，
- *  並維持原本的位數（E09→E10、CF13→CF14、HQ-01→HQ-02）。名冊全空時用 CONFIG.EMP_PREFIX。 */
+ *  並維持原本的位數（E09→E10、CF13→CF14、HQ-81→HQ-82）。名冊全空時用 CONFIG.EMP_PREFIX。 */
 function nextEmpId(rosterRows) {
   const pat = {};
   rosterRows.forEach(function (r) {
@@ -2736,7 +2736,7 @@ function segMissNote(no, tail) { return MISSING_GROUP_PREFIX + (SEG_NUM_ZH[no] |
 //   一天多段各自遲到，全部都是 1 筆。分類清單在這裡的作用是「判斷這天算不算異常」，
 //   不再是計數單位。
 // ⚠ 「超出範圍嘗試」不在這裡（Eason 指定）：那多半是同仁人在店裡、手機定位飄掉，
-//   一天連按十幾次就把數字灌爆（A 君 8/11 一天 12 次），當異常看會失真。
+//   一天連按十幾次就把數字灌爆（實際遇過一天 12 次），當異常看會失真。
 // ⚠ 只列病假與事假：特休假／生理假／家庭照顧假／喪假／婚假是應有的假，不算異常。
 // ⚠ 「有多出的打卡段」「上班中」不列入。
 // ⚠ 「該段無打卡」（整天沒打卡、靠主管補核定）：2026-11-11 Eason 定（B04）＝也算異常 1 天，跟薪資一致
@@ -4058,7 +4058,7 @@ const RECHECK_MARK = '（系統重算）';
 /**
  * 核定時若下班段還沒打卡（開著的 in、out 為 null），這段不算「完整段」，主管核定當下比對
  * 不到就會誤判「該段無打卡」——核定時數本身是主管輸入時段直接算的，不受影響，但狀態文字
- * 是錯的，且核定是一次性快照，之後同仁補打卡也不會自動回頭修正（見 2026-07-19 C 君案例）。
+ * 是錯的，且核定是一次性快照，之後同仁補打卡也不會自動回頭修正（實際發生過）。
  * 此函式用「當下最新」打卡資料，重新比對近 RECHECK_STATUS_DAYS 天內狀態含「該段無打卡」
  * （或「打卡未入帳」「少刷N組卡」）的核定紀錄；比對得到（新狀態≠舊狀態）就補一筆狀態修正過的核定紀錄——沿用 approved 分頁
  * append-only、同 (date,emp_id) 取 entered_at 最新為準的既有設計，periods／approved_hours
@@ -4359,7 +4359,7 @@ function statusDiffIsOnlyMissingGroup(oldText, newText) {
  * 一次性回填「少刷N組卡」（2026-09-21 新增）。
  *
  * 為什麼需要：computeApprovalStatus 的反向檢查只在「主管按下核定的當下」跑，所以新規則
- * 只對**之後**的核定生效。已經核定完的日子（例如金山一位同仁 9/21，狀態停在「遲到2分、早退1分」）
+ * 只對**之後**的核定生效。已經核定完的日子（例如狀態停在「遲到2分、早退1分」的舊核定）
  * 不會自己變，而 recheckPendingApprovalStatuses 的前置篩選只看三種措辭，也篩不到它們。
  * 9 月薪資要發，全勤的忘刷次數就會少算——所以需要一支把歷史補回來的。
  *

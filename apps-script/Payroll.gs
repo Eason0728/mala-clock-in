@@ -2548,7 +2548,7 @@ function payTenurePlus(e, ym, cfg) {
      金額欄的 0 是合法值（某店不給加給），但**門檻的 0 沒有合理語意**——
      「到職當天就算年資已滿」等於直接調高基本時薪，不是年資加給。
      而設定頁的欄位一旦被清空，n('') 就是 0，存進去之後全體計時同仁會被誤加 10 元
-     （光復的 pt_tenure_months 就是這樣變成 0 的，A 君 2026-05 因此多算了年資加給）。*/
+     （pt_tenure_months 實際這樣變成 0 過，因此多算了年資加給）。*/
   var months = payCfgNum(cfg, 'pt_tenure_months', 6);
   if (!(months > 0)) months = 6;
   if (!plus) return 0;
@@ -3491,7 +3491,7 @@ function payCalcOne(e, ym, att, cfg, redDays, ltypes) {
     });
     // 淨時數＝上班＋支援＋可抵扣假 − 基本（Eason 2026-10-02 定案）：正→加班、負→不足倒扣。
     // 改版前加班只看 surplus，請假只抵不足，抵完多出來的被吃掉——當月有請假的正職，
-    // 某天上 8.5H 那 0.5H 永遠拿不到加班費（A 君 2026-09 實例）。不足倒扣的結果與改版前相同。
+    // 某天上 8.5H 那 0.5H 永遠拿不到加班費（實際發生過）。不足倒扣的結果與改版前相同。
     const netH = payR2(surplus + paidLeave);
     leaveOffsetH = payR2(paidLeave);   // 同上：只存起來給 ot_info 帶出去，下面的計算不讀它
     const otBase = String(ym) >= PAY_OT_NET_FROM ? netH : surplus;   // 生效月份前沿用舊口徑
@@ -4460,7 +4460,7 @@ function payLeaveUsage(empId, ym, types, cfg, storesMap, leavesByStore, spans) {
     const basis = t.cap_basis || '';
     const remain = (cap == null) ? null : payR2(cap - u);
     // 時數直接由「未取整的天數」換算再四捨五入到一位小數——先把天數取到兩位再 ×8
-    // 會出現 44.5H→5.56 天→44.48H 這種誤差（2026-10-05 光復一位同仁事假）
+    // 會出現 44.5H→5.56 天→44.48H 這種誤差（實際的事假案例）
     const uRaw = (used[t.code] || 0) + (merged[t.code] || 0);
     out[t.code] = {
       used_days: u,
@@ -6900,7 +6900,7 @@ function payInputsBase(ym, store, cutoffDate, opt) {   // opt.punch（2026-12-01
   const saved = paySavedInputs(ym, st);
   /* 每日倒扣只算請假日的門市（央廚／總部，2026-10-10）：有打卡資料的人，缺勤天數一律取歸集值。
      手動列存的 deduct_days 是按「儲存工時」當下、用舊口徑（忘刷／遲到也算）算出的快照，
-     沿用會讓忘刷那天照樣扣 100（陳建樺 2026-09 實例：手動列 1 天、新口徑 0 天）。
+     沿用會讓忘刷那天照樣扣 100（例：手動列 1 天、新口徑 0 天）。
      沒有打卡資料的人（純手動月份）照舊用手填值。 */
   const leaveOnly = payPerfLeaveOnly_(st, ym, cfgSt);
   Object.keys(saved).forEach(function (emp) {
@@ -6996,7 +6996,7 @@ function handlePayrollInputSet(body) {
   // ⚠ 2026-08-24 修：本支原本**完全沒有門市概念**——寫入不帶 store、刪除只比 ym。
   //   後果：在 A 店按一次「儲存工時」，會把同月**所有門市**的手動工時整批刪掉，
   //   而寫進去的列 store 空白（＝payStore('') 回 SSLGF）又被當成光復的資料。
-  //   實際事故：央廚存 2026-07 工時 → 光復 7 月的工時與跨店支援（72H／93H）被洗掉，
+  //   實際事故：央廚存工時 → 光復同月的工時與跨店支援被洗掉，
   //   央廚自己的 13 筆卻讀不回來（讀取端有 store 過濾）。
   //   十一支整批覆寫的 handler 裡，只有這支漏了門市過濾——與 master／config／run／item
   //   ／bonus／leave_* 的寫法對齊即可。
@@ -7571,7 +7571,7 @@ function paySupportLeaveList_(entry, name, leaveBy, ym) {
  *  為什麼：總部打卡表靠 Mirror.gs 每天從央廚抄 events／approved／leave（MIRROR_TABLES），**沒有抄 requests**；
  *    總部同仁在央廚打卡，加班／出差／請假／忘打卡單也開在央廚的 requests → 只讀本店會讀不到，誤報缺單。
  *  怎麼認鏡像來源與「本店同仁」：本店 approved 分頁裡 mirror_src 有值的列（payIsMirrorRow_，Mirror.gs 寫的）。
- *    來源＝那些列的 mirror_src；本店同仁＝那些列的 emp_id（＝Mirror 依 emp_prefix 挑進來的人，例：HQ-01）。
+ *    來源＝那些列的 mirror_src；本店同仁＝那些列的 emp_id（＝Mirror 依 emp_prefix 挑進來的人，例：HQ-81）。
  *    Mirror 的設定檔只在總部專案（MirrorConfig.js，不進 repo），薪資這邊讀不到，所以看它實際抄進來的列。
  *  只帶來源店 requests 裡 emp_id 在名單內的列（工號比對，不用姓名跨店認人）；來源店自己的鏡像列（mirror_src 有值）不帶。
  *  同一張單（id 相同）本店已有、或別的來源已帶過＝不重複（本店那列優先；之後 Mirror 也抄 requests 時不會算兩次）。
@@ -7994,7 +7994,7 @@ function payDupRow_(r) {
 function payDupMd_(d) { return (+String(d).slice(5, 7)) + '/' + (+String(d).slice(8, 10)); }
 function payDupSpan_(s) { return (s.start && s.end ? s.start + '–' + s.end + ' ' : '整天 ') + payR2(payNum(s.hours)) + ' 小時'; }
 /** 一筆重複的白話（會計看）。code＝管理系統員工代號（打卡對照的 emp_no；沒有對照用薪資主檔工號）。
- *  pay（鎖月擋）：「11/5 DZY010 出差：總部（HQ-03）整天 8 小時＋墨竹亭光復（MZTGF01）整天 8 小時」（design.md 草稿）。
+ *  pay（鎖月擋）：「M/D DZY810 出差：總部（HQ-83）整天 8 小時＋墨竹亭光復（MZTGF81）整天 8 小時」（design.md 草稿）。
  *  只提醒、出差＋支援店的假：design.md 草稿原句。其他只提醒的：同一個句型的延伸（待主管看過，見 PR 說明「待預覽文字」）。 */
 function payDupXacctLine_(x, code) {
   const a = x.a, b = x.b, md = payDupMd_(x.date);
@@ -8990,7 +8990,7 @@ function handlePayrollGet(body) {
   return res;
 }
 
-/** 主檔工號在本店打卡名冊找不到的人（2026-11-06：光復 A 君主檔 E10、打卡 E11，打卡時數與班表都對不到人）。
+/** 主檔工號在本店打卡名冊找不到的人（例：主檔工號與打卡工號差一號，打卡時數與班表都對不到人）。
  *  比對法與 paySchedMonth_ 相同：主檔工號原樣、或去掉 emp_prefix。名冊裡有同名的人就一併回他的打卡工號，方便改。
  *  沒有打卡的店（has_clock＝false）不檢查；讀不到名冊也不報（不讓提醒拖垮整頁）。 */
 function payRosterMismatch_(st, master) {
@@ -11966,8 +11966,8 @@ function handlePayrollMigrateStore(body) {
  *  ② 薪資的 `payroll_input` 手動工時——打卡上線前、或還沒裝打卡的門市，請假時數是直接
  *     填在工時分頁的「事假 H／病假 H…」欄位裡，**不會**進 leave 分頁。
  *
- *  ⚠ 只讀 ① 會讓額度嚴重低估：實際踩到的例子是 B 君病假已用 133.73H（5–8 月），
- *    只算 leave 分頁卻只有 32.48H；央廚 7 月六位同仁的請假更是一筆都沒算到。
+ *  ⚠ 只讀 ① 會讓額度嚴重低估：實際踩到過只算 leave 分頁時病假已用時數只剩一小部分，
+ *    還有整個門市某月的請假一筆都沒算到。
  *  ⚠ 同一個月兩邊都有資料時「以手動為準」——因為計薪本來就是這個規則
  *    （payInputsBase 的手動列會整筆蓋掉歸集值），額度跟著計薪走才不會出現
  *    「薪水扣了但額度沒扣」的矛盾。這也與 payAnnualInfo 算特休的做法一致。 */

@@ -1226,7 +1226,7 @@
   function tpBlank() { return { date: '', mode: 'day', hours: '8', start: '', end: '', pick: '', place: '', why: '', seg2: null, seg3: null, seg4: null }; }
   var tp = tpBlank();
   function tripPlace() { return tp.pick === TRIP_OTHER ? tp.place.trim() : tp.pick; }
-  /* 出差地點跟「單位」不同時提醒（2026-12-15 Eason）：2026-12-12 一位總部同仁出差地點選台中美村、單位停在預設的金山，單子進了金山。
+  /* 出差地點跟「單位」不同時提醒（2026-12-15 Eason）：實際遇過出差地點選了 A 店、單位停在預設的 B 店，單子進了 B 店。
      只改前端：①地點欄下面一行黃字（不用點）②送出時，若目前單位是他的支援店（support 為真）→ 提醒框（改送／照樣送／取消）；原單位只有黃字。不擋送出。
      店代碼照 tools/stores.json：小辛辣光復的代碼是空字串，所以比對一律 String() 相等，不用 truthy 判斷。 */
   /** 出差地點 → 相符的店代碼清單；「其他」、沒選、不認得 → null（不對照、不提醒）。新竹光復有兩家（小辛辣光復＝空字串、墨竹亭光復 mztgf）都算相符。 */

@@ -525,9 +525,9 @@ chk('第四輪：有支援帳號 → 兩份月帳各算 3/2/+1、對照表只讀
 chk('第四輪：補休帳的快取用獨立的鍵，payRead(\'xmap\') 照舊讀自己的', run(P_NEW, W12s, `(function(){ ${XSS('globalThis.__W.DB.xmap')} payCompXmapRows_();
   return [Object.keys(PAY_READ_CACHE).indexOf('xmap') < 0, PAY_COMP_XMAP_KEY_ in PAY_READ_CACHE, PAY_COMP_XMAP_KEY_ !== 'xmap']; })()`).out, [true, true, true]);
 
-/* ═══ 13) 主管 12/1 定案：歷任單位共用同一張打卡表 → 只讀一次、只計算薪資主檔那一家（HQ-02 的形狀）═══ */
+/* ═══ 13) 主管 12/1 定案：歷任單位共用同一張打卡表 → 只讀一次、只計算薪資主檔那一家（歷任單位的形狀）═══ */
 console.log('\n══ 13) 歷任單位共用打卡表只讀一次 ══');
-// HQ-02 形狀（去識別化：丙員 Y02）：主檔 HQ、11 月工時列還掛 MZTHQ（兩個都指總部表）；總部表上：加班 3（11/02 平日）＋2（11/05 平日）、補休 4.25（11/10）
+// 歷任單位形狀（丙員 Y02）：主檔 HQ、11 月工時列還掛 MZTHQ（兩個都指總部表）；總部表上：加班 3（11/02 平日）＋2（11/05 平日）、補休 4.25（11/10）
 const W13 = (homeStore, otherStore) => ({ DB: { master: [FT({ emp_id: 'Y02', name: '丙員', store: homeStore })], run: [], input: [{ ym: '2026-11', emp_id: 'Y02', store: otherStore }], store: STORES, xmap: [] },
   SHEETS: { 'S-HQ': { requests: [RQ({ emp_id: 'Y02', name: '丙員', date: '2026-11-02', hours: 3 }), RQ({ emp_id: 'Y02', name: '丙員', date: '2026-11-05', hours: 2 }),
     RQ({ emp_id: 'Y02', name: '丙員', kind: 'leave', leave_type: '補休', date: '2026-11-10', hours: 4.25 })], leave: [LV('2026-11-10', '丙員', '補休', 4.25)], roster: [] } } });

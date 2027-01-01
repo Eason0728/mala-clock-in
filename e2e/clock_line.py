@@ -157,7 +157,7 @@ def pick_time(p, nth, hm):
 
 
 def phase_trip_place(ctx):
-    """出差地點跟單位不同時提醒（2026-12-15）：2026-12-12 一位總部同仁出差地點選台中美村、單位停在預設的金山，單子進了金山。
+    """出差地點跟單位不同時提醒（2026-12-15）：實際遇過出差地點選了 A 店、單位停在預設的 B 店，單子進了 B 店。
     U91＝光復原單位＋金山／美村／墨竹亭光復三個支援帳號；U92＝光復原單位＋金山支援（沒綁美村）；U78＝只綁金山（phase_hqjoin 也用 U78，這裡重建同一列）。
     ①單位≠地點：地點欄下一行黃字（單位或地點一改就重算、選「其他」消失）②單位是支援店 → 送出跳提醒框：改送／照樣送／取消三條路店別都正確
     ③沒綁地點那家或兩家光復都綁 → 只有「照樣送／取消」④單位是原單位 → 只有黃字不跳框⑤相符、其他、只綁一家 → 畫面與送出跟以前一樣
@@ -751,7 +751,7 @@ def main():
             c = calls(p)
             ok('位置變了：沒有送出打卡，改問新那家店（金山）', not any(x['action'] == 'liff_punch' for x in c) and any(x['url'].endswith('/api/mztjs') for x in c), c)
             gctx.close()
-            # 10. 讀取自動重試（2026-10-09 央廚同仁開頁「連線失敗」）
+            # 10. 讀取自動重試（實際遇過開頁「連線失敗」）
             p = open_page(ctx, url(hq, extra='&retry_ms=50'), "window.__fake.liff_status = ['abort', {ok:false, error:'server_error'}, 'real']")
             p.wait_for_function('document.getElementById("who").textContent === "測試一"', timeout=15000)
             ok('讀取：斷線、server_error 各一次後第 3 次成功', sum(1 for x in calls(p) if x['action'] == 'liff_status') == 3, calls(p))

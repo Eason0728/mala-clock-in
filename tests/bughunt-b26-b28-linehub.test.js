@@ -41,7 +41,7 @@ console.log('════ B26：鏡像過來的列不重複算 ════');
 }
 
 {
-  // 獨立審查補：本人在央廚綁的是另一個工號（舊的 HQ-01 那列已離職、沒綁）→ 抄到總部的 HQ-01 列要照算，不能兩邊都落空
+  // 獨立審查補：本人在央廚綁的是另一個工號（舊的總部那列已離職、沒綁）→ 抄到總部的那一列要照算，不能兩邊都落空
   const w = buildWorld({ now: H.T('2026-11-10T09:30:00'),
     rosters: { hq: [R({ emp_id: 'HQ-01', name: '測試總', key: 'Khq', line_user_id: 'U3' })],
                cf: [R({ emp_id: 'HQ-01', name: '測試總', key: 'Kcf', active: 'FALSE' }), R({ emp_id: 'CF07', name: '測試總', key: 'Kcf7', line_user_id: 'U3' })] },

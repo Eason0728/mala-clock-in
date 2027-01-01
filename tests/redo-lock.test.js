@@ -53,7 +53,7 @@ const XROW = (no, pay, acct, id, o) => Object.assign({ emp_no: no, pay_store: pa
 const AP = (date, emp_id, periods, h, at, o) => Object.assign({ date, emp_id, name: '', periods, approved_hours: h, status_text: '正常', manager_name: '值班主管', entered_at: at, mirror_src: '' }, o);
 const RQ = (id, emp, date, kind, start, end, h, dec, o) => Object.assign({ id, emp_id: emp, name: '', kind, date, leave_type: kind === 'trip' ? '出差' : '', start, end, hours: h, status: 'approved', decided_at: dec, voided_at: '' }, o);
 
-/** 美村計薪：代號甲＝美村 MC01（主檔 MZTMC01，去掉 emp_prefix MZTMC 後是 01→1）＋總部 HQ-16（打卡對照 DZY100）。ym＝'2026-12' 或 '2026-11'（日期整組換月）。 */
+/** 美村計薪：代號甲＝美村 MC01（主檔工號帶 emp_prefix MZTMC，去掉後是 01→1）＋總部帳號（打卡對照 DZY100）。ym＝'2026-12' 或 '2026-11'（日期整組換月）。 */
 function scene(ym, over) {
   over = over || {};
   const M = ym.slice(5, 7), d = (dd) => ym + '-' + dd, at = (dd, hm) => ym + '-' + dd + 'T' + hm + ':00+08:00';
@@ -198,7 +198,7 @@ console.log('\n══ ②-2 只看本次計薪實際採計時數的帳號（Code
     c['ck-js'].requests = [RQ('rq-js-4', 'JS01', d('04'), 'ot', '21:00', '21:15', 0.25, at('06', '19:38'))];
     if (extra) extra(c, d, at);
   };
-  // 本店那列寫主檔工號 MZTMC01：跨店支援自動帶入（paySupportAutoCore_）認本店人是比主檔工號，不去 emp_prefix
+  // 本店那列寫主檔工號：跨店支援自動帶入（paySupportAutoCore_）認本店人是比主檔工號，不去 emp_prefix
   const base = [XROW('DZY100', 'MZTMC', 'MZTMC', 'MZTMC01'), XROW('DZY101', 'MZTMC', 'MZTMC', 'MZTMC02')];
   const run = (xm, clk, inputs, hook) => {
     const sc = scene('2026-12', { xmap: base.concat(xm), clock: clk });

@@ -37,7 +37,7 @@ const run = (sb, expr) => J(vm.runInContext(expr, sb));
 const STORES = [{ code: 'HQ', clock_ss_id: 'ss-hq' }, { code: 'CF', clock_ss_id: 'ss-cf' }, { code: 'SSLGF', clock_ss_id: '' }];
 const D = '2026-11-30', D2 = '2026-11-20';
 const req = (o) => Object.assign({ id: 'r' + Math.random().toString(36).slice(2, 8), kind: 'ot', status: 'approved', date: D, hours: 2, emp_id: '', name: '' }, o);
-// 總部打卡表：甲（HQ-01）的核定是從央廚鏡像來的（mirror_src=CF）；乙（HQ-02）是總部自己打卡的同仁
+// 總部打卡表：甲的核定是從央廚鏡像來的（mirror_src=CF）；乙是總部自己打卡的同仁
 const HQ_APPR = [
   { date: D, emp_id: 'HQ-01', name: '代號甲', hours: 10, mirror_src: 'CF' },
   { date: D2, emp_id: 'HQ-01', name: '代號甲', hours: 8, mirror_src: 'CF' },
