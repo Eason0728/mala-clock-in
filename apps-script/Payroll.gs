@@ -12422,7 +12422,17 @@ function handlePayrollAnnualLeft(body) {
     const a = info[e];
     annual[e] = a ? { left_days: Math.round(a.left_h / 8 * 10) / 10, left_h: a.left_h, days: a.days, used_h: a.used_h, pe: a.pe } : null;
   });
-  return { ok: true, store: st, ym: ym, annual: annual };
+  // 請假分頁讀失敗時 payAnnualInfo 照樣回數字（已用當 0、剩餘虛高）：payClockRead 有記下，帶 read_bad 讓薪資頁標「讀取失敗」
+  // 哪一家讀失敗只給本來就查得到那家的呼叫者（同一支 payLeaveAuth_，判斷出錯也當查不到）；其餘合併成一筆 clockerr|*|leave，排最後、不含店碼
+  const readBad = [];
+  var hidden = false;
+  Object.keys(PAY_SF_READ_BAD).filter(function (k) { return k.startsWith('clockerr|') && k.endsWith('|leave'); }).forEach(function (k) {
+    var denied = true;
+    try { denied = payLeaveAuth_(body, k.slice('clockerr|'.length, -'|leave'.length)); } catch (err) { /* 判斷不了就不給店碼 */ }
+    if (denied) hidden = true; else readBad.push(k);
+  });
+  if (hidden) readBad.push('clockerr|*|leave');
+  return Object.assign({ ok: true, store: st, ym: ym, annual: annual }, readBad.length ? { read_bad: readBad } : {});
 }
 
 /** {action:'payroll_annual_from', mgr_key|admin_key, store, emp_id} → {ok, annual_from}（1113 紅燈 d3）：
