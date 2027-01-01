@@ -1674,12 +1674,12 @@ async function saveAtt(){
   else if(ym()>=XSUP_FROM){ const t={}; Object.keys(sendAtt||{}).forEach(k=>{ if(attSendable(sendAtt[k])) t[k]=sendAtt[k]; }); sendAtt=t; }
   const wm=ym(), cu=customOn()?customBody():null;   // 自訂加薪／扣款另外送：每個人每一邊的值＋指紋，有沒有改由後端判
   const wk=STORE+'|'+ym(); writeFence(wk);   // 寫入柵欄（送出時）：寫入前發出的月資料讀取回來不套用（2026-11-23）
+  Object.keys(sendAtt).forEach(id=>{ if(!ATT0[id]) ATT0[id]={}; });   // 送出去的人記進 ATT0（{}＝跟沒有一樣，不影響哪幾格算改過）：回應沒回來時後端可能已寫入，之後清空也要送（attNoBlankLeft）
   const r=await wpost('payroll_input_set',Object.assign(fw?{ym:ym(),inputs:sendAtt,att_fmt:2,att_ver:ATT_VER,att_save:1}:{ym:ym(),inputs:sendAtt,att_save:1},cu?{custom:cu,inputs:attStrip(sendAtt),att_fmt:2,att_ver:CUST_VER}:{}));   // att_save：這是「儲存」不是整月清除（inputs 空的也算）
   if(cu&&r.error==='att_ver_bad') customConflict(wk);   // 後端已經不是這一版（退回舊版）：它整包拒收、一格沒寫；這張表單不能再用
   if(!r.ok){attBtnIdle(b);if(cu&&(r.error==='att_conflict'||r.error==='page_old')) customConflict(wk);toast('儲存失敗：'+(r.message||r.error||''),true);return}
   writeFence(wk);   // 寫入柵欄（成功時）   // 沒存成：編輯還在，圓點跟著回來（2026-11-23）
   if(fw&&STORE+'|'+ym()===wk){ attAfterSave(sendAtt,r.att_ver); if(!cu) renderAtt(); ATT_DIRTY=false; }   // 畫面標示跟著存好的內容（哪幾格是手填）；試算表已是正本→存後重算送 {}（CALC_INPUTS），沒手填的格子用最新打卡、不拿畫面上開頁時的值蓋掉（外部審查第一輪觀察 2）
-  if(!fw&&STORE+'|'+ym()===wk) Object.keys(sendAtt).forEach(id=>{ if(!ATT0[id]) ATT0[id]=attClone(sendAtt[id]); });   // 舊格式：存好的人記進 ATT0（後端已有他的列，之後改回空白也要送，attNoBlankLeft）
   let late=[];
   if(cu&&STORE+'|'+ym()===wk){   // 自訂加薪／扣款：一律照後端存完重讀的值與新指紋重畫，不留存檔前的畫面；等回應時又改的那幾格沒存到，要講
     late=customLate(cu); customApply(r);
