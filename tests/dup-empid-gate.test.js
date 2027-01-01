@@ -134,6 +134,53 @@ sec('每日重算：列出那家店失敗，不寫草稿', () => {
   const before = s.snap(), r = J(s.call('payAsOfRun_', false));
   eq([r.done, r.fails.length, /重複|同一個員工編號/.test(r.fails[0] || ''), s.snap() === before], [[], 1, true, true], '失敗名單有這家店、說是編號重複、一格不寫');
   eq(J(s.__NOTE).length, 1, '通知匣有一則');
+  eq(/該店加班時數暫用上次成功的數字/.test(J(s.__NOTE)[0] || ''), true, '通知有說加班時數暫用上次成功的數字');
+});
+
+/* ══ 加班月表 ot_month（打卡端 Rest.gs 靠它擋加班上限）：試算失敗的店沿用舊列 ══ */
+sec('加班月表：A 店兩列同編號算不出來 → A 店的人沿用舊值、B 店的人是新值', () => {
+  const B = 'CF', P1 = '測試甲', P2 = '測試乙', BOTH = '測試丙';
+  const row = (store, id, name) => pt({ emp_id: id, name, store, hire_date: '2026-03-01' });
+  const days = (id, name, to, h) => ap(id, name, MAR, R(1, to), h);
+  const master = [row(ST, 'X', P1), row(B, 'Y', P2), row(ST, 'Z', BOTH), row(B, 'Z', BOTH)];
+  const store = [ST, B].map((code) => ({ code, name: '店' + code + '（虛構）', clock_ss_id: 'x' + code, emp_prefix: '', active: 'true' }));
+  const s = env(master, MAR, { today: '2027-03-10', data: { store }, clock: { approved: days('X', P1, 5, 10).concat(days('Z', BOTH, 4, 10)) } });
+  s.__CLOCK[B] = { roster: [], approved: days('Y', P2, 3, 10).concat(days('Z', BOTH, 2, 10)), events: [], leave: [], requests: [] };
+  /* 記憶體版 ot_month：一家店一張 */
+  s.__OT = {};
+  vm.runInContext(`payClockSS=function(code){ var t=__OT[code]=__OT[code]||[]; var sh={ getLastRow:function(){var n=t.length; while(n&&t[n-1].every(function(v){return v==='';}))n--; return n;}, getLastColumn:function(){return t.length?7:0;},
+    getMaxRows:function(){return 1000;}, insertRowsAfter:function(){}, getRange:function(r,c,h,w){ return { setNumberFormat:function(){},
+      getValues:function(){ return t.slice(r-1,r-1+h).map(function(x){return x.slice(c-1,c-1+w);}); },
+      setValues:function(v){ v.forEach(function(x,i){ t[r-1+i]=x.slice(); }); } }; } }; return { getSheetByName:function(){return sh;} }; };`, s);
+  const sheet = (code) => { const m = {}; J(s.__OT[code]).slice(1).forEach((r) => { if (r[0]) m[r[0]] = r; }); return m; };
+  const h = (code, nm) => Number((sheet(code)[nm] || [])[1]);
+  const first = J(s.call('payOtMonthSync_'));
+  const old = sheet(ST);
+  eq([first.errors, h(ST, P1) > 0, h(ST, P2) > 0, h(ST, BOTH) > 0], [[], true, true, true], '第一次都算得出來，三個人都有加班時數');
+  /* 隔天：A 店多一列同編號；B 店的人又多兩天加班；表上另有一列不在任何失敗店主檔的舊姓名 */
+  s.__TODAY = '2027-03-11';
+  s.__NOW = Date.parse('2027-03-11T09:00:00+08:00');
+  s.__DATA.master.push(J(row(ST, 'X', '測試丁')));
+  s.__CLOCK[B].approved = days('Y', P2, 5, 10).concat(days('Z', BOTH, 2, 10));
+  [ST, B].forEach((code) => { const t = s.__OT[code]; t.push(vm.runInContext('Array.of', s)('路人', '9', 'FALSE', '2027-03-10', 'x', t[1][5], t[1][6])); });
+  const second = J(s.call('payOtMonthSync_'));
+  eq([second.errors, second.write_errors], [[ST], []], 'A 店列在 errors');
+  [ST, B].forEach((code) => {
+    eq(sheet(code)[P1], old[P1], code + ' 表：A 店的人整列是上次成功的舊值（時數、日期）');
+    eq([h(code, P2) > Number(old[P2][1]), sheet(code)[P2][3]], [true, '2027-03-11'], code + ' 表：B 店的人是新值');
+    eq([h(code, BOTH), sheet(code)[BOTH][3]], [Number(old[BOTH][1]), '2027-03-11'], code + ' 表：兩家都有主檔的人，時數不會因為 A 店算不出來而變少');
+    eq('路人' in sheet(code), false, code + ' 表：不是失敗店的舊列照舊清掉');
+  });
+  /* 換到下一期：上一期的數字不帶過來 */
+  s.__TODAY = '2027-03-21';
+  s.__NOW = Date.parse('2027-03-21T09:00:00+08:00');
+  const third = J(s.call('payOtMonthSync_'));
+  eq([third.errors, P1 in sheet(ST)], [[ST], false], '新的 28 天週期：上一期的舊列不沿用');
+  /* 通知字 */
+  s.__TODAY = '2027-03-11';
+  vm.runInContext('__NOTE=[]; payInboxNotify_=function(a,b){__NOTE.push(b);}; payRestOverRun_=function(){};', s);
+  s.call('payRestOverDaily');
+  eq([J(s.__NOTE).length, /該店加班時數暫用上次成功的數字/.test(J(s.__NOTE)[0] || '')], [1, true], '月加班同步失敗的通知有說暫用上次成功的數字');
 });
 
 /* ══ 給新工號：整條走完 ══ */

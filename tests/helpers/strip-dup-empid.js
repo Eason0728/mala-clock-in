@@ -95,6 +95,39 @@ const PAIRS = [
   ["  if (!master.length) return { ok: false, error: 'NO_DATA', message: st + ' 沒有在職同仁主檔' };\n" +
     "  if (payDupEmp_(master).length) return { ok: false, error: 'NO_DATA', message: st + ' 薪資主檔有重複的員工編號，改好之前不估算' };   // 損益端收到非 ok 會改用比例推估\n",
    "  if (!master.length) return { ok: false, error: 'NO_DATA', message: st + ' 沒有在職同仁主檔' };\n"],
+  // 加班月表：試算失敗的店沿用舊數字（payOtCarry_）＋通知多一句
+  ["/** 加班月表：有店試算失敗時（例：名單兩列同編號），那些人沿用分頁上同一週期的舊數字；不然他從表上消失，打卡端就不擋了（2027-01-02）。\n" +
+    " *  rows＝這次算出來的（第 0 列表頭）、before＝分頁舊內容、keep＝{失敗店主檔姓名去空白:true}、start＝這一期起日。\n" +
+    " *  這次沒有他的列＝舊列照抄（日期留上次成功那天，打卡端就不會把舊的「休息日」當今天的）；有（別家店算出一部分）＝時數取大的。 */\n" +
+    "function payOtCarry_(rows, before, keep, start) {\n" +
+    "  const out = rows.slice(), at = Object.create(null);\n" +
+    "  out.forEach(function (r, i) { if (i) at[r[0]] = i; });\n" +
+    "  (before || []).slice(1).forEach(function (r) {\n" +
+    "    const nm = String(r[0] || '');\n" +
+    "    if (!keep[nm] || normCellDate(r[5]) !== start) return;\n" +
+    "    const i = at[nm];\n" +
+    "    if (i === undefined) { at[nm] = out.length; out.push(r.slice(0, 7)); }\n" +
+    "    else if (payNum(r[1]) > payNum(out[i][1])) out[i] = [nm, r[1]].concat(out[i].slice(2));\n" +
+    "  });\n" +
+    "  return out;\n" +
+    "}\n", ""],
+  ["  const keep = Object.create(null);   // 試算失敗的店的人（主檔姓名）：下面沿用分頁上的舊數字（payOtCarry_）\n" +
+    "  if (errors.length) payRead('master').forEach(function (m) { if (errors.indexOf(payStore(m.store)) >= 0) keep[String(m.name || '').replace(/\\s/g, '')] = true; });\n", ""],
+  ["      const nc = Math.max(7, lastC);\n" +
+    "      const before = last && lastC ? sh.getRange(1, 1, last, nc).getValues() : [];   // 先留舊內容再設格式（設 '@' 會改變日期格讀回的樣子）\n" +
+    "      const put = errors.length ? payOtCarry_(rows, before, keep, range.start) : rows;\n" +
+    "      const h = Math.max(last, put.length);\n" +
+    "      payEnsureRows_(sh, h);\n" +
+    "      sh.getRange(1, 1, put.length, 7).setNumberFormat('@');\n" +
+    "      paySafePut_(sh, 1, nc, h, put.map(function (x) { return x.map(String); }), before, 'ot_month（' + String(s.code) + '）');\n",
+   "      const nc = Math.max(7, lastC), h = Math.max(last, rows.length);\n" +
+    "      payEnsureRows_(sh, h);\n" +
+    "      const before = last && lastC ? sh.getRange(1, 1, last, nc).getValues() : [];   // 先留舊內容再設格式（設 '@' 會改變日期格讀回的樣子）\n" +
+    "      sh.getRange(1, 1, rows.length, 7).setNumberFormat('@');\n" +
+    "      paySafePut_(sh, 1, nc, h, rows.map(function (x) { return x.map(String); }), before, 'ot_month（' + String(s.code) + '）');\n"],
+  ["const why = ((r && (r.message || r.error)) || 'calc_failed') + (r && r.error === 'master_dup_emp' && t.ym === today.slice(0, 7) ? '。該店加班時數暫用上次成功的數字' : '');",
+   "const why = (r && (r.message || r.error)) || 'calc_failed';"],
+  ["r.write_errors.join('、') + (r.errors.length ? '。該店加班時數暫用上次成功的數字' : ''), ", "r.write_errors.join('、'), "],
 ];
 module.exports = function stripDupEmpid(src) {
   let s = String(src);

@@ -7805,6 +7805,21 @@ function payPeriodRange_(date) {
   const iso = function (ms) { return new Date(ms).toISOString().slice(0, 10); };
   return { start: iso(base + n * 28 * day), end: iso(base + (n * 28 + 27) * day) };
 }
+/** 加班月表：有店試算失敗時（例：名單兩列同編號），那些人沿用分頁上同一週期的舊數字；不然他從表上消失，打卡端就不擋了（2027-01-02）。
+ *  rows＝這次算出來的（第 0 列表頭）、before＝分頁舊內容、keep＝{失敗店主檔姓名去空白:true}、start＝這一期起日。
+ *  這次沒有他的列＝舊列照抄（日期留上次成功那天，打卡端就不會把舊的「休息日」當今天的）；有（別家店算出一部分）＝時數取大的。 */
+function payOtCarry_(rows, before, keep, start) {
+  const out = rows.slice(), at = Object.create(null);
+  out.forEach(function (r, i) { if (i) at[r[0]] = i; });
+  (before || []).slice(1).forEach(function (r) {
+    const nm = String(r[0] || '');
+    if (!keep[nm] || normCellDate(r[5]) !== start) return;
+    const i = at[nm];
+    if (i === undefined) { at[nm] = out.length; out.push(r.slice(0, 7)); }
+    else if (payNum(r[1]) > payNum(out[i][1])) out[i] = [nm, r[1]].concat(out[i].slice(2));
+  });
+  return out;
+}
 /** 把每個人這一期（28 天）的加班時數與今天是不是休息日寫進各店 ot_month 分頁，給打卡端（Rest.gs）判斷 36／46 小時（4-15、4-17）。
  *  時數＝主管已核定到目前為止；每天 09:00 跟著超時檢查跑一次。某家算不出來就略過並記錯。姓名跨店相加（5-8）。 */
 function payOtMonthSync_() {
@@ -7837,6 +7852,8 @@ function payOtMonthSync_() {
     return [nm, by[nm].h, (by[nm].rest && !by[nm].work) ? 'TRUE' : 'FALSE', today, stamp, range.start, range.end];
   }));
   const writeErrors = [];
+  const keep = Object.create(null);   // 試算失敗的店的人（主檔姓名）：下面沿用分頁上的舊數字（payOtCarry_）
+  if (errors.length) payRead('master').forEach(function (m) { if (errors.indexOf(payStore(m.store)) >= 0) keep[String(m.name || '').replace(/\s/g, '')] = true; });
   stores.forEach(function (s) {
     try {
       const ss = payClockSS(s.code);
@@ -7846,11 +7863,13 @@ function payOtMonthSync_() {
          現在跟 payReplaceAll 同一套（paySafePut_）：一次寫完「表頭＋新列＋要清掉的舊格（補空字串）」，失敗就寫回舊內容、記進 write_errors。
          清的範圍照舊是整張有內容的地方（列、欄都取舊的與新的較大者），文字格式照舊只設在表頭＋新列的 7 欄。 */
       const last = sh.getLastRow(), lastC = sh.getLastColumn();
-      const nc = Math.max(7, lastC), h = Math.max(last, rows.length);
-      payEnsureRows_(sh, h);
+      const nc = Math.max(7, lastC);
       const before = last && lastC ? sh.getRange(1, 1, last, nc).getValues() : [];   // 先留舊內容再設格式（設 '@' 會改變日期格讀回的樣子）
-      sh.getRange(1, 1, rows.length, 7).setNumberFormat('@');
-      paySafePut_(sh, 1, nc, h, rows.map(function (x) { return x.map(String); }), before, 'ot_month（' + String(s.code) + '）');
+      const put = errors.length ? payOtCarry_(rows, before, keep, range.start) : rows;
+      const h = Math.max(last, put.length);
+      payEnsureRows_(sh, h);
+      sh.getRange(1, 1, put.length, 7).setNumberFormat('@');
+      paySafePut_(sh, 1, nc, h, put.map(function (x) { return x.map(String); }), before, 'ot_month（' + String(s.code) + '）');
     } catch (e) { writeErrors.push(String(s.code)); Logger.log('ot_month 寫不進去 ' + s.code + '：' + e); }
   });
   return { ok: true, date: today, stores: stores.length, people: rows.length - 1, errors: errors, write_errors: writeErrors,
@@ -9529,7 +9548,7 @@ function payAsOfRun_(cont) {
     if (Date.now() - t0 > PAY_ASOF_BUDGET_MS_) { left.push(t.k); return; }
     try {
       const r = handlePayrollCalc({ admin_key: CONFIG.ADMIN_KEY, ym: t.ym, store: t.st });
-      if (!r || !r.ok) { if (!r || r.error !== 'locked') { const why = (r && (r.message || r.error)) || 'calc_failed'; fails.push(t.k + '：' + why); errNow[t.k] = String(why); } }
+      if (!r || !r.ok) { if (!r || r.error !== 'locked') { const why = ((r && (r.message || r.error)) || 'calc_failed') + (r && r.error === 'master_dup_emp' && t.ym === today.slice(0, 7) ? '。該店加班時數暫用上次成功的數字' : ''); fails.push(t.k + '：' + why); errNow[t.k] = String(why); } }
       else done.push(t.k);
     } catch (err) { fails.push(t.k + '：' + err); errNow[t.k] = String(err); }
   });
@@ -10932,7 +10951,7 @@ function payRestOverDaily() {
   payRestOverRun_(payYesterday_());
   try {
     const r = payOtMonthSync_();
-    if (r.errors.length || r.write_errors.length) payInboxNotify_('月加班同步有店失敗', '算不出來：' + r.errors.join('、') + '；寫不進去：' + r.write_errors.join('、'), 'otmonth-fail-' + r.date, '超時檢查', 'otmonth');
+    if (r.errors.length || r.write_errors.length) payInboxNotify_('月加班同步有店失敗', '算不出來：' + r.errors.join('、') + '；寫不進去：' + r.write_errors.join('、') + (r.errors.length ? '。該店加班時數暫用上次成功的數字' : ''), 'otmonth-fail-' + r.date, '超時檢查', 'otmonth');
   } catch (e) { payInboxNotify_('月加班同步失敗', String(e), 'otmonth-fail-' + payYesterday_(), '超時檢查', 'otmonth'); }
 }
 /** 實際檢查＋通知（date 可指定，給手動補跑）。任何一步失敗都不拋例外。 */
