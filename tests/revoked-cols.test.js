@@ -483,6 +483,7 @@ console.log('\n══ 六、舊資料清理：會丟值的那一天略過、列�
     [true, [{ key: D + '|E01', reason: '假別登記第 5 欄沒有欄名卻有內容，為避免資料遺失先不處理，請通知資訊部', error: 'revoke_failed' }], ['2026-11-21|E01'], [D]]);
 }
 
+let partCases = [];      // 十二節的全部入口，十三節的記號讀取拋錯也用
 console.log('\n══ 十二、部分失敗記號：做到一半之後，自動重送與手動重按一律不寫 ══');
 {
   const crypto = require('crypto');
@@ -516,6 +517,7 @@ console.log('\n══ 十二、部分失敗記號：做到一半之後，自動�
     ['ft8_revoke', ft8World, (m) => post(m, { action: 'ft8_revoke', admin_key: 'ADM', items: [{ emp_id: 'E01', date: '2026-11-02' }], apply: true }), '2026-11-02',
       (r) => r.ok === true && r.moved === 1, (r) => blocked(r) && r.partial.length === 1 && r.partial[0].date === '2026-11-02'],
   ];
+  partCases = CASES;
   CASES.forEach(([label, mk, act, date, ok, isBlocked]) => {
     const tag = 'part/' + label;
     const m = mk(SHAPES.less2), ref = mk(SHAPES.less2);
@@ -560,8 +562,8 @@ console.log('\n══ 十二、部分失敗記號：做到一半之後，自動�
       const r1 = post(m, sign(m, body));
       const key = pk(m, D, 'E01');
       const val = JSON.parse(propsOf(m).getProperty(key) || '{}');
-      check(tag + '/mark', from + '（刪 ' + nm + ' 生效又丟例外）：回部分失敗、記下人日（值只有時間與入口名）',
-        [first(r1), marks(m), Object.keys(val).sort(), val.from, val.at], [true, [key, 'REVPART_ANY'].sort(), ['at', 'from'], from, '2026-11-28T10:00:00+08:00'], JSON.stringify(r1));
+      check(tag + '/mark', from + '（刪 ' + nm + ' 生效又丟例外）：回部分失敗、記下人日（值只有時間、入口名、姓名指紋）',
+        [first(r1), marks(m), Object.keys(val).sort(), val.from, val.at, JSON.stringify(val).indexOf('測試甲') < 0], [true, [key, 'REVPART_ANY'].sort(), ['at', 'from', 'lv'], from, '2026-11-28T10:00:00+08:00', true], JSON.stringify(r1));
       const before = snap(m), got = [];
       for (let k = 0; k < 3; k++) {
         m.sb.CacheService.getScriptCache().remove('dwb:' + body.action + ':wb-part-0001');      // 暫存過期後的重送（ok:false 的本來就不留）
@@ -729,7 +731,7 @@ console.log('\n══ 十三、部分失敗記號的四個漏洞（2027-01-02 �
     check('key/enc', '記號鍵＝日期＋英數；清單解回原工號並附原始鍵',
       [marks(m).filter((k) => k !== 'REVPART_ANY').every((k) => /^REVPART_2026-11-20_[0-9a-z]*$/.test(k)), (l.items || []).map((x) => x.emp_id).sort(), (l.items || []).every((x) => marks(m).indexOf(x.prop) >= 0)],
       [true, emps.slice().sort(), true], JSON.stringify(l));
-    check('key/exact', '不 trim、不拆字：E01、E 、E|0 都沒有記號', ['E01', 'E', 'E|0', ' E01'].map((e) => m.sb.reqPartBlocked_(D, e)), [false, false, false, false]);
+    check('key/exact', '不 trim、不拆字：E01、E 、E|0 都沒有記號', ['E01', 'E', 'E|0', ' E01'].map((e) => !!m.sb.reqPartBlocked_(D, e)), [false, false, false, false]);
   }
   {
     /* 解不開的鍵照原樣列、照原始鍵清；還有個別記號時不拿掉總記號 */
@@ -815,6 +817,118 @@ console.log('\n══ 十三、部分失敗記號的四個漏洞（2027-01-02 �
       const r = approve(m, emp, [{ type: '事假', hours: 4 }]);
       check('b4/free/' + marked + '→' + emp, label + ' → 不誤擋、假別照常改寫', [r.ok, lv(m)], [true, [[D, '測試乙', '事假', 4]]], JSON.stringify(r));
     });
+  }
+
+  /* ── 系統重算、少刷回填：有記號的人日不追加核定列 ── */
+  const countReads = (m) => { const reads = [], ps0 = m.sb.PropertiesService.getScriptProperties;
+    m.sb.PropertiesService = { getScriptProperties: () => { const p = ps0(); return Object.assign({}, p, { getProperty: (k) => { if (String(k).indexOf('REVPART') === 0) reads.push(k); return p.getProperty(k); } }); } };
+    return reads; };
+  const rowsOf = (m, emp) => m.self.sh.approved.values.slice(1).filter((r) => r[0] === D && r[1] === emp).length;
+  [['recheck', { action: 'recheck_approvals', admin_key: 'ADM' }, { status_text: '第一段下班無打卡' }, '10:00', '13:00'],
+    ['backfill', { action: 'backfill_missing_groups', admin_key: 'ADM', from: D, to: D, apply: true }, { periods: '09:00-12:00,13:00-18:00', approved_hours: 8 }, '09:00', '18:00'],
+  ].forEach(([nm, body, rec, tin, tout]) => {
+    const mk = () => {
+      const ev = []; ['E01', 'E02'].forEach((e) => ev.push([D + 'T' + tin + ':00', e, 'in'], [D + 'T' + tout + ':00', e, 'out']));
+      const m = world({}, ev); const x = Object.assign({ dup_ignore: '' }, rec);
+      seed(m, SHAPES.aligned, [apRec(D, 'E01', '測試甲', x), apRec(D, 'E02', '測試乙', x)], []); return m;
+    };
+    const m = mk(); setMark(m, D, 'E01');
+    const r = post(m, body), sk = (r.skipped || []).filter((s) => s.error === 'revoke_partial');
+    check(nm + '/skip', nm + '：有記號的人日不追加、記一筆略過；沒記號的照算', [r.ok, r.fixed, rowsOf(m, 'E01'), rowsOf(m, 'E02'), sk.map((s) => [s.date, s.emp_id, s.reason])],
+      [true, 1, 1, 2, [[D, 'E01', MSG]]], JSON.stringify(r));
+    const n = mk(), reads = countReads(n), rn = post(n, body);
+    check(nm + '/reads', nm + '：沒有任何記號＝照舊兩筆都寫、整趟只讀一次總記號', [rn.fixed, rowsOf(n, 'E01'), rowsOf(n, 'E02'), reads], [2, 2, 2, ['REVPART_ANY']], JSON.stringify(rn));
+  });
+
+  /* ── 記號帶姓名指紋：名冊之後加同名者、有記號者改名都擋得到 ── */
+  const failVoid = (roster, leaves) => {      // E02（測試乙的假別歸屬人）作廢時刪列生效又丟例外＝真的留下記號
+    const m = make({ now: T('2026-11-28T10:00:00'), props: { REQ_BIND_FROM: 'off' }, self: { roster: J(roster || NAMES), events: [], approved: [], leave: [] } });
+    seed(m, SHAPES.aligned, [apRec(D, 'E02', '測試乙')], leaves || [lvRec(D, '測試乙', '事假', 1)]);
+    addReq(m, { id: 'V2', emp_id: 'E02', name: '測試乙', date: D, status: 'approved' });
+    boomDelete(m.self.sh.approved);
+    const r = post(m, { action: 'mgr_req_void', mgr_key: 'MK', id: 'V2', reason: '改單' });
+    return { m, r };
+  };
+  const addPerson = (m, emp, name) => { const h = m.self.sh.roster.values[0]; m.self.sh.roster.values.push(h.map((k) => ({ emp_id: emp, name, key: 'K-' + emp, active: 'TRUE' }[k] || ''))); };
+  const rename = (m, emp, name) => { const v = m.self.sh.roster.values, h = v[0]; v.forEach((row) => { if (row[h.indexOf('emp_id')] === emp) row[h.indexOf('name')] = name; }); };
+  {
+    const { m, r } = failVoid(), val = propsOf(m).getProperty(pk(m, D, 'E02'));
+    check('fp/value', '記號值帶姓名指紋（不存姓名）', [r.error, /^[0-9a-f]{64}$/.test(JSON.parse(val).lv || ''), val.indexOf('測試乙') < 0], ['revoke_partial', true, true], val);
+    addPerson(m, 'E03', '測試乙');
+    const s = snap(m), a = approve(m, 'E03', [{ type: '事假', hours: 4 }]), b = approve(m, 'E03', []);
+    check('fp/added', '有記號後名冊新增同名者：改寫、刪除那個姓名的假別都擋', [blocked(a), blocked(b), snap(m) === s], [true, true, true], JSON.stringify([a, b]));
+    addReq(m, { id: 'V3', emp_id: 'E03', name: '測試乙', date: D, status: 'approved' });
+    const s2 = snap(m), c = post(m, { action: 'mgr_req_void', mgr_key: 'MK', id: 'V3', reason: '改單' });
+    check('fp/added-void', '新增的同名者作廢（會搬走那個姓名的假別）→ 擋、逐格不變', [blocked(c), snap(m) === s2], [true, true], JSON.stringify(c));
+  }
+  {
+    const { m } = failVoid();
+    rename(m, 'E02', '測試丙');
+    const s = snap(m), a = approve(m, 'E01', [{ type: '事假', hours: 4 }]), b = approve(m, 'E01', []);
+    check('fp/renamed', '有記號的人改名後，舊同名者核定會動到那些假別 → 擋、逐格不變', [blocked(a), blocked(b), snap(m) === s], [true, true, true], JSON.stringify([a, b]));
+  }
+  {
+    const { m } = failVoid(NAMES.concat([{ emp_id: 'E05', name: '測試丁', key: 'K5', active: 'TRUE' }]), [lvRec(D, '測試乙', '事假', 1), lvRec(D, '測試丁', '事假', 2)]);
+    const a = approve(m, 'E05', [{ type: '事假', hours: 4 }]);
+    check('fp/other-name', '不同名的人（有假別可改寫）不誤擋', [a.ok, lv(m).filter((x) => x[1] === '測試丁')], [true, [[D, '測試丁', '事假', 4]]], JSON.stringify(a));
+  }
+  {
+    const { m } = failVoid();
+    m.self.sh.leave.values.length = 1;      // 那天沒有任何假別列
+    const a = approve(m, 'E01', []);
+    check('fp/no-leave', '同名但這次不會動到任何假別列 → 不誤擋', [a.ok, rowsOf(m, 'E01')], [true, 1], JSON.stringify(a));
+  }
+
+  /* ── 記號讀取拋錯：一律擋、回忙線，不寫 ── */
+  const THROWS = { all: () => true, any: (k) => k === 'REVPART_ANY', one: (k) => k !== 'REVPART_ANY' };
+  /* list＝逐筆讀得到、整份列（getProperties）讀不到：從讀過記號之後才丟（之前的整份讀是別的設定用的） */
+  const breakReads = (m, mode) => { const ps0 = m.sb.PropertiesService.getScriptProperties; let seen = false;
+    m.sb.PropertiesService = { getScriptProperties: () => { const p = ps0(); return Object.assign({}, p, {
+      getProperty: (k) => { if (String(k).indexOf('REVPART') === 0) { seen = true; if (THROWS[mode] && THROWS[mode](k)) throw new Error('屬性讀取失敗'); } return p.getProperty(k); },
+      getProperties: () => { if (mode === 'list' && seen) throw new Error('屬性讀取失敗'); return p.getProperties(); } }); } }; };
+  const attachWorld = () => { const m = world(); addReq(m, { id: 'L1', kind: 'leave', leave_type: '病假', hours: 3, date: D, status: 'pending' }); return m; };
+  const ATT = (m) => J(m.sb.handleReqAttach_({ id: 'L1', attach_id: 'ATTACH_ID_0001' }, who(m)));
+  const MORE = [
+    ['本人取消', () => ENTRIES.reopen.mk(SHAPES.less2), (m) => J(m.sb.handleReqCancel_({ id: 'R1' }, who(m))), D],
+    ['主管退回', () => ENTRIES.reopen.mk(SHAPES.less2), (m) => post(m, { action: 'mgr_req_decide', mgr_key: 'MK', id: 'R1', decision: 'reject', reason: '不行' }), D],
+    ['補附證明', attachWorld, ATT, D],
+  ];
+  const ALL = partCases.map(([label, mk, act, date]) => [label, () => mk(SHAPES.less2), act, date]).concat(MORE);
+  ALL.forEach(([label, mk, act, date]) => {
+    Object.keys(THROWS).forEach((mode) => {
+      const m = mk(); setMark(m, date, 'E09');      // 有總記號（別人的），個別記號那次讀取才走得到
+      breakReads(m, mode);
+      const before = snap(m), r = act(m), txt = JSON.stringify(r);
+      // bind／ft8 是整份列記號（不逐筆讀），只壞逐筆讀取時照常判斷＝沒有它的記號，可以寫
+      if (mode === 'one' && /revoke$/.test(label)) return;
+      check('throw/' + mode + '/' + label, label + '（記號讀取拋錯：' + mode + '）→ 回忙線、不寫', [txt.indexOf('"busy"') >= 0, txt.indexOf('revoke_partial') < 0, snap(m) === before], [true, true, true], txt);
+    });
+  });
+  partCases.filter(([label]) => /revoke$/.test(label)).forEach(([label, mk, act, date]) => {
+    const m = mk(SHAPES.less2); setMark(m, date, 'E09'); breakReads(m, 'list');
+    const before = snap(m), r = act(m);
+    check('throw/list/' + label, label + '（記號清單讀取拋錯）→ 回忙線、不寫', [r.error, snap(m) === before], ['busy', true], JSON.stringify(r));
+  });
+  {
+    const { m } = failVoid(); addPerson(m, 'E03', '測試乙'); breakReads(m, 'list');
+    const before = snap(m), r = approve(m, 'E03', [{ type: '事假', hours: 4 }]);
+    check('throw/list/name', '同名指紋要列記號時拋錯 → 回忙線、不寫', [r.error, snap(m) === before], ['busy', true], JSON.stringify(r));
+  }
+  {
+    const m = world(), keep = m.sb.PropertiesService;
+    m.sb.PropertiesService = undefined;
+    const got = m.sb.reqPartBlocked_(D, 'E01');
+    m.sb.PropertiesService = keep;
+    check('throw/no-service', '沙盒完全沒有 PropertiesService（正式環境一定有）＝當成沒有記號', got, '');
+  }
+
+  /* ── 補附證明也不寫有記號的人日 ── */
+  {
+    const m = attachWorld(); setMark(m, D, 'E01');
+    const s = snap(m), r = ATT(m);
+    check('attach/mark', '有記號 → 補附證明回 revoke_partial、申請不動', [blocked(r), snap(m) === s], [true, true], JSON.stringify(r));
+    const n = attachWorld(), reads = countReads(n), rn = ATT(n);
+    check('attach/reads', '沒有記號 → 照常補附、只多讀一次總記號', [rn.ok, reads], [true, ['REVPART_ANY']], JSON.stringify(rn));
   }
 }
 

@@ -2467,7 +2467,8 @@ function handleMgrApprove(body) {
       if (!(Array.isArray(body.periods) && body.periods.length === 0 && multiLeave
             && kzRevokePlan_(ss, date, String(body.emp_id), String(roster.name), approvedMapAll, prevRec, mgr, body))) {
         // 部分失敗記號（2027-01-02）：撤銷搬到一半後重送，核定列已經不在、會走到這裡——回部分失敗，不是 bad_periods
-        return body.dry_run !== true && typeof reqPartBlocked_ === 'function' && reqPartBlocked_(date, String(body.emp_id)) ? reqPartRes_() : { ok: false, error: 'bad_periods' };
+        const partBad = body.dry_run !== true && typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, String(body.emp_id)) : '';
+        return partBad ? reqPartRes_(partBad) : { ok: false, error: 'bad_periods' };
       }
       kzRevoke = true;
       approvedHours = '';
@@ -2626,7 +2627,8 @@ function handleMgrApprove(body) {
   try {
     if (mSeq && reqMSeqSeen_(date, String(body.emp_id), mSeq)) return reqMSeqDupRes_(ss, date, String(body.emp_id), mSeq);   // 搶鎖的空檔別的請求剛寫完
     // 部分失敗記號（2027-01-02，Requests.gs reqPartApproveBlocked_）：這人這天（或會被改寫的同名假別那一位）上次只搬了一部分，核定、撤銷認定都不寫
-    if (typeof reqPartApproveBlocked_ === 'function' && reqPartApproveBlocked_(ss, date, String(body.emp_id), String(roster.name), leaves)) return reqPartRes_();
+    const partWhy = typeof reqPartApproveBlocked_ === 'function' ? reqPartApproveBlocked_(ss, date, String(body.emp_id), String(roster.name), leaves) : '';
+    if (partWhy) return reqPartRes_(partWhy);
     if (pendLock && pendOn) {
       const pendAgain = reqPendBlock_(reqRows_(ss), String(body.emp_id), date);
       if (pendAgain) return pendAgain;
@@ -4308,6 +4310,7 @@ function recheckPendingApprovalStatuses() {
   let checked = 0;
   let fixed = 0;
   let payLockedDays = 0;
+  const partMemo = {}, partSkipped = [];   // 部分失敗記號（2027-01-02）：有記號的人日不追加列；總記號整趟只讀一次
   dates.forEach(function (date) {
     const dayMap = approvedMap[date];
     if (!dayMap) return;
@@ -4327,6 +4330,12 @@ function recheckPendingApprovalStatuses() {
       checked++;
       if (r.skip) return;
       if (r.newStatusText === statusText) return; // 還是沒打卡，維持原樣，下次再檢查
+      const partWhy = typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';
+      if (partWhy) {
+        partSkipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText, reason: reqPartMsg_(partWhy), error: reqPartCode_(partWhy) });
+        console.log('系統重算略過（部分失敗記號）：' + date + ' ' + empId + ' ' + partWhy);
+        return;
+      }
 
       empIdColText_(approvedSheet);
       appendApprovedRow_(approvedSheet, [
@@ -4338,6 +4347,7 @@ function recheckPendingApprovalStatuses() {
   });
   const out = { checked: checked, fixed: fixed };
   if (payLockedDays) out.pay_locked = payLockedDays;   // 因為薪資鎖月略過幾天（有才帶）
+  if (partSkipped.length) out.skipped = partSkipped;
   return out;
 }
 
@@ -4415,6 +4425,7 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
   const hits = [];
   const skipped = [];
   let scanned = 0;
+  const partMemo = {};   // 部分失敗記號（2027-01-02）：套用時總記號整趟只讀一次
 
   for (let d = String(fromDate); d <= String(toDate); d = addDaysStr(d, 1)) {
     const dayMap = approvedMap[d];
@@ -4443,6 +4454,12 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
       if (payLockedFor_(date, ss) === true) {
         skipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,
                        reason: payLockedMgrMsg_(date), error: 'pay_locked' });
+        return;
+      }
+      const partWhy = apply === true && typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';
+      if (partWhy) {
+        skipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,
+                       reason: reqPartMsg_(partWhy), error: reqPartCode_(partWhy) });
         return;
       }
       hits.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,
@@ -4661,6 +4678,7 @@ function handleRecheckApprovals(body) {
   const result = recheckPendingApprovalStatuses();
   const out = { ok: true, checked: result.checked, fixed: result.fixed };
   if (result.pay_locked) out.pay_locked = result.pay_locked;   // 薪資已鎖定而略過的天數（2026-11-15）
+  if (result.skipped) out.skipped = result.skipped;   // 部分失敗記號略過的人日（有才帶）
   return out;
 }
 

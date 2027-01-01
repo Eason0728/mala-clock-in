@@ -216,7 +216,8 @@ console.log('\n══ 四、同一個 m_seq 重送不重寫 ══');
   m4.sb.PropertiesService = { getScriptProperties: () => ({ getProperty: () => { throw new Error('prop down'); }, getProperties: () => Object.assign({}, MINI), setProperty: () => { throw new Error('prop down'); }, deleteProperty: () => {} }) };
   const nn = count(m4);
   const r4 = m4.post(signed(m4, MAPV(1, {})));
-  check('P4', '指令碼屬性讀寫都壞掉 → 當沒寫過、核定照寫（不吞核定）', [r4.ok, count(m4)], [true, nn + 1]);
+  // 2027-01-02 部分失敗記號（PR 411）改的行為：屬性讀不到就查不了記號，一律不寫、回忙線讓呼叫端重送（原本是當沒寫過、照寫）
+  check('P4', '指令碼屬性讀寫都壞掉 → 回忙線、不寫（查不了部分失敗記號）', [r4.ok, r4.error, count(m4)], [false, 'busy', nn]);
 }
 
 console.log('\n══ 四之二、撤銷認定曠職（kz_revoke）帶 m_seq 重送 ══');
