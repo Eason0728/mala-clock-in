@@ -220,17 +220,26 @@ const diffIdx = (W, A, f) => W.map((x, i) => (f(x) === f(A[i]) ? '' : i + ' ' + 
 
 /* ── 一、關 ── */
 const A = run(mkWorld(BASE_SRC, {}));
-/* 2027-01-02 同店同工號擋：只有「10 月鎖定」的寫鎖內多重讀一次薪資主檔（找分頁、讀格子、開試算表各一次）。只拿掉這三筆、要剛好一次；其他步驟與其他讀取照舊逐字比。 */
+/* 2027-01-02 同店同工號擋：「10 月鎖定」、以及 10／11 月會試算寫草稿的六個步驟，寫鎖內各多重讀一次薪資主檔（找分頁、讀格子、開試算表各一次；2026-12 起的月份不多）。
+   只拿掉這三筆、各要剛好一次；其他步驟與其他讀取照舊逐字比。 */
+const CALC_RECHECK = { '10 月開頁（順便試算寫入）': 'run', '10 月重算': 'run', '10 月存完重算': 'run', '11 月開頁（月中草稿）': 'hol', '11 月重算': 'hol', '12/1 開 11 月（整月重算）': 'hol' };   // 值＝它前面那一筆是讀薪資列、還是看選舉假名單
 function dropRecheck(W, tag) {
   const read = (t) => ['sheet:SELF:payroll_' + t, 'gdr:SELF:payroll_' + t, 'open:SELF'];
-  const seen = [];
+  const seen = [], calc = [];
   const out = W.map((x) => {
+    const prev = CALC_RECHECK[x.label];
+    if (prev) {
+      const log = x.log.slice();
+      calc.push(cutRecheck(log, prev === 'run' ? read('run') : ['sheet:SELF:payroll_hol_emp', 'open:SELF'], read('master'), ['sheet:SELF:payroll_run', 'open:SELF', 'sheet:SELF:payroll_item']));
+      return Object.assign({}, x, { log });
+    }
     if (x.label !== '10 月鎖定') return x;
     const log = x.log.slice();
     seen.push(cutRecheck(log, read('run'), read('master'), ['sheet:SELF:payroll_run', 'open:SELF', 'sheet:SELF:payroll_audit']));
     return Object.assign({}, x, { log });
   });
   eq(seen, [1], tag + '：10 月鎖定在寫鎖內、寫 final 前重讀薪資主檔剛好一次（0 次、兩次都算失敗）');
+  eq(calc, [1, 1, 1, 1, 1, 1], tag + '：10／11 月試算寫草稿前在寫鎖內重讀薪資主檔，六個步驟各剛好一次');
   return out;
 }
 {

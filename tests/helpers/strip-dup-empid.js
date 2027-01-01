@@ -78,6 +78,7 @@ const PAIRS = [
   ["    if (!why.length) {   // 前面都過了才查（要多讀幾張表）：這個編號在本店留下的東西是誰的（跟存主檔同一支 payEmpHist_；到職月當月的也算，同一個月也可能換人）\n" +
     "      const h = o.hist(id, nm);\n" +
     "      if (h.err) why.push(h.err);\n" +
+    "      else if (h.other && h.mine) why.push(payEmpBothMsg_(id, nm, h.other));\n" +
     "      else if (h.other) why.push('編號 ' + id + ' 在本店的' + ({ run: '薪資紀錄', leave: '假別登記', clock: '打卡名冊', approved: '打卡核定' })[h.from] + '是「' + h.other + '」的，換人請給新工號');\n" +
     "      else if (h.anon) why.push('編號 ' + id + ' 已經有工時、獎金或加扣資料、查不到是誰的，請確認是不是同一個人（換人請給新工號；同一個人請按「帶入」）');\n" +
     "    }\n", ""],
@@ -108,10 +109,11 @@ const PAIRS = [
     "    clock = function () { const c = clockOfSy(); return c && c.ok !== false ? clockBy(c.roster) : null; };   // 讀不到＝這裡不比，接著 hist 會擋\n" +
     "  };\n", ""],
   ["autoLeave: payMsyncAutoLeave_(audit, st), hist: hist });", "autoLeave: payMsyncAutoLeave_(audit, st) });"],
-  // 試算寫草稿前，在本來就重讀主檔的那把鎖裡再看一次名單（N7）
+  // 試算寫草稿前，在同一把鎖裡再看一次名單（N7）；2026-11 以前的月份那把鎖原本不重讀主檔，這裡多讀一次
   ["  let elecChanged = false, carryChanged = false, dupStop = null;\n", "  let elecChanged = false, carryChanged = false;\n"],
-  ["      const dupW = payDupEmp_(payRead('master').filter(function (m) { return payInRoster_(m, st, ym); }));   // 算的這段時間名單變成兩列同編號（或編號空白）→ 不寫這份草稿（題 4）。2026-11 以前的月份這把鎖沒重讀主檔，由鎖定前那道擋\n" +
-    "      if (dupW.length) { dupStop = payDupEmpErr_(dupW); return; }\n", ""],
+  ["    } else payInvalidate('master');\n" +
+    "    const dupW = payDupEmp_(payRead('master').filter(function (m) { return payInRoster_(m, st, ym); }));   // 算的這段時間名單變成兩列同編號（或編號空白）→ 不寫這份草稿（題 4）。2026-12 起上面剛重讀過主檔，不用再讀\n" +
+    "    if (dupW.length) { dupStop = payDupEmpErr_(dupW); return; }\n", "    }\n"],
   ["  if (dupStop) return dupStop;\n", ""],
   ["      if (!payWriteLocked_(PAY_EMP_HIST_KINDS_, function () {\n        freshSy();\n        plan = mk();", "      if (!payWriteLocked_(['master', 'run', 'audit', 'input'], function () {\n        plan = mk();"],
   ["    if (lock) {   // 鎖外檢查之後，名單才變成兩列同編號（或編號空白）：真正寫 final 之前再看一次現在的主檔（題 4）。2026-12 起上面沿用那段剛在這把鎖裡重讀過主檔，不用再讀\n" +

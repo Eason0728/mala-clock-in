@@ -364,6 +364,19 @@ function runSteps(m, flag) {
       if (tm) { const i = x.con.findIndex((l) => /^PAY_TIMING /.test(l)); if (i >= 0) x.con[i] = undo(x.con[i]); }
     });
     eq(recheck, new Array(2 + (tm === 'resp' ? 4 : tm ? 2 : 0)).fill(1), 'G ' + vn + '／PAY_TIMING=' + tn + '：10 月鎖定在寫鎖內、寫 final 前重讀薪資主檔剛好一次（計時摘要多的次數也剛好是那一次）');
+    /* 同上（N7）：2026-11 以前的月份，試算寫草稿前在寫鎖內也多重讀一次薪資主檔（2026-12 起本來就重讀，不多）。只放行這五個會試算寫入的步驟，
+       位置＝鎖內讀完薪資列（11 月再看過選舉假名單）之後、寫薪資列之前；計時摘要的 open.self 次數逐步寫死。 */
+    const CALC = { '10 月開頁': [15, 'run'], '10 月重算': [14, 'run'], '11 月開頁': [17, 'hol_emp'], '11 月重算': [16, 'hol_emp'], '12/1 開 11 月': [17, 'hol_emp'] }, calcN = [];
+    N.filter((x) => CALC[x.label]).forEach((x) => {
+      const [n1, prev] = CALC[x.label], got = [], C2 = [['"open.self":{"n":' + n1 + ',', '"open.self":{"n":' + (n1 - 1) + ','], CNT[1]];
+      const undo = (s) => C2.reduce((t, [now, was]) => { const p = t.split(now); got.push(p.length - 1); return p.length === 2 ? p.join(was) : t; }, s);
+      got.push(cutRecheck(x.val, vread('run'), vread('master'), ['SELF:payroll_run:getRange:1,1,1000,1']));
+      got.push(cutRecheck(x.log, lread(prev), lread('master'), lread('run').concat('sheet:SELF:payroll_item')));
+      if (tm === 'resp') x.text = undo(x.text);
+      if (tm) { const i = x.con.findIndex((l) => /^PAY_TIMING /.test(l)); if (i >= 0) x.con[i] = undo(x.con[i]); }
+      calcN.push(got);
+    });
+    eq(calcN, new Array(5).fill(new Array(2 + (tm === 'resp' ? 4 : tm ? 2 : 0)).fill(1)), 'G ' + vn + '／PAY_TIMING=' + tn + '：10、11 月試算寫草稿前在寫鎖內重讀薪資主檔，五個步驟各剛好一次');
     const d = A.map((a, i) => { const k = diffKeys(a, N[i]); return k.length ? a.label + '：' + k.join(',') : ''; }).filter(Boolean);
     eq(d, [], 'G ' + vn + '／PAY_TIMING=' + tn + '／tm_probe=' + fn + '：開月、試算、鎖定、解鎖、存工時、狀態、補休檢查（' + A.length + ' 步）回應、格子、讀表順序、屬性、快取、console 全部跟基準逐位元組相同');
     const ok = A.filter((a) => /"ok":true/.test(a.text)).length;

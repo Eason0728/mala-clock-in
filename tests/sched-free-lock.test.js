@@ -426,6 +426,8 @@ console.log('\n══ ⑥ 班表齊全的人：跟改版前逐位元組相同 �
     if (/const mstH = lock \? (payMasterLive_\()?payRead\('master'\)/.test(NEWP) && rb.ok === true) cntB['payRead:master']--;
     // 2027-01-02 同店同工號擋（B7）：真正寫 final 之前在寫鎖內再讀一次主檔（2026-12 以前的月份是多讀一次，之後沿用自訂加扣那次）→ 鎖定成功才有，扣掉再比
     if (/const dupL = payDupEmp_\(payRead\('master'\)/.test(NEWP) && rb.ok === true) cntB['payRead:master']--;
+    // 同上（N7）：這裡是 11 月，試算寫草稿前在寫鎖內也再讀一次主檔 → 試算成功才有，扣掉再比
+    if (/const dupW = payDupEmp_\(payRead\('master'\)/.test(NEWP) && cb.ok === true) cntB['payRead:master']--;
     eq([JSON.stringify(cb) === JSON.stringify(ca), JSON.stringify(rb) === JSON.stringify(ra), JSON.stringify(b.__DATA) === JSON.stringify(a.__DATA), JSON.stringify(cntB) === JSON.stringify(a.__COUNT)],
       [true, true, true, true], `⑥${lb}：試算回應、鎖定回應（${rb.ok ? '成功' : rb.error}）、全部分頁、讀表次數跟改版前逐位元組相同`);
   });
