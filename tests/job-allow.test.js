@@ -249,6 +249,7 @@ console.log('\n══ 2) 主檔讀寫往返 ══');
   }
   // 新分頁（格線只有預設 26 欄）也建得起來
   const ss3 = createSpreadsheet({});
+  ss3.seed('roster', [['emp_id', 'name', 'active']]);   // 2027-01-02 起新增編號會看本店打卡名冊；連名冊分頁都沒有＝讀不到、不存（tests/dup-empid-gate.test.js）
   const F3 = mk(NEW_GS, ss3);
   SET(F3, [{ emp_id: 'B01', name: '丙君', is_full_time: 'true', base: 30000, job_allow: 500, store: 'SSLGF' }]);
   chk('新分頁（預設 26 欄）存主檔：加到 29 欄（2026-12-07 起含健保眷屬人數）、讀回 500', [ss3.getSheetByName('payroll_master').getMaxColumns(), GET(F3).master[0].job_allow], [29, 500]);

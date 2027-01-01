@@ -279,6 +279,7 @@ console.log('\n══ 9) Codex 第一輪（12/09）：存帳戶只寫一格、�
 
   // 9b 工號是 constructor／__proto__（格式合法）：主檔存檔、帳戶讀寫、名單、全碼都正常
   const ss2 = world(), W2 = mk(NEW_GS, ss2), H2 = W2.H;
+  ss2.seed('roster', [['emp_id', 'name', 'active']]);   // 2027-01-02 起新增編號會看本店打卡名冊（tests/dup-empid-gate.test.js）；連名冊分頁都沒有＝讀不到、不存
   const odd = ['constructor', '__proto__', 'toString'];
   const rsh = ss2.getSheetByName('payroll_run');
   odd.forEach((id, i) => { rsh.getRange(rsh.getLastRow() + 1, 1, 1, RCOLS.length).setNumberFormat('@'); rsh.appendRow(row(RCOLS, R('2026-11', id, '怪工號' + i, 'SSLGF', 1000 + i, 'final'))); });
