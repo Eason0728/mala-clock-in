@@ -7,7 +7,7 @@
 const HUNKS = [
   ["            && kzRevokePlan_(ss, date, String(body.emp_id), String(roster.name), approvedMapAll, prevRec, mgr, body))) {\n        // 部分失敗記號（2027-01-02）：撤銷搬到一半後重送，核定列已經不在、會走到這裡——回部分失敗，不是 bad_periods\n        return body.dry_run !== true && typeof reqPartBlocked_ === 'function' && reqPartBlocked_(date, String(body.emp_id)) ? reqPartRes_() : { ok: false, error: 'bad_periods' };\n      }\n",
    "            && kzRevokePlan_(ss, date, String(body.emp_id), String(roster.name), approvedMapAll, prevRec, mgr, body))) return { ok: false, error: 'bad_periods' };\n"],
-  ["    // 部分失敗記號（2027-01-02，Requests.gs reqPartBlocked_）：這人這天上次只搬了一部分，核定、撤銷認定都不寫\n    if (typeof reqPartBlocked_ === 'function' && reqPartBlocked_(date, String(body.emp_id))) return reqPartRes_();\n", ""],
+  ["    // 部分失敗記號（2027-01-02，Requests.gs reqPartApproveBlocked_）：這人這天（或會被改寫的同名假別那一位）上次只搬了一部分，核定、撤銷認定都不寫\n    if (typeof reqPartApproveBlocked_ === 'function' && reqPartApproveBlocked_(ss, date, String(body.emp_id), String(roster.name), leaves)) return reqPartRes_();\n", ""],
   [", KZ_REVOKE_WHY_ + '（' + actor + '）', { from: 'mgr_approve_kz_revoke' });\n", ", KZ_REVOKE_WHY_ + '（' + actor + '）');\n"],
 ];
 const LOCK = [

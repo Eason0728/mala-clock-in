@@ -178,7 +178,8 @@ if (baseSrc) {
     a.out.forEach((x, i) => check('S' + tag + String(i + 1).padStart(2, '0'), (tag === 'B' ? '［mini＋金鑰］' : '') + x[0] + '：回應與屬性讀取次數逐字相同', b.out[i], x));
     check('S' + tag + '90', '試算表最後內容相同（全部分頁）', b.sheets, a.sheets);
     check('S' + tag + '91', '暫存區鍵相同（沒帶簽名＝不留 dwb: 記號）', b.cacheKeys, a.cacheKeys);
-    check('S' + tag + '92', '屬性讀取總次數相同', b.reads, a.reads);
+    // 2027-01-02 部分失敗記號：本人取消寫入前多讀 1 次總記號 REVPART_ANY（語料裡成功取消 1 次；沒有記號時只有這一次）
+    check('S' + tag + '92', '屬性讀取總次數：只比改版前多取消的那 1 次', b.reads, a.reads + 1);
     check('S' + tag + '93', '對照組有效：語料裡有成功補附、也有被規則擋', [a.out.some((x) => x[0] === '補證明（本人）' && x[1].ok === true), a.out.some((x) => x[1].error === 'not_leave'), a.out.some((x) => x[1].error === 'not_pending')], [true, true, true]);
   }
 }

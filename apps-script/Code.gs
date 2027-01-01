@@ -2625,8 +2625,8 @@ function handleMgrApprove(body) {
   let enteredAt, kzRevoked = null;
   try {
     if (mSeq && reqMSeqSeen_(date, String(body.emp_id), mSeq)) return reqMSeqDupRes_(ss, date, String(body.emp_id), mSeq);   // 搶鎖的空檔別的請求剛寫完
-    // 部分失敗記號（2027-01-02，Requests.gs reqPartBlocked_）：這人這天上次只搬了一部分，核定、撤銷認定都不寫
-    if (typeof reqPartBlocked_ === 'function' && reqPartBlocked_(date, String(body.emp_id))) return reqPartRes_();
+    // 部分失敗記號（2027-01-02，Requests.gs reqPartApproveBlocked_）：這人這天（或會被改寫的同名假別那一位）上次只搬了一部分，核定、撤銷認定都不寫
+    if (typeof reqPartApproveBlocked_ === 'function' && reqPartApproveBlocked_(ss, date, String(body.emp_id), String(roster.name), leaves)) return reqPartRes_();
     if (pendLock && pendOn) {
       const pendAgain = reqPendBlock_(reqRows_(ss), String(body.emp_id), date);
       if (pendAgain) return pendAgain;
