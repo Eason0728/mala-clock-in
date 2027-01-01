@@ -26,8 +26,7 @@
  * 已知差異（照規格算與系統不符，2026-12-30 本檔首次發現，薪資金額＝只回報、未改產品）。不是放寬預期：本檔另照「那個錯法」再算一份，
  * 系統必須剛好等於那一份才歸類為已知差異，兩份都不符就是失敗。
  *   K1 別店同工號、姓名不同的人在「工時」分頁手填的特休時數，被當成本人的：本人那個月的請假紀錄整個換成那一列的時數（折算可能少發，也可能多發）。apps-script/Payroll.gs payAnnualInfo 的 usedIn（savedRows 只比 emp_id）。
- *   K2 別店同工號的人的結算列（工時，或只有折算的 0 工時列），被算進本人（計時）的特休工時比例。apps-script/Payroll.gs payPtAnnualRatio（只比 emp_id）。
- *   K3 計時特休比例的「前 12 個月」實際只取 11 個月（起點少算一個月）。apps-script/Payroll.gs payPtAnnualRatio 的 from。
+ *   K2（別店同工號的人的結算列算進計時比例）、K3（「前 12 個月」只取 11 個月）已由 fix/annual-left-ptratio 修好：2026-12-31 起不再列為已知差異，出現就是失敗。
  *   K4 2026-11（含以前）取一位小數用浮點 Math.round，剛好 x.x5 的值會往下（例 3.8−3.25 → 0.5，四捨五入應是 0.6）。apps-script/Payroll.gs payR1。
  *      需求寫「2026-11 以前照舊」，是否要算錯誤由主管決定。
  * 修好產品後這幾項的計數會歸零；要改成「出現就失敗」把下面 KNOWN_OK 改成 false。
@@ -129,14 +128,12 @@ function usedIn(P, p, merge) {
   P.leaves.forEach((x) => { if (x.d >= p.ps && x.d < p.pe && !manualMonths[x.d.slice(0, 7)]) u = add(u, H100(x.h)); });
   return u;
 }
-/** 計時工時比例：前 12 個月（不含本月）有結算列的月份平均 ÷174，上限 1。
- *  fl 只用來辨認已知差異：runs＝K2（混進別店同工號的列）、w11＝K3（只取 11 個月）；照規格算時兩個都是 false。 */
-function ptRatio(P, ym, fl) {
-  const from = ymAdd(ym, fl.w11 ? -11 : -12), by = {};
+/** 計時工時比例：前 12 個月（不含本月）有結算列的月份平均 ÷174，上限 1；別店同工號、姓名不同的列不算。 */
+function ptRatio(P, ym) {
+  const from = ymAdd(ym, -12), by = {};
   const feed = (m, h) => { if (m >= from && m < ym) by[m] = (by[m] || 0) + Math.round(h * 100); };
   P.hist.forEach((r) => feed(r.ym, r.total + r.support));
   Object.keys(P.simRuns).forEach((m) => feed(m, P.simRuns[m]));
-  if (fl.runs) P.ghostRuns.forEach((r) => feed(r.ym, r.total + r.support));
   const ks = Object.keys(by);
   if (!ks.length) return F(0);
   const r = F(ks.reduce((a, k) => a + by[k], 0), 100 * ks.length * 174);
@@ -167,7 +164,7 @@ function expect(P, ym, flags) {
   const leavingP = ld && ld.slice(0, 7) === ym ? all.find((p) => p.ps <= ld && ld < p.pe) : null;
   const want = settle.slice();
   if (leavingP && !want.some((p) => p.ps === leavingP.ps)) want.push(leavingP);
-  const ratio = P.ft ? F(1) : ptRatio(P, ym, fl);
+  const ratio = P.ft ? F(1) : ptRatio(P, ym);
   const early = ym < '2026-12';
   /* 取一位小數（2026-12 以前）：照規格四捨五入。fl.tie 只用來辨認已知差異 K4（剛好一半時往下捨） */
   const h10 = (a) => { const up = half(a, 10); return fl.tie && (a.n * 20n) % a.d === 0n && ((a.n * 20n) / a.d) % 2n === 1n ? up - 1 : up; };
@@ -384,7 +381,7 @@ function rowShould(P, ym) {
 }
 
 /* ───────── 一個世界 ───────── */
-const stats = { persons: 0, cmp: 0, paid: 0, half: 0, locks: 0, relock: 0, recheck: 0, extend: 0, notes: 0, lockFail: 0, fail: 0, dup: 0, k1: 0, k2: 0, k3: 0, k4: 0, byTag: {}, paidBy: {}, x5paid: 0, rows: 0, rowUnknown: 0, bound: 0, boundOk: 0 };
+const stats = { persons: 0, cmp: 0, paid: 0, half: 0, locks: 0, relock: 0, recheck: 0, extend: 0, notes: 0, lockFail: 0, fail: 0, dup: 0, k1: 0, k4: 0, byTag: {}, paidBy: {}, x5paid: 0, rows: 0, rowUnknown: 0, bound: 0, boundOk: 0 };
 const fails = [], knownEx = {};
 let knownMonths = 0;
 const tagCount = (k, v) => { const o = stats.byTag[k] = stats.byTag[k] || {}; o[v] = (o[v] || 0) + 1; };
@@ -432,8 +429,6 @@ function runWorld(w, people) {
     /* 已知差異：只試這個人用得到的錯法，系統要剛好等於某一種才算；從最少項的組合試起 */
     const avail = [];
     if (P.ghostInputs.length) avail.push(['input', 'k1']);
-    if (!P.ft && P.ghostRuns.length) avail.push(['runs', 'k2']);
-    if (!P.ft) avail.push(['w11', 'k3']);
     if (ym < '2026-12') avail.push(['tie', 'k4']);
     const combos = [];
     for (let mask = 1; mask < (1 << avail.length); mask++) combos.push(avail.filter((x, i) => mask & (1 << i)));
@@ -551,7 +546,7 @@ console.log('種子 ' + SEED + '｜組 ' + stats.persons + '｜逐人逐月比�
   '｜鎖定後再算 ' + stats.recheck + '｜離職日延後 ' + stats.extend + '｜帶人工確認提醒 ' + stats.notes + '｜薪資列有無比對 ' + stats.rows + '（判斷不出 ' + stats.rowUnknown + '）｜邊界組 ' + stats.boundOk + '/' + stats.bound +
   '｜耗時 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒');
 console.log('不符 ' + stats.fail + '｜重複發 ' + stats.dup + '｜鎖月/試算失敗 ' + stats.lockFail + '｜已知差異 ' + knownMonths + ' 人月：K1（別店同工號手填特休算進本人）' + stats.k1 +
-  '、K2（別店同工號結算列算進計時比例）' + stats.k2 + '、K3（計時比例只取 11 個月）' + stats.k3 + '、K4（2026-11 時數剛好一半被往下捨）' + stats.k4);
+  '、K4（2026-11 時數剛好一半被往下捨）' + stats.k4);
 Object.keys(knownEx).forEach((k) => console.log('  已知差異 ' + k.toUpperCase() + ' 例：' + JSON.stringify(knownEx[k])));
 fails.forEach((x) => console.log('✗ ' + JSON.stringify(x)));
 

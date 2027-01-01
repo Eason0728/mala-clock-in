@@ -130,6 +130,18 @@ ok('⑥ lineHubPayMessage_（備用入口）已定案走 Flex、未定案走文�
   sb.lineHubPayslipFor_ = () => ({ ok: true, ready: false, ym: '2026-10', message: '本月薪資尚未結算', annual: ANNUAL.E1 });
   assert(/剩餘特休（截至今日）：12 H/.test(sb.lineHubPayMessage_('U1')));
 });
+ok('⑤ 已離職、工號給了別人用（payAnnualNotMine_）→ 不列特休，就算今天的快取已經有現職那位的；薪資明細照常、不寫快取', () => {
+  const { sb, calls, cache } = make({ runs: [run('2026-09')], annualInfo: () => ANNUAL });
+  assert(texts(sb.lineHubPayCard_('U1')).includes('12 H'));   // 現職那位先查過 → 快取有值
+  const before = JSON.stringify(cache), asked = [];
+  sb.payAnnualNotMine_ = (me, st, ym) => { asked.push([me.emp_id, me.name, st, ym]); return true; };
+  const t = texts(sb.lineHubPayCard_('U1'));
+  assert(!t.includes(LABEL) && !t.includes('12 H') && t.includes('NT$ 29,000'), t);
+  assert.strictEqual(JSON.stringify(cache), before); assert.strictEqual(calls.annual.length, 1);
+  assert.deepStrictEqual(asked, [['E1', '甲', '', '2026-10']]);
+  sb.payAnnualNotMine_ = () => false;
+  assert(texts(sb.lineHubPayCard_('U1')).includes('12 H'));
+});
 ok('Flex 裡沒有空字串（LINE 會整則拒收）', () => {
   const { sb } = make({ runs: [run('2026-09')], annualInfo: () => ANNUAL });
   assert(texts(sb.lineHubPayCard_('U1')).every(x => typeof x === 'string' && x.length > 0));

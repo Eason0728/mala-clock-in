@@ -2164,17 +2164,29 @@ function payMasterAmountBad_(rows) {
  *  滿6月未滿1年3日；1年7日；2年10日；3年14日；5年15日；10年起每年+1、上限30日。年資未滿6月回 days:0。 */
 /** 計時特休的工時比例（勞基法§38 部分工時：依工作時間比例計給）：
  *  前 12 個月（不含本月）薪資結算過的月份，平均每月核定時數 ÷ 全時每月工時（全年 2088 小時÷12＝174，出勤規範 3-18），最多 1。
- *  沒有任何結算過的月份＝0（新人第一個月看不到額度，結算一個月之後才有）。 */
+ *  沒有任何結算過的月份＝0（新人第一個月看不到額度，結算一個月之後才有）。
+ *  name＝本人姓名（2026-12-30）：工號各店各自編，別家店同工號、姓名不同的列是別人的時數，不算（認人同 paidBefore 的 payKzNm_）；
+ *  姓名相同（調店）照舊加總；列上或本人姓名空白＝認不出來，照舊算進來。
+ *  2026-11 起的薪資才比姓名、才取滿 12 個月；更早的月份照舊算法（只比工號、ym−11 起）。看月份（payRules3On_）、不看 payOtDailyOn——payroll_ot_preview 會把後者強制打開。
+ *  hist＝認「舊的折算紀錄發過沒有」用（paidBefore）：一律照原本的算法（只比工號、ym−11 起、不看各店起算月）。沒標年度的舊紀錄當年就是照那個算法發的，
+ *  換算法重建分界會把已發的認成沒發、連「請人工確認」都不見（2026-12-31 外部審查）。姓名、12 個月、起算月只影響這次發幾小時。 */
 var PAY_PT_FULL_MONTH_H = 2088 / 12;
+/** 各店開始用本系統算薪資的月份（主管 2026-12-31：美村、文心、瑞光 1/1 起，12 月薪資與打卡都不算）。這個月份以前、掛在這家店的薪資列（試用期草稿）
+ *  不進計時特休比例，時數與月數都不算；從算這個月份的薪資起才套用，更早的月份重算不變。沒列的店＝全部都算。新店開始算薪資時加一行，格式 YYYY-MM。
+ *  只管額度與折算時數；「舊的折算紀錄是不是已經發過」的辨識（paidBefore）照原本全部的列算（payPtAnnualRatio 的 hist，同 usedHist、halfPs 的做法），不然會少掉「請人工確認」的提醒又照發。 */
+var PAY_STORE_START_YM = { MZTMC: '2027-01', MZTWX: '2027-01', MZTRG: '2027-01' };
 /** 計時同仁有沒有投保勞保（主檔自付或公司負擔有填）：出勤規範 3-18 未投保者不適用特休。 */
 function payPtInsured_(e) { return payNum(e.labor_ins) > 0 || payNum(e.co_labor) > 0; }
-function payPtAnnualRatio(runRows, empId, ym) {
-  const y = +ym.slice(0, 4), m = +ym.slice(5, 7);
-  const from = (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);   // 12 個月前的下個月
-  const byYm = {};
+function payPtAnnualRatio(runRows, empId, ym, hist, name) {   // hist＝給已付紀錄辨識用：不看各店起算月
+  const y = +ym.slice(0, 4), m = +ym.slice(5, 7), on = !hist && payRules3On_(ym);
+  const from = on ? (y - 1) + '-' + pad2(m)   // 前 12 個月＝ym−12～ym−1（2026-12-30：原本從 ym−11 起，只取到 11 個月）
+    : (m === 12 ? y : y - 1) + '-' + pad2(m === 12 ? 1 : m + 1);
+  const byYm = {}, myNm = on ? payKzNm_(name) : '';
   (runRows || []).forEach(function (r) {
     const k = String(r.ym);
+    const s0 = PAY_STORE_START_YM[payStore(r.store)]; if (s0 && !hist && k < s0 && ym >= s0) return;   // 這家店還沒開始用系統算薪資的月份
     if (String(r.emp_id) !== String(empId) || k >= ym || k < from) return;
+    if (myNm) { const nm = payKzNm_(r.name); if (nm && nm !== myNm) return; }   // 同工號不同人
     byYm[k] = (byYm[k] || 0) + payNum(r.total_hours) + payNum(r.support_hours);
   });
   const ks = Object.keys(byYm);
@@ -8668,7 +8680,7 @@ function handlePayrollCalc(body) {
       // 年度上限用：本月之前已用幾日（病假 30 日、事假 14 日…）
       leave_usage: USAGE_BEFORE[String(e.emp_id)] || {},
       // 特休週年期與剩餘時數；週年期屆滿當月要折算工資（計時同仁為 null）
-      annual: ANNUAL_INFO[String(e.emp_id)] || null,
+      annual: payAnnualOf_(ANNUAL_INFO, e, ym),
       // 全勤門檻用（手動輸入工時的月份沒有這些資料→0／false→不會觸發歸零）
       forget_punch: o.forget_punch !== undefined ? payNum(o.forget_punch) : payNum(c.forget_punch),
       forget_day:   o.forget_day   !== undefined ? payNum(o.forget_day)   : payNum(c.forget_day),
@@ -9748,6 +9760,36 @@ function payAnnualOldSplit_(e, qp, r0, settleYm, usedFn) {
   const gap = payR1(Math.max(0, qp.days * 8 * r0 - usedFn(cut)));
   return { left_h: left, gap_h: gap, full_h: full, cut_h: Math.min(left + gap / 2, full) };
 }
+/** 離職日 → 'YYYY-MM'（台北）；認不出來回 ''＝當沒填。只給 payAnnualGone_ 用；自己認、跟執行環境的時區無關（2026-12-31 外部審查三輪），所以不借用：
+ *  payDateStr（會把 2026-10-310 截成 10/31，日期物件又照執行環境的時區取）、payMasterDateCheck_（月底天數照執行環境的時區算，當地跳過一天的地方會認錯）。
+ *  字串＝整格剛好是 YYYY-MM-DD（前後空白不計）而且真有這一天；日期物件＝加 8 小時取 UTC 年月；其他（多字少字、帶時間、數字、空白）＝''。 */
+function payLeaveYm_(v) {
+  if (v instanceof Date) {
+    const t = new Date(v.getTime() + 8 * 3600000), y = t.getUTCFullYear();
+    return y >= 0 && y <= 9999 ? ('000' + y).slice(-4) + '-' + pad2(t.getUTCMonth() + 1) : '';   // 壞掉的日期物件 y＝NaN → ''
+  }
+  const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim()) : null;
+  if (!m) return '';
+  const y = +m[1], mo = +m[2], d = +m[3], leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const last = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];   // 月份不是 1～12＝undefined，下面比較不成立
+  return d >= 1 && d <= last ? m[1] + '-' + m[2] : '';
+}
+/** 主檔這一列的離職月早於 ym（2026-11 薪資起）→ 特休不給額度、不折算（2026-12-30）。離職日空白或不是真實日期＝當沒填，照舊。 */
+function payAnnualGone_(e, ym) {
+  const lm = payLeaveYm_(e.leave_date);
+  return payRules3On_(ym) && lm !== '' && lm < ym;
+}
+/** 主檔這一列要用的特休資料：payAnnualInfo 只以工號存一份，同店同工號有兩列（換人沿用工號）時，已離職那一列不可領到現職那位的。 */
+function payAnnualOf_(info, e, ym) { return payAnnualGone_(e, ym) ? null : (info[String(e.emp_id)] || null); }
+/** 本人查特休（網頁、LINE 共用）：這家店主檔同工號有兩列以上（換人沿用工號）時，payAnnualInfo 只留一份＝最後一個還沒離職的那一列的。
+ *  那一列的姓名跟查詢的人相同才給看；不同、或有一邊空白（認不出來）＝true，不給（2026-12-31 外部審查：舊人主檔姓名空白時看得到現職的）。
+ *  只有一列＝false（照舊）；全都離職了＝false（本來就沒有資料）。 */
+function payAnnualNotMine_(me, st, ym) {
+  const rows = payRead('master').filter(function (m) { return String(m.emp_id) === String(me.emp_id) && payStore(m.store) === st; });
+  if (rows.length < 2) return false;
+  const own = rows.filter(function (m) { return !payAnnualGone_(m, ym); }).pop(), nm = payKzNm_(me.name);
+  return !!own && (!nm || payKzNm_(own.name) !== nm);
+}
 /**
  * 員工自助查詢：以打卡專屬連結的 key 反查 emp_id。
  * 絕不接受前端傳入的 emp_id——否則改網址就能看別人的薪水。
@@ -9881,7 +9923,7 @@ function payAnnualInfo(ym, store, view) {
       if (prevSettleYm && x.ym === prevSettleYm && !x.partial) {
         // 工時比例看那個月鎖定時的身分（run 列 is_full_time；沒有才看現在的）：計時轉正職後，用正職的 24H／56H 重建分界會把當時計時的離職結算判成週年結算而重發（第 4 輪，審查殘餘風險 1）
         const ftThen = x.ft == null ? ft : x.ft;
-        if (!split) split = payAnnualOldSplit_(e, qp, ftThen ? 1 : (payNum(payPtAnnualRatio(runRows, e.emp_id, x.ym)) || ratio), prevSettleYm, usedFn);
+        if (!split) split = payAnnualOldSplit_(e, qp, ftThen ? 1 : (payNum(payPtAnnualRatio(runRows, e.emp_id, x.ym, true)) || ratio), prevSettleYm, usedFn);
         /* 第 4 輪 B3：照需求的比較式「超過 min(L＋G／2, F) 才算已發」，不再多加 0.05H；1e-6 只吸收浮點誤差（23.8＋28 跟 51.8 差一個位元），
            不會把明確超過分界的（例 3.8＞3.75）判成未發。 */
         if (!(x.qty > split.cut_h + 1e-6)) {   // 當成上一年度的週年結算：新年度沒發
@@ -9897,6 +9939,13 @@ function payAnnualInfo(ym, store, view) {
     return { ym: '', check: check || (moved ? { kind: 'hire_moved', ym: moved.ym, tag: moved.tag, ps: qp.ps } : null), extra: extra };
   }
   master.forEach(function (e) {
+    /* 離職月份早於這個月（2026-12-30）：特休在離職當月結（下面 leavingNow），之後的月份不給額度、不折算。
+       原本主檔「在職」還勾著的人，到了週年結算月會冒出一列只有特休折算的薪資。
+       只從離職結算上線的月份起（payRules3On_，2026-11），更早的月份重算不變；2026-10 以前離職的人系統沒結過，要補走手動明細。
+       離職日不是真實日期＝當沒填，照舊。
+       同店同工號還有別列（換人沿用工號）時，那一列的結果留著、不清掉；離職這一列自己不領＝呼叫端逐列用 payAnnualOf_ 擋。
+       一定要排在最前面：下面每一個寫空值就返回的地方（未投保的計時、沒填到職日…）都會蓋掉別列（2026-12-31 驗收擋項）。 */
+    if (payAnnualGone_(e, ym)) { if (!(String(e.emp_id) in out)) out[String(e.emp_id)] = null; return; }
     // 計時同仁：2026-10 以前沒有特休（Eason 2026-08 定案）；2026-11 起依工時比例給（出勤認定清單 E2、四週變形 C21：報到日起算）
     // 2026-12-30 主管改：起算日 2027/1/1 以後的年度才給，之前的不追認（下面 firstPs 那一行與 settleNow）
     const ft = String(e.is_full_time).toLowerCase() === 'true' || e.is_full_time === true;
@@ -9907,7 +9956,8 @@ function payAnnualInfo(ym, store, view) {
     const lastDay = payDateStr(e.leave_date);
     const leavingNow = payRules3On_(ym) && lastDay.slice(0, 7) === ym;
     if (leavingNow && q.ps && q.ps > lastDay) q = payAnnualQuota(e.hire_date, payDayBefore(ym + '-01').slice(0, 7));
-    const ratio = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym);
+    const ratio = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym, false, e.name);
+    const ratioHist = ft ? 1 : payPtAnnualRatio(runRows, e.emp_id, ym, true);   // 已付紀錄辨識（paidBefore）用：不看各店起算月
     // 這個人在 leave 分頁的特休逐日紀錄（歷任門市）：每人掃一次，usedIn 兩個年度共用
     const myAnnualLeaves = [];
     payHistDedup_(empStores[String(e.emp_id)] || [stA], payStore(e.store), HKB).forEach(function (st2) {   // 同一張打卡表只讀一次（2026-12-01 主管：只算薪資主檔那一家）
@@ -9976,8 +10026,8 @@ function payAnnualInfo(ym, store, view) {
     const withSettle = settleNow && (!leavingNow || settle.ps !== q.ps);   // 這個月要結上一年度（週年到期）
     /* 已付紀錄（d1＋PAY-1 #2）：這個年度（q，離職才看）與要結的上一年度（settle，第 4 輪 E1／E2）分別查，只發還沒發過的部分再合計。
        E1：先做離職折算鎖了（例 11 月結半年 24H），之後離職日延後跨過週年 → 12 月原本把那 24H 再結一次；1 號到職同理（E2）。 */
-    const pb = (leavingNow && q.ps) ? paidBefore(e, q, ratio, halfPs, usedHist, ft) : null;
-    const pbS = withSettle ? paidBefore(e, settle, ratio, halfPs, usedHist, ft, true) : null;   // 第 5 輪 R1：週年那一路不認手動明細
+    const pb = (leavingNow && q.ps) ? paidBefore(e, q, ratioHist, halfPs, usedHist, ft) : null;
+    const pbS = withSettle ? paidBefore(e, settle, ratioHist, halfPs, usedHist, ft, true) : null;   // 第 5 輪 R1：週年那一路不認手動明細
     const paidYm = pb ? pb.ym : '';   // d1：這個特休年度的折算已在別的鎖定月份發過
     const paidS = pbS ? pbS.ym : '';  // 上一年度已在別的鎖定月份發過
     if ((runErr && o.payout_ym === ym) || (pb && pb.fail) || (pbS && pbS.fail)) {   // 第 7 輪 B2：開頭讀 run 表失敗、這個月要折算的人同一套
@@ -10826,8 +10876,10 @@ function handlePayrollPunch(body) {
     if (d.slice(0, 7) !== ym) return;
     const emp = String(e.emp_id);
     if (only && only !== emp) return;
-    slot(d, emp).punches.push({ time: tsHm(ts), type: String(e.type || ''), status: String(e.status || ''),
-      within: String(e.within_range || ''), dist: e.distance_m === '' || e.distance_m == null ? '' : Number(e.distance_m) });
+    const p = { time: tsHm(ts), type: String(e.type || ''), status: String(e.status || ''),
+      within: String(e.within_range || ''), dist: e.distance_m === '' || e.distance_m == null ? '' : Number(e.distance_m) };
+    if (String(e.source || '') === 'system_cap') p.sys = true;   // 系統補的下班卡（同 Cap10.gs CAP_SRC）；一般卡不帶這個欄位
+    slot(d, emp).punches.push(p);
   });
   Object.keys(approvedMap).forEach(function (d) {
     if (String(d).slice(0, 7) !== ym) return;
@@ -12106,7 +12158,7 @@ function payMyPayslipFor_(me, meStore, ym) {
     return String(r.emp_id) === String(me.emp_id) && payStore(r.store) === stMy;
   });
   const run = mineRuns.filter(function (r) { return String(r.ym) === ym; })[0];
-  const annual = payAnnualInfo(ym, stMy, true)[String(me.emp_id)] || null;
+  const annual = payAnnualNotMine_(me, stMy, ym) ? null : (payAnnualInfo(ym, stMy, true)[String(me.emp_id)] || null);
   if (annual) delete annual.payout_check;   // 給會計看的提醒（PAY-1 第 3 輪 2），不給同仁
   /* 計時同仁一律不顯示假別額度（Eason 2026-09-03 定案，與「計時沒有特休」同一個政策）。
      回空陣列，前端 payLeaveCard 的 `if (!list || !list.length) return ''` 就整張卡不畫。
@@ -12269,6 +12321,21 @@ function payLeaveAuth_(body, st) {
   return hit ? null : { ok: false, error: 'unauthorized' };
 }
 
+/** 本人確認（2026-12-30 主管選「薪資端加本人確認」；營運系統補休明細「看得到自己那一列」用）。純函式，唯讀，不影響任何計算。
+ *  sc＝{emp_id, name}：營運系統伺服器從管理系統的登入身分取的（工號＝本人已確認的打卡帳號）；st＝薪酬門市；all＝主檔全部列。
+ *  三項都成立才回 true：這家店在職主檔這個工號只有一列；那一列姓名就是他；全部門市在職主檔沒有第二個同名（補休帳照姓名對單，同名會混到別人）。
+ *  工號：查重用寬的（去空白、去前導零，同 payXsupId_），認人用嚴的（要跟主檔工號一字不差＝quotas 的鍵）；姓名照同仁名單對主檔那支 payMsyncNorm_（只去空白）。
+ *  只回真假，不回姓名、不說原因。 */
+function paySelfOk_(sc, st, all) {
+  if (!sc || typeof sc !== 'object' || typeof sc.emp_id !== 'string' || typeof sc.name !== 'string') return false;
+  const id = sc.emp_id, nm = payMsyncNorm_(sc.name);
+  if (!payXsupId_(id) || !nm) return false;
+  const on = (all || []).filter(payMsyncOn_);
+  const hit = on.filter(function (m) { return payStore(m.store) === st && payXsupId_(m.emp_id) === payXsupId_(id); });
+  return hit.length === 1 && String(hit[0].emp_id) === id && payMsyncNorm_(hit[0].name) === nm
+    && on.filter(function (m) { return payMsyncNorm_(m.name) === nm; }).length === 1;
+}
+
 function handlePayrollLeaveOptions(body) {
   const st = payStore(body.store);
   const deny = payLeaveAuth_(body, st);
@@ -12331,11 +12398,13 @@ function handlePayrollLeaveOptions(body) {
   let locked;
   try { locked = payMonthLocked_(payRead('run'), ym, st); } catch (err) { locked = undefined; }
   payTmMark_('lo.locked');   // 請假選項計時
+  // self_ok（2026-12-30）：營運系統帶 self_check 問「這個工號那一列是不是登入者本人」，確認得了才多回這一欄；沒帶、確認不了＝回應跟以前一字不差。只認營運伺服器的服務金鑰（payCompSvcOk_，同期間補休帳）：主管金鑰、管理金鑰自己帶 self_check＝當作沒帶，不能拿來猜別人的姓名工號
+  const selfOk = body.self_check !== undefined && payCompSvcOk_(body) && paySelfOk_(body.self_check, st, payRead('master'));
   payTmCnt_('lo.emp', master.length);   // 請假選項計時
   return Object.assign({ ok: true, store: st, ym: ym, types: types, quotas: quotas,
            day_hours: dayH, rule_parental: PAY_PARENTAL,
            // 期限規則要用：某人某假別的事件日（結婚登記日／分娩日…），前端據此擋過期的假
-           events: payLeaveEventMap(st) }, typeof locked === 'boolean' ? { locked: locked } : {});
+           events: payLeaveEventMap(st) }, typeof locked === 'boolean' ? { locked: locked } : {}, selfOk ? { self_ok: true } : {});
 }
 
 /** {action:'payroll_annual_left', store, mgr_key|admin_key, ym?} → 每位正職的剩餘特休（唯讀）。
@@ -13713,7 +13782,7 @@ function handlePnlLaborEstimate_(body) {
       custom_add_label: c.custom_add_label || '', custom_add_amt: payNum(c.custom_add_amt),
       custom_ded_label: c.custom_ded_label || '', custom_ded_amt: payNum(c.custom_ded_amt),
       bonuses: bonusBy[String(e.emp_id)] || [], leaves: c.leaves || {},
-      leave_usage: USAGE_BEFORE[String(e.emp_id)] || {}, annual: ANNUAL_INFO[String(e.emp_id)] || null,
+      leave_usage: USAGE_BEFORE[String(e.emp_id)] || {}, annual: payAnnualOf_(ANNUAL_INFO, e, ym),
       forget_punch: payNum(c.forget_punch), forget_day: payNum(c.forget_day),
       late_min: payNum(c.late_min), early_min: payNum(c.early_min), attend_void: !!c.attend_void,
       menstrual_times: c.menstrual_times || null,

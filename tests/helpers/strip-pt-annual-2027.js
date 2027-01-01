@@ -136,7 +136,9 @@ const PAIRS = [
     "  return { ok: true, annual_from: payAnnualFromOf_(st, body.emp_id) };\n"],
 ];
 module.exports = function stripPtAnnual2027(src) {
-  let s = require('./strip-annual-read-bad.js')(src);
+  // 最先拿掉特休讀取失敗旗標（2026-12-31 fix/annual-left-read-bad，最晚疊上去的）；
+  // 再拿掉離職後不折算＋計時比例認人、取滿 12 個月（2026-12-30）與計時特休比例的各店起算月（2026-12-31）。本來就沒有＝原樣
+  let s = require('./strip-pt-ratio-start')(require('./strip-fx1230-annual')(require('./strip-annual-read-bad.js')(src)));
   const n = PAIRS.map((p) => s.split(p[0]).length - 1);
   if (n.every((x) => x === 0)) return s;   // 本來就沒有
   if (!n.every((x) => x === 1)) throw new Error('strip-pt-annual-2027：各段出現次數 ' + n.join('/') + '（要各剛好 1 次）');
