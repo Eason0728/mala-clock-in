@@ -390,7 +390,7 @@ sec('B3 從打卡名冊建立、自動同步：跟手動新增同一套', () => 
   eq([a.added.length, a.flags.map((f) => f.code), /請確認是不是同一個人/.test((a.flags[0] || {}).msg || ''), t.__DATA.master.length], [0, ['new_blocked'], true, 0], '自動同步：到職當月已有工時與加發 → 不帶入、列待確認');
   const t2 = env([], FEB, { clock: { roster: roX, approved: ap('X', EX, FEB, [5], 8) } });
   const a2 = t2.sync([{ emp_id: 'X', emp_no: 'N2', name: NEW, state: 'active', title: 'pt', hire_date: '2027-02-15', last_day: '' }]).autosync;
-  eq([a2.added.length, /有不同姓名（「新人」和「舊人」.*請通知資訊部處理/.test((a2.flags[0] || {}).msg || '')], [0, true], '自動同步：核定是舊人的、名冊是新人的 → 不帶入、請通知資訊部');
+  eq([a2.added.length, /換人請給新工號。編號 X 的打卡帳號也要一起換/.test((a2.flags[0] || {}).msg || '')], [0, true], '自動同步：核定是舊人的、名冊是新人的 → 不帶入、請給新工號（打卡端一起換）');
   const dupRo = boot([], { clock: { roster: [{ emp_id: 'X', name: NEW, active: true }, { emp_id: 'X', name: EX, active: true }] } });
   eq([dupRo.post('handlePayrollBootstrap').error, dupRo.__DATA.master.length], ['master_dup_emp', 0], '名冊自己有兩列同編號 → 不帶進主檔');
 });
@@ -561,18 +561,38 @@ sec('N7 試算：算的時候名單才變成兩列同編號 → 不寫草稿', (
     eq([n(a), n(b), cut], [1, ym < '2026-12' ? 0 : 1, b], ym + ' 讀表：' + (ym < '2026-12' ? '鎖內多讀一次主檔，其他' : '次數、順序') + '跟改動前相同');
   });
 });
-sec('被擋的訊息：這個編號的紀錄裡新舊姓名都有 → 不叫人改回舊姓名、不叫人自己給新編號', () => {
-  const run = (n, ym) => ({ ym, emp_id: 'X', name: n, store: ST, status: 'final' }), IT = /有不同姓名（「(新人|舊人)」和「(新人|舊人)」.*請通知資訊部處理，先不要改姓名，也不要自己另給編號/, LOOP = /請改成跟原本一樣|換人請給新工號/;
-  const ask = (o, name) => { const s = env([], FEB, o), r = s.set([nwH({ name })]); return [r.error, IT.test(r.message || ''), LOOP.test(r.message || ''), s.__DATA.master.length]; };
-  const W = ['emp_reused', true, false, 0];
-  [['薪資紀錄新舊姓名都有', { data: { run: [run(EX, '2026-11'), run(NEW, '2026-12')] } }], ['核定是舊姓名、名冊是新姓名', { clock: { roster: roX, approved: ap('X', EX, FEB, [5], 8) } }]].forEach(([t2, o]) => {
-    eq([ask(o, NEW), ask(o, EX)], [W, W], t2 + '：送新姓名、送舊姓名都擋，兩邊都說請通知資訊部');
-    eq(ask(o, '第三人'), ['emp_reused', false, true, 0], t2 + '：送的是第三個人 → 照舊請給新工號');
+sec('被擋的訊息選哪一句（打卡名冊不算歷史）：歷史只有舊人＝請給新工號、打卡端一起換；歷史新舊姓名都有＝請通知資訊部', () => {
+  const run = (n, ym) => ({ ym, emp_id: 'X', name: n, store: ST, status: 'final' }), IT = /有不同姓名（「(新人|舊人)」和「(新人|舊人)」.*請通知資訊部處理，先不要改姓名，也不要自己另給編號/;
+  const NEWID = /換人請給新工號/, TIP = /編號 X 的打卡帳號也要一起換成新編號，否則出勤帶不到/, BACK = /請改成跟原本一樣/;
+  const kind = (m) => [IT.test(m) && 'IT', NEWID.test(m) && '新工號', TIP.test(m) && '打卡一起換', BACK.test(m) && '改回原本'].filter(Boolean).join('＋');
+  const MSG = {   // [錯誤碼, 種類, 哪一類, 主檔列數]
+    手動存檔: (s, name) => { const r = s.go('handlePayrollMasterSet', { master: [nwH(name ? { name } : {})] }); return [r.error, kind(r.message || ''), (r.list || []).map((x) => x.why).join(), s.__DATA.master.length]; },
+    從名冊建立: (s) => { const r = s.go('handlePayrollBootstrap'); return [r.error, kind(r.message || ''), (r.list || []).map((x) => x.why).join(), s.__DATA.master.length]; },
+    自動同步: (s) => { const a = s.go('handlePayrollMasterSet', { mode: 'autosync', roster: { store: ST, staff: [{ emp_id: 'X', emp_no: 'N2', name: NEW, state: 'active', title: 'pt', hire_date: '2027-02-15', last_day: '' }] } }).autosync, f = a.flags[0] || {}; return [f.code, kind(f.msg || ''), '', s.__DATA.master.length]; },
+  };
+  const HIST = { 薪資紀錄: 'run', 留停區間: 'leave', 假別事件: 'leave', 選舉假: 'leave', 打卡核定: 'approved' };
+  const mk = (...fs2) => { const s = live([], { clock: { roster: roX } }); s.NEED = true; fs2.forEach((g) => g(s)); return s; };
+  Object.keys(MSG).forEach((en) => {
+    const e = en === '自動同步' ? 'new_blocked' : 'emp_reused', y = (w) => (en === '自動同步' ? '' : w);
+    Object.keys(HIST).forEach((k) => {
+      const c = NAMED[k];
+      eq([MSG[en](mk((s) => c(s, [EX]))), MSG[en](mk((s) => c(s, [EX, NEW]))), MSG[en](mk((s) => c(s, [NEW, EX])))],
+        [[e, '新工號＋打卡一起換', y(HIST[k]), 0], [e, 'IT', y(HIST[k]), 0], [e, 'IT', y(HIST[k]), 0]], en + '｜' + k + '：只有舊人、名冊是新人 → 給新工號＋打卡端一起換；新舊都有（兩種順序）→ 通知資訊部');
+    });
+    eq(MSG[en](mk((s) => NAMED.薪資紀錄(s, [EX]), (s) => NAMED.打卡核定(s, [NEW]))), [e, 'IT', y('run'), 0], en + '｜薪資紀錄是舊人、核定是新人（分在兩類）→ 一樣是新舊都有');
+    eq(MSG[en](mk((s) => NAMED.薪資紀錄(s, [NEW]), (s) => NAMED.打卡名冊(s, [EX]))), [e, '新工號＋打卡一起換', y('clock'), 0], en + '｜歷史只有本人、名冊另外還有舊人 → 名冊不算歷史，不是「新舊都有」那句');
   });
-  eq(ask({ data: { run: [run(EX, '2026-11')] } }, NEW), ['emp_reused', false, true, 0], '紀錄裡只有別人 → 照舊請給新工號');
-  const b = boot([], { clock: { roster: roX, approved: ap('X', EX, FEB, [5], 8) } }).post('handlePayrollBootstrap');
-  eq([b.error, IT.test(b.message || ''), LOOP.test(b.message || '')], ['emp_reused', true, false], '從名冊建立：名冊是新姓名、核定是舊姓名 → 同一句');
-  const m = env([A({ emp_id: 'Y' })], FEB, { data: { run: [run(EX, '2026-11'), run(NEW, '2026-12')] } }).set([A({ emp_id: 'Y', name: '測試乙', hire_date: '2027-02-01' }), nwH()]);
+  /* 手動存檔：名冊上不是這個人 → 不提打卡端；送舊姓名也擋、送第三個人是換人 */
+  const set = (ro, name, ...fs2) => { const s = live([], { clock: { roster: ro } }); fs2.forEach((g) => g(s)); return MSG.手動存檔(s, name); }, both = (s) => NAMED.薪資紀錄(s, [EX, NEW]), old = (s) => NAMED.薪資紀錄(s, [EX]);
+  eq([set([], NEW, old), set([], NEW, both), set([], EX, both), set([], '第三人', both)],
+    [['emp_reused', '新工號＋改回原本', 'run', 0], ['emp_reused', 'IT', 'run', 0], ['emp_reused', 'IT', 'run', 0], ['emp_reused', '新工號＋改回原本', 'run', 0]], '手動存檔、名冊上沒有這個編號：只有舊人 → 給新工號；新舊都有，送哪一個姓名都是通知資訊部；送第三個人 → 給新工號');
+  /* 名冊上有第三個人：通知資訊部那句寫的是歷史裡的那個人，不是名冊上的 */
+  const th = live([], { clock: { roster: [{ emp_id: 'X', name: '測試丙', active: true }], approved: ap('X', EX, FEB, [5], 8).concat(ap('X', NEW, FEB, [6], 8)) } }).go('handlePayrollMasterSet', { master: [nwH()] });
+  eq([th.list[0].why, th.list[0].old, /「新人」和「舊人」/.test(th.message)], ['clock', '測試丙', true], '名冊上是第三個人 → why、old 不變，句子寫歷史裡的兩個姓名');
+  /* 主檔上那一列就是舊人（離職）、直接改成新人：沒讀名冊，用「如果」 */
+  const lf = env([exP({ leave_date: '2027-01-31' })], FEB, { clock: { roster: roX } }).set([nwP()]);
+  eq([lf.error, lf.list[0].why, /換人請給新工號/.test(lf.message), /打卡帳號如果已經用了這個編號，也要一起換成新編號/.test(lf.message)], ['emp_reused', 'left', true, true], '離職那一列直接改成新人 → 給新工號、提醒打卡帳號');
+  const m =env([A({ emp_id: 'Y' })], FEB, { data: { run: [run(EX, '2026-11'), run(NEW, '2026-12')] } }).set([A({ emp_id: 'Y', name: '測試乙', hire_date: '2027-02-01' }), nwH()]);
   eq([m.cells, IT.test(m.message), /編號 Y 原本是「測試甲」/.test(m.message)], [['Y', 'X'], true, true], '同一批兩種都有 → 兩句都講');
 });
 sec('自動同步：同一份名單裡同一個編號有兩筆（F1）→ 兩筆都不帶入，不相干的新人照常', () => {

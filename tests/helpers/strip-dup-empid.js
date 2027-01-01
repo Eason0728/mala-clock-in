@@ -78,8 +78,8 @@ const PAIRS = [
   ["    if (!why.length) {   // 前面都過了才查（要多讀幾張表）：這個編號在本店留下的東西是誰的（跟存主檔同一支 payEmpHist_；到職月當月的也算，同一個月也可能換人）\n" +
     "      const h = o.hist(id, nm);\n" +
     "      if (h.err) why.push(h.err);\n" +
-    "      else if (h.other && h.mine) why.push(payEmpBothMsg_(id, nm, h.other));\n" +
-    "      else if (h.other) why.push('編號 ' + id + ' 在本店的' + ({ run: '薪資紀錄', leave: '假別登記', clock: '打卡名冊', approved: '打卡核定' })[h.from] + '是「' + h.other + '」的，換人請給新工號');\n" +
+    "      else if (h.both) why.push(payEmpBothMsg_(id, nm, h.both));\n" +
+    "      else if (h.other) why.push('編號 ' + id + ' 在本店的' + ({ run: '薪資紀錄', leave: '假別登記', clock: '打卡名冊', approved: '打卡核定' })[h.from] + '是「' + h.other + '」的，換人請給新工號。' + payEmpClockTip_(id));   // 走到這裡名冊上一定已經是這個人（上面對過姓名）\n" +
     "      else if (h.anon) why.push('編號 ' + id + ' 已經有工時、獎金或加扣資料、查不到是誰的，請確認是不是同一個人（換人請給新工號；同一個人請按「帶入」）');\n" +
     "    }\n", ""],
   ["    const clk = typeof o.clock === 'function' ? o.clock() : o.clock;   // 鎖內＝要加人時才重讀名冊\n" +
