@@ -126,6 +126,38 @@ async function open(ym, opt) {
     eq(Object.keys((p.sent('payroll_calc')[0] || {}).inputs || {}).includes('L1'), false, '儲存失敗後重算，沒碰過的離職同仁照舊不送');
   }
 
+  console.log('── 8. 只有一筆手填支援的離職同仁：加上、儲存沒成功、再移除');
+  const sup = (h) => ({ support: [{ code: 'SSLHQ', store: '乙店', hours: h, rate: 200, amount: '' }] });
+  const saved = (p, ym) => p.server().filter((r) => r.emp_id === 'L1' && r.ym === ym).map((r) => JSON.parse(r.support || '[]').reduce((a, x) => a + Number(x.hours || 0), 0));
+  const remove = (p) => { p.ATT.L1.support = []; p.ATT_DIRTY = true; };
+  for (const ym of ['2026-10', '2026-12']) {
+    { // 後端寫進去了、回應沒回來
+      const p = await open(ym, { master: PT() }); p.show(); await p.doCalc(); const none = gross(p);
+      p.edit('L1', sup(10)); const real = p.post; p.post = async (a, b) => { const r = await real(a, b); return a === 'payroll_input_set' ? { ok: false, error: 'timeout' } : r; };
+      await p.saveAtt(); p.post = real;
+      eq(saved(p, ym), [10], ym + '（前提）後端已寫入 10 小時支援');
+      remove(p); await p.doCalc();
+      eq(gross(p), none, ym + ' 回應遺失 → 移除支援 → 重算：不含那筆支援');
+      await p.toggleLock();
+      eq([J(p.sheet.__DATA.run).some((r) => r.ym === ym && r.status === 'final'), gross(p)], [true, none], ym + ' 接著鎖定');
+    }
+    { // 後端拒絕、沒寫入：改時數再存、再移除
+      const p = await open(ym, { master: PT() }); p.show(); await p.doCalc(); const none = gross(p);
+      p.edit('L1', sup(10)); p.__fail = { payroll_input_set: { ok: false, error: 'busy' } }; await p.saveAtt(); p.__fail = null;
+      eq(saved(p, ym), [], ym + '（前提）儲存被拒絕、後端沒寫入');
+      p.edit('L1', sup(4)); await p.saveAtt();
+      eq([saved(p, ym), gross(p) - none], [[4], 800], ym + ' 拒絕後改 4 小時再存');
+      remove(p); await p.doCalc();
+      eq(gross(p), none, ym + ' 再移除、重算');
+    }
+    { // 後端拒絕後直接移除：重算、儲存都沒有那筆支援
+      const p = await open(ym, { master: PT() }); p.show(); await p.doCalc(); const none = gross(p);
+      p.edit('L1', sup(10)); p.__fail = { payroll_input_set: { ok: false, error: 'busy' } }; await p.saveAtt(); p.__fail = null;
+      remove(p); await p.doCalc(); const calc = gross(p); await p.saveAtt();
+      eq([calc, gross(p), saved(p, ym).reduce((a, h) => a + h, 0)], [none, none, 0], ym + ' 拒絕後直接移除 → 重算、儲存');
+    }
+  }
+
   finished = true;
   console.log(`\n${fail ? '❌ 有失敗' : '✅ 全部通過'}（${pass}/${pass + fail}）`);
   process.exitCode = fail ? 1 : 0;
