@@ -484,7 +484,7 @@ console.log('\n══ 六、舊資料清理：會丟值的那一天略過、列�
 console.log('\n══ 十二、部分失敗記號：做到一半之後，自動重送與手動重按一律不寫 ══');
 {
   const crypto = require('crypto');
-  const MSG = '這筆上次處理到一半，已通知資訊部，請勿重按';
+  const MSG = '這筆上次處理到一半，請先不要重按，並通知資訊部處理';
   const KEY = 'k'.repeat(32), STORE = 'gf';
   const post = (m, b) => { try { return JSON.parse(m.sb.doPost({ postData: { contents: JSON.stringify(b) } }).text); } catch (err) { return { ok: false, thrown: String(err) }; } };
   const snap = (m) => JSON.stringify(Object.keys(m.self.sh).sort().map((nm) => [nm, m.self.sh[nm].values]));

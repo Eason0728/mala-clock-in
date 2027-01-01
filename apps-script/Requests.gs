@@ -2327,7 +2327,7 @@ var REQ_MOVE_PARTIAL_MSG_ = '這天的資料只搬了一部分，原本的內容
    屬性讀不到＝當沒有記號、照舊做（同 m_seq 記號，指令碼屬性故障不吞核定）。 */
 var REQ_PART_PREFIX_ = 'REVPART_';
 var REQ_PART_ANY_ = 'REVPART_ANY';
-var REQ_PART_BLOCK_MSG_ = '這筆上次處理到一半，已通知資訊部，請勿重按';
+var REQ_PART_BLOCK_MSG_ = '這筆上次處理到一半，請先不要重按，並通知資訊部處理';
 function reqPartKey_(date, emp) { return REQ_PART_PREFIX_ + String(date).slice(0, 10) + '_' + String(emp); }
 function reqPartRes_() { return { ok: false, error: 'revoke_partial', message: REQ_PART_BLOCK_MSG_ }; }
 function reqPartAny_() {
