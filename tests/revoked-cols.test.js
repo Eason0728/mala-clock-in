@@ -926,6 +926,29 @@ console.log('\n══ 十三、部分失敗記號的四個漏洞（2027-01-02 �
     check('throw/no-service', '沙盒完全沒有 PropertiesService（正式環境一定有）＝當成沒有記號', got, '');
   }
 
+  /* ── 同一次呼叫裡：第一位剛留下記號，後面的同名者（名冊上已沒有這個姓名）也要擋（第 4 輪 N1） ── */
+  const gone = (props) => {
+    const m = make({ now: T('2026-11-28T10:00:00'), props: Object.assign({ REQ_BIND_FROM: 'off' }, props || {}),
+      self: { roster: [{ emp_id: 'E09', name: '測試丁', key: 'K9', active: 'TRUE' }], events: [], approved: [], leave: [] } });
+    seed(m, SHAPES.aligned, [apRec(D, 'E01', '測試乙'), apRec(D, 'E02', '測試乙')], [lvRec(D, '測試乙', '事假', 1), lvRec(D, '測試乙', '病假', 2)]);
+    return m;
+  };
+  const moved = (m) => JSON.stringify(['approved', 'leave', 'approved_revoked', 'leave_revoked'].map((nm) => vals(m, nm)));
+  [['舊資料清理', {}, { status: 'voided', voided_at: '2026-11-27T10:00:00+08:00' }, ['V1', 'V2'],
+    (ids) => ({ action: 'final_orphan_scan', admin_key: 'ADM', from: '2026-11-01', to: '2026-11-30', apply: true, keys: ids.map((id) => D + (id === 'V1' ? '|E01' : '|E02')) }),
+    (r) => [r.done.length, r.skipped.map((s) => [s.key, s.error])], [0, [[D + '|E01', 'revoke_partial'], [D + '|E02', 'revoke_partial']]]],
+  ['批次核准打回', { REQ_REOPEN_ON: '1' }, { status: 'pending' }, ['R1', 'R2'],
+    (ids) => Object.assign({ action: 'mgr_req_decide_batch', mgr_key: 'AK', acting_name: '店長乙', ids, decision: 'approve' }, PU),
+    (r) => [r.done.length, r.skipped.map((s) => [s.id, s.error])], [0, [['R1', 'revoke_partial'], ['R2', 'revoke_partial']]]],
+  ].forEach(([label, props, st, ids, body, got, want]) => {
+    const mk = () => { const m = gone(props); addReq(m, Object.assign({ id: ids[0], emp_id: 'E01', name: '測試乙', date: D }, st)); addReq(m, Object.assign({ id: ids[1], emp_id: 'E02', name: '測試乙', date: D }, st));
+      boomDelete(m.self.sh.leave); return m; };
+    const ref = mk(); post(ref, body([ids[0]]));      // 對照：只做第一位
+    const m = mk(), r = post(m, body(ids));
+    check('samecall/' + label, label + '：第一位部分失敗後，同一次呼叫裡後面的同名者被擋、假別列不動',
+      [vals(ref, 'leave').length, got(r), moved(m) === moved(ref)], [2, want, true], JSON.stringify(r));
+  });
+
   /* ── 補附證明也不寫有記號的人日 ── */
   {
     const m = attachWorld(); setMark(m, D, 'E01');

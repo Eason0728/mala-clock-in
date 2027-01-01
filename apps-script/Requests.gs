@@ -2624,7 +2624,7 @@ function handleFinalOrphanScan_(body) {
       if (payLock) { skipped.push({ key: k, reason: payLock.message, error: payLock.error }); return; }
       var r;
       try { r = reqRevokeFinal_(ss, it.emp_id, it.name, it.date, '舊資料清理（' + it.probs.join('、') + '）', { from: 'final_orphan_scan', partMemo: partMemo }); }
-      catch (errO) { if (!errO || !errO.userMessage) throw errO; if (errO.revokeCode) partNow[k] = true; skipped.push({ key: k, reason: errO.userMessage, error: errO.revokeCode || 'revoke_failed' }); return; }      // 會丟值的那一天略過、其他照做
+      catch (errO) { if (!errO || !errO.userMessage) throw errO; if (errO.revokeCode) { partNow[k] = true; partMemo.any = true; } skipped.push({ key: k, reason: errO.userMessage, error: errO.revokeCode || 'revoke_failed' }); return; }      // 會丟值的那一天略過、其他照做
       done.push({ key: k, moved: r });
     });
     return { ok: true, apply: true, from: from, to: to, done: done, skipped: skipped };
@@ -2708,7 +2708,7 @@ function handleMgrReqDecideBatch_(body, viaAuth) {
         if (g.act === 'reopen') g.revoked = reqReopenDay_(ss, first, actor, g.items.map(function (it) { return it.r; }), partMemo);
       } catch (errB) {
         console.log('mgr_req_decide_batch 打回核定失敗：' + errB);
-        if (errB.revokeCode) partNow[k] = true;      // 同人日不在打回組裡的單（忘打卡）也不核准
+        if (errB.revokeCode) { partNow[k] = true; partMemo.any = true; }      // 同人日不在打回組裡的單（忘打卡）也不核准；剛留下記號，後面的同名者要比指紋
         g.items.forEach(function (it) {
           var sk = { id: it.id, reason: errB.userMessage || (judgedG ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_) };
           if (errB.revokeCode) sk.error = errB.revokeCode;      // 只搬了一部分才帶錯誤碼
