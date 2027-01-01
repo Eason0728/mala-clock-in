@@ -59,6 +59,15 @@ const PAIRS = [
     "      const undoMs = payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));\n" +
     "      if (reu.ask.length) payRenameLog_(reu.ask, undoMs, now, stMs, body.operator);\n",
    "      payReplaceAll('master', cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine));\n"],
+  // 同一份名單裡同一個編號有好幾筆 → 都不帶入
+  ["  const pid = function (p) { const x = String(p && p.emp_id != null ? p.emp_id : '').trim(); return x && pre && x.indexOf(pre) !== 0 ? pre + x : x; };   // 有沒有帶店別前綴算同一個編號（同 keyOf）\n" +
+    "  const sameId = Object.create(null);   // 這份同仁名單裡，同一個編號有哪幾筆（不分在職、離職）\n" +
+    "  staff.forEach(function (p) { const k = pid(p); if (k) (sameId[k] = sameId[k] || []).push(String(p.name == null ? '' : p.name).trim() || '（沒有姓名）'); });\n" +
+    "  function addNew(p, id, nm, hire, last) {\n" +
+    "    const why = [], two = sameId[pid(p)];\n" +
+    "    if (two.length > 1) why.push('同仁名單裡有 ' + two.length + ' 筆都是編號 ' + id + '（' + two.join('、') + '）：換人請給新工號，同一個人請只留一筆');   // 每一筆都不帶入（2027-01-02）\n",
+   "  function addNew(p, id, nm, hire, last) {\n" +
+    "    const why = [];\n"],
   ["    if (!why.length) {   // 前面都過了才查（要多讀幾張表）：這個編號在本店留下的東西是誰的（跟存主檔同一支 payEmpHist_；到職月當月的也算，同一個月也可能換人）\n" +
     "      const h = o.hist(id, nm);\n" +
     "      if (h.err) why.push(h.err);\n" +
@@ -134,26 +143,31 @@ const PAIRS = [
     "  if (payDupEmp_(master).length) return { ok: false, error: 'NO_DATA', message: st + ' 薪資主檔有重複的員工編號，改好之前不估算' };   // 損益端收到非 ok 會改用比例推估\n",
    "  if (!master.length) return { ok: false, error: 'NO_DATA', message: st + ' 沒有在職同仁主檔' };\n"],
   // 加班月表：試算失敗的店沿用舊數字（payOtCarry_）＋通知多一句
-  ["/** 加班月表：有店試算失敗時（例：名單兩列同編號），哪些人可以沿用分頁上的舊數字 → {姓名去空白: 'old'|'same'}（2027-01-02）。分頁以姓名認人，所以先分清楚是不是同一個人：\n" +
-    " *   'old'＝只在失敗的店；'same'＝算得出來的店也有他，而且姓名、編號都相同（同一個人跨店）；\n" +
-    " *   算得出來的店有同名、但編號不同的人（可能是另一個人）＝不在裡面，一律用這次算出來的，不拿舊合計去擋他打卡。 */\n" +
-    "function payOtKeep_(master, errors, yms) {\n" +
-    "  const bad = Object.create(null), good = Object.create(null), keep = Object.create(null);\n" +
+  ["/** 加班月表：有店試算失敗時（例：名單兩列同編號），分頁 tab（一家店一張）上哪些人可以沿用舊數字 → {姓名去空白: 'old'|'same'}（2027-01-02）。\n" +
+    " *  分頁以姓名認人、時數是同名各店合計（拆不出各店），所以先分清楚：在 tab 這家店打卡的他，是不是試算失敗那家店的人（calc＝這次有算的店）。\n" +
+    " *   'old'＝只在失敗的店；\n" +
+    " *   'same'＝算得出來的店也有同名的，而且各店編號都相同（同一個人跨店），或 tab 自己就是失敗的店、或 tab 的他跟失敗那家店的編號相同；\n" +
+    " *   其他＝同名、編號不同，tab 的他是另一個人、或 tab 沒有他（分不出來）＝不在裡面：用這次算出來的，不拿舊合計去擋他打卡。 */\n" +
+    "function payOtKeep_(master, errors, yms, calc, tab) {\n" +
+    "  const bad = Object.create(null), good = Object.create(null), at = Object.create(null), keep = Object.create(null);\n" +
     "  (master || []).forEach(function (m) {\n" +
-    "    const nm = String(m.name || '').replace(/\\s/g, ''), st = payStore(m.store);\n" +
-    "    if (!nm || !yms.some(function (y) { return payInRoster_(m, st, y); })) return;\n" +
+    "    const nm = String(m.name || '').replace(/\\s/g, ''), st = payStore(m.store), id = String(m.emp_id == null ? '' : m.emp_id).trim();\n" +
+    "    if (!nm || calc.indexOf(st) < 0 || !yms.some(function (y) { return payInRoster_(m, st, y); })) return;   // 沒有算的店（沒連打卡、停用）不會有他的時數，不能當成「算得出來」\n" +
     "    const t = errors.indexOf(st) >= 0 ? bad : good;\n" +
-    "    (t[nm] = t[nm] || []).push(String(m.emp_id == null ? '' : m.emp_id).trim());\n" +
+    "    (t[nm] = t[nm] || []).push(id);\n" +
+    "    if (st === tab) (at[nm] = at[nm] || []).push(id);\n" +
     "  });\n" +
+    "  const tabBad = errors.indexOf(tab) >= 0;\n" +
     "  Object.keys(bad).forEach(function (nm) {\n" +
     "    if (!good[nm]) keep[nm] = 'old';\n" +
     "    else if (good[nm].concat(bad[nm]).every(function (id) { return id && id === bad[nm][0]; })) keep[nm] = 'same';\n" +
+    "    else if (at[nm] && (tabBad || at[nm].every(function (id) { return id && bad[nm].indexOf(id) >= 0; }))) keep[nm] = 'same';\n" +
     "  });\n" +
     "  return keep;\n" +
     "}\n" +
-    "/** rows＝這次算出來的（第 0 列表頭）、before＝分頁舊內容、keep＝payOtKeep_、start＝這一期起日。\n" +
+    "/** rows＝這次算出來的（第 0 列表頭）、before＝這張分頁的舊內容、keep＝payOtKeep_、start＝這一期起日。\n" +
     " *  這次沒有他的列＝同一期的舊列整列照抄（日期留上次成功那天，打卡端就不會把舊的「休息日」當今天的）；不然他從表上消失，打卡端就不擋了。\n" +
-    " *  這次有他的列（只會是 'same'，少算了失敗那家店）＝時數取大的（兩個都是他自己的下限）；休息日一律 FALSE：失敗那家店今天排不排班不知道，不能說今天是休息日。 */\n" +
+    " *  這次有他的列而且是 'same'（少算了失敗那家店）＝時數取大的（舊合計一定不少於失敗那家店上次算出來的）；休息日一律 FALSE：失敗那家店今天排不排班不知道，不能說今天是休息日。 */\n" +
     "function payOtCarry_(rows, before, keep, start) {\n" +
     "  const out = rows.slice(), at = Object.create(null);\n" +
     "  out.forEach(function (r, i) { if (!i) return; at[r[0]] = i; if (keep[r[0]] === 'same') out[i] = [r[0], r[1], 'FALSE'].concat(r.slice(3)); });\n" +
@@ -165,10 +179,10 @@ const PAIRS = [
     "  });\n" +
     "  return out;\n" +
     "}\n", ""],
-  ["  const keep = errors.length ? payOtKeep_(payRead('master'), errors, yms) : null;   // 試算失敗的店：那些人下面沿用分頁上的舊數字（payOtCarry_）\n", ""],
+  ["  const mstO = errors.length ? payRead('master') : null, calcO = stores.map(function (s) { return payStore(s.code); });   // 有店試算失敗：那些人下面沿用分頁上的舊數字（payOtCarry_）\n", ""],
   ["      const nc = Math.max(7, lastC);\n" +
     "      const before = last && lastC ? sh.getRange(1, 1, last, nc).getValues() : [];   // 先留舊內容再設格式（設 '@' 會改變日期格讀回的樣子）\n" +
-    "      const put = errors.length ? payOtCarry_(rows, before, keep, range.start) : rows;\n" +
+    "      const put = errors.length ? payOtCarry_(rows, before, payOtKeep_(mstO, errors, yms, calcO, payStore(s.code)), range.start) : rows;\n" +
     "      const h = Math.max(last, put.length);\n" +
     "      payEnsureRows_(sh, h);\n" +
     "      sh.getRange(1, 1, put.length, 7).setNumberFormat('@');\n" +

@@ -45,7 +45,7 @@ function env(master, ym, o) {
   data.config = data.config.concat(['pt_attend_plus', 'pt_tenure_plus'].map((k) => ({ key: k, value: 0, note: '', store: '' })));
   const clock = { [ST]: Object.assign({ roster: [], approved: [], events: [], leave: [], requests: [] }, J(o.clock || {})) };
   const today = o.today || '2027-03-05';
-  const s = H.load({ data, clock, today, now: today + 'T12:00:00+08:00', payrollSrc: SRC });
+  const s = H.load({ data, clock, today, now: today + 'T12:00:00+08:00', payrollSrc: o.src || SRC });
   vm.runInContext(LINE, s, { filename: 'LineHub.gs' });
   s.__C = {};
   vm.runInContext(`CONFIG.ADMIN_KEY='k'; paySchedMissingAll_=function(){return [];}; payLeaveMismatch_=function(){return [];}; payUnapprovedAll_=function(){return [];}; payRedoLock_=function(){return null;};
@@ -56,6 +56,12 @@ function env(master, ym, o) {
   s.sync = (staff) => s.post('handlePayrollMasterSet', { mode: 'autosync', roster: { store: ST, staff } });
   s.snap = () => JSON.stringify([s.__DATA.master, s.__DATA.run, s.__DATA.item]);
   return s;
+}
+/** 打卡端 Rest.gs 真的那支判斷：(row, now)＝今天還沒上班就要打上班卡時的結果 */
+function restBox() {
+  const REST = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Rest.gs'), 'utf8');
+  const box = { console, Logger: { log() {} }, Utilities: { formatDate: (d, tz, f) => { const t = new Date(d.getTime() + 8 * 3600000).toISOString(); return f === 'yyyy-MM-dd' ? t.slice(0, 10) : t; } } }; vm.createContext(box); vm.runInContext(REST, box);
+  return (row, now) => vm.runInContext('restOtJudge_', box)(row, [], now);
 }
 const ft = (o) => H.ftEmp(Object.assign({ emp_id: 'X', store: ST, base: 39000, skill_allow: 0, night_allow: 0, attend_cap: 0 }, o));
 const pt = (o) => H.ptEmp(Object.assign({ emp_id: 'X', store: ST, wage: 200 }, o));
@@ -437,9 +443,90 @@ sec('B7 鎖定：檢查都過了、真正寫 final 之前主檔才變成兩列�
     });
   });
 });
+sec('自動同步：同一份名單裡同一個編號有兩筆（F1）→ 兩筆都不帶入，不相干的新人照常', () => {
+  const two = (a, b) => [staff(Object.assign({ name: '測試乙' }, a)), staff(Object.assign({ name: '測試丙', emp_no: 'N3' }, b)), staff({ emp_id: 'Y', name: '測試丁', emp_no: 'N4' })];
+  const go = (list, o) => {
+    o = o || {};
+    const s = env([], MAR, { prefix: o.prefix, clock: { roster: o.roster || [{ emp_id: 'X', name: '測試乙', active: true }, { emp_id: 'Y', name: '測試丁', active: true }] } });
+    if (o.noClock) vm.runInContext('payHasClock=function(){return false;};', s);
+    const r = s.sync(list).autosync, r2 = s.sync(list).autosync;   // 再開一次頁也不會補進去
+    return [r.added.map((x) => x.emp_id), r.flags.map((f) => f.code + ':' + f.emp_id), r2.added.length, s.__DATA.master.map((m) => m.emp_id + m.name), /有 \d 筆都是編號 .*換人請給新工號/.test((r.flags[0] || {}).msg || '')];
+  };
+  const W = [['Y'], ['new_blocked:X', 'new_blocked:X'], 0, ['Y測試丁'], true];
+  eq(go(two(), { noClock: true }), W, '沒連打卡的店、兩人不同名 → 兩筆都不帶入（改前兩列都寫進主檔）');
+  eq(go(two({}, { name: '測試乙' }), { noClock: true }), W, '沒連打卡的店、同名兩筆 → 一樣不帶入');
+  eq(go(two({}, { name: '測試乙' })), W, '有打卡的店、同名兩筆 → 不帶入（改前寫成兩列、整店不能試算）');
+  eq(go(two()), W, '有打卡的店、不同名 → 兩筆都不帶入');
+  eq(go(two({ state: 'left', last_day: '2027-03-02' }, {}), { noClock: true }), [['Y'], ['new_blocked:X'], 0, ['Y測試丁'], true], '名單裡前一位已離職、同編號給了新人 → 新人不帶入');
+  eq(go(two({ emp_id: '01' }, { emp_id: 'HQ-01' }), { noClock: true, prefix: 'HQ-' }), [['Y'], ['new_blocked:01', 'new_blocked:HQ-01'], 0, ['Y測試丁'], true], '一筆有店別前綴、一筆沒有＝同一個編號');
+  eq(go(two({ emp_id: '' }, { emp_id: ' ' }), { noClock: true }).slice(0, 4), [['Y'], ['no_clock_id:', 'no_clock_id:'], 0, ['Y測試丁']], '兩筆都沒有編號 → 照舊列「還沒有打卡編號」，不寫入');
+  eq(go(two({}, { emp_id: 'Z' }), { noClock: true }).slice(0, 4), [['X', 'Z', 'Y'], [], 0, ['X測試乙', 'Z測試丙', 'Y測試丁']], '編號都不同 → 三位照常帶入');
+});
+sec('從打卡名冊建立、整批存檔：同一批裡同編號兩筆（F1 的另外兩個入口）', () => {
+  [['同名', '測試乙'], ['不同名', '測試丙']].forEach(([t, n2]) => {
+    const s = env([], MAR, { clock: { roster: [{ emp_id: 'X', name: '測試乙', active: true }, { emp_id: 'X', name: n2, active: true }, { emp_id: 'Y', name: '測試丁', active: true }] } }); vm.runInContext('ensurePayrollSheets=function(){};', s);
+    const r = s.post('handlePayrollBootstrap', {});
+    eq([r.ok, r.error, s.__DATA.master.length], [false, 'master_dup_emp', 0], '名冊兩列同編號、' + t + ' → 整批不帶入');
+    const s2 = env([], MAR, {}), r2 = s2.set([pt({ name: '測試乙' }), pt({ name: n2 }), pt({ emp_id: 'Y', name: '測試丁' })]);
+    eq([r2.ok, r2.error, s2.__DATA.master.length], [false, 'master_dup_emp', 0], '整批存檔兩列同編號、' + t + ' → 整批不存');
+  });
+  const s3 = env([], MAR, { clock: { roster: [{ emp_id: '', name: '測試乙', active: true }, { emp_id: ' ', name: '測試乙', active: true }] } }); vm.runInContext('ensurePayrollSheets=function(){};', s3);
+  eq([s3.post('handlePayrollBootstrap', {}).error, s3.__DATA.master.length], ['master_dup_emp', 0], '名冊編號空白 → 不帶入');
+  eq([s3.set([pt({ emp_id: '', name: '測試乙' }), pt({ emp_id: ' ', name: '測試乙' })]).ok, s3.__DATA.master.length], [false, 0], '整批存檔編號空白 → 不存');
+});
+sec('加班月表：同名跨店、有店算不出來（F2）→ 失敗那家店的人不變少，別家同名的人不被誤擋', () => {
+  const C = { A: ST, B: 'CF', D: 'MZTJS' }, N = '測試甲', JUDGE = restBox();
+  /* w＝{店:{編號:[這一期時數, 今天 R 休／W 班]}}，全部叫測試甲；fail＝這天名單多一列同編號的店（走真的試算擋）。一家店一張分頁 */
+  const world = (src) => {
+    const s = env([], MAR, { src, today: '2027-03-09', data: { store: Object.values(C).map((code) => ({ code, name: code, clock_ss_id: 'x' + code, emp_prefix: '', active: 'true' })).concat([{ code: 'HQX', name: '沒打卡的店', clock_ss_id: '', emp_prefix: '', active: 'true' }]) } });
+    s.__OT = {}; s.__W = {};
+    vm.runInContext(`payHasClock=function(c){return c!=='HQX';};
+      payClockSS=function(code){ var t=__OT[code]=__OT[code]||[]; var sh={ getLastRow:function(){var n=t.length; while(n&&t[n-1].every(function(v){return v==='';}))n--; return n;}, getLastColumn:function(){return t.length?7:0;},
+        getMaxRows:function(){return 1000;}, insertRowsAfter:function(){}, getRange:function(r,c,h,w){ return { setNumberFormat:function(){},
+          getValues:function(){ return t.slice(r-1,r-1+h).map(function(x){return x.slice(c-1,c-1+w);}); }, setValues:function(v){ v.forEach(function(x,i){ t[r-1+i]=x.slice(); }); } }; } }; return { getSheetByName:function(){return sh;} }; };
+      handlePayrollCalc=(function(g){ return function(b){ if(__W.fail.indexOf(b.store)>=0){ var e=g(b); if(!e.ok) return e; }
+        var o=__W.w[b.store]||{}, sc={}; return { ok:true, _sched:sc, _hol:[], results:Object.keys(o).map(function(id){ sc[id]={}; sc[id][__TODAY]={t:o[id][1]}; var dd={}; dd['2027-03-02']=b.ym==='2027-03'?o[id][0]:0;
+          return { name:'測試甲', emp_id:id, is_full_time:true, ot_info:{ot_h:o[id][0]}, _ot_days:dd }; }) }; }; })(handlePayrollCalc);`, s);
+    s.day = (d, w, fail) => {
+      fail = fail || [];
+      s.__TODAY = d; s.__NOW = Date.parse(d + 'T09:00:00+08:00'); s.__W = J({ w, fail });
+      const ms = [];
+      Object.keys(w).forEach((st) => Object.keys(w[st]).forEach((id) => { ms.push(pt({ emp_id: id, store: st, name: N })); if (fail.indexOf(st) >= 0) ms.push(pt({ emp_id: id, store: st, name: '測試乙' })); }));
+      s.__DATA.master = J(ms);
+      s.last = J(s.call('payOtMonthSync_'));
+      return s;
+    };
+    /* 分頁上測試甲那列：[時數, 休息日, 還沒上班就打上班卡會不會被擋] */
+    s.at = (code) => { const r = J(s.__OT[code]).slice(1).filter((x) => x[0] === N)[0]; if (!r) return null; const rest = r[3] === s.__TODAY && r[2] === 'TRUE', j = JUDGE({ h: Number(r[1]), rest }, Date.parse(s.__TODAY + 'T09:00:00+08:00')); return [Number(r[1]), rest, !!(j && !j.warn)]; };
+    s.all = () => [s.at(C.A), s.at(C.B), s.at(C.D)];
+    return s;
+  };
+  const A = (h, k) => ({ A1: [h, k || 'W'] }), B = (h, k) => ({ B1: [h, k || 'W'] });
+  let s = world().day('2027-03-09', { [C.A]: A(30), [C.B]: B(0) });
+  eq(s.at(C.A), [30, false, false], '兩家店都算得出來：A 店的甲 30');
+  s.day('2027-03-10', { [C.A]: A(30), [C.B]: B(0) }, [C.A]);
+  eq([s.last.errors, s.at(C.A), s.at(C.B)], [[ST], [30, false, false], [0, false, false]], 'A 店算不出來：A 店分頁仍是 30（改前變 0）；B 店分頁是 B 店自己的 0');
+  s.day('2027-03-11', { [C.A]: A(30), [C.B]: B(2) }, [C.A]);
+  eq([s.at(C.A), s.at(C.B)], [[30, false, false], [2, false, false]], '連續第二天算不出來：還是 30');
+  s.day('2027-03-12', { [C.A]: A(33), [C.B]: B(2) });
+  eq(s.all(), [[35, false, false], [35, false, false], [35, false, false]], '改好之後：回到照舊的同名合計 33＋2');
+  s = world().day('2027-03-09', { [C.A]: A(39), [C.B]: B(8) }).day('2027-03-10', { [C.A]: A(39), [C.B]: B(8, 'R') }, [C.A]);
+  eq([s.at(C.A), s.at(C.B)], [[47, false, false], [8, true, false]], 'B8 原情境（舊合計 47、B 店的甲今天休息）：B 店分頁 8 小時、不擋；A 店分頁留 47、不拿 B 的休息日來擋');
+  s = world().day('2027-03-09', { [C.A]: A(30), [C.D]: { D1: [12, 'W'] }, [C.B]: B(5) }).day('2027-03-10', { [C.A]: A(30), [C.D]: { D1: [12, 'W'] }, [C.B]: B(6, 'R') }, [C.A, C.D]);
+  eq([s.last.errors.length, s.all()], [2, [[47, false, false], [6, true, false], [47, false, false]]], '三店兩店算不出來：兩家失敗的店都留 47；算得出來的那家是自己的 6');
+  s = world().day('2027-03-09', { [C.A]: A(30), [C.D]: { D1: [12, 'W'] }, [C.B]: {} }).day('2027-03-10', { [C.A]: A(30), [C.D]: { D1: [12, 'W'] }, [C.B]: {} }, [C.A, C.D]);
+  eq(s.all(), [[42, false, false], [42, false, false], [42, false, false]], '三店兩店算不出來、第三家沒有同名的人：三張分頁都留 42');
+  s = world().day('2027-03-09', { [C.A]: { X: [30, 'W'] }, [C.B]: { X: [10, 'W'] }, [C.D]: { D1: [1, 'W'] } }).day('2027-03-10', { [C.A]: { X: [30, 'W'] }, [C.B]: { X: [12, 'R'] }, [C.D]: { D1: [1, 'W'] } }, [C.A]);
+  eq(s.all(), [[41, false, false], [41, false, false], [13, false, false]], '跨店同一個人（編號相同）＋第三家另一個同名的人：他自己的兩張都留 41，第三家用這次算的');
+  s = world().day('2027-03-09', { [C.A]: A(30), HQX: { Q1: [0, 'W'] } }).day('2027-03-10', { [C.A]: A(30), HQX: { Q1: [0, 'W'] } }, [C.A]);
+  eq(s.all(), [[30, false, false], [30, false, false], [30, false, false]], '同名的人在沒連打卡的店（從來沒有算他）：不能因此讓 A 店的甲從表上消失');
+  /* 沒有店失敗：逐格跟改動前相同 */
+  const strip = require('./helpers/strip-dup-empid'), SRC0 = SRC || fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8');
+  const run = (src) => { const x = world(src); return [[30, 0, 'W', 'R'], [47, 3, 'R', 'R'], [12, 20, 'R', 'W']].map(([a, b, ka, kb], i) => { x.day('2027-03-1' + i, { [C.A]: A(a, ka), [C.B]: B(b, kb), [C.D]: { A1: [1, 'W'] } }); return [x.last, J(x.__OT)]; }); };
+  eq(JSON.stringify(run(SRC0)) === JSON.stringify(run(strip(SRC0))), true, '沒有店算不出來：三天、三張分頁、回傳值逐格跟改動前相同');
+});
 sec('B8 加班月表沿用：同名不同人、休息日混組 → 不可誤擋打卡', () => {
-  const REST = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Rest.gs'), 'utf8');
-  const box = { console, Logger: { log() {} }, Utilities: { formatDate: (d, tz, f) => { const t = new Date(d.getTime() + 8 * 3600000).toISOString(); return f === 'yyyy-MM-dd' ? t.slice(0, 10) : t; } } }; vm.createContext(box); vm.runInContext(REST, box);
+  const judge = restBox();
   const B = 'CF', today = '2027-03-10', now = Date.parse(today + 'T12:00:00+08:00');
   /* A 店算不出來（名單兩列同編號），B 店算得出來：B 的「甲」今天休息、這一期 8 小時；分頁舊列 47 小時 */
   const go = (idA, bRest, bH, oldH) => {
@@ -453,7 +540,7 @@ sec('B8 加班月表沿用：同名不同人、休息日混組 → 不可誤擋�
       handlePayrollCalc=(function(g){ return function(b){ if(b.store!=='CF') return g(b); var o={}; o['2027-03-02']=b.ym==='2027-03'?__R.bH:0;
         return { ok:true, results:[{ name:'測試甲', emp_id:'B1', is_full_time:true, ot_info:{ot_h:__R.bH}, _ot_days:o }], _sched:{}, _hol:__R.bRest?['2027-03-10']:[] }; }; })(handlePayrollCalc);`, s);
     const r = J(s.call('payOtMonthSync_')), row = J(s.__T).slice(1).filter((x) => x[0] === '測試甲')[0];
-    const j = vm.runInContext('restOtJudge_', box)({ h: Number(row[1]), rest: row[3] === today && row[2] === 'TRUE' }, [], now);
+    const j = judge({ h: Number(row[1]), rest: row[3] === today && row[2] === 'TRUE' }, now);
     return [r.errors, row.slice(1, 4), j && !j.warn ? j.code : null];
   };
   eq(go('A1', true, 8, 47), [[ST], ['8', 'TRUE', today], null], '同名、編號不同（別人）：用 B 店自己的 8 小時，不擋（改前 47＋休息日 → ot46）');
