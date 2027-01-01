@@ -51,7 +51,7 @@ function env(w, src) {
     checkPnlKey_ = function () { return null; }; pnlEstimateSheetsReady_ = function () { return true; };`, s);
   return s;
 }
-const calc = (w, src) => J(env(w, src).call('handlePayrollCalc', { admin_key: KEY, ym: w.ym, store: 'MZTHQ', dry_run: true }));
+const calc = (w, src) => J(env(w, src).call('handlePayrollCalc', { admin_key: KEY, ym: w.ym, store: w.st || 'MZTHQ', dry_run: true }));
 const view = (r, id) => { const x = r.results.filter((y) => y.emp_id === (id || 'Z10'))[0] || r.results[0]; return { ot: x.earn.filter((i) => /^ot_/.test(i.item_key)).map((i) => [i.item_key, i.qty, i.amount]), used: x.ot_info.comp_h, over: x.ot_info.comp_over_h }; };
 const V = (o, src) => view(calc(world(o), src));
 const same = (o, n) => { const w = world(o); eq(calc(w), calc(w, OLD), n); };
@@ -153,18 +153,35 @@ console.log('\n══ 6) 外部審查第一輪 ══');
 const other = (n) => ftEmp({ emp_id: 'Z99', name: n || '甲員', store: 'MZTHQ' }), ro = (id, n) => ({ emp_id: id, name: n || '甲員', active: true });
 const B1 = { sched: W, sched2: { Z99: W }, mates: [other()], ros: [ro('Z99')], ap: [AP(D, 'Z10', 8.25), AP(D, 'Z99', 8.25)], sap: [AP(D2, 'LZ13', 4)], slv: [LV(D, 0.25)], rq: [OT(D, 0.25), OT(D, 0.25, { emp_id: 'Z99' })] };
 { const r = calc(world(B1)); eq([view(r), view(r, 'Z99').ot], [{ ot: [], used: 0.25, over: 0 }, w43(0.25, 54)], 'B1 同名不同帳號：甲只認自己的單 0.25 → 0 元（不吃到乙的單）'); }
-eq(V(Object.assign({}, B1, { rq: [OT(D, 0.5), OT(D, 0.25, { emp_id: 'Z99' })] })).ot, w43(0.25, 54), 'B1 甲自己的單 0.5 → 照樣補 0.25');
+same(Object.assign({}, B1, { rq: [OT(D, 0.5), OT(D, 0.25, { emp_id: 'Z99' })] }), 'B1 甲自己的單 0.5、同月另有同名者的單 → 整月照舊算法（已知限制，可能少補）');
+eq(V(Object.assign({}, B1, { rq: [OT(D, 0.5), OT('2026-11-30', 1, { emp_id: 'Z99' }), OT(D, 1, { emp_id: 'Z99', status: 'rejected' }), OT(D, 1, { emp_id: 'Z99', voided_at: '2026-12-08' })] })).ot, w43(0.25, 54), '同名者只有別月、退回、作廢的單 → 照樣補');
 const Af = Object.assign({}, A, { rq: [OT(D, 0.5, { emp_id: 'OLD1' })] });   // 單上是查不到的舊工號
-eq(V(Af).ot, w43(0.25, 54), '名冊同名只有本人：單上是換過的舊工號，照樣對得到');
-eq(V(Object.assign({}, A, { rq: [OT(D, 0.5, { emp_id: '' })] })).ot, w43(0.25, 54), '名冊同名只有本人：單上工號空白，照樣對得到');
+same(Af, '單上是換過的舊工號 → 照舊算法（已知限制）');
+same(Object.assign({}, A, { rq: [OT(D, 0.5), OT(D2, 1, { emp_id: '' })] }), '同月另一天有一張同名、工號空白的單 → 整月照舊算法');
 eq(V(Object.assign({}, A, { rq: [OT(D, 0.5, { name: '甲員（改名）' })] })).ot, w43(0.25, 54), '工號是本人、單上姓名不同：照工號算');
 same(Object.assign({}, Af, { mates: [other()], ros: [ro('Z99')], sched2: { Z99: W }, rq: [OT(D, 0.5), OT(D, 1, { emp_id: '' })] }), '名冊同名兩列、有一張單分不出是誰 → 整個人照舊算法');
-same(Object.assign({}, A, { mates: [ftEmp({ emp_id: 'Z10', name: '乙員', store: 'HQ' })] }), '共用打卡表的別家主檔用同一個工號、不同人 → 照舊算法');
+eq(V(Object.assign({}, A, { mates: [ftEmp({ emp_id: 'Z10', name: '乙員', store: 'HQ' })] })).ot, w43(0.25, 54), '別家主檔用同一個工號：只看工號，跟核定時數歸人一致');
 eq(V(Object.assign({}, A, { mates: [ftEmp({ emp_id: 'Z10', name: '甲員', store: 'HQ' })] })).ot, w43(0.25, 54), '共用打卡表的別家主檔是同一個人 → 照樣補');
-same(Object.assign({}, A, { xm: [{ emp_no: 'E2', pay_store: 'MZTHQ', acct_store: 'HQ', emp_id: 'Z10', not_support: 'false', state: 'confirmed' }] }), '同一個帳號對照到兩位員工 → 照舊算法');
+eq(V(Object.assign({}, A, { xm: [{ emp_no: 'E2', pay_store: 'MZTHQ', acct_store: 'HQ', emp_id: 'Z10', not_support: 'false', state: 'confirmed' }] })).ot, w43(0.25, 54), '打卡對照怎麼寫不影響本店認單');
 { // 主檔帶前綴、名冊兩個編號都在：單開在去前綴的帳號 → 對得到
   const w = world(Object.assign({}, A, { id: 'PZ10', prefix: 'P', ap: [AP(D, 'PZ10', 8.25)] })); w.ck.hq.roster = [ro('PZ10')];
-  eq(view(calc(w), 'PZ10').ot, w43(0.25, 54), '主檔工號帶前綴、單開在去前綴的工號 → 對得到'); }
+  eq(calc(w), calc(w, OLD), '主檔工號帶前綴、單開在去前綴的工號 → 照舊算法');
+  w.ck.hq.requests[0].emp_id = 'PZ10'; eq(view(calc(w), 'PZ10').ot, w43(0.25, 54), '主檔工號帶前綴、單也是同一個工號 → 補'); }
+// 外部審查第二輪
+{ const o = Object.assign({}, A, { rq: [OT(D, 0.5, { emp_id: 'OLD1' })], ap: [AP(D, 'Z10', 8.25), AP('2026-11-20', 'OLD1', 8)] }); same(o, 'B2 換過工號、舊工號有歷史核定、單在舊工號 → 照舊算法（不變式 3，可能少補）'); }
+{ const o = { id: 'PZ10', prefix: 'P', sched: W, sched2: { Z10: W }, mates: [ftEmp({ emp_id: 'Z10', name: '甲員', store: 'MZTHQ' })], ap: [AP(D, 'PZ10', 8.25), AP(D, 'Z10', 8.25)], sap: [AP(D2, 'LZ13', 4)], slv: [LV(D, 0.25)],
+    rq: [OT(D, 0.25, { emp_id: 'PZ10' }), OT(D, 0.25)] }, w = world(o); w.ck.hq.roster.push(ro('PZ10')); w.data.xmap[0].emp_id = 'PZ10';
+  const r = calc(w); eq([view(r, 'PZ10'), view(r, 'Z10').ot], [{ ot: [], used: 0.25, over: 0 }, w43(0.25, 54)], 'B3 去前綴剛好是同名同事的工號：甲 0 元（不吃到乙的單）'); }
+{ const xm = ['E1', 'E2'].map((n) => ({ emp_no: n, pay_store: 'MZTHQ', acct_store: 'HQ', emp_id: 'OLD1', not_support: 'false', state: 'confirmed' }));
+  same(Object.assign({}, A, { rq: [OT(D, 0.25), OT(D, 0.25, { emp_id: 'OLD1' })], xm }), 'R3 OLD1 同時對照到本人和別人 → 照舊算法'); }
+{ // M3：預設店留空＝LOCAL、另一家明填同一份表；OLD1 掛在另一家代號
+  const w = world(Object.assign({}, A, { rq: [OT(D, 0.5, { emp_id: 'OLD1' })], ros: [ro('OLD1')], xm: [{ emp_no: 'E1', pay_store: 'SSLGF', acct_store: 'ALIAS', emp_id: 'OLD1', not_support: 'true', state: 'confirmed' }] }));
+  w.st = 'SSLGF'; w.data.master[0].store = 'SSLGF'; Object.assign(w.data.xmap[0], { pay_store: 'SSLGF', acct_store: 'SSLGF' }); w.ck[''] = w.ck.hq;
+  w.data.store.push({ code: 'SSLGF', name: '預設店', clock_ss_id: '', emp_prefix: '', active: 'true', support_group: 'sxl' }, { code: 'ALIAS', name: '別名店', clock_ss_id: 'hq', emp_prefix: '', active: 'true', support_group: 'sxl' });
+  eq(calc(w), calc(w, OLD), 'M3 同一份打卡表兩種寫法、OLD1 掛在別名店 → 照舊算法（可能少補）');
+  w.ck[''].requests[0].emp_id = 'Z10'; eq(view(calc(w)).ot, w43(0.25, 54), 'M3 對照：單在主檔工號 → 補'); }
+{ const s = env(world(Object.assign({}, A, { lv: Array.from({ length: 30 }, (_, i) => LV('2026-12-' + String(i + 1).padStart(2, '0'), 0.25)) }))); vm.runInContext("var __N = 0; var __pr = payRead; payRead = function (k) { if (k === 'master') __N++; return __pr(k); };", s);
+  const c = s.call('payCollect', '2026-12', 6, 'MZTHQ', []); eq([Object.keys(c.Z10.day_comp).length, vm.runInContext('__N', s)], [30, 1], 'm3 30 筆補休：主檔只讀、只掃一次'); }
 // 總部鏡像：央廚（lzl 代替）抄來的核定，單只在來源店
 const MIR = { sched: W, ap: [Object.assign(AP(D, 'Z10', 8.25), { mirror_src: 'MZTLZL' })], lv: [LV(D, 0.25, '補休', { mirror_src: 'MZTLZL' })], xs: { not_support: 'true' } };
 eq(V(Object.assign({}, MIR, { srq: [OT(D, 0.5)] })).ot, w43(0.25, 54), '總部鏡像：單只開在來源店、同一個工號 → 對得到');

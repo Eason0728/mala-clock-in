@@ -1351,6 +1351,7 @@ function payCollect(ym, minH, store, holidayDates, cutoffDate) {
 
   const approvedMap = buildLatestApprovedMap(approved);   // { date: { emp_id: {...} } }
   const pickLeaveEmp = payLeavePicker_(store, roster);
+  const SDFT = {};   // 同日補休＋加班：本店正職工號索引（payCompSdFt_，第一次用到才建）
 
   const out = {};
   function slot(emp) {
@@ -1477,7 +1478,7 @@ function payCollect(ym, minH, store, holidayDates, cutoffDate) {
     const kzDay = kzLeave && !!code;
     const lt = code ? LTMAP[code] : null;
     if (code) s.leaves[code] = payR2((s.leaves[code] || 0) + h);
-    if (code && h > 0 && typeof payCompSdOn_ === 'function' && payCompSdOn_(ym) && (code === PAY_COMP_CODE || payIsCompType(LTMAP[code])) && payCompSdFt_(store, emp)) { const dc = s.day_comp = s.day_comp || {}; dc[d] = payR2((dc[d] || 0) + h); }   // 逐日補休（同日補休＋加班用；跟 payCalcOne 的 comp_h 同一個判斷、同一批列；計時不帶）
+    if (code && h > 0 && typeof payCompSdOn_ === 'function' && payCompSdOn_(ym) && (code === PAY_COMP_CODE || payIsCompType(LTMAP[code])) && payCompSdFt_(SDFT, store, emp)) { const dc = s.day_comp = s.day_comp || {}; dc[d] = payR2((dc[d] || 0) + h); }   // 逐日補休（同日補休＋加班用；跟 payCalcOne 的 comp_h 同一個判斷、同一批列；計時不帶）
     if (kzDay) (s.kz_days = s.kz_days || []).push({ date: d, h: payR2(h) });   // 扣款（payKzDeduct_）與薪資頁「已認定」用
     // 舊的五個欄位繼續維護：工時分頁的手動輸入欄與既有報表都還在讀它們
     if (code === 'personal')       s.personal_h += h;
@@ -10372,10 +10373,10 @@ function payCompSdNeed_(e, ym, att) {
   const a = (att.daily || {}).day_comp || {}, b = att.comp_xsup_day || {}, H = (att.daily || {}).day_h || {};
   return Object.keys(a).concat(Object.keys(b)).some(function (d) { return payNum(H[d]) > 0 && payR2(payNum(H[d]) + payNum(a[d]) + payNum(b[d])) > 8; });
 }
-/** 這個打卡工號在這家店的薪資主檔是不是正職（計時的出勤回應不帶 day_comp）。 */
-function payCompSdFt_(store, emp) {
-  const st = payStore(store), id = String(emp).trim();
-  return payRead('master').some(function (m) { return payStore(m.store) === st && String(m.emp_id).trim() === id && payIsFt(m); });
+/** 這個打卡工號在這家店的薪資主檔是不是正職（計時的出勤回應不帶 day_comp）。idx＝每次 payCollect 一個，主檔只掃一次；工號照原樣比（同 handlePayrollCalc 取 collected）。 */
+function payCompSdFt_(idx, store, emp) {
+  if (!idx.by) { idx.by = {}; payRead('master').forEach(function (m) { if (payStore(m.store) === payStore(store) && payIsFt(m)) idx.by[String(m.emp_id)] = true; }); }
+  return !!idx.by[String(emp)];
 }
 /** 一家店的申請單＝payRequestsFor_，但先確認它會用到的表都讀得到（它自己會吞掉鏡像來源的讀取失敗）：
  *  本店 requests、approved（看有沒有鏡像列）、每個鏡像來源的 requests。沒連打卡、讀取失敗、分頁不存在 → null＝資料不完整。 */
@@ -10394,71 +10395,27 @@ function payCompSdRows_(code) {
     return payRequestsFor_(code) || [];
   } catch (err) { return null; }
 }
-/** 本店申請單認人：回 mine(列)；mine.bad＝有一張分不出是誰的單（呼叫端整個人照舊算法）；主檔或對照就分不出來回 null。
- *  本人帳號＝主檔工號原樣、去掉 emp_prefix、打卡對照同一員工在同一份打卡表的帳號（同 payDupXacctStore_）；鏡像來的單工號跟本店核定鏡像列相同（payRequestsFor_ 已篩）。
- *  單上工號是本人帳號＝算；同名、工號是別人的＝不算；同名、工號空白或查不到是誰的（例：換過工號）＝名冊上這個姓名只有本人一列才算（同 payCompXsupBy_），否則 bad。 */
-function payCompSdMine_(st, ym, e) {
-  const storeBy = payXsupStoreBy_(payRead('store')), home = payXsupCode_(st), hk = payXsupClockKey_(home, storeBy);
-  const isHome = function (c) { return hk ? payXsupClockKey_(c, storeBy) === hk : payXsupCode_(c) === home; };
-  const raw = String(e.emp_id == null ? '' : e.emp_id).trim(), nm = String(e.name || '').trim(), ids = {}, nos = {};
-  const prefix = String((storeBy[home] || {}).emp_prefix || '').trim();
-  if (!payXsupId_(raw)) return null;
-  ids[payXsupId_(raw)] = true;
-  if (prefix && raw.indexOf(prefix) === 0 && raw.length > prefix.length) ids[payXsupId_(raw.slice(prefix.length))] = true;
-  const xs = payXsupPayRows_(payCompXmapRows_()).filter(function (r) { return payXsupConfirmed_(r) && isHome(r.acct_store); });
-  xs.forEach(function (r) { if (ids[payXsupId_(r.emp_id)]) nos[String(r.emp_no)] = true; });
-  if (Object.keys(nos).length > 1) return null;   // 同一個帳號對照到兩位員工
-  xs.forEach(function (r) { if (nos[String(r.emp_no)]) ids[payXsupId_(r.emp_id)] = true; });
-  const mates = payRead('master').filter(function (m) { return isHome(payXsupRowStore_(m.store)) && payInRosterYm_(m, ym); });
-  if (mates.some(function (m) { return ids[payXsupId_(m.emp_id)] && String(m.name || '').trim() !== nm; })) return null;   // 這個帳號也是別人的主檔工號
-  let K = null;   // 本店認得的帳號、名冊同名列數（同名單才讀）
-  const known = function () {
-    K = { ids: {}, n: 0, me: false };
-    mates.forEach(function (m) { K.ids[payXsupId_(m.emp_id)] = true; });
-    try {
-      (payClockRead(st, 'approved') || []).forEach(function (r) { K.ids[payXsupId_(r.emp_id)] = true; });   // 含鏡像列的工號
-      (payClockRead(st, 'roster') || []).forEach(function (r) {
-        K.ids[payXsupId_(r.emp_id)] = true;
-        if (String(r.name || '').trim() === nm) { K.n++; K.me = !!ids[payXsupId_(r.emp_id)]; }
-      });
-    } catch (err) { K.n = 0; }
-  };
-  const mine = function (r) {
-    const id = payXsupId_(r.emp_id);
-    if (ids[id]) return true;
-    if (!nm || String(r.name || '').trim() !== nm) return false;
-    if (!K) known();
-    if (id && K.ids[id]) return false;
-    if (K.n === 1 && K.me) return true;
-    mine.bad = true;
-    return false;
-  };
-  return mine;
-}
-/** 這個人本月每天已核准、沒作廢的加班單時數 {日期: 時數}：本店（payCompSdMine_）＋有帶時數進來的支援店帳號照帳號代號（同補休帳）。
- *  讀表走 payClockRead 請求內快取（跟缺單檢查、補休帳同一份），同一張單不重複算。
- *  任一家資料不完整、或分不出是誰的單 → null（整個人照舊算法，不拿半份單據算）。rowsBy＝同一次計算共用的各店列（讀不到的也記著）。 */
+/** 這個人本月每天已核准、沒作廢的加班單時數 {日期: 時數}；認不清或資料不完整回 null（整個人整月照舊算法，寧可少補、不多給）。
+ *  本店只認兩條，不推論（2027-01-02；去前綴、打卡對照、名冊、姓名都不拿來認單）：
+ *    (a) 單上工號＝主檔原始工號＝本人的單（跟本店核定時數歸人同一個鍵；總部鏡像來源的單也一樣）；
+ *    (b) 本月有「同姓名、工號不同或空白」的單＝分不出是誰的 → null。已知限制：同店同名的兩個人、月中換過工號的人會落到這裡，那個月不補。
+ *  支援店（entry＝有帶時數進來的）：照帳號代號認（同補休帳）。讀表走 payClockRead 請求內快取，同一張單不重複算；rowsBy＝同一次計算共用的各店列（讀不到的也記著）。 */
 function payCompSdForms_(rowsBy, st, ym, e, entry) {
-  const out = {}, seen = {};
-  const take = function (code, mine) {
+  const out = {}, seen = {}, nm = String(e.name || '').trim();
+  const take = function (code, acct, own) {
     if (!(code in rowsBy)) rowsBy[code] = payCompSdRows_(code);
-    if (!rowsBy[code]) return false;
-    rowsBy[code].forEach(function (r) {
-      if (String(r.kind) !== 'ot' || String(r.status) !== 'approved' || payReqVoided_(r)) return;
-      const d = normCellDate(r.date), h = payNum(r.hours), id = String(r.id == null ? '' : r.id).trim(), k = id + '|' + payXsupId_(r.emp_id) + '|' + d;
-      if (String(d).slice(0, 7) !== ym || !(h > 0) || (id && seen[k]) || !mine(r)) return;
-      seen[k] = true;
+    return !!rowsBy[code] && !!acct && rowsBy[code].every(function (r) {
+      const d = normCellDate(r.date), h = payNum(r.hours), emp = payXsupId_(r.emp_id), id = String(r.id == null ? '' : r.id).trim(), k = id + '|' + d;
+      if (String(r.kind) !== 'ot' || String(r.status) !== 'approved' || payReqVoided_(r) || String(d).slice(0, 7) !== ym) return true;
+      if (emp !== acct) return !own || String(r.name || '').trim() !== nm;   // (b)
+      if (!(h > 0) || (id && seen[emp + '|' + k])) return true;
+      seen[emp + '|' + k] = true;
       out[d] = payR2((out[d] || 0) + h);
+      return true;
     });
-    return !mine.bad;
   };
-  let mine = null;
-  try { mine = payCompSdMine_(st, ym, e); } catch (err) { mine = null; }   // 主檔、門市表、對照表讀不到
-  if (!mine || !take(payStore(st), mine)) return null;
-  const ok = ((entry && entry.stores) || []).every(function (s) {
-    const acct = payXsupId_(s.acct);
-    return take(payStore(s.code), function (r) { return !!acct && payXsupId_(r.emp_id) === acct; });
-  });
+  const ok = take(payStore(st), payXsupId_(e.emp_id), true) &&
+    ((entry && entry.stores) || []).every(function (s) { return take(payStore(s.code), payXsupId_(s.acct), false); });
   return ok ? out : null;
 }
 /* ── 同一天有補休又有加班：讀當天加班單 END ── */

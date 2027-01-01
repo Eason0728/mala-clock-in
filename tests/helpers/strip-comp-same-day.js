@@ -6,6 +6,7 @@ const RULES = [
   [/\/\* ═══ 同一天有補休又有加班：補休不扣兩次[\s\S]*?\/\* ═══ 同一天有補休又有加班 END ═══ \*\/\n/, ''],
   [/\/\* ── 同一天有補休又有加班：讀當天加班單（[\s\S]*?\/\* ── 同一天有補休又有加班：讀當天加班單 END ── \*\/\n/, ''],
   [/    if \(code && h > 0 && typeof payCompSdOn_ === 'function'[^\n]*\n/, ''],
+  [/  const SDFT = \{\};[^\n]*\n/, ''],
   [/      if \(col\.day_comp\) sv\.day_comp = [^\n]*\n/, ''],
   [/  if \(col && col\.day_comp\) out\.day_comp = [^\n]*\n/, ''],
   [/    if \(d\.comp_sd\) payCompSdApply_\([^\n]*\n/, ''],
