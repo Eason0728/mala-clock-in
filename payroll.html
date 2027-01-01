@@ -1569,11 +1569,12 @@ function attSupQtrBad(A,A0){
 }
 /** 重算／鎖定要送的未存出勤值（CALC_INPUTS）：新版頁面先用存檔同一條規則擋；回 [送的欄位, 不合規則清單] */
 function attCalcBody(ci){
+  const go=typeof attNoBlankLeft==='function'&&ci?attNoBlankLeft(ci):ci, cut=!!ci&&Object.keys(go).length<Object.keys(ci).length;   // 只列出來看的離職同仁空格子不送：有拿掉才改寫 inputs
   // 自訂加薪／扣款（2026-12 起）：不管有沒有改，一律帶「格子裡的值＋讀進來時的指紋」，由後端判（customBody）；inputs 裡不再帶
-  const cu=(typeof customOn==='function'&&customOn()&&!attForeign())?{custom:customBody(),inputs:attStrip(ci)}:{};
+  const cu=(typeof customOn==='function'&&customOn()&&!attForeign())?{custom:customBody(),inputs:attStrip(go)}:(cut?{inputs:go}:{});
   if(!attFw()||!ci||!Object.keys(ci).length) return [cu,[]];
-  const ed={}; Object.keys(ci).forEach(id=>{ ed[id]=ATT_PUNCH_COLS.filter(k=>attFieldEdited(ci[id],ATT0[id],k)); });
-  return [Object.assign({att_fmt:2,att_edit:ed},cu), attQtrList(ci,ATT0)];
+  const ed={}; Object.keys(go).forEach(id=>{ ed[id]=ATT_PUNCH_COLS.filter(k=>attFieldEdited(go[id],ATT0[id],k)); });
+  return [Object.assign({att_fmt:2,att_edit:ed},cu), attQtrList(go,ATT0)];
 }
 function attQtrStop(qb){ if(!qb.length) return false; toast(qb[0]+'：時數只能填整數或 .25、.5、.75（例 8、8.25、8.5、8.75），請改正後再按「儲存工時」',true); return true; }
 function attQtrCell(id,label,v){ const nm=(MASTER.find(m=>String(m.emp_id)===String(id))||{}).name||id; return nm+'「'+label+'」填 '+v; }
@@ -1666,6 +1667,7 @@ async function saveAtt(){
   let sendAtt=ATT;
   if(scopeLimited()){ const own={}; MASTER.forEach(m=>{own[String(m.emp_id).trim()]=1}); sendAtt={};
     Object.keys(ATT||{}).forEach(k=>{ if(own[String(k).trim()]) sendAtt[k]=ATT[k]; }); }
+  if(typeof attNoBlankLeft==='function') sendAtt=attNoBlankLeft(sendAtt);   // 只列出來看、沒填東西的離職同仁不送
   const fw=attFw();   // 後端看得懂逐欄手填（2026-12-01）：只送有手填東西的人、只把改過的格子存成手填
   if(fw){ const qb=attQtrList(sendAtt,ATT0); if(qb.length){ attBtnIdle(b); toast('無法儲存：時數只能填整數或 .25、.5、.75。請改正這幾格：'+qb.join('、'),true); return; } }   // 時數規則（主管 2026-12-01）：一格不送
   if(fw) sendAtt=attSavePayload(sendAtt,ATT0);
@@ -3041,12 +3043,15 @@ function renderAtt(){
     +'<th style="text-align:left">自訂扣款<br><span style="font-weight:400;color:var(--muted)">名稱＋金額</span></th>'
     +'<th>剩餘特休<br><span style="font-weight:400;color:var(--muted)">勞基法自動算</span></th></tr></thead><tbody>';
   // 已停用但這個月有自訂加薪／扣款的人（例：月中離職、沿用上個月）也列出來，不然沒有地方可以按「本月不沿用」
-  MASTER.filter(e=>String(e.active)==='true'||(customOn()&&CUST0.by[e.emp_id])).forEach(e=>{
+  const listYm=rosterYm(ATT_KEY);
+  MASTER.filter(e=>elecInRoster(e,listYm)||(customOn()&&CUST0.by[e.emp_id])).forEach(e=>{
     const A=ATT[e.emp_id]=ATT[e.emp_id]||{};
     A.support=A.support||[];
     const sh=A.support.reduce((a,s)=>a+(s&&s.cross===true?0:n(s.hours)),0);   // 跨品牌列後端不計（2026-11 起），這裡也不加
     // 姓名底下掛「假別額度」——點了才去抓（Apps Script 每次往返約 2 秒，不放進 loadMonth 拖慢切月份）
+    const left=leftNote(e);
     h+=`<tr><td><b>${esc(e.name)}</b> <span class="tag ${isFT(e)?'ft':'pt'}">${isFT(e)?'正職':'計時'}</span>`
+      +(left?` <span class="tag draft">${left}</span>`:'')
       +`<br><button class="lnk" onclick="openQuota(${jsa(e.emp_id)})">假別額度</button>${attManTag(e,A)}</td>`;
     // 全勤津貼：只有計時可勾（滿100H＋全勤由管理者判定），勾了時薪＋10；放在姓名旁第一欄
     h+=`<td style="text-align:center">${isFT(e)?'—':
@@ -3867,8 +3872,8 @@ async function exportAnnualAll(){
 const BTYPE={sales:'門市業績獎金',perf:'個人績效獎金',project:'介紹／專案獎金'};
 const BDEF ={sales:'業績獎金',perf:'績效獎金',project:'專案獎金'};
 function bonusWhoOptions(){
-  const act=MASTER.filter(e=>String(e.active)==='true');
-  $('bnWho').innerHTML='<option value="">選擇同仁</option>'+act.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}</option>`).join('');
+  const listYm=rosterYm(BONUS_KEY), act=MASTER.filter(e=>elecInRoster(e,listYm));
+  $('bnWho').innerHTML='<option value="">選擇同仁</option>'+act.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}${leftNote(e)?'（'+leftNote(e)+'）':''}</option>`).join('');
 }
 function addBonus(){
   const emp=$('bnWho').value, t=$('bnType').value, amt=n($('bnAmt').value);
@@ -4353,14 +4358,14 @@ async function syncXmap(){
 }
 function renderSup(){
   renderSupWarn();
-  const act=MASTER.filter(e=>String(e.active)==='true');
+  const listYm=rosterYm(ATT_KEY), act=MASTER.filter(e=>elecInRoster(e,listYm));
   // 顯眼的新增支援列：選同仁＋大按鈕
   const adder=`<div class="card" style="background:var(--gold-soft);border-color:var(--gold)">
     <div class="row">
       <b style="font-size:calc(16px * var(--fz))">跨店支援</b>
       <select id="supWho" style="min-width:calc(150px * var(--fz));font-size:calc(15px * var(--fz));padding:9px 11px">
         <option value="">選擇同仁</option>
-        ${act.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}</option>`).join('')}
+        ${act.map(e=>`<option value="${esc(e.emp_id)}">${esc(e.name)}${leftNote(e)?'（'+leftNote(e)+'）':''}</option>`).join('')}
       </select>
       <button class="btn" style="font-size:calc(16.5px * var(--fz));padding:11px 24px"
         onclick="addSupportFor($('supWho').value)">＋ 新增支援</button>
@@ -4395,7 +4400,7 @@ function renderSup(){
         onclick="ATT[${jsa(e.emp_id)}].support.splice(${i},1);markAttDirty();renderAtt()">移除</button></td></tr>`;
     }).join('');
     return `<div class="card" style="background:#fdfcfb;margin-bottom:12px">
-      <div class="row" style="margin-bottom:10px"><b>${esc(e.name)}</b></div>
+      <div class="row" style="margin-bottom:10px"><b>${esc(e.name)}</b>${leftNote(e)?` <span class="tag draft">${leftNote(e)}</span>`:''}</div>
       <div class="scroll"><table>
         <thead><tr><th>支援門市</th><th>支援時數</th><th>支援費率</th><th>支援薪資</th><th></th></tr></thead>
         <tbody>${rows}</tbody></table></div>
@@ -5516,6 +5521,17 @@ function elecLeaveYmd(v){ const t=String(v==null?'':v).trim();
   return t.slice(0,10); }
 function elecInRoster(m,Y){ if(String(m&&m.active).toLowerCase()==='true') return true;
   const ld=elecLeaveYmd(m&&m.leave_date); return /^\d{4}-\d{2}-\d{2}$/.test(ld)&&ld.slice(0,7)>=String(Y); }
+/* 離職同仁（主管要求）：出勤資料、獎金、跨店支援的名單用上面同一條 elecInRoster。月份＝那張表「實際讀到的」店月（ATT_KEY／BONUS_KEY），切月份途中不會錯月；還沒讀到就用畫面月份（表單本來就收起來）。 */
+function rosterYm(key){ const k=String(key||''); return k?k.slice(k.lastIndexOf('|')+1):ym(); }
+/** 停用的人姓名旁的「12/29 離職」；在職、沒有離職日＝空字串 */
+function leftNote(e){ if(String(e&&e.active).toLowerCase()==='true') return '';
+  const d=elecLeaveYmd(e&&e.leave_date); return /^\d{4}-\d{2}-\d{2}$/.test(d)?(+d.slice(5,7))+'/'+(+d.slice(8,10))+' 離職':''; }
+/** 停用的人只是「列出來看得到」而在 ATT 多出來的空格子（讀進來時沒有、也沒填東西）不送：存檔、重算跟沒列出他時一樣，不會多寫一列時數 0 的手填 */
+function attNoBlankLeft(att){
+  const off={}; MASTER.forEach(m=>{ if(String(m.active).toLowerCase()!=='true') off[String(m.emp_id)]=1; });
+  const out={}; Object.keys(att||{}).forEach(id=>{ if(off[id]&&!Object.prototype.hasOwnProperty.call(ATT0,id)&&!attSendable(att[id])) return; out[id]=att[id]; });
+  return out;
+}
 function elecCount(){ const n=document.querySelectorAll('#elecList .elec-ck:checked').length; if($('elecCount')) $('elecCount').textContent='已勾選 '+n+' 人'; }
 /* 投票日清單（2026-11-22 Eason 選項 7B）：清單內的日期直接存；清單外的日期要多按一次確認，送出時帶 confirm_off_list:true（後端只認布林 true）。
    清單只在後端（Payroll.gs PAY_ELEC_VOTE_DAYS），由 payroll_month 的 elec_vote_days 帶來；null＝舊後端沒帶（不跳確認框，照舊直接存）。 */
