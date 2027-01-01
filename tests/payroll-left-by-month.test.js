@@ -93,6 +93,39 @@ async function open(ym, opt) {
     eq([p.att().includes('L1'), p.sent('payroll_input_set').length, p.server().filter((r) => r.emp_id === 'L1').length], [true, 0, 0], '鎖定月份按儲存不送出');
   }
 
+  console.log('── 7. 填了、存了、再改回 0，沒再儲存就重算／鎖定：不可以拿先前存的數字算');
+  /* L1 改成計時（時薪 200），金額才看得出時數 */
+  const PT = () => MASTER().map((m) => m.emp_id === 'L1' ? Object.assign(m, { is_full_time: 'false', base: 0, skill_allow: 0, night_allow: 0, attend_cap: 0, wage: 200 }) : m);
+  const gross = (p) => J(p.sheet.__DATA.run).filter((r) => r.emp_id === 'L1').reduce((a, r) => a + Number(r.gross || 0), 0);
+  for (const ym of MONTHS) {
+    const p = await open(ym, { master: PT() }); p.show(); p.edit('L1', { hours: 20 }); await p.saveAtt();
+    const before = gross(p);
+    p.edit('L1', { hours: 0 }); await p.doCalc();
+    eq([before > 0, gross(p)], [true, 0], ym + ' 20 小時 → 儲存 → 改 0 → 重算');
+    await p.toggleLock();
+    eq([J(p.sheet.__DATA.run).some((r) => r.ym === ym && r.status === 'final'), gross(p)], [true, 0], ym + ' 接著鎖定');
+  }
+  { // 後端其實寫進去了、回應沒回來（舊格式月份）
+    const p = await open('2026-10', { master: PT() }); p.show(); p.edit('L1', { hours: 20 });
+    const real = p.post; p.post = async (a, b) => { const r = await real(a, b); return a === 'payroll_input_set' ? { ok: false, error: 'timeout' } : r; };
+    await p.saveAtt(); p.post = real;
+    eq(p.server().filter((r) => r.emp_id === 'L1').map((r) => r.hours), [20], '（前提）後端已寫入 20 小時、畫面顯示儲存失敗');
+    p.edit('L1', { hours: 0 }); await p.doCalc();
+    eq(gross(p), 0, '2026-10 儲存回應遺失 → 改 0 → 重算');
+  }
+  for (const ym of MONTHS) { // 支援列：加上、儲存、移除、重算
+    const p = await open(ym, { master: PT() }); p.show(); await p.doCalc(); const none = gross(p);
+    p.edit('L1', { support: [{ code: 'SSLHQ', store: '乙店', hours: 10, rate: 200, amount: '' }] }); await p.saveAtt();
+    const withSup = gross(p);
+    p.ATT.L1.support = []; p.ATT_DIRTY = true; await p.doCalc();
+    eq([withSup > none, gross(p)], [true, none], ym + ' 支援 10 小時 → 儲存 → 移除 → 重算');
+  }
+  { // 儲存明確失敗（後端沒寫）：沒填過東西的離職同仁仍不送
+    const p = await open('2026-10'); p.show(); p.edit('E1', { extra_ot: 1 }); p.__fail = { payroll_input_set: { ok: false, error: 'busy' } }; await p.saveAtt();
+    await p.doCalc();
+    eq(Object.keys((p.sent('payroll_calc')[0] || {}).inputs || {}).includes('L1'), false, '儲存失敗後重算，沒碰過的離職同仁照舊不送');
+  }
+
   finished = true;
   console.log(`\n${fail ? '❌ 有失敗' : '✅ 全部通過'}（${pass}/${pass + fail}）`);
   process.exitCode = fail ? 1 : 0;

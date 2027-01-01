@@ -1679,6 +1679,7 @@ async function saveAtt(){
   if(!r.ok){attBtnIdle(b);if(cu&&(r.error==='att_conflict'||r.error==='page_old')) customConflict(wk);toast('儲存失敗：'+(r.message||r.error||''),true);return}
   writeFence(wk);   // 寫入柵欄（成功時）   // 沒存成：編輯還在，圓點跟著回來（2026-11-23）
   if(fw&&STORE+'|'+ym()===wk){ attAfterSave(sendAtt,r.att_ver); if(!cu) renderAtt(); ATT_DIRTY=false; }   // 畫面標示跟著存好的內容（哪幾格是手填）；試算表已是正本→存後重算送 {}（CALC_INPUTS），沒手填的格子用最新打卡、不拿畫面上開頁時的值蓋掉（外部審查第一輪觀察 2）
+  if(!fw&&STORE+'|'+ym()===wk) Object.keys(sendAtt).forEach(id=>{ if(!ATT0[id]) ATT0[id]=attClone(sendAtt[id]); });   // 舊格式：存好的人記進 ATT0（後端已有他的列，之後改回空白也要送，attNoBlankLeft）
   let late=[];
   if(cu&&STORE+'|'+ym()===wk){   // 自訂加薪／扣款：一律照後端存完重讀的值與新指紋重畫，不留存檔前的畫面；等回應時又改的那幾格沒存到，要講
     late=customLate(cu); customApply(r);
@@ -5526,10 +5527,11 @@ function rosterYm(key){ const k=String(key||''); return k?k.slice(k.lastIndexOf(
 /** 停用的人姓名旁的「12/29 離職」；在職、沒有離職日＝空字串 */
 function leftNote(e){ if(String(e&&e.active).toLowerCase()==='true') return '';
   const d=elecLeaveYmd(e&&e.leave_date); return /^\d{4}-\d{2}-\d{2}$/.test(d)?(+d.slice(5,7))+'/'+(+d.slice(8,10))+' 離職':''; }
-/** 停用的人只是「列出來看得到」而在 ATT 多出來的空格子（讀進來時沒有、也沒填東西）不送：存檔、重算跟沒列出他時一樣，不會多寫一列時數 0 的手填 */
+/** 停用的人只是「列出來看得到」而在 ATT 多出來的空格子（讀進來時沒有、畫面上也沒人碰過）不送：存檔、重算跟沒列出他時一樣，不會多寫一列時數 0 的手填 */
 function attNoBlankLeft(att){
   const off={}; MASTER.forEach(m=>{ if(String(m.active).toLowerCase()!=='true') off[String(m.emp_id)]=1; });
-  const out={}; Object.keys(att||{}).forEach(id=>{ if(off[id]&&!Object.prototype.hasOwnProperty.call(ATT0,id)&&!attSendable(att[id])) return; out[id]=att[id]; });
+  const untouched=A=>Object.keys(A||{}).every(k=>k==='support'&&Array.isArray(A.support)&&!A.support.length);   // 填過又改回 0 的算碰過、要送（後端可能已經存了先前的數字，例：儲存回應沒回來）
+  const out={}; Object.keys(att||{}).forEach(id=>{ if(off[id]&&!Object.prototype.hasOwnProperty.call(ATT0,id)&&untouched(att[id])) return; out[id]=att[id]; });
   return out;
 }
 function elecCount(){ const n=document.querySelectorAll('#elecList .elec-ck:checked').length; if($('elecCount')) $('elecCount').textContent='已勾選 '+n+' 人'; }
