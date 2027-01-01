@@ -149,7 +149,7 @@ const CARRY_FORM = [
 ];
 const carryForm = (x) => CARRY_FORM.reduce((t, f) => t.split(f[0]).join(f[1]), x);
 module.exports = function stripFx1223Pay1(src) {
-  let s = require('./strip-pt-annual-2027')(String(src));   // 2026-12-30 計時特休 2027/1/1 起發放（疊在上面，先拿掉；本來就沒有＝原樣）
+  let s = require('./strip-pt-annual-2027')(require('./strip-dup-empid')(String(src)));   // 2027-01-02 同店同工號擋（最外層，先拿掉）；2026-12-30 計時特休 2027/1/1 起發放（疊在上面，先拿掉；本來就沒有＝原樣）
   if (!/PAY_HALFUP_FROM/.test(s)) return s;   // 本來就沒有
   const hasCarry = s.indexOf('payRunOtInfo_') >= 0;
   PAIRS.forEach(function (q, i) {

@@ -210,7 +210,10 @@ console.log('\n══ ② 只要有一筆資料 → 照擋 ══');
   const m = [ftEmp({ emp_id: 'N01', name: '測試甲', store: 'MZTJS' }), ftEmp({ emp_id: 'Z01', name: '測試舊', store: 'MZTJS' }),
     ftEmp({ emp_id: 'Z01', name: '測試零', store: 'MZTJS' })];
   const sc = scene({ master: m, js: { roster: [R0('N01', '測試甲'), R0('Z01', '測試零'), R0('Z77', '測試舊')], events: [EV('2026-11-03', 'Z77', 'in', 'blocked')] } });
-  const B = calcLock(sc);
+  const D = calcLock(sc);   // 2027-01-02 起：同編號兩列在試算就擋（tests/dup-empid-gate.test.js）
+  eq([D.c.error, D.r.ok, D.run.length], ['master_dup_emp', false, 0], '②同工號兩列 → 試算直接說編號重複、不寫草稿，鎖不起來');
+  // 把那道擋拿掉，這裡原本守的「不放行」仍然要成立
+  const B = calcLock(sc, { src: NEWP + '\npayDupEmp_ = function () { return []; };\n' });
   eq([B.r.error, ids(B.r)], ['sched_missing', ['Z01', 'Z01']], '②同工號兩列、其中一列有資料（名冊同名帳號有打卡）→ 兩列都照擋');
 }
 
@@ -420,7 +423,7 @@ console.log('\n══ ⑥ 班表齊全的人：跟改版前逐位元組相同 �
     const cntB = Object.assign({}, b.__COUNT);
     if (/PAY_HCHG_FROM = '2026-11'/.test(NEWP) && rb.ok === true) { cntB['payRead:run']--; cntB['payRead:item']--; }   // 鎖定成功＝一定走過這一段
     // 第二輪（Codex r2 ③）：鎖定時另讀 payRead('master') 看誰有填眷屬；同一次執行前面「主檔金額未填」檢查已讀過（正式環境有快取），扣掉這一次再比
-    if (/const mstH = lock \? payRead\('master'\) : null;/.test(NEWP) && rb.ok === true) cntB['payRead:master']--;
+    if (/const mstH = lock \? (payMasterLive_\()?payRead\('master'\)/.test(NEWP) && rb.ok === true) cntB['payRead:master']--;
     eq([JSON.stringify(cb) === JSON.stringify(ca), JSON.stringify(rb) === JSON.stringify(ra), JSON.stringify(b.__DATA) === JSON.stringify(a.__DATA), JSON.stringify(cntB) === JSON.stringify(a.__COUNT)],
       [true, true, true, true], `⑥${lb}：試算回應、鎖定回應（${rb.ok ? '成功' : rb.error}）、全部分頁、讀表次數跟改版前逐位元組相同`);
   });

@@ -16,7 +16,7 @@ const eq = (got, want, m) => {
   if (g === w) { pass++; console.log('✓ ' + m); } else { fail++; console.log('✗ ' + m + '｜實際 ' + g + '｜規則要 ' + w); }
 };
 const KEY = 'test-admin-key', ST = 'SSLGF';
-const OLD = [{ emp_id: 'E01', name: '測試甲', store: ST, active: 'true', hire_date: '2021-01-01', leave_date: '' }];
+const OLD = [{ emp_id: 'E01', name: '測試E01', store: ST, active: 'true', hire_date: '2021-01-01', leave_date: '' }];
 function env() {
   const s = load({ data: { master: OLD.map(r => Object.assign({}, r)), input: [] } });
   vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)};`, s);
