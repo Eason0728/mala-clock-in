@@ -14,6 +14,8 @@ const RULES = [
   [/payOtCrossPremium_\(otS, xNeed\)/, 'payOtCrossPremium_(otS, att.ot_cross)'],
   [/payOtCrossClaim_\(otS, att\.ot_xdays, xNeed, ft,/, 'payOtCrossClaim_(otS, att.ot_xdays, att.ot_cross, ft,'],
   [/  const days = \{\};   \/\/ 逐日補休（同日補休＋加班用）[^\n]*\n[^\n]*\n/, ''],
+  [/      const sp = payCompSdSplit_\([^\n]*\n      by\[k\]\.h43 \+= sp\[0\]; by\[k\]\.h53 \+= sp\[1\];\n/, '      by[k].h43 += left.w43 * f; by[k].h53 += left.w53 * f;\n'],
+  [/      const sp = payCompSdSplit_\([^\n]*\n      o\.h43 \+= sp\[0\]; o\.h53 \+= sp\[1\];\n/, '      o.h43 += left.w43 * f; o.h53 += left.w53 * f;\n'],
   [/return \{ h: h, err: err, used: used, days: days \};/, 'return { h: h, err: err, used: used };'],
   [/        if \(cx\.h > 0 && payCompSdOn_\(ym\)\) att\.comp_xsup_day = [^\n]*\n/, ''],
   [/      if \(payCompSdNeed_\(e, ym, att\)\)[^\n]*\n/, ''],

@@ -13,7 +13,8 @@
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const { load, ftEmp, ptEmp, cfg, baseAtt } = require('./helpers/payroll-vm');
 const ROOT = path.join(__dirname, '..');
-const NEW = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8'), OLD = require('./helpers/strip-comp-same-day')(NEW);
+const CUR = fs.readFileSync(path.join(ROOT, 'apps-script', 'Payroll.gs'), 'utf8'), OLD = require('./helpers/strip-comp-same-day')(CUR);
+const NEW = process.env.COMP_SD_SRC ? fs.readFileSync(process.env.COMP_SD_SRC, 'utf8') : CUR;   // COMP_SD_SRC＝拿別版 Payroll.gs 跑（確認第 6 段修之前會失敗）
 const J = (x) => JSON.parse(JSON.stringify(x)), KEY = 'k';
 let pass = 0, fail = 0;
 const eq = (g, w, n) => { const ok = JSON.stringify(g) === JSON.stringify(w); ok ? pass++ : fail++; if (!ok || n) console.log((ok ? '✓ ' : '✗ ') + n + (ok ? '' : '\n    得到 ' + JSON.stringify(g) + '\n    應為 ' + JSON.stringify(w))); };
@@ -22,26 +23,28 @@ const AP = (date, id, h) => ({ date, emp_id: id, name: '', periods: '09:00-' + (
 const LV = (date, h, type, o) => Object.assign({ '日期': date, '姓名': '甲員', '假別': type || '補休', '時數': h }, o);
 let seq = 0;
 const OT = (date, h, o) => Object.assign({ id: 'r' + (++seq), emp_id: 'Z10', name: '甲員', kind: 'ot', date, hours: h, status: 'approved', voided_at: '' }, o);
+/* 第 6 段（外部審查第一輪 B1／M1／M2／m1／R1）用：o.mates＝同店其他主檔、o.ros＝本店名冊其他列、o.id＝甲的主檔工號、o.prefix＝本店 emp_prefix、o.xm＝其他對照列、o.missing＝分頁不存在 */
 /** ck＝打卡表（hq 本店、lzl 支援店）。o：ap／lv／rq（本店）、sap／slv／srq（支援店）、sched、hol、pt、ym、throwOn */
 function world(o) {
   const ym = o.ym || '2026-12', x = (id, acct, emp) => ({ emp_no: 'E1', pay_store: 'MZTHQ', acct_store: acct, emp_id: emp, not_support: 'false', state: 'confirmed', synced_at: '2026-12-20T09:00:00+08:00' });
   return {
-    today: o.today || (ym === '2026-11' ? '2026-12-02' : '2027-01-02'), ym, throwOn: o.throwOn || [], sched: { Z10: o.sched || {} },
-    data: { master: [(o.pt ? ptEmp : ftEmp)({ emp_id: 'Z10', name: '甲員', store: 'MZTHQ' })], xmap: [x(1, 'HQ', 'Z10'), x(2, 'MZTLZL', 'LZ13')],
-      store: [{ code: 'HQ', name: '總部', clock_ss_id: 'hq', emp_prefix: '', active: 'true', support_group: '*' }, { code: 'MZTHQ', name: '墨竹亭總部', clock_ss_id: 'hq', emp_prefix: '', active: 'true', support_group: 'mzt' },
+    today: o.today || (ym === '2026-11' ? '2026-12-02' : '2027-01-02'), ym, throwOn: o.throwOn || [], missing: o.missing || [], sched: Object.assign({ [o.id || 'Z10']: o.sched || {} }, o.sched2),
+    data: { master: [(o.pt ? ptEmp : ftEmp)({ emp_id: o.id || 'Z10', name: '甲員', store: 'MZTHQ' })].concat(o.mates || []), xmap: [x(1, 'HQ', 'Z10'), Object.assign(x(2, 'MZTLZL', 'LZ13'), o.xs)].concat(o.xm || []),
+      store: [{ code: 'HQ', name: '總部', clock_ss_id: 'hq', emp_prefix: '', active: 'true', support_group: '*' }, { code: 'MZTHQ', name: '墨竹亭總部', clock_ss_id: 'hq', emp_prefix: o.prefix || '', active: 'true', support_group: 'mzt' },
         { code: 'MZTLZL', name: '墨竹亭六張犁', clock_ss_id: 'lzl', emp_prefix: '', active: 'true', support_group: 'mzt' }],
       holiday: [{ ym, red_days: 9, note: '', dates: o.hol || '', store: '' }], config: [], run: [], item: [], input: o.input || [], bonus: [], audit: [], leave_type: [], leave_span: [], leave_event: [], cost_snapshot: [], hol_emp: [] },
-    ck: { hq: { roster: [{ emp_id: 'Z10', name: '甲員', active: true }], events: [], approved: o.ap || [], leave: o.lv || [], requests: o.rq || [] },
+    ck: { hq: { roster: [{ emp_id: 'Z10', name: '甲員', active: true }].concat(o.ros || []), events: [], approved: o.ap || [], leave: o.lv || [], requests: o.rq || [] },
       lzl: { roster: [{ emp_id: 'LZ13', name: '甲員', active: true }], events: [], approved: o.sap || [], leave: o.slv || [], requests: o.srq || [] } },
   };
 }
 function env(w, src) {
   const s = load({ data: J(w.data), clock: {}, today: w.today, payrollSrc: src || NEW });
-  s.__CK = J(w.ck); s.__SCHED = J(w.sched); s.__THROW = w.throwOn; s.__READS = [];
+  s.__CK = J(w.ck); s.__SCHED = J(w.sched); s.__THROW = w.throwOn; s.__MISS = w.missing; s.__READS = [];
   vm.runInContext(`CONFIG.ADMIN_KEY = '${KEY}'; getSS = function () { return null; };
     payClockRead = function (store, sheet) { var r = __DATA.store.filter(function (x) { return x.code === String(store); })[0], id = r ? r.clock_ss_id : '';
       __READS.push(id + '|' + sheet);
       if (__THROW.indexOf(id + '|' + sheet) >= 0) throw new Error('打不開');
+      if (__MISS.indexOf(id + '|' + sheet) >= 0) { PAY_CLOCK_MISSING[payStore(store) + '|' + sheet] = true; return []; }
       return ((__CK[id] || {})[sheet] || []).map(function (x) { return Object.assign({}, x); }); };
     paySchedIndex_ = function () { return {}; };
     paySchedMonth_ = function (ym, st, emps) { var o = {}; emps.forEach(function (e) { o[e.emp_id] = JSON.parse(JSON.stringify(__SCHED[e.emp_id] || {})); }); return o; };
@@ -49,7 +52,7 @@ function env(w, src) {
   return s;
 }
 const calc = (w, src) => J(env(w, src).call('handlePayrollCalc', { admin_key: KEY, ym: w.ym, store: 'MZTHQ', dry_run: true }));
-const view = (r) => { const x = r.results[0]; return { ot: x.earn.filter((i) => /^ot_/.test(i.item_key)).map((i) => [i.item_key, i.qty, i.amount]), used: x.ot_info.comp_h, over: x.ot_info.comp_over_h }; };
+const view = (r, id) => { const x = r.results.filter((y) => y.emp_id === (id || 'Z10'))[0] || r.results[0]; return { ot: x.earn.filter((i) => /^ot_/.test(i.item_key)).map((i) => [i.item_key, i.qty, i.amount]), used: x.ot_info.comp_h, over: x.ot_info.comp_over_h }; };
 const V = (o, src) => view(calc(world(o), src));
 const same = (o, n) => { const w = world(o); eq(calc(w), calc(w, OLD), n); };
 const D = '2026-12-07', D2 = '2026-12-09', W = { [D]: { t: 'W' }, [D2]: { t: 'W' } };
@@ -144,6 +147,54 @@ console.log('\n══ 5) 隨機（逐日統計 20000 組＋整條鏈 300 組）�
     const w = world(o); if (JSON.stringify(calc(w)) !== JSON.stringify(calc(w, OLD))) diff++; else hits++;
   }
   eq([diff, hits], [0, 300], '11 月／計時／12 月只有特休事假：整包回應跟舊算法逐字相同'); }
+
+console.log('\n══ 6) 外部審查第一輪 ══');
+// B1：同店兩位同名正職（Z10、Z99），各核定 8.25、各有單 0.25；甲的補休 0.25 登記在支援帳號
+const other = (n) => ftEmp({ emp_id: 'Z99', name: n || '甲員', store: 'MZTHQ' }), ro = (id, n) => ({ emp_id: id, name: n || '甲員', active: true });
+const B1 = { sched: W, sched2: { Z99: W }, mates: [other()], ros: [ro('Z99')], ap: [AP(D, 'Z10', 8.25), AP(D, 'Z99', 8.25)], sap: [AP(D2, 'LZ13', 4)], slv: [LV(D, 0.25)], rq: [OT(D, 0.25), OT(D, 0.25, { emp_id: 'Z99' })] };
+{ const r = calc(world(B1)); eq([view(r), view(r, 'Z99').ot], [{ ot: [], used: 0.25, over: 0 }, w43(0.25, 54)], 'B1 同名不同帳號：甲只認自己的單 0.25 → 0 元（不吃到乙的單）'); }
+eq(V(Object.assign({}, B1, { rq: [OT(D, 0.5), OT(D, 0.25, { emp_id: 'Z99' })] })).ot, w43(0.25, 54), 'B1 甲自己的單 0.5 → 照樣補 0.25');
+const Af = Object.assign({}, A, { rq: [OT(D, 0.5, { emp_id: 'OLD1' })] });   // 單上是查不到的舊工號
+eq(V(Af).ot, w43(0.25, 54), '名冊同名只有本人：單上是換過的舊工號，照樣對得到');
+eq(V(Object.assign({}, A, { rq: [OT(D, 0.5, { emp_id: '' })] })).ot, w43(0.25, 54), '名冊同名只有本人：單上工號空白，照樣對得到');
+eq(V(Object.assign({}, A, { rq: [OT(D, 0.5, { name: '甲員（改名）' })] })).ot, w43(0.25, 54), '工號是本人、單上姓名不同：照工號算');
+same(Object.assign({}, Af, { mates: [other()], ros: [ro('Z99')], sched2: { Z99: W }, rq: [OT(D, 0.5), OT(D, 1, { emp_id: '' })] }), '名冊同名兩列、有一張單分不出是誰 → 整個人照舊算法');
+same(Object.assign({}, A, { mates: [ftEmp({ emp_id: 'Z10', name: '乙員', store: 'HQ' })] }), '共用打卡表的別家主檔用同一個工號、不同人 → 照舊算法');
+eq(V(Object.assign({}, A, { mates: [ftEmp({ emp_id: 'Z10', name: '甲員', store: 'HQ' })] })).ot, w43(0.25, 54), '共用打卡表的別家主檔是同一個人 → 照樣補');
+same(Object.assign({}, A, { xm: [{ emp_no: 'E2', pay_store: 'MZTHQ', acct_store: 'HQ', emp_id: 'Z10', not_support: 'false', state: 'confirmed' }] }), '同一個帳號對照到兩位員工 → 照舊算法');
+{ // 主檔帶前綴、名冊兩個編號都在：單開在去前綴的帳號 → 對得到
+  const w = world(Object.assign({}, A, { id: 'PZ10', prefix: 'P', ap: [AP(D, 'PZ10', 8.25)] })); w.ck.hq.roster = [ro('PZ10')];
+  eq(view(calc(w), 'PZ10').ot, w43(0.25, 54), '主檔工號帶前綴、單開在去前綴的工號 → 對得到'); }
+// 總部鏡像：央廚（lzl 代替）抄來的核定，單只在來源店
+const MIR = { sched: W, ap: [Object.assign(AP(D, 'Z10', 8.25), { mirror_src: 'MZTLZL' })], lv: [LV(D, 0.25, '補休', { mirror_src: 'MZTLZL' })], xs: { not_support: 'true' } };
+eq(V(Object.assign({}, MIR, { srq: [OT(D, 0.5)] })).ot, w43(0.25, 54), '總部鏡像：單只開在來源店、同一個工號 → 對得到');
+// M1
+const M1 = Object.assign({}, MIR, { rq: [OT(D, 0.5)] });
+eq(V(M1).ot, w43(0.25, 54), 'M1 對照：鏡像來源讀得到');
+same(Object.assign({}, M1, { throwOn: ['lzl|requests'] }), 'M1 鏡像來源申請單讀取失敗 → 照舊算法');
+same(Object.assign({}, M1, { missing: ['lzl|requests'] }), 'M1 鏡像來源沒有申請單分頁 → 照舊算法');
+same(Object.assign({}, A, { missing: ['hq|requests'] }), 'M1 本店沒有申請單分頁 → 照舊算法');
+same(Object.assign({}, S0, { lv: [LV(D, 0.25)], missing: ['lzl|requests'] }), 'M1 支援門市沒有申請單分頁 → 照舊算法');
+{ const s = env(world(Object.assign({}, A, { throwOn: ['hq|approved'] }))), rb = {}, n = () => s.__READS.length, f = () => s.call('payCompSdForms_', rb, 'MZTHQ', '2026-12', ftEmp({ emp_id: 'Z10', name: '甲員', store: 'MZTHQ' }), null);
+  let a; try { a = f(); } catch (e) { a = '例外'; } const n1 = n(); let b; try { b = f(); } catch (e) { b = '例外'; }
+  eq([a, b, rb.MZTHQ === null, n() - n1], [null, null, true, 0], 'M1 approved 讀不到 → null，失敗狀態有快取（第二個人不重讀）'); }
+// M2
+{ const D1 = '2026-12-01', M2 = { sched: { [D1]: { t: 'W' }, [D]: { t: 'W' } }, ap: [AP(D1, 'Z10', 9), AP(D, 'Z10', 10.75)], sap: [AP(D, 'LZ13', 0.25)], lv: [LV(D, 1)], rq: [OT(D1, 1), OT(D, 4)] };
+  const c = (src) => { const o = calc(world(M2), src).results[0].ot_info; return [o.cross_ot.map((x) => [x.h43, x.h53]), o.xclaim.map((x) => [x.h43, x.h53])]; };
+  eq([c(), c(OLD)], [[[[0.13, 0.12]], [[0.13, 0.12]]], [[[0.17, 0.08]], [[0.17, 0.08]]]], 'M2 兩段取整合計 0.25，不超過支援門市自己的 0.25');
+  let q = 7, bad = 0; const rnd = () => (q = (q * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, r = (m) => Math.round(rnd() * m * 4) / 4;
+  const s = env(world(A));
+  for (let i = 0; i < 3000; i++) {
+    const sup = 0.25 + r(5), own = 2 + r(9), comp = 0.25 + r(3), form = r(8), day = { [D]: own + sup }, left = s.call('payOtDailySum', { dates: [D], sched: W, day_h: day, day_leave: {}, hol: {}, comp_h: r(3), comp_sd: { days: { [D]: comp }, forms: { [D]: form } } });
+    const xd = s.call('payOtCrossDays_', { day_h: { [D]: own } }, { stores: [{ code: 'A', name: 'A', acct: 'a', days: [{ date: D, hours: sup, periods: '' }] }] }), cr = s.call('payCompSdCross_', { [D]: [] }, xd, left);
+    if (!left.comp_sd_add) continue;
+    const p = s.call('payOtCrossPremium_', left, cr)[0] || { h43: 0, h53: 0 }; if (p.h43 + p.h53 > sup + 1e-9 || p.h53 < 0) bad++;
+  }
+  eq(bad, 0, 'M2 隨機 3000 組：有加回的那天請款合計不超過支援時數'); }
+// m1
+{ const w = world(Object.assign({}, A, { pt: true })), g = (src) => J(env(w, src).call('handlePayrollInputs', { admin_key: KEY, ym: '2026-12', store: 'MZTHQ' })); eq(g(), g(OLD), 'm1 計時：出勤資料回應跟舊版逐字相同（沒有 day_comp）'); }
+// R1：支援門市名冊讀不到 → comp_xerr；本店補休 0.25 讀得到、單也讀得到
+{ const R = Object.assign({}, S0, { lv: [LV(D, 0.25)], slv: [LV(D2, 0.5)], throwOn: ['lzl|roster'] }); eq(calc(world(R)).results[0].ot_info.comp_xerr, true, 'R1 前提：comp_xerr'); same(R, 'R1 支援門市補休沒讀全 → 整個人照舊算法'); }
 
 console.log('\n' + (fail ? '❌ ' : '✅ ') + pass + ' 通過、' + fail + ' 失敗');
 process.exit(fail ? 1 : 0);

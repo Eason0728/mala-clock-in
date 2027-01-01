@@ -1477,7 +1477,7 @@ function payCollect(ym, minH, store, holidayDates, cutoffDate) {
     const kzDay = kzLeave && !!code;
     const lt = code ? LTMAP[code] : null;
     if (code) s.leaves[code] = payR2((s.leaves[code] || 0) + h);
-    if (code && h > 0 && typeof payCompSdOn_ === 'function' && payCompSdOn_(ym) && (code === PAY_COMP_CODE || payIsCompType(LTMAP[code]))) { const dc = s.day_comp = s.day_comp || {}; dc[d] = payR2((dc[d] || 0) + h); }   // 逐日補休（同日補休＋加班用；跟 payCalcOne 的 comp_h 同一個判斷、同一批列）
+    if (code && h > 0 && typeof payCompSdOn_ === 'function' && payCompSdOn_(ym) && (code === PAY_COMP_CODE || payIsCompType(LTMAP[code])) && payCompSdFt_(store, emp)) { const dc = s.day_comp = s.day_comp || {}; dc[d] = payR2((dc[d] || 0) + h); }   // 逐日補休（同日補休＋加班用；跟 payCalcOne 的 comp_h 同一個判斷、同一批列；計時不帶）
     if (kzDay) (s.kz_days = s.kz_days || []).push({ date: d, h: payR2(h) });   // 扣款（payKzDeduct_）與薪資頁「已認定」用
     // 舊的五個欄位繼續維護：工時分頁的手動輸入欄與既有報表都還在讀它們
     if (code === 'personal')       s.personal_h += h;
@@ -3211,6 +3211,7 @@ function payCompSdCap_(over, forms, date) {
 }
 /** payCalcOne 用：→ { comp_sd: { days:{日期: 補休時數}, forms } }；沒有逐日補休、或合計跟 compH 對不起來 → {}（照舊算法）。 */
 function payCompSdIn_(att, compH) {
+  if (att.comp_xerr) return {};   // 支援門市補休沒讀全：整個人照舊算法
   const days = {}; let sum = 0;
   [(att.daily || {}).day_comp, att.comp_xsup_day].forEach(function (m) {
     Object.keys(m || {}).forEach(function (d) { const h = payNum(m[d]); if (h > 0) { days[d] = payR2((days[d] || 0) + h); sum += h; } });
@@ -3241,6 +3242,12 @@ function payCompSdCross_(cross, xdays, S) {
     out[d] = res;
   });
   return out;
+}
+/** 跨店請款：加回的那天，1.34／1.67 兩段先決定取兩位的合計、1.67 段吸收差額（各自取兩位會合計多 0.01，超過支援門市自己的時數）。其他日子原值回傳。 */
+function payCompSdSplit_(S, d, h43, h53) {
+  if (!S || !S.comp_sd_add || !S.comp_sd_add[d]) return [h43, h53];
+  const a = payR2(h43);
+  return [a, payR2(payR2(h43 + h53) - a)];
 }
 /* ═══ 同一天有補休又有加班 END ═══ */
 /** 逐日統計（純函式）。d＝{ dates:[…本月在職日…], sched:{date:cell}, day_h:{date:時數}, day_leave:{date:時數},
@@ -3318,7 +3325,8 @@ function payOtCrossPremium_(S, cross) {
       if (x.home || !(payNum(x.need) > 0)) return;
       const f = payNum(x.need) / tot, k = String(x.code || x.name || '');
       if (!by[k]) { by[k] = { code: String(x.code || ''), name: String(x.name || ''), h43: 0, h53: 0 }; order.push(k); }
-      by[k].h43 += left.w43 * f; by[k].h53 += left.w53 * f;
+      const sp = payCompSdSplit_(S, d, left.w43 * f, left.w53 * f);
+      by[k].h43 += sp[0]; by[k].h53 += sp[1];
     });
   });
   return order.map(function (k) { const o = by[k]; o.h43 = payR2(o.h43); o.h53 = payR2(o.h53); return o; }).filter(function (o) { return o.h43 > 0 || o.h53 > 0; });
@@ -3383,7 +3391,8 @@ function payOtCrossClaim_(S, xdays, cross, ft, supHol, supElec, ym, mode) {
     list.forEach(function (x) {
       if (x.home || !(payNum(x.need) > 0)) return;
       const f = payNum(x.need) / tot, o = acc(x.code || x.name, x.name);
-      o.h43 += left.w43 * f; o.h53 += left.w53 * f;
+      const sp = payCompSdSplit_(S, d, left.w43 * f, left.w53 * f);
+      o.h43 += sp[0]; o.h53 += sp[1];
     });
   });
   // 休息日、例假、國定假日、選舉日
@@ -8787,7 +8796,7 @@ function handlePayrollCalc(body) {
         if (cx.err) att.comp_xerr = true;
         else if (cx.h > 0) cxUsed = cx.used;
       }
-      if (payCompSdNeed_(e, ym, att)) att.comp_sd_forms = payCompSdForms_(SD_ROWS, st, ym, e.name, XSUP ? XSUP.byEmp[id.trim()] : null);   // 同日補休＋加班：當天加班單（用得到的人才讀）
+      if (payCompSdNeed_(e, ym, att)) att.comp_sd_forms = payCompSdForms_(SD_ROWS, st, ym, e, XSUP ? XSUP.byEmp[id.trim()] : null);   // 同日補休＋加班：當天加班單（用得到的人才讀）
       const HS = PTN ? payHolKeep_(HL, MV) : HOLD;   // 計時去別店支援的加倍：節日當天、抵掉的那天不補發（正職照舊 HOLD）
       if (XSUP) att.sup_hol = ASOF ? paySupportHolDouble_(att.support, XSUP.byEmp[id.trim()], HS, XCTX.storeBy, ASOF)
                                    : paySupportHolDouble_(att.support, XSUP.byEmp[id.trim()], HS, XCTX.storeBy);
@@ -10363,27 +10372,92 @@ function payCompSdNeed_(e, ym, att) {
   const a = (att.daily || {}).day_comp || {}, b = att.comp_xsup_day || {}, H = (att.daily || {}).day_h || {};
   return Object.keys(a).concat(Object.keys(b)).some(function (d) { return payNum(H[d]) > 0 && payR2(payNum(H[d]) + payNum(a[d]) + payNum(b[d])) > 8; });
 }
-/** 這個人本月每天已核准、沒作廢的加班單時數 {日期: 時數}：本店照姓名（同加班單缺單檢查、補休帳）＋有帶時數進來的支援店帳號照帳號代號（同補休帳）。
- *  讀表走 payRequestsFor_（payClockRead 請求內快取，跟缺單檢查、補休帳同一份；總部鏡像門市連央廚裡本店同仁的單），同一張單不重複算。
- *  任一家沒連打卡或讀不到 → null（整個人照舊算法，不拿半份單據算）。rowsBy＝同一次計算共用的各店列。 */
-function payCompSdForms_(rowsBy, st, ym, name, entry) {
-  const out = {}, seen = {}, nm = String(name || '').trim();
+/** 這個打卡工號在這家店的薪資主檔是不是正職（計時的出勤回應不帶 day_comp）。 */
+function payCompSdFt_(store, emp) {
+  const st = payStore(store), id = String(emp).trim();
+  return payRead('master').some(function (m) { return payStore(m.store) === st && String(m.emp_id).trim() === id && payIsFt(m); });
+}
+/** 一家店的申請單＝payRequestsFor_，但先確認它會用到的表都讀得到（它自己會吞掉鏡像來源的讀取失敗）：
+ *  本店 requests、approved（看有沒有鏡像列）、每個鏡像來源的 requests。沒連打卡、讀取失敗、分頁不存在 → null＝資料不完整。 */
+function payCompSdRows_(code) {
+  const read = function (c, sheet) {
+    if (!payHasClock(c)) throw new Error('沒連打卡 ' + c);
+    const rows = payClockRead(c, sheet) || [];
+    if (payClockMissing_(c, sheet)) throw new Error('沒有分頁 ' + c + ' ' + sheet);
+    return rows;
+  };
+  try {
+    read(code, 'requests');
+    const src = {};
+    read(code, 'approved').forEach(function (r) { if (payIsMirrorRow_(r)) src[payStore(String(r.mirror_src).trim())] = true; });
+    Object.keys(src).forEach(function (c) { if (c !== payStore(code)) read(c, 'requests'); });
+    return payRequestsFor_(code) || [];
+  } catch (err) { return null; }
+}
+/** 本店申請單認人：回 mine(列)；mine.bad＝有一張分不出是誰的單（呼叫端整個人照舊算法）；主檔或對照就分不出來回 null。
+ *  本人帳號＝主檔工號原樣、去掉 emp_prefix、打卡對照同一員工在同一份打卡表的帳號（同 payDupXacctStore_）；鏡像來的單工號跟本店核定鏡像列相同（payRequestsFor_ 已篩）。
+ *  單上工號是本人帳號＝算；同名、工號是別人的＝不算；同名、工號空白或查不到是誰的（例：換過工號）＝名冊上這個姓名只有本人一列才算（同 payCompXsupBy_），否則 bad。 */
+function payCompSdMine_(st, ym, e) {
+  const storeBy = payXsupStoreBy_(payRead('store')), home = payXsupCode_(st), hk = payXsupClockKey_(home, storeBy);
+  const isHome = function (c) { return hk ? payXsupClockKey_(c, storeBy) === hk : payXsupCode_(c) === home; };
+  const raw = String(e.emp_id == null ? '' : e.emp_id).trim(), nm = String(e.name || '').trim(), ids = {}, nos = {};
+  const prefix = String((storeBy[home] || {}).emp_prefix || '').trim();
+  if (!payXsupId_(raw)) return null;
+  ids[payXsupId_(raw)] = true;
+  if (prefix && raw.indexOf(prefix) === 0 && raw.length > prefix.length) ids[payXsupId_(raw.slice(prefix.length))] = true;
+  const xs = payXsupPayRows_(payCompXmapRows_()).filter(function (r) { return payXsupConfirmed_(r) && isHome(r.acct_store); });
+  xs.forEach(function (r) { if (ids[payXsupId_(r.emp_id)]) nos[String(r.emp_no)] = true; });
+  if (Object.keys(nos).length > 1) return null;   // 同一個帳號對照到兩位員工
+  xs.forEach(function (r) { if (nos[String(r.emp_no)]) ids[payXsupId_(r.emp_id)] = true; });
+  const mates = payRead('master').filter(function (m) { return isHome(payXsupRowStore_(m.store)) && payInRosterYm_(m, ym); });
+  if (mates.some(function (m) { return ids[payXsupId_(m.emp_id)] && String(m.name || '').trim() !== nm; })) return null;   // 這個帳號也是別人的主檔工號
+  let K = null;   // 本店認得的帳號、名冊同名列數（同名單才讀）
+  const known = function () {
+    K = { ids: {}, n: 0, me: false };
+    mates.forEach(function (m) { K.ids[payXsupId_(m.emp_id)] = true; });
+    try {
+      (payClockRead(st, 'approved') || []).forEach(function (r) { K.ids[payXsupId_(r.emp_id)] = true; });   // 含鏡像列的工號
+      (payClockRead(st, 'roster') || []).forEach(function (r) {
+        K.ids[payXsupId_(r.emp_id)] = true;
+        if (String(r.name || '').trim() === nm) { K.n++; K.me = !!ids[payXsupId_(r.emp_id)]; }
+      });
+    } catch (err) { K.n = 0; }
+  };
+  const mine = function (r) {
+    const id = payXsupId_(r.emp_id);
+    if (ids[id]) return true;
+    if (!nm || String(r.name || '').trim() !== nm) return false;
+    if (!K) known();
+    if (id && K.ids[id]) return false;
+    if (K.n === 1 && K.me) return true;
+    mine.bad = true;
+    return false;
+  };
+  return mine;
+}
+/** 這個人本月每天已核准、沒作廢的加班單時數 {日期: 時數}：本店（payCompSdMine_）＋有帶時數進來的支援店帳號照帳號代號（同補休帳）。
+ *  讀表走 payClockRead 請求內快取（跟缺單檢查、補休帳同一份），同一張單不重複算。
+ *  任一家資料不完整、或分不出是誰的單 → null（整個人照舊算法，不拿半份單據算）。rowsBy＝同一次計算共用的各店列（讀不到的也記著）。 */
+function payCompSdForms_(rowsBy, st, ym, e, entry) {
+  const out = {}, seen = {};
   const take = function (code, mine) {
-    if (!(code in rowsBy)) { try { rowsBy[code] = payHasClock(code) ? (payRequestsFor_(code) || []) : null; } catch (err) { rowsBy[code] = null; } }
+    if (!(code in rowsBy)) rowsBy[code] = payCompSdRows_(code);
     if (!rowsBy[code]) return false;
     rowsBy[code].forEach(function (r) {
-      if (String(r.kind) !== 'ot' || String(r.status) !== 'approved' || payReqVoided_(r) || !mine(r)) return;
+      if (String(r.kind) !== 'ot' || String(r.status) !== 'approved' || payReqVoided_(r)) return;
       const d = normCellDate(r.date), h = payNum(r.hours), id = String(r.id == null ? '' : r.id).trim(), k = id + '|' + payXsupId_(r.emp_id) + '|' + d;
-      if (String(d).slice(0, 7) !== ym || !(h > 0) || (id && seen[k])) return;
+      if (String(d).slice(0, 7) !== ym || !(h > 0) || (id && seen[k]) || !mine(r)) return;
       seen[k] = true;
       out[d] = payR2((out[d] || 0) + h);
     });
-    return true;
+    return !mine.bad;
   };
-  let ok = take(payStore(st), function (r) { return !!nm && String(r.name || '').trim() === nm; });
-  ((entry && entry.stores) || []).forEach(function (s) {
+  let mine = null;
+  try { mine = payCompSdMine_(st, ym, e); } catch (err) { mine = null; }   // 主檔、門市表、對照表讀不到
+  if (!mine || !take(payStore(st), mine)) return null;
+  const ok = ((entry && entry.stores) || []).every(function (s) {
     const acct = payXsupId_(s.acct);
-    if (!take(payStore(s.code), function (r) { return !!acct && payXsupId_(r.emp_id) === acct; })) ok = false;
+    return take(payStore(s.code), function (r) { return !!acct && payXsupId_(r.emp_id) === acct; });
   });
   return ok ? out : null;
 }
@@ -13857,7 +13931,7 @@ function handlePnlLaborEstimate_(body) {
         if (XS) a.sup_elec = paySupportElecDouble_(a.support, XS.byEmp[String(e.emp_id).trim()], PTN ? payHolKeep_(HL, MV) : holDates, elecOn, payXsupStoreBy_(payRead('store')), asOf);   // 與國定假日共用採計時數（Codex B2）
       }
       if (PTN && MV) a.holiday_h = payR2(Math.max(0, payNum(a.holiday_h) - payPtHolMovedOwnH_(c, MV, ym)));   // 同 handlePayrollCalc（計時同期排 L國 抵掉的那天不加倍）
-      if (payCompSdNeed_(e, ym, a)) a.comp_sd_forms = payCompSdForms_(PNL_SD_ROWS, st, ym, e.name, XS ? XS.byEmp[String(e.emp_id).trim()] : null);   // 同日補休＋加班（同 handlePayrollCalc）
+      if (payCompSdNeed_(e, ym, a)) a.comp_sd_forms = payCompSdForms_(PNL_SD_ROWS, st, ym, e, XS ? XS.byEmp[String(e.emp_id).trim()] : null);   // 同日補休＋加班（同 handlePayrollCalc）
       // 跨店請款的加班加成（2026-11-22 a6）：月中估算原本沒有 ot_cross，請款一直少了加成；跟 handlePayrollCalc 同一套（XS 已截到 asOf）
       if (XS && XS.byEmp[String(e.emp_id).trim()]) {
         a.ot_xdays = payOtCrossDays_(c, XS.byEmp[String(e.emp_id).trim()]);
