@@ -2615,7 +2615,9 @@ function handleMgrApprove(body) {
   // Requests.gs reqMgrApproveHomeRaw_ 設），有帶 base_ver 的核定在鎖內再比一次版本；REQ_PEND_BLOCK=off 時也照樣拿鎖。兩個都沒開＝跟 #195 一模一樣。
   const pendOn = !!(reqRowsAll && typeof reqPendBlockOn_ === 'function' && reqPendBlockOn_());
   const verLock = typeof REQ_APPROVE_VER_LOCK_ !== 'undefined' && REQ_APPROVE_VER_LOCK_ === true && typeof body.base_ver === 'string' && body.base_ver !== '' && typeof dutyVerGuard_ === 'function';
-  const pendLock = pendOn || verLock || mSeq ? LockService.getScriptLock() : null;   // A1：正本旗標的核定一定拿鎖（防重複的查記號＋寫＋放記號要同一把）
+  // A1：正本旗標的核定一定拿鎖（防重複的查記號＋寫＋放記號要同一把）。撤銷認定曠職也一定拿鎖（2027-01-02，REQ_PEND_BLOCK=off 時也是）：
+  // 它會搬列到留底，中途失敗的倒回（Requests.gs reqMoveApply_）要靠鎖保證不會收掉別人剛搬過去的列。
+  const pendLock = pendOn || verLock || mSeq || kzRevoke ? LockService.getScriptLock() : null;
   if (pendLock && !pendLock.tryLock(10000)) return { ok: false, error: 'busy', message: '系統忙碌，請再按一次' };
   let enteredAt, kzRevoked = null;
   try {

@@ -4,6 +4,8 @@
  *   ‧留底缺的欄補在「整張分頁有資料的最右邊」再右一格起，不是表頭的最右邊（舊版照位置寫的列，尾端落在沒表頭的格）。
  *   ‧舊列一格都不動；分頁在但完全空白＝表頭從第 1 欄寫起。
  *   ‧中途任何一次寫入失敗＝原列都還在、沒有多出留底列；再做一次跟一次成功逐格相同。
+ *   ‧例外：刪列丟例外但其實刪掉了、或原列補不回＝那一列留底保留、回 revoke_partial（原列與留底不可兩邊都沒）。
+ *   ‧搬列一律在指令碼鎖裡（撤銷曠職在 REQ_PEND_BLOCK=off 時也拿），倒回才不會收掉別人搬過去的列。
  *   ‧照欄名搬會丟值（有內容沒欄名、欄名重複內容會被蓋掉）＝什麼都不寫、單子狀態不變，回白話訊息。
  *     重複欄「內容一樣」連型別都要一樣（false 與 "false"、1 與 "1"、差幾毫秒的日期都算不一樣）。
  *   ‧欄名叫 __proto__、constructor、toString 只是一般欄位。
@@ -164,31 +166,151 @@ console.log('\n══ 二、中途第 N 次寫入失敗 → 原列都在、沒�
   });
 }
 
-console.log('\n══ 三、撤銷曠職沒拿指令碼鎖（REQ_PEND_BLOCK=off）時兩筆同時補表頭（設計 2.4）══');
+console.log('\n══ 三、撤銷曠職 REQ_PEND_BLOCK=off 也拿指令碼鎖：兩人同時撤銷、一方中途失敗，不會收掉另一方搬過去的列 ══');
+/* 一次只有一個拿得到的鎖（像真的指令碼鎖）；回狀態給檢查用 */
+function mutex(m) {
+  const st = { held: false, tries: 0 };
+  m.sb.LockService = { getScriptLock: () => {
+    let my = false;
+    const take = () => { st.tries++; if (st.held) return false; st.held = my = true; return true; };
+    return { tryLock: take, waitLock: () => { if (!take()) throw new Error('busy'); }, releaseLock: () => { if (my) st.held = my = false; } };
+  } };
+  return st;
+}
 {
   const s = SHAPES.less2, e = ENTRIES.kz;
-  const m = world({ KUANGZHI_FROM: '2026-11-01', REQ_PEND_BLOCK: 'off' });
-  // 甲的列排在乙上面：乙先做完刪掉自己的列，不會動到甲的列號
-  seed(m, s, [apRec(D, 'E01', '測試甲', { periods: '', approved_hours: 0, status_text: '曠職' }), apRec(D, 'E02', '測試乙', { periods: '', approved_hours: 0, status_text: '曠職' })],
-    [lvRec(D, '測試甲', '曠職', 8), lvRec(D, '測試乙', '曠職', 8)]);
-  let locks = 0;
-  m.sb.LockService = { getScriptLock: () => ({ tryLock: () => { locks++; return true; }, releaseLock: () => {} }) };
-  const revoke = (emp) => J(m.sb.handleMgrApprove({ mgr_key: 'AK', acting_name: '店長乙', date: D, emp_id: emp, periods: [], leaves: [], late_min: '' }));
-  const ab = m.self.sh.approved_revoked, gr = ab.getRange, before = J(ab.values);
-  let inner = null;
-  ab.getRange = (...a) => {
-    const rng = gr(...a);
-    if (a[0] === 1) { const sv = rng.setValues; rng.setValues = (x) => { if (!inner) { inner = 'running'; inner = revoke('E02'); } return sv(x); }; }
-    return rng;
-  };
-  const outer = revoke('E01');
-  check('lk-1', '兩筆都成功、真的沒拿鎖、乙是在甲補表頭的中間做完的', [e.ok(outer), inner && e.ok(inner), locks], [true, true, 0]);
-  check('lk-2', '表頭沒有重複、位置同單獨做', fill(ab.values[0], s.abHead.length), s.abHead);
-  check('lk-3', '舊列不變', J(ab.values.slice(1, before.length)), before.slice(1));
-  check('lk-4', '兩列新資料各自照欄名', ab.values.slice(before.length).map((r) => { const o = {}; ab.values[0].forEach((h, i) => { if (h) o[h] = r[i]; }); return [o.emp_id, o.status_text, o.diff_reason, o.revoked_at]; }),
-    [['E02', '曠職', '原因字', '2026-11-28T10:00:00+08:00'], ['E01', '曠職', '原因字', '2026-11-28T10:00:00+08:00']]);
-  check('lk-5', '兩人的核定列都搬走', vals(m, 'approved').length, 1);
+  const kzAp = (emp, name) => apRec(D, emp, name, { periods: '', approved_hours: 0, status_text: '曠職' });
+  ['off', 'on'].forEach((pend) => {
+    [false, true].forEach((boom) => {
+      const tag = 'lk/' + pend + (boom ? '/甲寫表頭失敗' : '');
+      const m = world({ KUANGZHI_FROM: '2026-11-01', REQ_PEND_BLOCK: pend });
+      // 甲的列排在乙上面：乙刪自己的列不會動到甲的列號
+      seed(m, s, [kzAp('E01', '測試甲'), kzAp('E02', '測試乙')], [lvRec(D, '測試甲', '曠職', 8), lvRec(D, '測試乙', '曠職', 8)]);
+      mutex(m);
+      const revoke = (emp) => J(m.sb.handleMgrApprove({ mgr_key: 'AK', acting_name: '店長乙', date: D, emp_id: emp, periods: [], leaves: [], late_min: '' }));
+      const ab = m.self.sh.approved_revoked, gr = ab.getRange, before = J(ab.values);
+      let inner = null;
+      ab.getRange = (...a) => {
+        const rng = gr(...a);
+        if (a[0] === 1) { const sv = rng.setValues; rng.setValues = (x) => { if (inner) return sv(x); inner = 'running'; inner = revoke('E02'); if (boom) throw new Error('注入失敗'); return sv(x); }; }
+        return rng;
+      };
+      let outer;
+      try { outer = revoke('E01'); } catch (err) { outer = { ok: false, thrown: true }; }
+      const where = (emp) => [objs(vals(m, 'approved')).some((o) => o.emp_id === emp), objs(vals(m, 'approved_revoked')).some((o) => o.emp_id === emp)];
+      check(tag + '/busy', '甲還沒做完時乙拿不到鎖（回 busy、什麼都不寫）', inner && inner.error, 'busy');
+      check(tag + '/甲', boom ? '甲失敗：原列在、沒有留底' : '甲成功：搬到留底', [e.ok(outer), where('E01')], boom ? [false, [true, false]] : [true, [false, true]]);
+      check(tag + '/乙', '乙的核定列沒有不見', where('E02'), [true, false]);
+      const again = revoke('E02');
+      check(tag + '/retry', '乙再做一次＝成功搬走、舊列不變', [e.ok(again), where('E02'), J(ab.values.slice(1, before.length))], [true, [false, true], before.slice(1)]);
+      check(tag + '/head', '表頭沒有重複、位置同單獨做', fill(ab.values[0], s.abHead.length), s.abHead);
+    });
+  });
+
+  // 每個入口：原表與留底的每一次寫入都在鎖裡（倒回靠這件事認「後面的列是我寫的」）
+  Object.keys(ENTRIES).forEach((ek) => ['off', 'on'].forEach((pend) => {
+    const e2 = ENTRIES[ek], m = e2.mk(SHAPES.less2), held = [], st = mutex(m);
+    m.sb.PropertiesService.getScriptProperties().setProperty('REQ_PEND_BLOCK', pend);
+    const wrap = (sh) => {
+      ['appendRow', 'deleteRow'].forEach((k) => { const f = sh[k]; sh[k] = (x) => { held.push(st.held); return f(x); }; });
+      const gr = sh.getRange;
+      sh.getRange = (...a) => { const rng = gr(...a), sv = rng.setValues; rng.setValues = (x) => { held.push(st.held); return sv(x); }; return rng; };
+      return sh;
+    };
+    ['approved', 'leave', 'approved_revoked', 'leave_revoked'].forEach((nm) => { if (m.self.sh[nm]) wrap(m.self.sh[nm]); });
+    const ins = m.self.insertSheet;
+    m.self.insertSheet = (nm) => { held.push(st.held); return wrap(ins(nm)); };
+    const r = e2.act(m);
+    check('held/' + ek + '/' + pend, e2.label + '（REQ_PEND_BLOCK=' + pend + '）寫入全在鎖裡', [e2.ok(r), held.length > 0, held.filter((h) => !h).length, st.held], [true, true, 0, false]);
+  }));
 }
+
+console.log('\n══ 十、刪原列丟例外但其實已經刪掉（拋錯不代表沒生效）：原列與留底不可兩邊都沒 ══');
+{
+  const PART = '這天的資料只搬了一部分，原本的內容還保留在留底分頁、沒有遺失；請先不要重按，通知資訊部處理';
+  const rowsIn = (m, nm, e) => objs(vals(m, nm) || [[]]).filter((o) => (/^approved/.test(nm) ? o.date === e.date && o.emp_id === e.emp : o['日期'] === e.date && o['姓名'] === '測試甲')).length;
+  const count = (m, e) => [rowsIn(m, 'approved', e), rowsIn(m, 'approved_revoked', e), rowsIn(m, 'leave', e), rowsIn(m, 'leave_revoked', e)];
+  // 撤銷曠職走正式入口 reqMgrApproveHome_（搬列的例外在那裡轉成回應）
+  const act = (e, m) => (e === ENTRIES.kz ? J(m.sb.reqMgrApproveHome_({ mgr_key: 'AK', acting_name: '店長乙', date: D, emp_id: 'E01', periods: [], leaves: [], late_min: '' })) : e.act(m));
+  const tryAct = (e, m) => { try { return act(e, m); } catch (err) { return { ok: false, thrown: true }; } };
+  const bakData = (m) => JSON.stringify(['approved_revoked', 'leave_revoked'].map((nm) => (vals(m, nm) || []).slice(1).map((r) => JSON.stringify(fill(r, 0))).sort()));
+
+  Object.keys(ENTRIES).forEach((ek) => {
+    const e = ENTRIES[ek];
+    (e.leave ? ['approved', 'leave'] : ['approved']).forEach((nm) => ['blank', 'less2'].forEach((sk) => {
+      const tag = 'gone/' + ek + '/' + sk + '/' + nm, ref = e.mk(SHAPES[sk]), m = e.mk(SHAPES[sk]), c0 = count(m, e);
+      const sh = m.self.sh[nm], del = sh.deleteRow;
+      let fired = false;
+      sh.deleteRow = (n) => { del(n); if (!fired) { fired = true; throw new Error('注入失敗'); } };
+      const r = tryAct(e, m);
+      // 沒了的那張：原表 0、留底 1；另一張沒刪到（或刪了補回）：原表 1、留底 0
+      const want = nm === 'approved' ? [0, 1, c0[2], 0] : [c0[0], 0, 0, 1];
+      check(tag, e.label + '：刪「' + nm + '」已生效又丟例外 → 回部分失敗、每筆剛好在原表或留底其中一邊',
+        [fired, r.ok, r.error, r.message, count(m, e)], [true, false, 'revoke_partial', PART, want]);
+      if (ek === 'void') {
+        const r0 = e.act(ref), r2 = e.act(m);
+        check(tag + '/retry', e.label + '：之後再做一次＝留底跟一次成功一樣、沒有重複', [e.ok(r0), e.ok(r2), count(m, e), bakData(m) === bakData(ref)], [true, true, count(ref, e), true]);
+      }
+    }));
+  });
+
+  // 刪第二張失敗（沒生效）、補回第一張的原列也失敗 → 第一張的留底要留著
+  ['void', 'reopen', 'kz'].forEach((ek) => {
+    const e = ENTRIES[ek], m = e.mk(SHAPES.blank);
+    m.self.sh.leave.deleteRow = () => { throw new Error('注入失敗'); };
+    m.self.sh.approved.appendRow = () => { throw new Error('注入失敗'); };
+    const r = tryAct(e, m);
+    check('restorefail/' + ek, e.label + '：原列補不回 → 那一列留底保留、回部分失敗', [r.error, count(m, e)], ['revoke_partial', [0, 1, 1, 0]]);
+  });
+
+  // 刪列丟例外、接著原表也讀不到 → 一律當不在、留底保留
+  ['void', 'kz'].forEach((ek) => {
+    const e = ENTRIES[ek], m = e.mk(SHAPES.blank);
+    const sh = m.self.sh.approved, gd = sh.getDataRange;
+    let broken = false;
+    sh.deleteRow = () => { broken = true; throw new Error('注入失敗'); };
+    sh.getDataRange = () => { if (broken) { broken = false; throw new Error('讀不到'); } return gd(); };
+    const r = tryAct(e, m);
+    check('readfail/' + ek, e.label + '：讀不到就當不在 → 留底保留', [r.error, count(m, e)], ['revoke_partial', [1, 1, 1, 0]]);
+  });
+
+  // 兩列逐格相同的假別：照列數判，沒刪到不誤報、刪到了認得出來
+  [[false, 'revoke_failed', [1, 0, 2, 0]], [true, 'revoke_partial', [1, 0, 1, 1]]].forEach(([effective, err, want]) => {
+    const e = ENTRIES.void, m = e.mk(SHAPES.blank), sh = m.self.sh.leave, del = sh.deleteRow;
+    sh.values.push(sh.values[sh.values.length - 1].slice());
+    let fired = false;
+    sh.deleteRow = (n) => { if (effective) del(n); if (!fired) { fired = true; throw new Error('注入失敗'); } };
+    const r = tryAct(e, m);
+    check('same/' + (effective ? 'gone' : 'still'), '兩列一模一樣、' + (effective ? '刪掉了才丟例外' : '沒刪到就丟例外'), [r.error, count(m, e)], [err, want]);
+  });
+
+  // 批次核准、舊資料清理也帶得出部分失敗的錯誤碼
+  {
+    const m = ENTRIES.reopen.mk(SHAPES.blank), sh = m.self.sh.approved, del = sh.deleteRow;
+    sh.deleteRow = (n) => { del(n); throw new Error('注入失敗'); };
+    const r = J(m.sb.handleMgrReqDecideBatch_(Object.assign({ mgr_key: 'MK', ids: ['R1'], decision: 'approve' }, PU)));
+    check('partial/batch', '批次：那一筆略過、帶 revoke_partial', [r.ok, r.done, r.skipped], [true, [], [{ id: 'R1', reason: PART, error: 'revoke_partial' }]]);
+  }
+  {
+    const m = world();
+    seed(m, SHAPES.aligned, [], [lvRec(D, '測試甲', '事假', 8)]);
+    addReq(m, { id: 'O1', date: D, status: 'voided', voided_at: '2026-11-27T10:00:00+08:00' });
+    const sh = m.self.sh.leave, del = sh.deleteRow;
+    sh.deleteRow = (n) => { del(n); throw new Error('注入失敗'); };
+    let r;
+    try { r = J(m.sb.handleFinalOrphanScan_({ admin_key: 'ADM', from: '2026-11-01', to: '2026-11-30', apply: true, keys: [D + '|E01'] })); } catch (err) { r = { ok: false, thrown: true }; }
+    check('partial/orphan', '舊資料清理：那一天列在 skipped、帶 revoke_partial、假別在留底',
+      [r.ok, r.skipped, sh.values.length, objs(vals(m, 'leave_revoked')).filter((o) => o['日期'] === D).length], [true, [{ key: D + '|E01', reason: PART, error: 'revoke_partial' }], 1, 1]);
+  }
+}
+
+console.log('\n══ 十一、原表表頭有 null：留底不會多出叫 "null" 的欄 ══');
+Object.keys(ENTRIES).forEach((ek) => {
+  const e = ENTRIES[ek], m = e.mk(SHAPES.none);
+  m.self.sh.approved.values.forEach((row, i) => row.push(i === 0 ? null : ''));
+  const r = e.act(m);
+  check('null/' + ek, e.label + '：成功、留底表頭沒有 "null"', [e.ok(r), (vals(m, 'approved_revoked') || [[]])[0].indexOf('null')], [true, -1]);
+});
 
 console.log('\n══ 四、格線欄數不夠先補欄 ══');
 if (typeof world().sb.reqBakHeads_ !== 'function') check('grid-0', '有照欄名寫留底的 reqBakHeads_', false, true);
@@ -326,10 +448,10 @@ console.log('\n══ 五、照欄名搬會丟值＝整個不做（有內容沒�
     let fired = false;
     lsh.deleteRow = (n) => { if (!fired) { fired = true; throw new Error('注入失敗'); } return del(n); };
     const r0 = post(ref, BODY[ek]), r1 = tryPost(m, BODY[ek]);
-    // 倒回後：分頁還在、沒有任何資料列（表頭有沒有留著不在這裡判）
+    // 倒回後：分頁還在、沒有任何資料列、補好的第 1 列表頭留著（兩張的表頭都是刪原列之前就寫好的）
     const empty = [['approved_revoked', SHAPES.blank.abHead], ['leave_revoked', SHAPES.blank.lbHead]]
-      .map(([nm, head]) => { const v = vals(m, nm); return !!v && (v.length === 0 || (v.length === 1 && JSON.stringify(fill(v[0], head.length)) === JSON.stringify(head))); });
-    check('blankfail/' + ek + '/rollback', e.label + '：失敗、原列都在、空白留底沒有資料列',
+      .map(([nm, head]) => { const v = vals(m, nm); return !!v && v.length === 1 && JSON.stringify(fill(v[0], head.length)) === JSON.stringify(head); });
+    check('blankfail/' + ek + '/rollback', e.label + '：失敗、原列都在、空白留底只剩表頭',
       [fired, passed(ek, r1), [mine(m, 'approved', e).length, mine(m, 'leave', e).length], empty], [true, false, before, [true, true]]);
     const r2 = post(m, BODY[ek]);
     const bak = (w) => JSON.stringify([vals(w, 'approved_revoked'), vals(w, 'leave_revoked')]);

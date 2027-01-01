@@ -1755,7 +1755,7 @@ function reqMgrApproveHomeIn_(body, cfg) {
   catch (errM) {      // 撤銷曠職搬列前發現會丟值（reqMoveLossMsg_）：回白話訊息；其他例外照舊往上丟
     if (!errM || !errM.userMessage) throw errM;
     console.log('mgr_approve 撤銷沒做：' + errM.userMessage);
-    return { ok: false, error: 'revoke_failed', message: errM.userMessage };
+    return { ok: false, error: errM.revokeCode || 'revoke_failed', message: errM.userMessage };
   } finally { if (typeof CAP8_AP_DRY_ !== 'undefined') CAP8_AP_DRY_ = false; }
   if (typeof CAP8_AP_NOTE_ !== 'undefined' && CAP8_AP_NOTE_ && res && typeof res === 'object') res.cap8_note = CAP8_AP_NOTE_;
   return res;
@@ -2147,7 +2147,7 @@ function handleMgrReqDecide_(body, viaAuth) {
         rj = reqReopenJudge_(ss, r, {}, reqReopenCtx_(body, mgr, r));      // 班表事實（休息日／例假、跨店）：營運系統個人帳號代轉才帶（2026-12-17）
         judged = true;
         if (rj.act === 'reopen') rj.revoked = reqReopenDay_(ss, r, actor);
-      } catch (errR) { console.log('mgr_req_decide 打回核定失敗：' + errR); return { ok: false, error: 'revoke_failed', message: errR.userMessage || (judged ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_) }; }
+      } catch (errR) { console.log('mgr_req_decide 打回核定失敗：' + errR); return { ok: false, error: errR.revokeCode || 'revoke_failed', message: errR.userMessage || (judged ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_) }; }
     }
     reqSetCells_(sh, r.__rowIndex, { status: decision === 'approve' ? 'approved' : 'rejected', decided_at: nowTaipeiIso(),
                                      decided_by: actor, reject_reason: decision === 'reject' ? reason : '' });
@@ -2202,7 +2202,7 @@ function handleMgrReqVoid_(body, viaAuth) {
     // 那天的核定一起打回待核定（2026-11-14 Eason 1A 2A）：工時核定＋假別紀錄搬到留底分頁，搬完才標作廢；搬的時候出錯＝單子不作廢、請主管再按一次
     var revoked;
     try { revoked = reqRevokeFinal_(ss, String(r.emp_id), reqFinalName_(ss, r), String(r.date), '作廢申請 ' + String(r.id) + '（' + actor + '）：' + reason); }
-    catch (err) { console.log('mgr_req_void 打回核定失敗：' + err); return { ok: false, error: 'revoke_failed', message: err.userMessage || '這天的核定沒有打回成功，申請也還沒作廢，請再按一次' }; }
+    catch (err) { console.log('mgr_req_void 打回核定失敗：' + err); return { ok: false, error: err.revokeCode || 'revoke_failed', message: err.userMessage || '這天的核定沒有打回成功，申請也還沒作廢，請再按一次' }; }
     reqHeads_(sh);   // 舊分頁沒有 voided_* 欄，先補表頭
     reqSetCells_(sh, r.__rowIndex, { status: 'voided', voided_at: nowTaipeiIso(), voided_by: actor, void_reason: reason });
     return { ok: true, id: String(r.id), status: 'voided', date: String(r.date), revoked: revoked };
@@ -2241,7 +2241,9 @@ function reqLeaveOwner_(ss, emp, name) {
    現在：先讀好兩張表要搬的列（不寫）→ 寫留底（核定、假別）→ 刪原列（核定、假別，各自由下往上）；任何一步丟例外，
    就把已經做的倒回去（剛刪的原列照原順序補回表尾、剛寫的留底列刪掉）再丟出去，呼叫端回 revoke_failed、單子不核准／不作廢；
    再按一次會從頭完整做一次。搬哪些列、什麼時候刪跟以前一樣（只是先寫兩邊的留底、再刪兩邊的原列）。
-   留底照欄名寫、缺的欄補在最右邊（reqBakHeads_）；這次新建的分頁倒回時整張刪掉，原本就在的分頁補好的表頭不收回。 */
+   留底照欄名寫、缺的欄補在最右邊（reqBakHeads_）；這次新建的分頁倒回時整張刪掉，原本就在的分頁補好的表頭不收回。
+   例外（2027-01-02）：刪列丟例外不代表沒刪。原列已不在原表、或補不回去的那一列，留底保留（寧可只做一部分，不可兩邊都沒），
+   呼叫端回 revoke_partial、單子同樣不核准／不作廢，由資訊部對照留底處理。 */
 function reqMovePlan_(sh, bakName, extraHead, match, extraVals) {
   if (!sh) return null;
   var vals = sh.getDataRange().getValues();
@@ -2258,7 +2260,7 @@ function reqMovePlan_(sh, bakName, extraHead, match, extraVals) {
    need＝這次要寫的欄名（來源表頭＋留底自己的欄）。留底缺的欄補在「整張分頁有資料的最右邊」再右一格起——不是表頭的最右邊：
    舊版寫的列，時間與原因落在沒有表頭的格，新欄名蓋到那幾格會讓舊值冒出來變成新欄的值。中間空下來的表頭格是刻意的，不要補字。
    分頁在但完全空白（mini 正本把「沒有這張分頁」記成空表頭）＝整列表頭從第 1 欄寫起。
-   回表頭陣列（沒有字的格＝''）。撤銷曠職在 REQ_PEND_BLOCK=off 時不拿指令碼鎖：兩邊同時補會算出同樣的起點、寫同樣的字。 */
+   回表頭陣列（沒有字的格＝''）。 */
 function reqBakHeads_(bak, need) {
   var last = bak.getLastRow() > 0 ? bak.getLastColumn() : 0;
   var heads = last ? bak.getRange(1, 1, 1, last).getValues()[0].map(function (h) { return String(h === null || h === undefined ? '' : h); }) : [];
@@ -2303,42 +2305,85 @@ function reqMoveLossMsg_(plans) {
   }
   return '';
 }
+/* 刪原列丟例外不代表沒刪：看原表這一列還在不在。rest＝這張表還沒刪掉的那幾列（含正在刪的這一列）；
+   原表裡跟它逐格相同的列數不少於 rest 裡的相同列數＝還在。讀不到一律當不在（留底保留）。 */
+function reqRowStill_(p, d, rest) {
+  try {
+    SpreadsheetApp.flush();
+    var same = function (a) { for (var c = 0; c < p.head.length; c++) { if (!reqSameCell_(c < a.length ? a[c] : '', d.vals[c])) return false; } return true; };
+    var now = p.sh.getDataRange().getValues().slice(1).filter(same).length;
+    return now >= rest.filter(function (x) { return same(x.vals); }).length;
+  } catch (e) { console.log('打回：原表讀不到，這一列留底保留：' + e); return false; }
+}
+var REQ_MOVE_PARTIAL_MSG_ = '這天的資料只搬了一部分，原本的內容還保留在留底分頁、沒有遺失；請先不要重按，通知資訊部處理';
 /** 照 plans 搬列；drop[] 可各自帶 extraVals（沒帶用 plan 的）。drop 要由上往下排（刪的時候由下往上）。
- *  會丟值＝一格都不寫就丟例外（err.userMessage＝給主管看的話）。 */
+ *  會丟值＝一格都不寫就丟例外（err.userMessage＝給主管看的話）。
+ *  中途失敗＝倒回後照舊丟出原例外；有原列不在原表又補不回來＝那一列的留底保留，改丟 revokeCode='revoke_partial'。
+ *  呼叫端一律拿著指令碼鎖（撤銷曠職見 Code.gs handleMgrApprove）：倒回時「開始前最後一列之後的列」才都是本次寫的。 */
 function reqMoveApply_(ss, plans) {
-  var undo = [];
+  var made = [], removed = [];      // made＝寫過留底的分頁；removed＝動手刪過原列的分頁
   if (!plans.some(function (p) { return p && p.drop.length; })) return plans.map(function () { return 0; });   // 沒有要搬的＝什麼都不寫（同以前）
   var loss = reqMoveLossMsg_(plans);      // 要在任何寫入之前：兩張表（核定、假別）都看過才開始
   if (loss) { var lossErr = new Error(loss); lossErr.userMessage = loss; throw lossErr; }
   try {
     plans.forEach(function (p) {
       if (!p || !p.drop.length) return;
-      // 倒回：這次新建的分頁整張刪掉（不留原本不存在的空分頁）；原本就在的分頁只刪這次追加的列（補好的表頭留著：無害，
-      //   快速通道可能已經看到，收回反而變成少欄）
-      var bak = ss.getSheetByName(p.bakName), base = 0;
+      // 倒回：這次新建的分頁整張刪掉（不留原本不存在的空分頁）；原本就在的分頁只刪這次追加的列（表頭留著，本來完全空白的分頁
+      //   補好的第 1 列也留著：無害，快速通道可能已經看到，收回反而變成少欄）
+      var bak = ss.getSheetByName(p.bakName), m = { p: p, bak: bak, floor: 1, isNew: !bak };      // floor＝這一列（含）以上不刪
       if (!bak) {
-        bak = ss.insertSheet(p.bakName);
-        undo.push(function () { if (typeof ss.deleteSheet === 'function') ss.deleteSheet(bak); else for (var r = bak.getLastRow(); r > 0; r--) bak.deleteRow(r); });
+        m.bak = bak = ss.insertSheet(p.bakName);
+        made.push(m);
         bak.appendRow(p.head.concat(p.extraHead));
       } else {
-        base = bak.getLastRow();
-        undo.push(function () { for (var r = bak.getLastRow(); r > base; r--) bak.deleteRow(r); });
+        m.floor = Math.max(bak.getLastRow(), 1);
+        made.push(m);
       }
-      var heads = reqBakHeads_(bak, p.head.map(String).concat(p.extraHead));
+      var heads = reqBakHeads_(bak, p.head.map(function (h) { return h === null || h === undefined ? '' : String(h); }).concat(p.extraHead));
       p.drop.forEach(function (d) { bak.appendRow(reqBakRow_(heads, p.head, d.vals, p.extraHead, d.extraVals || p.extraVals)); });
     });
     SpreadsheetApp.flush();
     plans.forEach(function (p) {
       if (!p || !p.drop.length) return;
-      var gone = [];
-      undo.push(function () { for (var i = gone.length - 1; i >= 0; i--) p.sh.appendRow(gone[i]); });   // 刪的時候由下往上，補回時倒過來＝原本的先後
-      for (var j = p.drop.length - 1; j >= 0; j--) { p.sh.deleteRow(p.drop[j].row); gone.push(p.drop[j].vals); }
+      var x = { p: p, gone: [], lost: Object.create(null) };      // gone＝確定刪掉的、lost＝原表沒有它的（都記 drop 的索引）
+      removed.push(x);
+      for (var j = p.drop.length - 1; j >= 0; j--) {
+        try { p.sh.deleteRow(p.drop[j].row); }
+        catch (eDel) { if (!reqRowStill_(p, p.drop[j], p.drop.slice(0, j + 1))) x.lost[j] = true; throw eDel; }
+        x.gone.push(j);
+      }
     });
     SpreadsheetApp.flush();
   } catch (e) {
-    for (var u = undo.length - 1; u >= 0; u--) { try { undo[u](); } catch (e2) { console.log('打回倒回失敗：' + e2); } }
-    try { SpreadsheetApp.flush(); } catch (e3) {}
-    throw e;
+    // 先把確定刪掉的原列補回（刪的時候由下往上，補回時倒過來＝原本的先後），再收本次寫的留底；補不回的那幾列留底不收
+    removed.forEach(function (x) {
+      for (var i = x.gone.length - 1; i >= 0; i--) {
+        try { x.p.sh.appendRow(x.p.drop[x.gone[i]].vals); } catch (e1) { x.lost[x.gone[i]] = true; console.log('打回倒回失敗（原列沒補回）：' + e1); }
+      }
+    });
+    try { SpreadsheetApp.flush(); }
+    catch (e3) { removed.forEach(function (x) { x.gone.forEach(function (j) { x.lost[j] = true; }); }); }
+    var nLost = 0;
+    for (var u = made.length - 1; u >= 0; u--) {
+      try {
+        var w = made[u], keep = Object.create(null), n = 0;
+        removed.forEach(function (x) { if (x.p === w.p) keep = x.lost; });
+        n = Object.keys(keep).length;
+        nLost += n;
+        if (w.isNew && !n && typeof ss.deleteSheet === 'function') { ss.deleteSheet(w.bak); continue; }
+        var floor = w.isNew && !n ? 0 : w.floor;
+        for (var r = w.bak.getLastRow(); r > floor; r--) {
+          if (keep[r - w.floor - 1]) continue;      // 本次寫的第 k 列（floor 之後）＝ drop[k]
+          try { w.bak.deleteRow(r); } catch (e4) { console.log('打回倒回失敗（留底沒收掉）：' + e4); }
+        }
+      } catch (e2) { console.log('打回倒回失敗：' + e2); }
+    }
+    try { SpreadsheetApp.flush(); } catch (e5) {}
+    if (!nLost) throw e;
+    console.log('打回只做了一部分，保留留底 ' + nLost + ' 列：' + e);
+    var part = new Error(REQ_MOVE_PARTIAL_MSG_);
+    part.userMessage = REQ_MOVE_PARTIAL_MSG_; part.revokeCode = 'revoke_partial';
+    throw part;
   }
   return plans.map(function (p) { return p ? p.drop.length : 0; });
 }
@@ -2435,7 +2480,7 @@ function handleFinalOrphanScan_(body) {
       if (payLock) { skipped.push({ key: k, reason: payLock.message, error: payLock.error }); return; }
       var r;
       try { r = reqRevokeFinal_(ss, it.emp_id, it.name, it.date, '舊資料清理（' + it.probs.join('、') + '）'); }
-      catch (errO) { if (!errO || !errO.userMessage) throw errO; skipped.push({ key: k, reason: errO.userMessage, error: 'revoke_failed' }); return; }      // 會丟值的那一天略過、其他照做
+      catch (errO) { if (!errO || !errO.userMessage) throw errO; skipped.push({ key: k, reason: errO.userMessage, error: errO.revokeCode || 'revoke_failed' }); return; }      // 會丟值的那一天略過、其他照做
       done.push({ key: k, moved: r });
     });
     return { ok: true, apply: true, from: from, to: to, done: done, skipped: skipped };
@@ -2515,7 +2560,11 @@ function handleMgrReqDecideBatch_(body, viaAuth) {
         if (g.act === 'reopen') g.revoked = reqReopenDay_(ss, first, actor, g.items.map(function (it) { return it.r; }));
       } catch (errB) {
         console.log('mgr_req_decide_batch 打回核定失敗：' + errB);
-        g.items.forEach(function (it) { failIds[it.id] = true; skipped.push({ id: it.id, reason: errB.userMessage || (judgedG ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_) }); });
+        g.items.forEach(function (it) {
+          var sk = { id: it.id, reason: errB.userMessage || (judgedG ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_) };
+          if (errB.revokeCode) sk.error = errB.revokeCode;      // 只搬了一部分才帶錯誤碼
+          failIds[it.id] = true; skipped.push(sk);
+        });
       }
     });
     oks.forEach(function (it) {
@@ -4377,7 +4426,7 @@ function bindRevokeRun_(from, to, cand, apply) {
     }
     // 跟作廢、補單打回走同一條（2026-12-31）：照欄名寫留底，中途失敗整批倒回
     try { reqMoveApply_(ss, [{ sh: sh, bakName: BIND_REVOKE_SHEET_, head: head, extraHead: ['revoked_at', 'revoke_reason'], drop: drop }]); }
-    catch (errL) { if (!errL || !errL.userMessage) throw errL; return { ok: false, error: 'revoke_failed', message: errL.userMessage }; }
+    catch (errL) { if (!errL || !errL.userMessage) throw errL; return { ok: false, error: errL.revokeCode || 'revoke_failed', message: errL.userMessage }; }
     return Object.assign({ ok: true, apply: true, from: from, to: to, scanned: scan.scanned, items: scan.items, moved: drop.length }, lockedOut || {});
   } finally { lock.releaseLock(); }
 }
