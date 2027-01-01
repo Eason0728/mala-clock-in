@@ -2273,14 +2273,20 @@ function reqBakHeads_(bak, need) {
 }
 /** 一列照留底表頭排好：來源欄照欄名、留底自己的欄（extraHead）後蓋；表頭沒字或對不到的格留空 */
 function reqBakRow_(heads, srcHead, vals, extraHead, extraVals) {
-  var o = {};
+  var o = Object.create(null);      // 用欄名當鍵：不繼承原型，欄名叫 __proto__、constructor 也只是一般欄位
   srcHead.forEach(function (h, i) { if (h !== '' && h !== null && h !== undefined) o[String(h)] = vals[i]; });
   extraHead.forEach(function (h, i) { o[h] = extraVals[i]; });
   return heads.map(function (h) { return h && Object.prototype.hasOwnProperty.call(o, h) && o[h] !== null && o[h] !== undefined ? o[h] : ''; });
 }
 /* 搬之前先看會不會丟值（2026-12-31）：照欄名寫只帶得走有欄名、名字不重複的格，原列接著會刪掉、丟了救不回來，所以寧可整個不搬。
    系統寫不出這種列，是有人在試算表手打字才會有：有內容卻沒欄名；欄名重複（含撞到留底專用欄）且內容會被蓋掉。
-   判法＝照 reqBakRow_ 實際會寫出的值比一次；空白的格、內容一樣的重複欄不擋。回白話訊息（只講哪張分頁、第幾欄，不印內容）；沒問題回 ''。 */
+   判法＝照 reqBakRow_ 實際會寫出的值比一次；空白的格、內容一樣的重複欄不擋。回白話訊息（只講哪張分頁、第幾欄，不印內容）；沒問題回 ''。
+   「內容一樣」連型別都要一樣（reqSameCell_）：false 與 "false"、1 與 "1" 算不一樣；日期比到毫秒。 */
+function reqSameCell_(a, b) {
+  var isDate = function (v) { return Object.prototype.toString.call(v) === '[object Date]'; };
+  if (isDate(a) || isDate(b)) return isDate(a) && isDate(b) && Object.is(a.getTime(), b.getTime());
+  return Object.is(a, b);
+}
 function reqMoveLossMsg_(plans) {
   for (var n = 0; n < plans.length; n++) {
     var p = plans[n];
@@ -2289,7 +2295,7 @@ function reqMoveLossMsg_(plans) {
     for (var d = 0; d < p.drop.length; d++) {
       var vals = p.drop[d].vals, out = reqBakRow_(keys, p.head, vals, p.extraHead, p.drop[d].extraVals || p.extraVals);
       for (var c = 0; c < keys.length; c++) {
-        if (vals[c] === '' || vals[c] === null || vals[c] === undefined || String(out[c]) === String(vals[c])) continue;
+        if (vals[c] === '' || vals[c] === null || vals[c] === undefined || reqSameCell_(out[c], vals[c])) continue;
         return (p.bakName === REQ_LEAVE_REVOKE_SHEET_ ? '假別登記' : '核定資料') + '第 ' + (c + 1) + ' 欄' + (keys[c] ? '欄名重複、內容會被蓋掉' : '沒有欄名卻有內容')
           + '，為避免資料遺失先不處理，請通知資訊部';
       }
@@ -2352,7 +2358,7 @@ function reqRevokeFinal_(ss, emp, name, date, why, opt) {
   }, [emp, now, why]);
   var n = reqMoveApply_(ss, [pa, pl]);
   if (!detail) return { approved: n[0], leave: n[1] };
-  var objs = function (p) { return !p ? [] : p.drop.map(function (d) { var o = {}; p.head.forEach(function (k, c) { o[k] = d.vals[c]; }); return o; }); };
+  var objs = function (p) { return !p ? [] : p.drop.map(function (d) { var o = Object.create(null); p.head.forEach(function (k, c) { o[k] = d.vals[c]; }); return o; }); };
   var apRows = objs(pa), lvRows = objs(pl);
   // before＝被搬走的最新一筆核定摘要（第 3 題 A 的說明行用）；沒有搬到核定列＝null
   var last = null;

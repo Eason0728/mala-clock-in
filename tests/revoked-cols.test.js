@@ -5,6 +5,8 @@
  *   ‧舊列一格都不動；分頁在但完全空白＝表頭從第 1 欄寫起。
  *   ‧中途任何一次寫入失敗＝原列都還在、沒有多出留底列；再做一次跟一次成功逐格相同。
  *   ‧照欄名搬會丟值（有內容沒欄名、欄名重複內容會被蓋掉）＝什麼都不寫、單子狀態不變，回白話訊息。
+ *     重複欄「內容一樣」連型別都要一樣（false 與 "false"、1 與 "1"、差幾毫秒的日期都算不一樣）。
+ *   ‧欄名叫 __proto__、constructor、toString 只是一般欄位。
  * 四個入口：作廢申請、補單打回、撤銷認定曠職、bind_revoke。全部虛構姓名工號。 */
 'use strict';
 const { make, T, check, done } = require('./helpers/gs-sandbox');
@@ -237,6 +239,11 @@ console.log('\n══ 五、照欄名搬會丟值＝整個不做（有內容沒�
     ['重複欄名、後面空白', ['備註', '備註'], ['手打字', ''], 0, DUP],
     ['重複欄名、兩邊不同', ['備註', '備註'], ['甲', '乙'], 0, DUP],
     ['撞到留底專用欄', ['revoked_at'], ['手打字'], 0, DUP],
+    ['重複欄名、false 與 "false"', ['備註', '備註'], [false, 'false'], 0, DUP],
+    ['重複欄名、1 與 "1"', ['備註', '備註'], [1, '1'], 0, DUP],
+    ['重複欄名、日期差不到一秒', ['備註', '備註'], [new Date(1001), new Date(1999)], 0, DUP],
+    ['重複欄名、日期與它的文字', ['備註', '備註'], [new Date(1000), String(new Date(1000))], 0, DUP],
+    ['重複 __proto__ 兩邊不同', ['__proto__', '__proto__'], ['甲', '乙'], 0, DUP],
   ];
   /* 照常搬的情形：要搬的列在那些欄都空白、或重複欄內容一樣、或只有後面那欄有字（值帶得走） */
   const PASS = [
@@ -244,6 +251,9 @@ console.log('\n══ 五、照欄名搬會丟值＝整個不做（有內容沒�
     ['重複欄名都空白', ['備註', '備註'], ['', '']],
     ['重複欄名內容一樣', ['備註', '備註'], ['同', '同']],
     ['重複欄名只有後面有字', ['備註', '備註'], ['', '後']],
+    ['重複欄名都是 false', ['備註', '備註'], [false, false]],
+    ['重複欄名都是數字 1', ['備註', '備註'], [1, 1]],
+    ['重複欄名同一時間的兩個日期物件', ['備註', '備註'], [new Date(1001), new Date(1001)]],
   ];
   Object.keys(BODY).forEach((ek) => {
     const e = ENTRIES[BASE[ek]], sheets = e.leave ? ['approved', 'leave'] : ['approved'];
@@ -267,6 +277,63 @@ console.log('\n══ 五、照欄名搬會丟值＝整個不做（有內容沒�
       check('keep/' + ek + '/' + nm + '/' + label, '照常搬、其餘內容跟沒多這些欄一樣、有字的值帶得走',
         [passed(ek, r), passed(ek, r0), mine(m, nm, e).length, JSON.stringify(moved(m)) === JSON.stringify(moved(ref)), kept], [true, true, 0, true, true], passed(ek, r) ? '' : JSON.stringify(r));
     }));
+  });
+
+  console.log('\n══ 七、欄名剛好是物件內建名稱（__proto__、constructor、toString）＝一般欄位，值照搬 ══');
+  Object.keys(BODY).forEach((ek) => {
+    const e = ENTRIES[BASE[ek]], sheets = e.leave ? ['approved', 'leave'] : ['approved'];
+    sheets.forEach((nm) => ['__proto__', 'constructor', 'toString', 'hasOwnProperty'].forEach((col) => {
+      [['數字', 1], ['日期', new Date(1001)], ['空白', '']].forEach(([label, v]) => {
+        const m = e.mk(SHAPES.less2);
+        widen(m, nm, [col], (o) => (target(nm, e)(o) ? v : ''));
+        const r = post(m, BODY[ek]), bak = vals(m, nm === 'approved' ? 'approved_revoked' : 'leave_revoked');
+        const at = bak ? bak[0].indexOf(col) : -1, got = at < 0 ? undefined : fill(bak[bak.length - 1], bak[0].length)[at];
+        check('name/' + ek + '/' + nm + '/' + col + '/' + label, '照常作廢、值放在同名欄',
+          [passed(ek, r), mine(m, nm, e).length, at >= 0, got === v], [true, 0, true, true], passed(ek, r) ? '' : JSON.stringify(r));
+      });
+    }));
+  });
+
+  /* 下面兩段的共同底線：失敗後再做一次，留底資料跟一次成功完全一樣（沒多、沒少），原列不在原表 */
+  const bakRows = (m) => JSON.stringify(['approved_revoked', 'leave_revoked'].map((nm) => (vals(m, nm) || []).slice(1).map((r) => fill(r, 0))));
+  const gone = (m, e) => [mine(m, 'approved', e).length, e.leave ? mine(m, 'leave', e).length : 0];
+  const tryPost = (m, b) => { try { return post(m, b); } catch (err) { return { ok: false, thrown: true }; } };
+
+  console.log('\n══ 八、申請單逐格寫到第 N 格失敗（搬列已完成）══');
+  /* 現況：第 1 格（status）就失敗＝再做一次會成功；第 2 格以後失敗＝狀態已改、其餘欄沒寫完，再按一次會被拒（舊版同行為，沒有倒回）。
+     所以第 2 格以後只守「留底不重複、不遺失」。 */
+  ['void', 'reopen', 'batch'].forEach((ek) => {
+    const e = ENTRIES[BASE[ek]];
+    const hookReq = (m, failAt) => {
+      const st = { n: 0 }, sh = m.self.sh.requests, gr = sh.getRange;
+      sh.getRange = (...a) => { const rng = gr(...a), sv = rng.setValue; rng.setValue = (x) => { if (++st.n === failAt) throw new Error('注入失敗'); return sv(x); }; return rng; };
+      return st;
+    };
+    const ref = e.mk(SHAPES.blank), cnt = hookReq(ref, Infinity), r0 = post(ref, BODY[ek]), N = cnt.n, bad = [];
+    for (let k = 1; k <= N; k++) {
+      const m = e.mk(SHAPES.blank), h = hookReq(m, k), r1 = tryPost(m, BODY[ek]), fired = h.n >= k, r2 = tryPost(m, BODY[ek]);
+      const ok = fired && !passed(ek, r1) && JSON.stringify(gone(m, e)) === JSON.stringify(gone(ref, e)) && bakRows(m) === bakRows(ref)
+        && (k > 1 || (r2.ok === true && snap(m) === snap(ref)));      // 補單打回：列第一次就搬走了，重試的回應不再帶 reopened，只看 ok＋最後內容
+      if (!ok) bad.push({ k, r1, r2 });
+    }
+    check('reqfail/' + ek, e.label + '（' + ek + '）申請單第 1～' + N + ' 格各失敗一次', [passed(ek, r0), N > 1, bad], [true, true, []]);
+  });
+
+  console.log('\n══ 九、留底分頁本來就在但完全空白，刪原列時失敗 ══');
+  ['void', 'reopen', 'kz'].forEach((ek) => {
+    const e = ENTRIES[BASE[ek]], ref = e.mk(SHAPES.blank), m = e.mk(SHAPES.blank), before = [mine(m, 'approved', e).length, mine(m, 'leave', e).length];
+    const lsh = m.self.sh.leave, del = lsh.deleteRow;
+    let fired = false;
+    lsh.deleteRow = (n) => { if (!fired) { fired = true; throw new Error('注入失敗'); } return del(n); };
+    const r0 = post(ref, BODY[ek]), r1 = tryPost(m, BODY[ek]);
+    // 倒回後：分頁還在、沒有任何資料列（表頭有沒有留著不在這裡判）
+    const empty = [['approved_revoked', SHAPES.blank.abHead], ['leave_revoked', SHAPES.blank.lbHead]]
+      .map(([nm, head]) => { const v = vals(m, nm); return !!v && (v.length === 0 || (v.length === 1 && JSON.stringify(fill(v[0], head.length)) === JSON.stringify(head))); });
+    check('blankfail/' + ek + '/rollback', e.label + '：失敗、原列都在、空白留底沒有資料列',
+      [fired, passed(ek, r1), [mine(m, 'approved', e).length, mine(m, 'leave', e).length], empty], [true, false, before, [true, true]]);
+    const r2 = post(m, BODY[ek]);
+    const bak = (w) => JSON.stringify([vals(w, 'approved_revoked'), vals(w, 'leave_revoked')]);
+    check('blankfail/' + ek + '/retry', e.label + '：再做一次＝表頭與資料跟一次成功一樣', [passed(ek, r0), passed(ek, r2), bak(m) === bak(ref)], [true, true, true]);
   });
 }
 
