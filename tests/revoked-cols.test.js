@@ -75,6 +75,13 @@ function world(props, events) {
 }
 const D = '2026-11-20';
 const OTHER = () => apRec(D, 'E02', '測試乙');
+const propsOf = (m) => m.sb.PropertiesService.getScriptProperties();
+const marks = (m) => Object.keys(propsOf(m).getProperties()).filter((k) => k.indexOf('REVPART') === 0).sort();
+/* 清掉全部部分失敗記號（走清除動作；改之前的程式沒有這支＝什麼都不做） */
+function unmark(m) {
+  const keys = marks(m).filter((k) => k !== 'REVPART_ANY').map((k) => k.slice(8, 18) + '|' + k.slice(19));
+  if (keys.length && typeof m.sb.handleRevokePartialClear_ === 'function') m.sb.handleRevokePartialClear_({ admin_key: 'ADM', keys });
+}
 const ENTRIES = {
   void: { label: '作廢申請', emp: 'E01', date: D, leave: true,
     mk: (s) => { const m = world(); seed(m, s, [OTHER(), apRec(D, 'E01', '測試甲')], [lvRec(D, '測試乙', '事假', 1), lvRec(D, '測試甲', '出差', 8)]); addReq(m, { id: 'V1', date: D, status: 'approved' }); return m; },
@@ -248,8 +255,9 @@ console.log('\n══ 十、刪原列丟例外但其實已經刪掉（拋錯不�
       check(tag, e.label + '：刪「' + nm + '」已生效又丟例外 → 回部分失敗、每筆剛好在原表或留底其中一邊',
         [fired, r.ok, r.error, r.message, count(m, e)], [true, false, 'revoke_partial', PART, want]);
       if (ek === 'void') {
+        unmark(m);      // 2027-01-02 起部分失敗會留記號、擋住重送（見十二），資訊部清掉後才能再做
         const r0 = e.act(ref), r2 = e.act(m);
-        check(tag + '/retry', e.label + '：之後再做一次＝留底跟一次成功一樣、沒有重複', [e.ok(r0), e.ok(r2), count(m, e), bakData(m) === bakData(ref)], [true, true, count(ref, e), true]);
+        check(tag + '/retry', e.label + '：清記號後再做一次＝留底跟一次成功一樣、沒有重複', [e.ok(r0), e.ok(r2), count(m, e), bakData(m) === bakData(ref)], [true, true, count(ref, e), true]);
       }
     }));
   });
@@ -471,6 +479,179 @@ console.log('\n══ 六、舊資料清理：會丟值的那一天略過、列�
   const r = J(m.sb.handleFinalOrphanScan_(Object.assign({ apply: true, keys: [D + '|E01', '2026-11-21|E01'] }, q)));
   check('orphan', '有問題那天略過、另一天照清、原列還在', [r.ok, r.skipped, r.done.map((x) => x.key), lv.slice(1).map((x) => x[0])],
     [true, [{ key: D + '|E01', reason: '假別登記第 5 欄沒有欄名卻有內容，為避免資料遺失先不處理，請通知資訊部', error: 'revoke_failed' }], ['2026-11-21|E01'], [D]]);
+}
+
+console.log('\n══ 十二、部分失敗記號：做到一半之後，自動重送與手動重按一律不寫 ══');
+{
+  const crypto = require('crypto');
+  const MSG = '這筆上次處理到一半，已通知資訊部，請勿重按';
+  const KEY = 'k'.repeat(32), STORE = 'gf';
+  const post = (m, b) => { try { return JSON.parse(m.sb.doPost({ postData: { contents: JSON.stringify(b) } }).text); } catch (err) { return { ok: false, thrown: String(err) }; } };
+  const snap = (m) => JSON.stringify(Object.keys(m.self.sh).sort().map((nm) => [nm, m.self.sh[nm].values]));
+  const setMark = (m, date, emp) => { propsOf(m).setProperty('REVPART_ANY', '1'); propsOf(m).setProperty('REVPART_' + date + '_' + emp, JSON.stringify({ at: '2026-11-27T10:00:00+08:00', from: 'x' })); };
+  const DEC = Object.assign({ action: 'mgr_req_decide', mgr_key: 'MK', id: 'R1', decision: 'approve' }, PU);
+  const BAT = Object.assign({ action: 'mgr_req_decide_batch', mgr_key: 'MK', ids: ['R1'], decision: 'approve' }, PU);
+  const KZ = { action: 'mgr_approve', mgr_key: 'AK', acting_name: '店長乙', date: D, emp_id: 'E01', periods: [], leaves: [], late_min: '' };
+  const VOID = { action: 'mgr_req_void', mgr_key: 'MK', id: 'V1', reason: '改單' };
+  const blocked = (r) => r.ok === false && r.error === 'revoke_partial' && r.message === MSG;
+  const skippedOne = (r, id) => r.ok === true && r.done.length === 0 && r.skipped.length === 1 && r.skipped[0].id === id && r.skipped[0].error === 'revoke_partial' && r.skipped[0].reason === MSG;
+
+  /* 全部入口：[名稱, 造資料, 呼叫, 日期, 成功判斷, 有記號時的回應判斷] */
+  const ft8World = (s) => { const m = world({ REQ_BIND_FROM: '2026-10-01', REQ_FT8_FROM: '2026-11-01' }, [['2026-11-02T10:00:00', 'E01', 'in'], ['2026-11-02T13:00:00', 'E01', 'out']]);
+    seed(m, s, [apRec('2026-11-02', 'E01', '測試甲', { dup_ignore: '' })], []); return m; };
+  const orphanWorld = (s) => { const m = world(); seed(m, s, [], [lvRec(D, '測試甲', '事假', 8)]); addReq(m, { id: 'O1', date: D, status: 'voided', voided_at: '2026-11-27T10:00:00+08:00' }); return m; };
+  const CASES = [
+    ['作廢', ENTRIES.void.mk, (m) => post(m, VOID), D, (r) => r.ok === true && r.status === 'voided', blocked],
+    ['單筆核准打回', ENTRIES.reopen.mk, (m) => post(m, DEC), D, (r) => r.ok === true && r.reopened === true, blocked],
+    ['單筆核准（打回開關關著）', (s) => { const m = ENTRIES.reopen.mk(s); propsOf(m).deleteProperty('REQ_REOPEN_ON'); return m; }, (m) => post(m, DEC), D, (r) => r.ok === true && r.status === 'approved', blocked],
+    ['批次核准打回', ENTRIES.reopen.mk, (m) => post(m, BAT), D, (r) => r.ok === true && r.done.length === 1, (r) => skippedOne(r, 'R1')],
+    ['舊資料清理', orphanWorld, (m) => post(m, { action: 'final_orphan_scan', admin_key: 'ADM', from: '2026-11-01', to: '2026-11-30', apply: true, keys: [D + '|E01'] }), D,
+      (r) => r.ok === true && r.done.length === 1, (r) => r.ok === true && r.done.length === 0 && r.skipped.length === 1 && r.skipped[0].error === 'revoke_partial' && r.skipped[0].reason === MSG],
+    ['撤銷曠職', ENTRIES.kz.mk, (m) => post(m, KZ), D, (r) => r.ok === true && r.kz_revoked === true, blocked],
+    ['重新核定', ENTRIES.void.mk, (m) => post(m, Object.assign({}, KZ, { periods: [{ start: '10:00', end: '13:00' }], leaves: [{ type: '事假', hours: 1 }] })), D, (r) => r.ok === true, blocked],
+    ['bind_revoke', ENTRIES.bind.mk, (m) => post(m, { action: 'bind_revoke', admin_key: 'ADM', from: '2026-11-01', to: '2026-11-07', apply: true }), '2026-11-02',
+      (r) => r.ok === true && r.moved === 1, (r) => blocked(r) && r.partial.length === 1 && r.partial[0].emp_id === 'E01'],
+    ['ft8_revoke', ft8World, (m) => post(m, { action: 'ft8_revoke', admin_key: 'ADM', items: [{ emp_id: 'E01', date: '2026-11-02' }], apply: true }), '2026-11-02',
+      (r) => r.ok === true && r.moved === 1, (r) => blocked(r) && r.partial.length === 1 && r.partial[0].date === '2026-11-02'],
+  ];
+  CASES.forEach(([label, mk, act, date, ok, isBlocked]) => {
+    const tag = 'part/' + label;
+    const m = mk(SHAPES.less2), ref = mk(SHAPES.less2);
+    setMark(m, date, 'E01');
+    const before = snap(m), r = act(m);
+    check(tag, label + '：有記號 → 回 revoke_partial、各分頁逐格不變', [isBlocked(r), snap(m) === before], [true, true], isBlocked(r) ? '' : JSON.stringify(r));
+    // 清記號後可正常完成，內容跟從來沒有記號一樣
+    const c = post(m, { action: 'revoke_partial_clear', admin_key: 'ADM', keys: [date + '|E01'] });
+    const r2 = act(m), r0 = act(ref);
+    check(tag + '/clear', label + '：清記號後照常完成', [c.cleared, c.remaining, marks(m), ok(r0), ok(r2), snap(m) === snap(ref)], [[date + '|E01'], 0, [], true, true, true], ok(r2) ? '' : JSON.stringify(r2));
+    // 沒有記號：部分失敗記號只多讀總記號一次
+    const n = mk(SHAPES.less2), reads = [], ps0 = n.sb.PropertiesService.getScriptProperties;
+    n.sb.PropertiesService = { getScriptProperties: () => { const p = ps0(); return Object.assign({}, p, { getProperty: (k) => { if (String(k).indexOf('REVPART') === 0) reads.push(k); return p.getProperty(k); } }); } };
+    const rn = act(n);
+    check(tag + '/reads', label + '：沒有任何記號時只多讀一次總記號', [ok(rn), reads], [true, ['REVPART_ANY']]);
+  });
+
+  /* 正本店：做到一半之後，同一個單號（wb_id）簽名重送 3 次 */
+  const sign = (m, b) => {
+    const t = b.action === 'mgr_approve' ? [b.emp_id, b.date, 'm:' + b.m_seq].join('|') : b.action === 'mgr_req_decide' ? b.id + '|' + b.decision
+      : b.action === 'mgr_req_decide_batch' ? b.ids.join(',') + '|' + b.decision : b.id;
+    const hmac = (parts) => crypto.createHmac('sha256', KEY).update(parts.join('|'), 'utf8').digest('hex');
+    const o = Object.assign({}, b, { wb_id: 'wb-part-0001', wb_ts: m.sb.Date.now() });
+    o.wb_sig = hmac(['wb', '1', STORE, o.action, o.wb_id, String(o.wb_ts), t]);
+    if (o.pay_unlocked) o.pay_unlocked_sig = hmac(['pul', '1', STORE, o.action, t, o.pay_unlocked.join(','), String(o.pay_unlocked_at)]);      // 有寫回金鑰的店：沒鎖證明也要簽
+    return o;
+  };
+  const MASTER = [
+    ['mgr_req_void', 'void', VOID, (r) => r.ok === false && r.error === 'revoke_partial', blocked],
+    ['mgr_req_decide', 'reopen', DEC, (r) => r.ok === false && r.error === 'revoke_partial', blocked],
+    ['mgr_req_decide_batch', 'reopen', BAT, (r) => r.ok === true && r.skipped.length === 1 && r.skipped[0].error === 'revoke_partial', (r) => skippedOne(r, 'R1')],
+    ['mgr_approve_kz_revoke', 'kz', Object.assign({ wb_m: 1, m_seq: 7 }, KZ), (r) => r.ok === false && r.error === 'revoke_partial', blocked],
+  ];
+  MASTER.forEach(([from, ek, body, first, again]) => {
+    ['approved', 'leave'].forEach((nm) => {
+      const e = ENTRIES[ek], m = e.mk(SHAPES.less2), tag = 'resend/' + from + '/' + nm;
+      [['DUTY_AUTH', 'mini'], ['DUTY_PUSH_KEY', KEY], ['DUTY_PUSH_STORE', STORE]].forEach(([k, v]) => propsOf(m).setProperty(k, v));
+      const sh = m.self.sh[nm], del = sh.deleteRow;
+      let fired = false;
+      sh.deleteRow = (n) => { del(n); if (!fired) { fired = true; throw new Error('注入失敗'); } };
+      // 批次：寫回的簽名與回應暫存照 ids 算；第一次回 ok:true（那一筆略過），拿新的 wb_id 重送才會真的再跑
+      const r1 = post(m, sign(m, body));
+      const key = 'REVPART_' + D + '_E01';
+      const val = JSON.parse(propsOf(m).getProperty(key) || '{}');
+      check(tag + '/mark', from + '（刪 ' + nm + ' 生效又丟例外）：回部分失敗、記下人日（值只有時間與入口名）',
+        [first(r1), marks(m), Object.keys(val).sort(), val.from, val.at], [true, [key, 'REVPART_ANY'].sort(), ['at', 'from'], from, '2026-11-28T10:00:00+08:00'], JSON.stringify(r1));
+      const before = snap(m), got = [];
+      for (let k = 0; k < 3; k++) {
+        m.sb.CacheService.getScriptCache().remove('dwb:' + body.action + ':wb-part-0001');      // 暫存過期後的重送（ok:false 的本來就不留）
+        const r = post(m, sign(m, body));
+        got.push(again(r) && snap(m) === before);
+      }
+      check(tag + '/x3', from + '：同單號重送 3 次，都回部分失敗、各分頁逐格不變', got, [true, true, true]);
+    });
+  });
+
+  /* 留底與原表「兩邊都有」的三種：一樣記記號，重按不會多一份留底 */
+  const BOTH = {
+    '讀不到原表': (m) => { const sh = m.self.sh.approved, gd = sh.getDataRange, del = sh.deleteRow; let broken = false, fired = false;
+      sh.deleteRow = (n) => { if (fired) return del(n); fired = broken = true; throw new Error('注入失敗'); };
+      sh.getDataRange = () => { if (broken) { broken = false; throw new Error('讀不到'); } return gd(); }; },
+    '補回寫入後又丟例外': (m) => { const a = m.self.sh.approved, l = m.self.sh.leave, ap = a.appendRow, del = l.deleteRow; let f1 = false, f2 = false;
+      l.deleteRow = (n) => { if (f1) return del(n); f1 = true; throw new Error('注入失敗'); };
+      a.appendRow = (row) => { ap(row); if (!f2) { f2 = true; throw new Error('注入失敗'); } }; },
+    '刪完後 flush 一直丟例外': (m) => { const l = m.self.sh.leave, del = l.deleteRow; let dead = false;
+      l.deleteRow = (n) => { del(n); dead = true; };
+      m.sb.SpreadsheetApp.flush = () => { if (dead) throw new Error('flush 失敗'); }; },
+  };
+  Object.keys(BOTH).forEach((name) => {
+    [['void', VOID], ['reopen', DEC], ['kz', KZ]].forEach(([ek, body]) => {
+      const e = ENTRIES[ek], m = e.mk(SHAPES.blank), tag = 'both/' + name + '/' + ek;
+      const flush0 = m.sb.SpreadsheetApp.flush;
+      BOTH[name](m);
+      const r1 = post(m, body);
+      m.sb.SpreadsheetApp.flush = flush0;
+      const twice = [mine(m, 'approved', e).length, objs(vals(m, 'approved_revoked')).filter((o) => o.date === D && o.emp_id === 'E01').length];
+      const before = snap(m), r2 = post(m, body);
+      check(tag, e.label + '（' + name + '）：兩邊都有、記了記號；重按回部分失敗、留底沒多一份',
+        [r1.error, twice, marks(m), blocked(r2), snap(m) === before], ['revoke_partial', [1, 1], ['REVPART_' + D + '_E01', 'REVPART_ANY'].sort(), true, true], blocked(r2) ? '' : JSON.stringify([r1, r2]));
+    });
+  });
+
+  /* 批次：只略過有記號的那一筆（人），其餘照做 */
+  {
+    const m = ENTRIES.reopen.mk(SHAPES.less2);
+    addReq(m, { id: 'R2', emp_id: 'E02', name: '測試乙', date: D, status: 'pending' });
+    setMark(m, D, 'E01');
+    const a0 = JSON.stringify(mine(m, 'approved', ENTRIES.reopen));
+    const r = post(m, Object.assign({}, BAT, { ids: ['R1', 'R2'] }));
+    check('mix/batch', '批次：有記號的略過並標明、另一筆照核准', [r.ok, r.done, r.skipped, JSON.stringify(mine(m, 'approved', ENTRIES.reopen)) === a0],
+      [true, ['R2'], [{ id: 'R1', reason: MSG, error: 'revoke_partial' }], true]);
+  }
+  {
+    // 同一批裡才出事：同人日不在打回組裡的忘打卡單也不核准
+    const m = ENTRIES.reopen.mk(SHAPES.less2), sh = m.self.sh.approved, del = sh.deleteRow;
+    addReq(m, { id: 'M1', date: D, status: 'pending', kind: 'miss', leave_type: '', hours: '', start: '10:00' });
+    sh.deleteRow = (n) => { del(n); throw new Error('注入失敗'); };
+    const r = post(m, Object.assign({}, BAT, { ids: ['R1', 'M1'] }));
+    check('mix/batch-now', '批次：打回做到一半，同人日的忘打卡單也略過', [r.ok, r.done, (r.skipped || []).map((x) => [x.id, x.error])], [true, [], [['R1', 'revoke_partial'], ['M1', 'revoke_partial']]]);
+  }
+  {
+    const m = world();
+    seed(m, SHAPES.aligned, [], [lvRec(D, '測試甲', '事假', 8), lvRec('2026-11-21', '測試甲', '事假', 8)]);
+    addReq(m, { id: 'O1', date: D, status: 'voided', voided_at: '2026-11-27T10:00:00+08:00' });
+    addReq(m, { id: 'O2', date: '2026-11-21', status: 'voided', voided_at: '2026-11-27T10:00:00+08:00' });
+    setMark(m, D, 'E01');
+    const r = post(m, { action: 'final_orphan_scan', admin_key: 'ADM', from: '2026-11-01', to: '2026-11-30', apply: true, keys: [D + '|E01', '2026-11-21|E01'] });
+    check('mix/orphan', '舊資料清理：有記號那天略過、另一天照清', [r.ok, r.skipped, (r.done || []).map((x) => x.key), m.self.sh.leave.values.slice(1).map((x) => x[0])],
+      [true, [{ key: D + '|E01', reason: MSG, error: 'revoke_partial' }], ['2026-11-21|E01'], [D]]);
+  }
+  {
+    const m = world({ REQ_BIND_FROM: '2026-10-01', REQ_STRICT_FROM: '2026-11-08' }, [['2026-11-02T10:00:00', 'E01', 'in'], ['2026-11-03T10:00:00', 'E01', 'in']]);
+    seed(m, SHAPES.aligned, [apRec('2026-11-02', 'E01', '測試甲', { dup_ignore: '' }), apRec('2026-11-03', 'E01', '測試甲', { dup_ignore: '' })], []);
+    setMark(m, '2026-11-02', 'E01');
+    const r = post(m, { action: 'bind_revoke', admin_key: 'ADM', from: '2026-11-01', to: '2026-11-07', apply: true });
+    check('mix/bind', 'bind_revoke：有記號那天不搬並標明、另一天照搬', [r.ok, r.moved, r.partial, m.self.sh.approved.values.slice(1).map((x) => x[0])],
+      [true, 1, [{ date: '2026-11-02', emp_id: 'E01', error: 'revoke_partial', message: MSG }], ['2026-11-02']]);
+  }
+
+  /* 清單與清除 */
+  {
+    const m = world();
+    const empty = post(m, { action: 'revoke_partial_list', admin_key: 'ADM' });
+    setMark(m, D, 'E01'); setMark(m, '2026-11-21', 'E02');
+    propsOf(m).setProperty('OTHER', 'y');
+    const all0 = JSON.stringify(propsOf(m).getProperties());
+    const l = post(m, { action: 'revoke_partial_list', admin_key: 'ADM' });
+    check('admin/list', '清單：沒記號＝空；有記號列日期、工號、時間、入口；只讀', [empty, l.ok, l.items, JSON.stringify(propsOf(m).getProperties()) === all0],
+      [{ ok: true, items: [] }, true, [{ key: D + '|E01', date: D, emp_id: 'E01', at: '2026-11-27T10:00:00+08:00', from: 'x' }, { key: '2026-11-21|E02', date: '2026-11-21', emp_id: 'E02', at: '2026-11-27T10:00:00+08:00', from: 'x' }], true]);
+    const bad = [undefined, '', 'MK', 'nope'].map((k) => [post(m, { action: 'revoke_partial_list', admin_key: k }).error, post(m, { action: 'revoke_partial_clear', admin_key: k, keys: [D + '|E01'] }).error]);
+    check('admin/auth', '沒有管理金鑰（含主管金鑰）＝unauthorized、記號不動', [bad, JSON.stringify(propsOf(m).getProperties()) === all0], [Array(4).fill(['unauthorized', 'unauthorized']), true]);
+    const c0 = post(m, { action: 'revoke_partial_clear', admin_key: 'ADM' });
+    const c1 = post(m, { action: 'revoke_partial_clear', admin_key: 'ADM', keys: [D + '|E01', D + '|E09'] });
+    const mid = marks(m);
+    const c2 = post(m, { action: 'revoke_partial_clear', admin_key: 'ADM', keys: ['2026-11-21|E02'] });
+    check('admin/clear', '清除要指定；清一筆還有別筆＝總記號留著，全清完才拿掉', [c0.error, c1, mid, c2.remaining, marks(m), propsOf(m).getProperty('OTHER')],
+      ['no_keys', { ok: true, cleared: [D + '|E01'], not_found: [D + '|E09'], remaining: 1 }, ['REVPART_2026-11-21_E02', 'REVPART_ANY'], 0, [], 'y']);
+  }
 }
 
 done();

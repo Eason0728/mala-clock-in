@@ -2465,7 +2465,10 @@ function handleMgrApprove(body) {
     if (!leaves.length) {
       // 撤銷認定曠職（2026-11-29 選 B）：只有已認定曠職、月份未鎖（上面已擋）才走；其他照舊 bad_periods
       if (!(Array.isArray(body.periods) && body.periods.length === 0 && multiLeave
-            && kzRevokePlan_(ss, date, String(body.emp_id), String(roster.name), approvedMapAll, prevRec, mgr, body))) return { ok: false, error: 'bad_periods' };
+            && kzRevokePlan_(ss, date, String(body.emp_id), String(roster.name), approvedMapAll, prevRec, mgr, body))) {
+        // 部分失敗記號（2027-01-02）：撤銷搬到一半後重送，核定列已經不在、會走到這裡——回部分失敗，不是 bad_periods
+        return body.dry_run !== true && typeof reqPartBlocked_ === 'function' && reqPartBlocked_(date, String(body.emp_id)) ? reqPartRes_() : { ok: false, error: 'bad_periods' };
+      }
       kzRevoke = true;
       approvedHours = '';
       periodsStr = '';
@@ -2622,6 +2625,8 @@ function handleMgrApprove(body) {
   let enteredAt, kzRevoked = null;
   try {
     if (mSeq && reqMSeqSeen_(date, String(body.emp_id), mSeq)) return reqMSeqDupRes_(ss, date, String(body.emp_id), mSeq);   // 搶鎖的空檔別的請求剛寫完
+    // 部分失敗記號（2027-01-02，Requests.gs reqPartBlocked_）：這人這天上次只搬了一部分，核定、撤銷認定都不寫
+    if (typeof reqPartBlocked_ === 'function' && reqPartBlocked_(date, String(body.emp_id))) return reqPartRes_();
     if (pendLock && pendOn) {
       const pendAgain = reqPendBlock_(reqRows_(ss), String(body.emp_id), date);
       if (pendAgain) return pendAgain;
@@ -2633,7 +2638,7 @@ function handleMgrApprove(body) {
     if (kzRevoke) {
       // 撤銷：那天這人的核定（approved）與請假登記（leave）整天搬到既有留底分頁 approved_revoked／leave_revoked（同作廢申請打回核定，
       //   Requests.gs reqRevokeFinal_：revoked_at＝何時、revoke_reason 寫誰撤銷），那天回到未核定＝跟從沒認定過一樣；薪資讀不到曠職列＝扣款與績效一併消失
-      kzRevoked = reqRevokeFinal_(ss, String(body.emp_id), String(roster.name).trim(), date, KZ_REVOKE_WHY_ + '（' + actor + '）');
+      kzRevoked = reqRevokeFinal_(ss, String(body.emp_id), String(roster.name).trim(), date, KZ_REVOKE_WHY_ + '（' + actor + '）', { from: 'mgr_approve_kz_revoke' });
     } else {
     enteredAt = nowTaipeiIso();
     empIdColText_(approvedSheet);
