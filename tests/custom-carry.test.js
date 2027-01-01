@@ -356,10 +356,10 @@ console.log('\n── ⑧ 跨店、離職、新進、同工號換人 ──');
   const mk = (o) => env({ master: [E('E1', o), E('E2')], input: [row('2026-11', 'E1', NOV)] });
   const has = (s, ym) => { const r = s.calc(ym).results.find((x) => x.emp_id === 'E1'); return r ? both(r) : null; };
   eq(has(mk({ active: 'false', leave_date: '2026-11-30' }), '2026-12'), null, '⑧-4 11/30 離職、已停用 → 12 月沒有這個人');
-  { // 改版前這種人本來就可能有一列（特休未休折算）：拿改版前的後端算同一份資料逐字比，證明沿用沒有多給一毛
+  { // 改版前這種人會冒出一列只有特休未休折算（2026-12-30 起離職月之後不再折算 → 整列沒有）：其他人跟改版前的後端逐字相同，證明沿用沒有多給一毛
     const d = { master: [E('E1', { leave_date: '2026-11-30' }), E('E2')], input: [row('2026-11', 'E1', NOV)] };
     const x = env(Object.assign({}, d)).calc('2026-12'), y = env(Object.assign({ src: OLD_GS }, d)).calc('2026-12');
-    eq(JSON.stringify(x.results), JSON.stringify(y.results), '⑧-5 11/30 離職、主檔忘了停用（在職 0 天）→ 12 月金額跟改版前逐字相同，不帶');
+    eq(JSON.stringify(x.results), JSON.stringify(y.results.filter((r) => r.emp_id !== 'E1')), '⑧-5 11/30 離職、主檔忘了停用（在職 0 天）→ 12 月沒有這個人的列、不帶；其他人跟改版前逐字相同');
   }
   eq(has(mk({ active: 'false', leave_date: '2026-12-10' }), '2026-12'), [A2, D1], '⑧-6 12/10 離職 → 12 月還在計薪名單，照帶（自訂項本來就不按天數折算）');
   eq(has(mk({ active: 'false', leave_date: '2026-12-10' }), '2027-01'), null, '⑧-7 12/10 離職 → 1 月不帶');
