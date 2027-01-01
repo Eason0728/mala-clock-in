@@ -5045,24 +5045,33 @@ function payDupEmpErr_(list, save) {
 function payEmpNameDiff_(a, b) { const x = payKzNm_(a), y = payKzNm_(b); return !!x && !!y && x !== y; }
 /** 認人時會讀的表（寫鎖內要重讀最新的）：有姓名的＝薪資列、留停區間、假別事件、選舉假；只有編號的＝工時、手動明細、獎金。 */
 const PAY_EMP_HIST_KINDS_ = ['master', 'run', 'input', 'item', 'bonus', 'leave_span', 'leave_event', 'hol_emp', 'audit'];
+/** 進寫鎖後、讀打卡端認人之前呼叫：丟掉這家店在鎖外（或這次請求前面）讀過的名冊、核定、門市設定（編號前綴、打卡表是哪一份），接下來讀到的才是現在的
+ *  （2027-01-02 外部審查第 2 輪 B10：等寫鎖的時候別人剛好核定了前一位的工時）。門市換了打卡表才重開，沒換就沿用開好的那份。
+ *  打卡端是各店自己的專案在寫、不拿這把鎖：讀完到存好之間才進來的核定擋不到，那等於「先存好主檔、之後才核定」，由開頁的姓名不同提醒（payApprovedNameDiff_）接手。 */
+function payEmpClockForget_(st) {
+  const idOf = function () { return String((payStoreRow(st) || {}).clock_ss_id || ''); };
+  const was = PAY_READ_CACHE.store ? idOf() : null;
+  payInvalidate('store');
+  if (PAY_SS_CACHE[st] && idOf() !== was) delete PAY_SS_CACHE[st];
+  ['roster', 'approved'].forEach(function (t) { delete PAY_CLOCK_CACHE[st + '|' + t]; delete PAY_CLOCK_MISSING[st + '|' + t]; });
+}
 /** 本店打卡端跟編號有關、有姓名的兩張：名冊、核定 → {prefix, roster, approved}；沒連打卡＝null；讀不到、或連名冊分頁都沒有＝{ok:false}（不當成沒有人用過）。
  *  申請單不看：有上過班的人一定有核定；打卡紀錄（events）只有編號、新人第一天就會有，分不出是誰，也不看。 */
 function payEmpClockOf_(st) {
-  if (!payHasClock(st)) return null;
   try {
+    if (!payHasClock(st)) return null;
     const roster = payClockRead(st, 'roster') || [];
     if (payClockMissing_(st, 'roster')) throw new Error('沒有名冊分頁');
     return { prefix: String((payStoreRow(st) || {}).emp_prefix || '').trim(), roster: roster, approved: payClockRead(st, 'approved') || [] };
   } catch (e) { return { ok: false, error: 'clock_read_failed', message: '讀不到本店打卡名冊或核定，沒辦法確認新的員工編號有沒有別人用過，這次沒有儲存，請再按一次' }; }
 }
-/** 認人的唯一判斷：編號 id 在 st 這家店留下的東西是誰的（存主檔、從打卡名冊建立、自動同步都走這支）。回 { other, from, mixed, anon }：
- *   other＋from＝有一筆是別人的姓名（from：run 薪資紀錄、leave 假別登記、clock 打卡名冊、approved 打卡核定）→ 不可以給 name；
- *   mixed＝薪資紀錄裡同時有 name 與別人（同一個人改過名、或以前就換過人）→ 要問；
- *   anon＝有工時、手動明細、獎金，查不到是誰的 → 要問（薪資紀錄有 name 自己＝是他的，不問）。
- *  name 空白＝任何有姓名的紀錄都算別人。打卡名冊、核定有 name 自己的列，不代表前面的東西是他的（總部把編號改給新人之後就會這樣），所以不拿來抵。 */
+/** 認人的唯一判斷：編號 id 在 st 這家店留下的東西是誰的（存主檔、從打卡名冊建立、自動同步都走這支）。回 { other, from, anon }：
+ *   other＋from＝有一筆是別人的姓名（from：run 薪資紀錄、leave 假別登記、clock 打卡名冊、approved 打卡核定）→ 不可以給 name。
+ *     四類各看各的，任何一類指向別人就擋；同一類或別類「也有 name 自己的紀錄」不能抵銷（2027-01-02 外部審查第 2 輪 B9：以前有本人的薪資列就降級成問一聲）；
+ *   anon＝有查不到是誰的東西（工時、手動明細、獎金，或沒寫姓名的列）→ 要問。工時、明細、獎金在「同一個月有 name 自己的薪資列」時是他的，不問；別的月份的薪資列不算數。
+ *  name 空白＝任何有姓名的紀錄都算別人。 */
 function payEmpHist_(st, id, name, clock) {
-  const me = payKzNm_(name), o = { other: '', from: '', mixed: false, anon: false };
-  let meRun = false;
+  const me = payKzNm_(name), o = { other: '', from: '', anon: false }, own = Object.create(null);   // own＝有本人薪資列的月份
   const idOf = function (r) { return String(r && r.emp_id != null ? r.emp_id : '').trim(); };
   const here = function (r) { return idOf(r) === id && payStore(r.store) === st; };
   const see = function (rows, from) {
@@ -5071,7 +5080,7 @@ function payEmpHist_(st, id, name, clock) {
       const n = payKzNm_(r.name);
       if (!n) { if (from !== 'clock') o.anon = true; }   // 名冊列沒有姓名不算資料
       else if (n !== me) last = String(r.name);
-      else if (from === 'run') meRun = true;
+      else if (from === 'run') own[String(r.ym)] = 1;
     });
     if (last && !o.other) { o.other = last; o.from = from; }
   };
@@ -5082,22 +5091,9 @@ function payEmpHist_(st, id, name, clock) {
     see(clock.roster.filter(hit), 'clock');
     see(clock.approved.filter(hit), 'approved');
   }
-  if (payRead('input').some(here) || payRead('bonus').some(here) || payRead('item').some(function (r) { return String(r.source) === 'manual' && here(r); })) o.anon = true;
-  if (meRun) { o.anon = false; o.mixed = !!o.other; }
+  const loose = function (r) { return here(r) && !own[String(r.ym)]; };
+  if (payRead('input').some(loose) || payRead('bonus').some(loose) || payRead('item').some(function (r) { return String(r.source) === 'manual' && loose(r); })) o.anon = true;
   return o;
-}
-/** 存主檔前（鎖外）：哪幾家店有「主檔沒有的編號」或「主檔那一列沒有姓名」→ 先讀那家店的打卡端，回 {by:{店: payEmpClockOf_}}；都沒有＝不讀。讀不到回 {err}。
- *  照每一列要寫進去的店（一批可以帶好幾家）。進鎖後才冒出來的（別的分頁剛刪掉）見 payEmpReused_ 的 retry。 */
-function payEmpClocksFor_(mine) {
-  const had = Object.create(null), by = Object.create(null);
-  payRead('master').forEach(function (m) { if (payKzNm_(m.name)) had[payStore(m.store) + '|' + String(m.emp_id).trim()] = 1; });
-  for (let i = 0; i < mine.length; i++) {
-    const s = payStore(mine[i].store);
-    if (s in by || had[s + '|' + String(mine[i].emp_id).trim()]) continue;
-    by[s] = payEmpClockOf_(s);
-    if (by[s] && by[s].ok === false) return { err: by[s], by: by };
-  }
-  return { by: by };
 }
 /** 表上已經有兩列同編號、這次只送其中一位（會計正在改好它）：姓名剛好對到一列 → 只留那一列當「原本的值」（職務加給、眷屬、匯款帳戶才對得到人）。
  *  沒有重複、對不到、或兩列同名 → 原樣（後面照舊擋）。 */
@@ -5112,15 +5108,16 @@ function payDupPick_(cur, mine, key) {
   });
   return drop.length ? cur.filter(function (r) { return drop.indexOf(r) < 0; }) : cur;
 }
-/** 存檔前逐列認人，要在寫鎖內呼叫（mine＝要寫進去的列、cur＝鎖內重讀的主檔、clocks＝鎖外先讀好的 {店: payEmpClockOf_}、confirm＝畫面送回的指紋）。
- *  回 {block:[{emp_id, old, name, why, store?}], ask:[同], sig, confirmed, retry}。store 只在不是 st 那家時帶。
+/** 存檔前逐列認人，要在寫鎖內、還沒寫任何東西之前呼叫（mine＝要寫進去的列、cur＝鎖內重讀的主檔、confirm＝畫面送回的指紋）。
+ *  clocks＝{店: 鎖內讀好的 payEmpClockOf_}，沒有的店要用到才讀（照每一列要寫進去的店，一批可以帶好幾家）：既有的列姓名都沒變＝一張都不讀。
+ *  回 {block:[{emp_id, old, name, why, store?}], ask:[同], sig, confirmed, err}。store 只在不是 st 那家時帶；err＝打卡端讀不到，不可以存。
  *  why：擋＝left／hire／dup／blank（姓名清空，或沒填姓名就用別人用過的編號）、run／leave／clock／approved（payEmpHist_ 的 from）；
- *       問＝rename（只改姓名）、mixed、input（有資料、查不到是誰的）。
- *  retry＝鎖外看的時候這個編號還在主檔、進鎖後不見了（別的分頁剛刪掉），那家店的打卡端還沒讀 → 這次不存，請人重新載入。 */
+ *       問＝rename（只改姓名）、input（有資料、查不到是誰的）。 */
 function payEmpReused_(mine, cur, st, clocks, confirm) {
   const block = [], ask = [];
-  let retry = false;
+  let err = null;
   mine.forEach(function (m) {
+    if (err) return;
     const ms = payStore(m.store), id = String(m.emp_id).trim(), me = payKzNm_(m.name);
     const was = cur.filter(function (r) { return payStore(r.store) === ms && String(r.emp_id).trim() === id; }), named = was.filter(function (r) { return payKzNm_(r.name); });
     const put = function (to, why, old) {
@@ -5139,16 +5136,15 @@ function payEmpReused_(mine, cur, st, clocks, confirm) {
       return;
     }
     if (!me && was.length) return;   // 本來就沒有姓名、這次也沒填：填姓名那一次再查
-    if (!(ms in clocks) && payHasClock(ms)) { retry = true; return; }
+    if (!(ms in clocks)) { payEmpClockForget_(ms); clocks[ms] = payEmpClockOf_(ms); }
+    if (clocks[ms] && clocks[ms].ok === false) { err = clocks[ms]; return; }
     const h = payEmpHist_(ms, id, m.name, clocks[ms]);
-    if (h.other && !h.mixed) put(block, me ? h.from : 'blank', h.other);
-    else if (h.mixed) put(ask, 'mixed', h.other);
+    if (h.other) put(block, me ? h.from : 'blank', h.other);
     else if (h.anon || was.some(function (r) { return !payBankBlank_(r.bank_json); })) put(me ? ask : block, me ? 'input' : 'blank', '');
   });
   const sig = ask.length ? payHash16_(JSON.stringify([st, ask.map(function (x) { return [x.emp_id, x.why, x.old, x.name].concat(x.store ? [x.store] : []); })])) : '';
-  return { block: block, ask: ask, sig: sig, confirmed: !!sig && String(confirm || '') === sig, retry: retry };
+  return { block: block, ask: ask, sig: sig, confirmed: !!sig && String(confirm || '') === sig, err: err };
 }
-const PAY_EMP_RETRY_ = { ok: false, error: 'master_changed', message: '員工設定剛被另一個分頁或另一個人改過，這次沒有儲存。請重新載入員工設定後再改' };
 function payEmpReusedErr_(list) {
   const WHY = { left: '（已離職或停用）', hire: '（姓名和到職日一起改了）', run: '（本店薪資紀錄）', leave: '（本店假別登記）', clock: '（本店打卡名冊）', approved: '（本店打卡核定）' };
   const has = function (a) { return list.some(function (x) { return a.indexOf(x.why) >= 0; }); };
@@ -5162,14 +5158,14 @@ function payRenameAskMsg_(list) {
   return '請先確認下面是同一個人：\n' + list.map(function (x) {
     const id = (x.store ? x.store + ' ' : '') + '編號 ' + x.emp_id;
     return x.why === 'input' ? '・' + id + '「' + x.name + '」：這個編號以前就有工時、獎金、加扣或匯款帳戶，查不到是誰的'
-      : x.why === 'mixed' ? '・' + id + '「' + x.name + '」：這個編號在本店也有「' + x.old + '」的紀錄' : '・' + id + '：「' + x.old + '」改成「' + x.name + '」';
+      : '・' + id + '：「' + x.old + '」改成「' + x.name + '」';
   }).join('\n') + '\n\n同一個人才可以繼續。如果是換了另一個人，請給他新的編號，不要沿用。';
 }
 function payRenameAudit_(list, now, st, operator) {
   return list.map(function (x) {
     return { ts: now, ym: String(now).slice(0, 7), action: 'master_rename', operator: String(operator || 'admin'), store: x.store || st,
       reason: x.why === 'rename' ? '改姓名 ' + x.emp_id + '：' + payMsyncNm_(x.old) + ' → ' + payMsyncNm_(x.name) + '，已確認是同一個人'
-        : '新增 ' + x.emp_id + ' ' + payMsyncNm_(x.name) + '：編號以前有' + (x.why === 'mixed' ? '「' + payMsyncNm_(x.old) + '」的紀錄' : '工時、獎金、加扣或匯款帳戶') + '，已確認是同一個人' };
+        : '新增 ' + x.emp_id + ' ' + payMsyncNm_(x.name) + '：編號以前有工時、獎金、加扣或匯款帳戶，已確認是同一個人' };
   });
 }
 /** 確認過改名才呼叫（寫鎖內，主檔剛寫好；undo＝payReplaceAll 回的倒回函式）：操作紀錄寫不進去 → 主檔倒回去再丟錯，不留下「改了名、沒有紀錄」的主檔。 */
@@ -5208,8 +5204,9 @@ function handlePayrollBootstrap(body) {
   const stBs = payStore(body.store);
   if (!payHasClock(stBs)) return { ok: false, error: 'no_clock',
     message: '門市 ' + stBs + ' 尚未連結打卡系統，沒有名冊可帶入。請在「員工設定」手動新增同仁，或先到 參數設定 → 門市設定 填入打卡試算表 ID。' };
-  const roster = payClockRead(stBs, 'roster');
-  const prefix = (function () { const r = payStoreRow(stBs); return r ? String(r.emp_prefix || '') : ''; })();
+  let roster = payClockRead(stBs, 'roster');
+  const prefixBs = function () { const r = payStoreRow(stBs); return r ? String(r.emp_prefix || '') : ''; };
+  let prefix = prefixBs();
   const pick = function (masterRows) {   // 名冊裡在職、還不在本店主檔的人
     const existing = {};
     masterRows.forEach(function (m) { if (payStore(m.store) === stBs) existing[String(m.emp_id)] = true; });
@@ -5227,11 +5224,13 @@ function handlePayrollBootstrap(body) {
      兩台同時按也不會重複帶入。 */
   let add = pick(payRead('master'));
   if (!add.length) return { ok: true, added: 0, names: [] };
-  const clockBs = payEmpClockOf_(stBs);   // 認人（payEmpHist_）要看的打卡端，鎖外先讀；整張都在，鎖內多出幾個人也夠用
-  if (clockBs && clockBs.ok === false) return clockBs;
   let rejBs = null;
   try {
     if (!payWriteLocked_(PAY_EMP_HIST_KINDS_, function () {
+      payEmpClockForget_(stBs);   // 名冊、核定、編號前綴都在鎖內重讀：要加誰、編號是誰的，看的是同一份現在的資料
+      const clockBs = payEmpClockOf_(stBs);
+      if (!clockBs || clockBs.ok === false) { rejBs = clockBs || { ok: false, error: 'no_clock', message: '門市 ' + stBs + ' 的打卡試算表設定剛被改掉，這次沒有帶入，請重新載入後再試' }; return; }
+      roster = clockBs.roster; prefix = prefixBs();
       const curBs = payRead('master');
       add = pick(curBs);
       if (!add.length) return;
@@ -5239,6 +5238,7 @@ function handlePayrollBootstrap(body) {
       const dupBs = payDupEmp_(curBs.concat(add)).filter(function (x) { return add.some(function (m) { return keyBs(m) === x.key; }); });   // 名冊自己有兩列同編號、編號空白
       if (dupBs.length) { rejBs = payDupEmpErr_(dupBs, true); return; }
       const usedBs = payEmpReused_(add, curBs, stBs, (function (o) { o[stBs] = clockBs; return o; })({}), body.confirm_rename);   // 看鎖內最後真的要加的那幾位
+      if (usedBs.err) { rejBs = usedBs.err; return; }
       if (usedBs.block.length) { rejBs = payEmpReusedErr_(usedBs.block); return; }   // 編號是別人用過的 → 整批不帶入
       if (usedBs.ask.length && !usedBs.confirmed) { rejBs = { ok: false, error: 'rename_confirm', list: usedBs.ask, sig: usedBs.sig, message: payRenameAskMsg_(usedBs.ask) }; return; }
       if (usedBs.ask.length) payAppend('audit', payRenameAudit_(usedBs.ask, nowTaipeiIso(), stBs, body.operator));   // 追加沒有倒回的寫法：先記確認、再加人（寧可多一筆確認，不要加了人沒有紀錄）
@@ -5299,8 +5299,6 @@ function handlePayrollMasterSet(body) {
   const LC = PAY_LATE_COLS_.master.filter(function (c) { return c !== 'bank_json'; });   // 匯款帳戶 bank_json 不在這條：它走 payBankKeep_（見下，送來的一律不採信）
   const hasCol = function (m, c) { return Object.prototype.hasOwnProperty.call(m, c); };
   let rejJob = null;
-  const clockMs = payEmpClocksFor_(mine);   // 有新編號才在鎖外先讀那家店的打卡端（換人沿用舊工號的檢查，見 payEmpReused_）；沒有新編號＝不讀
-  if (clockMs.err) return clockMs.err;
   try {
     if (!payWriteLocked_(PAY_EMP_HIST_KINDS_, function () {
       const key = function (r) { return payStore(r.store) + '|' + String(r.emp_id).trim(); };
@@ -5331,8 +5329,8 @@ function handlePayrollMasterSet(body) {
       });
       const dupE = payDupEmp_(cur.filter(function (m) { return payStore(m.store) !== stMs; }).concat(mine)).filter(function (x) { return mine.some(function (m) { return key(m) === x.key; }); });
       if (dupE.length) { rejJob = payDupEmpErr_(dupE, true); return; }   // 存進去會變成同店同工號兩列：不存
-      const reu = payEmpReused_(mine, cur, stMs, clockMs.by, body.confirm_rename);   // 換人沿用舊工號／只改姓名（題 1、題 2）
-      if (reu.retry) { rejJob = PAY_EMP_RETRY_; return; }
+      const reu = payEmpReused_(mine, cur, stMs, {}, body.confirm_rename);   // 換人沿用舊工號／只改姓名（題 1、題 2）；有新編號才讀那家店的打卡端，而且在這把鎖裡讀
+      if (reu.err) { rejJob = reu.err; return; }
       if (reu.block.length) { rejJob = payEmpReusedErr_(reu.block); return; }
       const hst = payHdepStale_(mine, curBy, key);   // 健保兩欄防舊分頁覆蓋（Codex 2026-12-11 擋項②）：要在上面補完「沒鍵＝保留」之後比
       if (hst.length) { rejJob = { ok: false, error: 'master_health_stale', cells: hst.map(function (x) { return x.emp_id; }),
@@ -5467,8 +5465,9 @@ function payMsyncPlan_(o) {
       return !!l && (!hireYm || l.slice(0, 7) >= hireYm);
     });
     if (sameOther.length) why.push('別家店（' + payStore(sameOther[0].store) + '）主檔有同名的人還在職或剛離職，可能是跨店調動：請先在原店填最後一天，再到這裡手動帶入並確認到職日（不然兩家店各發一次底薪）');
-    if (o.clock) {
-      const c = o.clock[id];
+    const clk = typeof o.clock === 'function' ? o.clock() : o.clock;   // 鎖內＝要加人時才重讀名冊
+    if (clk) {
+      const c = clk[id];
       if (!c) why.push('本店打卡名冊找不到編號 ' + id + '（薪資工號必須等於打卡編號）');
       else if (!payMsyncOn_(c)) why.push('本店打卡名冊的 ' + id + ' 已停用');
       else if (payMsyncNorm_(c.name) !== payMsyncNorm_(nm)) why.push('本店打卡名冊 ' + id + ' 的姓名是「' + String(c.name || '') + '」，跟同仁名單不同');
@@ -5476,8 +5475,8 @@ function payMsyncPlan_(o) {
     if (!why.length) {   // 前面都過了才查（要多讀幾張表）：這個編號在本店留下的東西是誰的（跟存主檔同一支 payEmpHist_；到職月當月的也算，同一個月也可能換人）
       const h = o.hist(id, nm);
       if (h.err) why.push(h.err);
-      else if (h.other && !h.mixed) why.push('編號 ' + id + ' 在本店的' + ({ run: '薪資紀錄', leave: '假別登記', clock: '打卡名冊', approved: '打卡核定' })[h.from] + '是「' + h.other + '」的，換人請給新工號');
-      else if (h.mixed || h.anon) why.push('編號 ' + id + (h.mixed ? ' 在本店也有「' + h.other + '」的紀錄' : ' 已經有工時、獎金或加扣資料、查不到是誰的') + '，請確認是不是同一個人（換人請給新工號；同一個人請按「帶入」）');
+      else if (h.other) why.push('編號 ' + id + ' 在本店的' + ({ run: '薪資紀錄', leave: '假別登記', clock: '打卡名冊', approved: '打卡核定' })[h.from] + '是「' + h.other + '」的，換人請給新工號');
+      else if (h.anon) why.push('編號 ' + id + ' 已經有工時、獎金或加扣資料、查不到是誰的，請確認是不是同一個人（換人請給新工號；同一個人請按「帶入」）');
     }
     if (why.length) { flag('new_blocked', p, null, '沒有自動帶入：' + why.join('；')); return; }
     const row = {};
@@ -5575,22 +5574,28 @@ function handlePayrollMasterAutosync(body) {
     return { ok: false, error: 'roster_store_mismatch', message: '同仁名單是別家店的，這次沒有自動同步' };
   if (ro.staff.length > 3000) return { ok: false, error: 'roster_too_big', message: '同仁名單太大，這次沒有自動同步' };
   const now = nowTaipeiIso(), today = todayTaipeiStr();
-  const prefix = String((payStoreRow(st) || {}).emp_prefix || '').trim();
+  let prefix = String((payStoreRow(st) || {}).emp_prefix || '').trim();
+  const clockBy = function (rows) { const by = {}; rows.forEach(function (r) { const k = String(r && r.emp_id != null ? r.emp_id : '').trim(); if (k) by[k] = r; }); return by; };
   let clock = null;
   if (payHasClock(st)) {
     let rows;
     try { rows = payClockRead(st, 'roster') || []; } catch (e) { return { ok: false, error: 'clock_read_failed', message: '讀不到本店打卡名冊，這次沒有自動同步' }; }
-    clock = {};
-    rows.forEach(function (r) { const k = String(r && r.emp_id != null ? r.emp_id : '').trim(); if (k) clock[k] = r; });
+    clock = clockBy(rows);
   }
   const op = '同仁名單自動同步' + (String(body.operator || '').trim() ? '（' + String(body.operator).trim().slice(0, 40) + ' 開薪資頁）' : '');
   let master = null;
-  let clockSy;   // 認人要看的打卡端：第一次真的要加人時才讀，整次請求只讀一次
+  let clockSy;   // 認人要看的打卡端：真的要加人時才讀；進寫鎖後（freshSy）重讀一次
+  const clockOfSy = function () { if (clockSy === undefined) clockSy = payEmpClockOf_(st); return clockSy; };
   const hist = function (id, nm) {
-    if (clockSy === undefined) clockSy = payEmpClockOf_(st);
-    const bad = { err: '讀不到本店的打卡名冊、核定或薪資資料，這次沒辦法確認編號有沒有別人用過' };
-    if (clockSy && clockSy.ok === false) return bad;
-    try { return payEmpHist_(st, id, nm, clockSy); } catch (e) { return bad; }
+    const c = clockOfSy(), bad = { err: '讀不到本店的打卡名冊、核定或薪資資料，這次沒辦法確認編號有沒有別人用過' };
+    if (c && c.ok === false) return bad;
+    try { return payEmpHist_(st, id, nm, c); } catch (e) { return bad; }
+  };
+  const freshSy = function () {   // 鎖外讀的名冊、核定、編號前綴都不用了；只有停用、改離職日的那次不會去讀打卡端
+    payEmpClockForget_(st);
+    prefix = String((payStoreRow(st) || {}).emp_prefix || '').trim();
+    clockSy = undefined;
+    clock = function () { const c = clockOfSy(); return c && c.ok !== false ? clockBy(c.roster) : null; };   // 讀不到＝這裡不比，接著 hist 會擋
   };
   const mk = function () {
     let audit = [], inputs = [];
@@ -5604,6 +5609,7 @@ function handlePayrollMasterAutosync(body) {
   if (plan.adds.length || plan.sets.length) {
     try {
       if (!payWriteLocked_(PAY_EMP_HIST_KINDS_, function () {
+        freshSy();
         plan = mk();   // 鎖內重讀再算一次：別台剛同步完就什麼都不做（不重複加、不重複記）
         if (!plan.adds.length && !plan.sets.length) return;
         const audit = payMsyncApply_(plan, st, now, op);
@@ -7957,11 +7963,12 @@ function payPeriodRange_(date) {
   const iso = function (ms) { return new Date(ms).toISOString().slice(0, 10); };
   return { start: iso(base + n * 28 * day), end: iso(base + (n * 28 + 27) * day) };
 }
-/** 加班月表：有店試算失敗時（例：名單兩列同編號），分頁 tab（一家店一張）上哪些人可以沿用舊數字 → {姓名去空白: 'old'|'same'}（2027-01-02）。
- *  分頁以姓名認人、時數是同名各店合計（拆不出各店），所以先分清楚：在 tab 這家店打卡的他，是不是試算失敗那家店的人（calc＝這次有算的店）。
- *   'old'＝只在失敗的店；
- *   'same'＝算得出來的店也有同名的，而且各店編號都相同（同一個人跨店），或 tab 自己就是失敗的店、或 tab 的他跟失敗那家店的編號相同；
- *   其他＝同名、編號不同，tab 的他是另一個人、或 tab 沒有他（分不出來）＝不在裡面：用這次算出來的，不拿舊合計去擋他打卡。 */
+/** 加班月表：有店試算失敗時（例：名單兩列同編號），分頁 tab（一家店一張）上哪些人可以沿用舊數字 → {姓名去空白: 'old'|'part'|'same'}（2027-01-02）。
+ *  分頁以姓名認人、時數是同名各店合計（拆不出各店），所以先分清楚這張分頁是哪一種（calc＝這次有算的店）：
+ *   'old'＝他只在失敗的店；
+ *   'part'＝算得出來的店也有同名的，而 tab 就是他在的那家失敗的店（這次的數字少了這家店）；
+ *   'same'＝tab 算得出來，而且同名的每一列編號都相同（同一個人跨店，舊合計全是他自己的）；
+ *   其他＝tab 算得出來、同名的有不同編號（舊合計混了別人的，拆不開），或 tab 沒有他＝不在裡面：照這次算的寫，跟沒有沿用一樣。 */
 function payOtKeep_(master, errors, yms, calc, tab) {
   const bad = Object.create(null), good = Object.create(null), at = Object.create(null), keep = Object.create(null);
   (master || []).forEach(function (m) {
@@ -7969,27 +7976,33 @@ function payOtKeep_(master, errors, yms, calc, tab) {
     if (!nm || calc.indexOf(st) < 0 || !yms.some(function (y) { return payInRoster_(m, st, y); })) return;   // 沒有算的店（沒連打卡、停用）不會有他的時數，不能當成「算得出來」
     const t = errors.indexOf(st) >= 0 ? bad : good;
     (t[nm] = t[nm] || []).push(id);
-    if (st === tab) (at[nm] = at[nm] || []).push(id);
+    if (st === tab) at[nm] = 1;
   });
   const tabBad = errors.indexOf(tab) >= 0;
   Object.keys(bad).forEach(function (nm) {
     if (!good[nm]) keep[nm] = 'old';
+    else if (tabBad) { if (at[nm]) keep[nm] = 'part'; }
     else if (good[nm].concat(bad[nm]).every(function (id) { return id && id === bad[nm][0]; })) keep[nm] = 'same';
-    else if (at[nm] && (tabBad || at[nm].every(function (id) { return id && bad[nm].indexOf(id) >= 0; }))) keep[nm] = 'same';
   });
   return keep;
 }
 /** rows＝這次算出來的（第 0 列表頭）、before＝這張分頁的舊內容、keep＝payOtKeep_、start＝這一期起日。
  *  這次沒有他的列＝同一期的舊列整列照抄（日期留上次成功那天，打卡端就不會把舊的「休息日」當今天的）；不然他從表上消失，打卡端就不擋了。
- *  這次有他的列而且是 'same'（少算了失敗那家店）＝時數取大的（舊合計一定不少於失敗那家店上次算出來的）；休息日一律 FALSE：失敗那家店今天排不排班不知道，不能說今天是休息日。 */
+ *  這次有他的列＝只會把時數往上補到舊合計，這次自己算出來的永遠不改小、不改成不擋（2027-01-02 外部審查第 2 輪 B11）：
+ *   ・這次自己就滿 46 小時＝休息日照這次的（不靠舊數字就成立）。
+ *   ・舊合計才讓他滿 46 小時＝不能再配上「今天休息日」變成還沒上班就擋（少算的那家店今天排不排班不知道，第 1 輪 B8）：
+ *     'same' 整列用這次的；'part' 時數留舊合計（失敗那家店的人不變少）、休息日寫 FALSE。 */
 function payOtCarry_(rows, before, keep, start) {
   const out = rows.slice(), at = Object.create(null);
-  out.forEach(function (r, i) { if (!i) return; at[r[0]] = i; if (keep[r[0]] === 'same') out[i] = [r[0], r[1], 'FALSE'].concat(r.slice(3)); });
+  out.forEach(function (r, i) { if (i) at[r[0]] = i; });
   (before || []).slice(1).forEach(function (r) {
     const nm = String(r[0] || ''), i = at[nm];
     if (!keep[nm] || normCellDate(r[5]) !== start) return;
-    if (i === undefined) { at[nm] = out.length; out.push(r.slice(0, 7)); }
-    else if (keep[nm] === 'same' && payNum(r[1]) > payNum(out[i][1])) out[i] = [nm, r[1]].concat(out[i].slice(2));
+    if (i === undefined) { at[nm] = out.length; out.push(r.slice(0, 7)); return; }
+    const now = out[i], full = payNum(now[1]) >= PAY_OT_STOP_H;
+    if (keep[nm] === 'old' || !(payNum(r[1]) > payNum(now[1]))) return;
+    if (keep[nm] === 'same' && !full && payNum(r[1]) >= PAY_OT_STOP_H && now[2] === 'TRUE') return;
+    out[i] = [nm, r[1], keep[nm] === 'part' && !full ? 'FALSE' : now[2]].concat(now.slice(3));
   });
   return out;
 }
@@ -9251,7 +9264,7 @@ function handlePayrollCalc(body) {
     return dres;
   }
   let lockedMeanwhile = false;
-  let elecChanged = false, carryChanged = false;
+  let elecChanged = false, carryChanged = false, dupStop = null;
   const wrote = payWriteLocked_(['run', 'item'], function () {
     const runNow = payRead('run');
     // 算的這段時間別台剛好按了鎖定 → 不蓋（否則定案的月份被改回草稿）
@@ -9263,6 +9276,8 @@ function handlePayrollCalc(body) {
     if (CARRY) {
       payInvalidate('input'); payInvalidate('master');
       if (payRunCarryMoved_(runRows, ym, st) || (body.custom !== undefined && payCustomIn_(body, payCustomBase_(ym, st, payCarryNow_(ym, st).map), 'carry_conflict').err)) { carryChanged = true; return; }
+      const dupW = payDupEmp_(payRead('master').filter(function (m) { return payInRoster_(m, st, ym); }));   // 算的這段時間名單變成兩列同編號（或編號空白）→ 不寫這份草稿（題 4）。2026-11 以前的月份這把鎖沒重讀主檔，由鎖定前那道擋
+      if (dupW.length) { dupStop = payDupEmpErr_(dupW); return; }
     }
     const mineOut = function (r) { return String(r.ym) !== ym || payStore(r.store) !== st; };
     /* 有選舉假名單（新的或舊草稿上的指紋）時先寫明細、最後才寫帶新指紋的彙總（Codex 第四次 B2）：明細沒寫成，彙總還是舊指紋 → 仍判過期，
@@ -9281,6 +9296,7 @@ function handlePayrollCalc(body) {
   if (lockedMeanwhile) return { ok: false, error: 'locked', message: ym + ' 剛被鎖定，這次重算沒有寫入' };
   if (elecChanged) return { ok: false, error: 'hol_emp_changed', message: '計算途中選舉假名單有改過，這次重算沒有寫入，請再按一次重新計算' };
   if (carryChanged) return { ok: false, error: 'carry_changed', message: '計算途中沿用的自訂加薪／扣款有改過，這次重算沒有寫入，請再按一次重新計算' };
+  if (dupStop) return dupStop;
 
   const res = { ok: true, ym: ym, store: st, results: results, config: cfg, red_days: redDays, collected: collected };
   { const cv = payCarryView_(CARRY, results); if (cv) res.custom_carry = cv; }   // 本月沿用清單（2026-12 起、有才帶）
