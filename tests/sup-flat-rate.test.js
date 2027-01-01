@@ -211,6 +211,8 @@ console.log('── 4. 支援薪資欄鎖住');
       + 'const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x};const r2=v=>Math.round(v*100)/100;const esc=v=>String(v);const jsa=v=>JSON.stringify(String(v));'
       + 'const renderSupWarn=()=>{};const supCrossList=()=>[];const supIsAuto=s=>!!s.auto;const storeOptions=()=>"";const supStoreName=c=>c;const SUP_OPEN={};const supDaysHtml=()=>"";'
       + 'const MASTER=[{emp_id:"G01",name:"甲",active:"true"}];const ATT={G01:{support:[{code:"MZTJS",store:"金山",hours:3,rate:200,amount:""},{code:"MZTMC",store:"美村",hours:2,rate:200,amount:500},{code:"CF",store:"央廚",hours:1,rate:200,amount:"",auto:true}]}};'
+      // 名單判斷（在職，或離職月份含以前；2026-12 起 renderSup 用它）：一樣從 payroll.html 抓，不寫死
+      + 'let ATT_KEY="";' + ['elecLeaveYmd', 'elecInRoster', 'rosterYm', 'leftNote'].map((f) => { const a = HTML.indexOf('function ' + f + '('); return HTML.slice(a, HTML.indexOf('\n', HTML.indexOf(f === 'elecLeaveYmd' ? 'return t.slice(0,10); }' : f === 'elecInRoster' ? 'ld.slice(0,7)>=String(Y); }' : f === 'rosterYm' ? ':ym(); }' : "離職':''; }", a))); }).join('\n') + '\n'
       + 'const $=id=>(out[id]=out[id]||{});' + HTML.slice(i0, i1) + 'renderSup();', sb);
     return (sb.out.supList.innerHTML.match(/<input type="number" value="[^"]*" placeholder="自動"[^>]*>/g) || []).map((t) => / disabled/.test(t));
   };
