@@ -554,7 +554,13 @@ console.log('\n══ 鏡像假別登記不搬（獨立審查第 2 項）＋留�
     };
     const a = mk(false), b = mk(true);
     const ra = J(a.sb.handleMgrReqVoid_({ mgr_key: 'MK', id: 'VS', reason: '錯' })), rb = J(b.sb.handleMgrReqVoid_({ mgr_key: 'MK', id: 'VS', reason: '錯' }));
-    check('bak-' + i, '作廢、留底分頁「' + k + '」：回應與所有分頁跟改版前逐格相同', [JSON.stringify(ra) === JSON.stringify(rb), snap(a) === snap(b)], [true, true]);
+    if (k !== '存在且空') { check('bak-' + i, '作廢、留底分頁「' + k + '」：回應與所有分頁跟改版前逐格相同', [JSON.stringify(ra) === JSON.stringify(rb), snap(a) === snap(b)], [true, true]); return; }
+    // 2026-12-31 留底照欄名寫：分頁在但完全空白 → 先補表頭、列照欄名排（改版前是沒有表頭直接寫列）。其他分頁、留底的資料列照舊逐格相同
+    const BK = ['approved_revoked', 'leave_revoked'];
+    const others = (m) => JSON.stringify(Object.keys(m.self.sh).filter((nm) => BK.indexOf(nm) < 0).sort().map((nm) => [nm, m.self.sh[nm].values]));
+    check('bak-' + i, '作廢、留底分頁「' + k + '」：回應與其他分頁跟改版前逐格相同；留底＝補上表頭＋跟改版前相同的資料列',
+      [JSON.stringify(ra) === JSON.stringify(rb), others(a) === others(b), sheetVals(a, 'approved_revoked'), sheetVals(a, 'leave_revoked')],
+      [true, true, [AH2].concat(sheetVals(b, 'approved_revoked')), [LH2].concat(sheetVals(b, 'leave_revoked'))]);
   });
 }
 

@@ -25,12 +25,13 @@ function sheet(name, rows) {
       return {
         setValues(v) { v.forEach((row, i) => row.forEach((x, k) => { (data[r - 1 + i] = data[r - 1 + i] || [])[c - 1 + k] = x; })); },
         setValue(x) { (data[r - 1] = data[r - 1] || [])[c - 1] = x; },
-        getValues() { return [data[r - 1].slice(c - 1, c - 1 + (nc || 1))]; },
+        getValues() { return [Array.from({ length: nc || 1 }, (_, k) => (data[r - 1][c - 1 + k] === undefined ? '' : data[r - 1][c - 1 + k]))]; },
         setNumberFormat() {},
       };
     },
     appendRow(row) { data.push(row.slice()); },
-    getLastColumn() { return data[0] ? data[0].length : 0; },
+    getLastColumn() { return Math.max(0, ...data.map((x) => x.length)); },      // 同真的試算表：算到有資料的最右邊（不只表頭列），留底照欄名寫要看它
+    getLastRow() { return data.length; },
   };
 }
 function makeEnv(now) {

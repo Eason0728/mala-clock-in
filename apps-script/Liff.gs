@@ -1018,6 +1018,8 @@ var LIFF_HANDLERS = {
   bind_revoke: function (b) { return handleBindRevoke_(b); },   // 已核定但缺單的日子打回待核定（2026-11-13）
   final_orphan_scan: function (b) { return handleFinalOrphanScan_(b); },   // 申請已作廢／打回後假別紀錄還在的舊資料：只讀清單，apply 帶 keys 才清（2026-11-14）
   ft8_revoke: function (b) { return handleFt8Revoke_(b); },   // 正職上班日不滿 8 小時的已核定日打回待核定（2026-11-13）
+  revoke_partial_list: function (b) { return handleRevokePartialList_(b); },     // 部分失敗記號清單（管理金鑰、只讀，2027-01-02）
+  revoke_partial_clear: function (b) { return handleRevokePartialClear_(b); },   // 資訊部處理完手動清記號（管理金鑰）
   mgr_req_proxy: function (b) { return handleMgrReqProxy_(b); },   // 主管代開加班／忘打卡（2026-11-06，超過 7 天、送總監層級審）
   mgr_req_day: function (b) { return handleMgrReqDay_(b); },
   mgr_req_month: function (b) { return handleMgrReqMonth_(b); },   // 申請單彙整列印（2026-11-02，純讀）

@@ -2465,7 +2465,11 @@ function handleMgrApprove(body) {
     if (!leaves.length) {
       // 撤銷認定曠職（2026-11-29 選 B）：只有已認定曠職、月份未鎖（上面已擋）才走；其他照舊 bad_periods
       if (!(Array.isArray(body.periods) && body.periods.length === 0 && multiLeave
-            && kzRevokePlan_(ss, date, String(body.emp_id), String(roster.name), approvedMapAll, prevRec, mgr, body))) return { ok: false, error: 'bad_periods' };
+            && kzRevokePlan_(ss, date, String(body.emp_id), String(roster.name), approvedMapAll, prevRec, mgr, body))) {
+        // 部分失敗記號（2027-01-02）：撤銷搬到一半後重送，核定列已經不在、會走到這裡——回部分失敗，不是 bad_periods
+        const partBad = body.dry_run !== true && typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, String(body.emp_id)) : '';
+        return partBad ? reqPartRes_(partBad) : { ok: false, error: 'bad_periods' };
+      }
       kzRevoke = true;
       approvedHours = '';
       periodsStr = '';
@@ -2615,11 +2619,16 @@ function handleMgrApprove(body) {
   // Requests.gs reqMgrApproveHomeRaw_ 設），有帶 base_ver 的核定在鎖內再比一次版本；REQ_PEND_BLOCK=off 時也照樣拿鎖。兩個都沒開＝跟 #195 一模一樣。
   const pendOn = !!(reqRowsAll && typeof reqPendBlockOn_ === 'function' && reqPendBlockOn_());
   const verLock = typeof REQ_APPROVE_VER_LOCK_ !== 'undefined' && REQ_APPROVE_VER_LOCK_ === true && typeof body.base_ver === 'string' && body.base_ver !== '' && typeof dutyVerGuard_ === 'function';
-  const pendLock = pendOn || verLock || mSeq ? LockService.getScriptLock() : null;   // A1：正本旗標的核定一定拿鎖（防重複的查記號＋寫＋放記號要同一把）
+  // A1：正本旗標的核定一定拿鎖（防重複的查記號＋寫＋放記號要同一把）。撤銷認定曠職也一定拿鎖（2027-01-02，REQ_PEND_BLOCK=off 時也是）：
+  // 它會搬列到留底，中途失敗的倒回（Requests.gs reqMoveApply_）要靠鎖保證不會收掉別人剛搬過去的列。
+  const pendLock = pendOn || verLock || mSeq || kzRevoke ? LockService.getScriptLock() : null;
   if (pendLock && !pendLock.tryLock(10000)) return { ok: false, error: 'busy', message: '系統忙碌，請再按一次' };
   let enteredAt, kzRevoked = null;
   try {
     if (mSeq && reqMSeqSeen_(date, String(body.emp_id), mSeq)) return reqMSeqDupRes_(ss, date, String(body.emp_id), mSeq);   // 搶鎖的空檔別的請求剛寫完
+    // 部分失敗記號（2027-01-02，Requests.gs reqPartApproveBlocked_）：這人這天（或會被改寫的同名假別那一位）上次只搬了一部分，核定、撤銷認定都不寫
+    const partWhy = typeof reqPartApproveBlocked_ === 'function' ? reqPartApproveBlocked_(ss, date, String(body.emp_id), String(roster.name), leaves) : '';
+    if (partWhy) return reqPartRes_(partWhy);
     if (pendLock && pendOn) {
       const pendAgain = reqPendBlock_(reqRows_(ss), String(body.emp_id), date);
       if (pendAgain) return pendAgain;
@@ -2631,7 +2640,7 @@ function handleMgrApprove(body) {
     if (kzRevoke) {
       // 撤銷：那天這人的核定（approved）與請假登記（leave）整天搬到既有留底分頁 approved_revoked／leave_revoked（同作廢申請打回核定，
       //   Requests.gs reqRevokeFinal_：revoked_at＝何時、revoke_reason 寫誰撤銷），那天回到未核定＝跟從沒認定過一樣；薪資讀不到曠職列＝扣款與績效一併消失
-      kzRevoked = reqRevokeFinal_(ss, String(body.emp_id), String(roster.name).trim(), date, KZ_REVOKE_WHY_ + '（' + actor + '）');
+      kzRevoked = reqRevokeFinal_(ss, String(body.emp_id), String(roster.name).trim(), date, KZ_REVOKE_WHY_ + '（' + actor + '）', { from: 'mgr_approve_kz_revoke' });
     } else {
     enteredAt = nowTaipeiIso();
     empIdColText_(approvedSheet);
@@ -4301,6 +4310,7 @@ function recheckPendingApprovalStatuses() {
   let checked = 0;
   let fixed = 0;
   let payLockedDays = 0;
+  const partMemo = {}, partSkipped = [];   // 部分失敗記號（2027-01-02）：有記號的人日不追加列；總記號整趟只讀一次
   dates.forEach(function (date) {
     const dayMap = approvedMap[date];
     if (!dayMap) return;
@@ -4320,6 +4330,12 @@ function recheckPendingApprovalStatuses() {
       checked++;
       if (r.skip) return;
       if (r.newStatusText === statusText) return; // 還是沒打卡，維持原樣，下次再檢查
+      const partWhy = typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';
+      if (partWhy) {
+        partSkipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText, reason: reqPartMsg_(partWhy), error: 'revoke_partial' });
+        console.log('系統重算略過（部分失敗記號）：' + date + ' ' + empId + ' ' + partWhy);
+        return;
+      }
 
       empIdColText_(approvedSheet);
       appendApprovedRow_(approvedSheet, [
@@ -4331,6 +4347,7 @@ function recheckPendingApprovalStatuses() {
   });
   const out = { checked: checked, fixed: fixed };
   if (payLockedDays) out.pay_locked = payLockedDays;   // 因為薪資鎖月略過幾天（有才帶）
+  if (partSkipped.length) out.skipped = partSkipped;
   return out;
 }
 
@@ -4408,6 +4425,7 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
   const hits = [];
   const skipped = [];
   let scanned = 0;
+  const partMemo = {};   // 部分失敗記號（2027-01-02）：套用時總記號整趟只讀一次
 
   for (let d = String(fromDate); d <= String(toDate); d = addDaysStr(d, 1)) {
     const dayMap = approvedMap[d];
@@ -4436,6 +4454,12 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
       if (payLockedFor_(date, ss) === true) {
         skipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,
                        reason: payLockedMgrMsg_(date), error: 'pay_locked' });
+        return;
+      }
+      const partWhy = apply === true && typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';
+      if (partWhy) {
+        skipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,
+                       reason: reqPartMsg_(partWhy), error: 'revoke_partial' });
         return;
       }
       hits.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,
@@ -4654,6 +4678,7 @@ function handleRecheckApprovals(body) {
   const result = recheckPendingApprovalStatuses();
   const out = { ok: true, checked: result.checked, fixed: result.fixed };
   if (result.pay_locked) out.pay_locked = result.pay_locked;   // 薪資已鎖定而略過的天數（2026-11-15）
+  if (result.skipped) out.skipped = result.skipped;   // 部分失敗記號略過的人日（有才帶）
   return out;
 }
 

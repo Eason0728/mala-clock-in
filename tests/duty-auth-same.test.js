@@ -24,6 +24,7 @@ check('S92', '分頁清單相同', Object.keys(b.sheets), Object.keys(a.sheets))
 check('S93', '暫存區記號相同（不含變動紀錄 dfeed_；新版沒有留 dwb: 記號）', b.cacheKeys, a.cacheKeys);
 const extra = {}; Object.keys(a.reads).forEach((k) => { extra[k] = b.reads[k] - a.reads[k]; });
 // 2026-11-26 補單核准後打回：審單（核准請假／出差／加班單）多讀 1 次指令碼屬性 REQ_REOPEN_ON（開關關著回應、寫入不變，S01～S93 照樣逐字相同；tests/reopen-after-slip.test.js）
-check('S94', '屬性讀取次數差：核定多 1 次 getProperties()；審單多 1 次 getProperties()＋1 次 REQ_REOPEN_ON；送單、讀當天 0 次', extra, { approve: 1, decide: 2, submit: 0, day: 0 });
+// 2027-01-02 部分失敗記號：核定、審單各再多讀 1 次總記號 REVPART_ANY（沒有記號時只有這一次；tests/revoked-cols.test.js 十二）
+check('S94', '屬性讀取次數差：核定多 1 次 getProperties()＋1 次 REVPART_ANY；審單多 1 次 getProperties()＋REQ_REOPEN_ON＋REVPART_ANY；送單、讀當天 0 次', extra, { approve: 2, decide: 3, submit: 0, day: 0 });
 fs.rmSync(base, { recursive: true, force: true });
 done();

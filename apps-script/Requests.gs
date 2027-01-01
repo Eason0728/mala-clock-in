@@ -1531,6 +1531,8 @@ function handleReqCancel_(body, wbWho) {
     var r = reqRows_(who.ss).filter(function (x) { return String(x.id) === String(body.id) && String(x.emp_id) === String(who.me.emp_id); })[0];
     if (!sh || !r) return { ok: false, error: 'not_found', message: '找不到這筆申請' };
     if (r.status !== 'pending') return { ok: false, error: 'not_pending', message: '主管已經處理過這筆，不能取消；要改請找主管' };
+    var pw = reqPartBlocked_(r.date, r.emp_id);      // 部分失敗記號（2027-01-02）
+    if (pw) return reqPartRes_(pw);
     reqSetCells_(sh, r.__rowIndex, { status: 'cancelled', decided_at: nowTaipeiIso(), decided_by: '本人取消' });
     return { ok: true };
   } finally { lock.releaseLock(); }
@@ -1554,6 +1556,8 @@ function handleReqAttach_(body, wbWho) {
     if (!sh || !r) return { ok: false, error: 'not_found', message: '找不到這筆申請' };
     if (r.kind !== 'leave') return { ok: false, error: 'not_leave', message: '只有請假可以補附證明' };
     if (r.status !== 'pending') return { ok: false, error: 'not_pending', message: '主管已經處理過這筆，不能再補附' };
+    var pw = reqPartBlocked_(r.date, r.emp_id);      // 部分失敗記號（2027-01-02）
+    if (pw) return reqPartRes_(pw);
     reqSetCells_(sh, r.__rowIndex, { attach_id: aid });
     r.attach_id = aid;
     return { ok: true, request: reqPublic_(r) };
@@ -1751,7 +1755,12 @@ function reqMgrApproveHomeIn_(body, cfg) {
   // 只檢查（dry_run）＝核定檢查乙可以沿用班表、別家申請表快取；其他（真的寫入）一律重讀（2026-12-05 第 3 輪後擋項 3、4）。結束一定歸 false（mini 全域變數跨請求不歸零）
   if (typeof CAP8_AP_DRY_ !== 'undefined') CAP8_AP_DRY_ = !!(body && body.dry_run === true);
   var res;
-  try { res = handleMgrApprove(body); } finally { if (typeof CAP8_AP_DRY_ !== 'undefined') CAP8_AP_DRY_ = false; }
+  try { res = handleMgrApprove(body); }
+  catch (errM) {      // 撤銷曠職搬列前發現會丟值（reqMoveLossMsg_）：回白話訊息；其他例外照舊往上丟
+    if (!errM || !errM.userMessage) throw errM;
+    console.log('mgr_approve 撤銷沒做：' + errM.userMessage);
+    return { ok: false, error: errM.revokeCode || 'revoke_failed', message: errM.userMessage };
+  } finally { if (typeof CAP8_AP_DRY_ !== 'undefined') CAP8_AP_DRY_ = false; }
   if (typeof CAP8_AP_NOTE_ !== 'undefined' && CAP8_AP_NOTE_ && res && typeof res === 'object') res.cap8_note = CAP8_AP_NOTE_;
   return res;
 }
@@ -2090,10 +2099,11 @@ function reqReopenJudge_(ss, r, memo, ctx) {
   return { act: any ? 'old_warn' : 'none' };
 }
 /** 打回（同作廢打回 reqRevokeFinal_，多回原核定摘要 before）。丟例外＝呼叫端回 revoke_failed、單子不核准 */
-function reqReopenDay_(ss, r, actor, group) {
+function reqReopenDay_(ss, r, actor, group, partMemo) {
   var list = group && group.length ? group : [r];      // 批次整組打回：留底理由列出這一組每一張（2026-11-26 審查第二輪）
   return reqRevokeFinal_(ss, String(r.emp_id), reqFinalName_(ss, r), String(r.date || '').slice(0, 10),
-    '核准申請 ' + list.map(function (x) { return String(x.id); }).join('、') + '（' + actor + '）後打回：' + list.map(reqSummary_).join('；'), { detail: true });
+    '核准申請 ' + list.map(function (x) { return String(x.id); }).join('、') + '（' + actor + '）後打回：' + list.map(reqSummary_).join('；'),
+    { detail: true, from: group ? 'mgr_req_decide_batch' : 'mgr_req_decide', partMemo: partMemo });
 }
 /** 打回後回應多帶的欄（只有開關開著、真的打回時才有；開關關著回應不變） */
 function reqReopenOut_(o, r, dd, revoked) {
@@ -2129,6 +2139,8 @@ function handleMgrReqDecide_(body, viaAuth) {
     var why = (r.proxy_by || reqMgrActing_(mgr, body)) ? '' : reqUpperWhy_(r.emp_id, ss);
     if (why) return { ok: false, error: 'upper_review', message: reqUpperMsg_(why) };
     if (!r.proxy_by && !reqIsMiss_(r) && reqKeyBlind_(mgr, ss)) return { ok: false, error: 'upper_review', message: REQ_KEY_BLIND_MSG_ };
+    var partMemo = {}, pw = reqPartBlocked_(r.date, r.emp_id, partMemo);      // 部分失敗記號（2027-01-02）：核准、退回都不寫
+    if (pw) return reqPartRes_(pw);
     if (decision === 'approve' && reqNeedsProof_(r)) return { ok: false, error: 'need_proof', message: r.leave_type + '要附證明，同仁補上後才能核准（退回不受影響）' };
     if (decision === 'approve' && reqIsAnnual_(r)) {   // 1113 紅燈 d3：核准時再查一次（送單時可能查不到到職日）
       var anMsgD = reqAnnualBlockMsg_(r, reqAnnualFromEmp_(r.emp_id, body.mgr_key));
@@ -2141,8 +2153,8 @@ function handleMgrReqDecide_(body, viaAuth) {
       try {
         rj = reqReopenJudge_(ss, r, {}, reqReopenCtx_(body, mgr, r));      // 班表事實（休息日／例假、跨店）：營運系統個人帳號代轉才帶（2026-12-17）
         judged = true;
-        if (rj.act === 'reopen') rj.revoked = reqReopenDay_(ss, r, actor);
-      } catch (errR) { console.log('mgr_req_decide 打回核定失敗：' + errR); return { ok: false, error: 'revoke_failed', message: judged ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_ }; }
+        if (rj.act === 'reopen') rj.revoked = reqReopenDay_(ss, r, actor, null, partMemo);
+      } catch (errR) { console.log('mgr_req_decide 打回核定失敗：' + errR); return { ok: false, error: errR.revokeCode || 'revoke_failed', message: errR.userMessage || (judged ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_) }; }
     }
     reqSetCells_(sh, r.__rowIndex, { status: decision === 'approve' ? 'approved' : 'rejected', decided_at: nowTaipeiIso(),
                                      decided_by: actor, reject_reason: decision === 'reject' ? reason : '' });
@@ -2194,10 +2206,12 @@ function handleMgrReqVoid_(body, viaAuth) {
     var why = (r.proxy_by || reqMgrActing_(mgr, body)) ? '' : reqUpperWhy_(r.emp_id, ss);
     if (why) return { ok: false, error: 'upper_review', message: reqUpperMsg_(why) };
     if (!r.proxy_by && !reqIsMiss_(r) && reqKeyBlind_(mgr, ss)) return { ok: false, error: 'upper_review', message: REQ_KEY_BLIND_MSG_ };
+    var partMemo = {}, pw = reqPartBlocked_(r.date, r.emp_id, partMemo);      // 部分失敗記號（2027-01-02）
+    if (pw) return reqPartRes_(pw);
     // 那天的核定一起打回待核定（2026-11-14 Eason 1A 2A）：工時核定＋假別紀錄搬到留底分頁，搬完才標作廢；搬的時候出錯＝單子不作廢、請主管再按一次
     var revoked;
-    try { revoked = reqRevokeFinal_(ss, String(r.emp_id), reqFinalName_(ss, r), String(r.date), '作廢申請 ' + String(r.id) + '（' + actor + '）：' + reason); }
-    catch (err) { console.log('mgr_req_void 打回核定失敗：' + err); return { ok: false, error: 'revoke_failed', message: '這天的核定沒有打回成功，申請也還沒作廢，請再按一次' }; }
+    try { revoked = reqRevokeFinal_(ss, String(r.emp_id), reqFinalName_(ss, r), String(r.date), '作廢申請 ' + String(r.id) + '（' + actor + '）：' + reason, { from: 'mgr_req_void', partMemo: partMemo }); }
+    catch (err) { console.log('mgr_req_void 打回核定失敗：' + err); return { ok: false, error: err.revokeCode || 'revoke_failed', message: err.userMessage || '這天的核定沒有打回成功，申請也還沒作廢，請再按一次' }; }
     reqHeads_(sh);   // 舊分頁沒有 voided_* 欄，先補表頭
     reqSetCells_(sh, r.__rowIndex, { status: 'voided', voided_at: nowTaipeiIso(), voided_by: actor, void_reason: reason });
     return { ok: true, id: String(r.id), status: 'voided', date: String(r.date), revoked: revoked };
@@ -2221,42 +2235,29 @@ function reqFinalCount_(ss, emp, name, date) {
   if (lsh && name) readSheetAsObjects(lsh).rows.forEach(function (x) { if (normCellDate(x['日期']) === date && String(x['姓名'] || '').trim() === name) l++; });
   return { approved: a, leave: l };
 }
-/** 把一張分頁裡符合 match 的列搬到留底分頁（先寫留底、再由下往上刪）。回搬了幾列。 */
-function reqMoveRows_(ss, sh, bakName, extraHead, match, extraVals) {
-  if (!sh) return 0;
-  var vals = sh.getDataRange().getValues();
-  if (!vals.length) return 0;
-  var head = vals[0], drop = [];
-  for (var i = 1; i < vals.length; i++) {
-    if (!match(vals[i], head)) continue;
-    var keep = vals[i].slice(0, head.length); while (keep.length < head.length) keep.push('');
-    drop.push({ row: i + 1, vals: keep });
-  }
-  if (!drop.length) return 0;
-  var bak = ss.getSheetByName(bakName);
-  if (!bak) { bak = ss.insertSheet(bakName); bak.appendRow(head.concat(extraHead)); }
-  drop.forEach(function (d) { bak.appendRow(d.vals.concat(extraVals)); });
-  SpreadsheetApp.flush();
-  for (var j = drop.length - 1; j >= 0; j--) sh.deleteRow(drop[j].row);   // 由下往上刪，列號不會跑掉
-  SpreadsheetApp.flush();
-  return drop.length;
-}
 /** 打回某人某天的核定。why＝留底理由。回 {approved, leave}＝各搬了幾列。 */
 /** 這個姓名的假別紀錄算不算這個編號的：名冊裡同名（去頭尾空白後完全相同）的最後一位就是；名冊裡沒有這個姓名＝照舊當他的 */
 function reqLeaveOwner_(ss, emp, name) {
+  var owner = reqLeaveOwnerId_(ss, name);
+  return owner === null || owner === String(emp);
+}
+/** 這個姓名的假別紀錄算給哪個編號；名冊裡沒有這個姓名＝null */
+function reqLeaveOwnerId_(ss, name) {
   var rsh = ss.getSheetByName('roster'), owner = null;
   (rsh ? readSheetAsObjects(rsh).rows : []).forEach(function (r) {
     var k = String(r.name == null ? '' : r.name).trim(), id = String(r.emp_id == null ? '' : r.emp_id);
     if (k && id && k === name) owner = id;
   });
-  return owner === null || owner === String(emp);
+  return owner;
 }
 /* 打回要嘛整天做完、要嘛什麼都沒變（2026-11-26 補單打回驗收第 1 項）：以前先搬核定、再搬假別登記，第二步出錯會留下
    「核定列已搬走、假別登記還在原處」——再按一次時那天看起來沒核定，單子直接核准，舊假別登記留著（重核又會再寫一筆）。
    現在：先讀好兩張表要搬的列（不寫）→ 寫留底（核定、假別）→ 刪原列（核定、假別，各自由下往上）；任何一步丟例外，
    就把已經做的倒回去（剛刪的原列照原順序補回表尾、剛寫的留底列刪掉）再丟出去，呼叫端回 revoke_failed、單子不核准／不作廢；
-   再按一次會從頭完整做一次。正常情況的寫入結果跟以前逐格相同（只是先寫兩邊的留底、再刪兩邊的原列）。
-   表頭只在新建留底分頁時寫（同以前）；這次新建的分頁倒回時整張刪掉。 */
+   再按一次會從頭完整做一次。搬哪些列、什麼時候刪跟以前一樣（只是先寫兩邊的留底、再刪兩邊的原列）。
+   留底照欄名寫、缺的欄補在最右邊（reqBakHeads_）；這次新建的分頁倒回時整張刪掉，原本就在的分頁補好的表頭不收回。
+   例外（2027-01-02）：刪列丟例外不代表沒刪。原列已不在原表、或補不回去的那一列，留底保留（寧可只做一部分，不可兩邊都沒），
+   呼叫端回 revoke_partial、單子同樣不核准／不作廢，由資訊部對照留底處理。 */
 function reqMovePlan_(sh, bakName, extraHead, match, extraVals) {
   if (!sh) return null;
   var vals = sh.getDataRange().getValues();
@@ -2269,37 +2270,253 @@ function reqMovePlan_(sh, bakName, extraHead, match, extraVals) {
   }
   return { sh: sh, bakName: bakName, head: head, extraHead: extraHead, extraVals: extraVals, drop: drop };
 }
-function reqMoveApply_(ss, plans) {
-  var undo = [];
+/* 留底分頁照欄名寫（2026-12-31）。以前照位置追加：approved 後來多了欄，時間、原因就擠到別格，mini 正本店被判成手改、擋鎖月。
+   need＝這次要寫的欄名（來源表頭＋留底自己的欄）。留底缺的欄補在「整張分頁有資料的最右邊」再右一格起——不是表頭的最右邊：
+   舊版寫的列，時間與原因落在沒有表頭的格，新欄名蓋到那幾格會讓舊值冒出來變成新欄的值。中間空下來的表頭格是刻意的，不要補字。
+   分頁在但完全空白（mini 正本把「沒有這張分頁」記成空表頭）＝整列表頭從第 1 欄寫起。
+   回表頭陣列（沒有字的格＝''）。 */
+function reqBakHeads_(bak, need) {
+  var last = bak.getLastRow() > 0 ? bak.getLastColumn() : 0;
+  var heads = last ? bak.getRange(1, 1, 1, last).getValues()[0].map(function (h) { return String(h === null || h === undefined ? '' : h); }) : [];
+  var missing = need.filter(function (h, i) { return h && need.indexOf(h) === i && heads.indexOf(h) < 0; });
+  if (missing.length) {
+    var want = heads.length + missing.length;
+    if (typeof bak.getMaxColumns === 'function' && typeof bak.insertColumnsAfter === 'function' && bak.getMaxColumns() < want) bak.insertColumnsAfter(bak.getMaxColumns(), want - bak.getMaxColumns());
+    bak.getRange(1, heads.length + 1, 1, missing.length).setValues([missing]);
+    heads = heads.concat(missing);
+  }
+  return heads;
+}
+/** 一列照留底表頭排好：來源欄照欄名、留底自己的欄（extraHead）後蓋；表頭沒字或對不到的格留空 */
+function reqBakRow_(heads, srcHead, vals, extraHead, extraVals) {
+  var o = Object.create(null);      // 用欄名當鍵：不繼承原型，欄名叫 __proto__、constructor 也只是一般欄位
+  srcHead.forEach(function (h, i) { if (h !== '' && h !== null && h !== undefined) o[String(h)] = vals[i]; });
+  extraHead.forEach(function (h, i) { o[h] = extraVals[i]; });
+  return heads.map(function (h) { return h && Object.prototype.hasOwnProperty.call(o, h) && o[h] !== null && o[h] !== undefined ? o[h] : ''; });
+}
+/* 搬之前先看會不會丟值（2026-12-31）：照欄名寫只帶得走有欄名、名字不重複的格，原列接著會刪掉、丟了救不回來，所以寧可整個不搬。
+   系統寫不出這種列，是有人在試算表手打字才會有：有內容卻沒欄名；欄名重複（含撞到留底專用欄）且內容會被蓋掉。
+   判法＝照 reqBakRow_ 實際會寫出的值比一次；空白的格、內容一樣的重複欄不擋。回白話訊息（只講哪張分頁、第幾欄，不印內容）；沒問題回 ''。
+   「內容一樣」連型別都要一樣（reqSameCell_）：false 與 "false"、1 與 "1" 算不一樣；日期比到毫秒。 */
+function reqSameCell_(a, b) {
+  var isDate = function (v) { return Object.prototype.toString.call(v) === '[object Date]'; };
+  if (isDate(a) || isDate(b)) return isDate(a) && isDate(b) && Object.is(a.getTime(), b.getTime());
+  return Object.is(a, b);
+}
+function reqMoveLossMsg_(plans) {
+  for (var n = 0; n < plans.length; n++) {
+    var p = plans[n];
+    if (!p) continue;
+    var keys = p.head.map(function (h) { return h === null || h === undefined ? '' : String(h); });
+    for (var d = 0; d < p.drop.length; d++) {
+      var vals = p.drop[d].vals, out = reqBakRow_(keys, p.head, vals, p.extraHead, p.drop[d].extraVals || p.extraVals);
+      for (var c = 0; c < keys.length; c++) {
+        if (vals[c] === '' || vals[c] === null || vals[c] === undefined || reqSameCell_(out[c], vals[c])) continue;
+        return (p.bakName === REQ_LEAVE_REVOKE_SHEET_ ? '假別登記' : '核定資料') + '第 ' + (c + 1) + ' 欄' + (keys[c] ? '欄名重複、內容會被蓋掉' : '沒有欄名卻有內容')
+          + '，為避免資料遺失先不處理，請通知資訊部';
+      }
+    }
+  }
+  return '';
+}
+/* 刪原列丟例外不代表沒刪：看原表這一列還在不在。rest＝這張表還沒刪掉的那幾列（含正在刪的這一列）；
+   原表裡跟它逐格相同的列數不少於 rest 裡的相同列數＝還在。讀不到一律當不在（留底保留）。 */
+function reqRowStill_(p, d, rest) {
+  try {
+    SpreadsheetApp.flush();
+    var same = function (a) { for (var c = 0; c < p.head.length; c++) { if (!reqSameCell_(c < a.length ? a[c] : '', d.vals[c])) return false; } return true; };
+    var now = p.sh.getDataRange().getValues().slice(1).filter(same).length;
+    return now >= rest.filter(function (x) { return same(x.vals); }).length;
+  } catch (e) { console.log('打回：原表讀不到，這一列留底保留：' + e); return false; }
+}
+var REQ_MOVE_PARTIAL_MSG_ = '這天的資料只搬了一部分，原本的內容還保留在留底分頁、沒有遺失；請先不要重按，通知資訊部處理';
+/* ── 部分失敗記號（2027-01-02）：搬列只做一部分（revoke_partial，含原表與留底兩邊都有）之後，同一人同一天再送一次會把資料弄亂
+   （原表核定列已搬走→單子照常核准、舊假別留在原表；兩邊都有→留底多一份）。營運系統正本店把不認得的錯誤碼當技術錯誤、同單號一直重送，
+   所以要擋在打卡端：按「日期＋工號」記指令碼屬性，有記號的那一人日，各搬列入口、核准、退回、取消、補附、核定與系統重算一律不寫、回 revoke_partial。
+   不自動過期：資訊部把原表與留底對齊後，用管理金鑰 revoke_partial_list 看、revoke_partial_clear 清。
+   屬性：總記號 REVPART_ANY（有任何記號才存在；沒有時正常路徑只多讀這一個）＋每個人日一個 REVPART_<日期>_<編碼後工號>＝{at, from, lv}（不含姓名）。
+   lv＝那天假別列所屬姓名的指紋（SHA-256）：假別分頁只有姓名，名冊之後新增同名者或有記號的人改名，歸屬會移走，所以另外照姓名擋。
+   屬性讀取丟例外（含指紋要列屬性時）＝當成沒有記號、照常處理（已知例外：屬性服務一壞不可以連核定都吞掉）。
+   工號可能含任何字（|、換行、中文、空白），所以編碼後才放進鍵（reqPartEnc_）；不 trim，跟認人（findRosterByEmpId）一樣照原字比。
+   日期照 normCellDate 正規化；正規化出來仍不是 YYYY-MM-DD（有人手改成怪格式）就組不出可靠的鍵，一律當成有記號擋下（不讀屬性、另一句訊息）。 */
+var REQ_PART_DATE_RE_ = /^\d{4}-\d\d-\d\d$/;
+var REQ_PART_PREFIX_ = 'REVPART_';
+var REQ_PART_ANY_ = 'REVPART_ANY';
+var REQ_PART_BLOCK_MSG_ = '這筆上次處理到一半，請先不要重按，並通知資訊部處理';
+var REQ_PART_DATE_MSG_ = '這筆的日期格式無法辨識，先不處理，請通知資訊部';
+/** 工號 ↔ 鍵裡的寫法：每個字元（UTF-16）4 位十六進位，任何字都寫得進、解得回 */
+function reqPartEnc_(s) { return String(s).split('').map(function (c) { return ('000' + c.charCodeAt(0).toString(16)).slice(-4); }).join(''); }
+function reqPartDec_(h) { return (h.match(/.{4}/g) || []).map(function (x) { return String.fromCharCode(parseInt(x, 16)); }).join(''); }
+/** 姓名指紋（去頭尾空白，跟假別列的比法一樣）：SHA-256 十六進位 */
+function reqPartPrint_(name) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(name).trim(), Utilities.Charset.UTF_8)
+    .map(function (b) { return ((b & 255) + 256).toString(16).slice(1); }).join('');
+}
+function reqPartDateBad_(date) { return !REQ_PART_DATE_RE_.test(normCellDate(date)); }
+function reqPartKey_(date, emp) { return REQ_PART_PREFIX_ + normCellDate(date) + '_' + reqPartEnc_(emp); }
+/* why＝reqPartBlocked_ 回的原因：'part' 有記號｜'date' 日期認不得 */
+function reqPartMsg_(why) { return why === 'date' ? REQ_PART_DATE_MSG_ : REQ_PART_BLOCK_MSG_; }
+function reqPartRes_(why) { return { ok: false, error: 'revoke_partial', message: reqPartMsg_(why) }; }
+/** 有沒有這個屬性；讀取丟例外＝當沒有 */
+function reqPartRead_(key) {
+  try { return !!PropertiesService.getScriptProperties().getProperty(key); }
+  catch (e) { console.log('部分失敗記號讀不到：' + e); return false; }
+}
+/** 這人這天能不能寫：''＝可以；其他＝原因（見上）。memo（選填）：整批共用，總記號只讀一次 */
+function reqPartBlocked_(date, emp, memo) {
+  if (reqPartDateBad_(date)) return 'date';
+  var any = memo && memo.any !== undefined ? memo.any : reqPartRead_(REQ_PART_ANY_);
+  if (memo) memo.any = any;
+  return any && reqPartRead_(reqPartKey_(date, emp)) ? 'part' : '';
+}
+/** 同一天任何一個記號的姓名指紋是不是這個姓名（只在總記號存在時叫）。回 ''／'part'；讀取丟例外＝當沒有 */
+function reqPartNameHit_(date, name) {
+  try {
+    var all = PropertiesService.getScriptProperties().getProperties() || {}, pre = REQ_PART_PREFIX_ + normCellDate(date) + '_', print = reqPartPrint_(name);
+    var hit = Object.keys(all).some(function (k) {
+      if (k.indexOf(pre) !== 0) return false;
+      try { return (JSON.parse(all[k]) || {}).lv === print; } catch (e) { return false; }
+    });
+    return hit ? 'part' : '';
+  } catch (e) { console.log('部分失敗記號讀不到：' + e); return ''; }
+}
+/** 一般核定寫入前：送入的人日、以及實際會被改寫的假別列（replaceLeaveRows 照姓名刪了重寫）——算給誰的那個人日、
+ *  或同一天任何記號保住的就是這個姓名——有記號就不寫。沒有任何記號時只讀一次總記號、不多讀分頁。回 ''＝可以，其他＝原因 */
+function reqPartApproveBlocked_(ss, date, emp, name, leaves) {
+  var memo = {}, own = reqPartBlocked_(date, emp, memo);
+  if (own || !memo.any) return own;
+  var nm = String(name || '').trim();
+  if (!leaves.length && !leaveRowsOf(ss, date, nm).length) return '';      // 沒有假別要刪、要寫＝碰不到別人的
+  var owner = reqLeaveOwnerId_(ss, nm);
+  if (owner !== null && owner !== String(emp)) { var other = reqPartBlocked_(date, owner, memo); if (other) return other; }
+  return reqPartNameHit_(date, nm);
+}
+/** days＝[{date, emp, name?}]；name＝這人那天假別列所屬的姓名（只存指紋）。from＝入口名。寫不進去只記 log，不蓋掉原本要回的部分失敗 */
+function reqPartMark_(days, from) {
+  try {
+    var ps = PropertiesService.getScriptProperties(), at = nowTaipeiIso();
+    ps.setProperty(REQ_PART_ANY_, '1');      // 總記號先寫：中途斷掉也不會出現「有記號、但總記號說沒有」
+    days.forEach(function (d) {
+      var val = { at: at, from: String(from || '') };
+      try { if (String(d.name || '').trim()) val.lv = reqPartPrint_(d.name); } catch (e0) { console.log('部分失敗記號的姓名指紋算不出來：' + e0); }      // 算不出來也要記到人日
+      try { ps.setProperty(reqPartKey_(d.date, d.emp), JSON.stringify(val)); }
+      catch (e1) { console.log('部分失敗記號寫不進去 ' + reqPartKey_(d.date, d.emp) + '：' + e1); }
+    });
+  } catch (e) { console.log('部分失敗記號寫不進去：' + e); }
+}
+/** 現有的記號（掃全部屬性：只有清單、清除、或總記號存在時的批次撤銷會叫）。總記號以外、開頭是 REVPART_ 的每一個屬性都列，
+ *  所以「清單是空的」＝真的沒有個別記號。prop＝屬性的原始鍵；解不開的鍵照原樣列（key＝原始鍵、日期與工號空白）。 */
+function reqPartList_() {
+  var all = PropertiesService.getScriptProperties().getProperties() || {};
+  return Object.keys(all).sort().reduce(function (out, k) {
+    if (k === REQ_PART_ANY_ || k.indexOf(REQ_PART_PREFIX_) !== 0) return out;
+    var m = /^(\d{4}-\d\d-\d\d)_((?:[0-9a-f]{4})*)$/.exec(k.slice(REQ_PART_PREFIX_.length));
+    var date = m ? m[1] : '', emp = m ? reqPartDec_(m[2]) : '';
+    var v = {};
+    try { v = JSON.parse(all[k]) || {}; } catch (e) {}
+    out.push({ key: m ? date + '|' + emp : k, date: date, emp_id: emp, prop: k, at: String(v.at || ''), from: String(v.from || '') });
+    return out;
+  }, []);
+}
+/** {action:'revoke_partial_list', admin_key} → {ok, items:[{key, date, emp_id, prop, at, from}]}（只讀） */
+function handleRevokePartialList_(body) {
+  if (!body.admin_key || !checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  return { ok: true, items: reqPartList_() };
+}
+/** {action:'revoke_partial_clear', admin_key, keys:['日期|工號' 或原始鍵 prop,…]} → {ok, cleared, not_found, remaining}。先把原表與留底對齊再清：清掉後重送就會照做。 */
+function handleRevokePartialClear_(body) {
+  if (!body.admin_key || !checkAdmin(body)) return { ok: false, error: 'unauthorized' };
+  var keys = Array.isArray(body.keys) ? body.keys.map(String) : [];
+  if (!keys.length) return { ok: false, error: 'no_keys', message: '要帶 keys（先用 revoke_partial_list 看清單）' };
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return { ok: false, error: 'busy' };
+  try {
+    var ps = PropertiesService.getScriptProperties(), left = reqPartList_(), cleared = [], notFound = [];
+    keys.forEach(function (k) {
+      var hit = left.filter(function (x) { return x.key === k || x.prop === k; });
+      if (!hit.length) { notFound.push(k); return; }
+      hit.forEach(function (x) { ps.deleteProperty(x.prop); });
+      left = left.filter(function (x) { return hit.indexOf(x) < 0; });
+      cleared.push(k);
+    });
+    var remaining = left.length;
+    if (!remaining) ps.deleteProperty(REQ_PART_ANY_);
+    return { ok: true, cleared: cleared, not_found: notFound, remaining: remaining };
+  } finally { lock.releaseLock(); }
+}
+/** 照 plans 搬列；drop[] 可各自帶 extraVals（沒帶用 plan 的）。drop 要由上往下排（刪的時候由下往上）。
+ *  drop[].day＝{date, emp}、from＝入口名：只做一部分時記部分失敗記號用。
+ *  會丟值＝一格都不寫就丟例外（err.userMessage＝給主管看的話）。
+ *  中途失敗＝倒回後照舊丟出原例外；有原列不在原表又補不回來＝那一列的留底保留，改丟 revokeCode='revoke_partial'。
+ *  呼叫端一律拿著指令碼鎖（撤銷曠職見 Code.gs handleMgrApprove）：倒回時「開始前最後一列之後的列」才都是本次寫的。 */
+function reqMoveApply_(ss, plans, from) {
+  var made = [], removed = [];      // made＝寫過留底的分頁；removed＝動手刪過原列的分頁
   if (!plans.some(function (p) { return p && p.drop.length; })) return plans.map(function () { return 0; });   // 沒有要搬的＝什麼都不寫（同以前）
+  var loss = reqMoveLossMsg_(plans);      // 要在任何寫入之前：兩張表（核定、假別）都看過才開始
+  if (loss) { var lossErr = new Error(loss); lossErr.userMessage = loss; throw lossErr; }
   try {
     plans.forEach(function (p) {
       if (!p || !p.drop.length) return;
-      // 表頭只在「這次新建分頁」時寫（跟以前一樣；已存在的分頁不論空不空都不補表頭，2026-11-26 獨立審查第 3 項）。
-      //   倒回：這次新建的分頁整張刪掉（不留原本不存在的空分頁）；原本就在的分頁只刪這次追加的列
-      var bak = ss.getSheetByName(p.bakName), base = 0;
+      // 倒回：這次新建的分頁整張刪掉（不留原本不存在的空分頁）；原本就在的分頁只刪這次追加的列（表頭留著，本來完全空白的分頁
+      //   補好的第 1 列也留著：無害，快速通道可能已經看到，收回反而變成少欄）
+      var bak = ss.getSheetByName(p.bakName), m = { p: p, bak: bak, floor: 1, isNew: !bak };      // floor＝這一列（含）以上不刪
       if (!bak) {
-        bak = ss.insertSheet(p.bakName);
-        undo.push(function () { if (typeof ss.deleteSheet === 'function') ss.deleteSheet(bak); else for (var r = bak.getLastRow(); r > 0; r--) bak.deleteRow(r); });
+        m.bak = bak = ss.insertSheet(p.bakName);
+        made.push(m);
         bak.appendRow(p.head.concat(p.extraHead));
       } else {
-        base = bak.getLastRow();
-        undo.push(function () { for (var r = bak.getLastRow(); r > base; r--) bak.deleteRow(r); });
+        m.floor = Math.max(bak.getLastRow(), 1);
+        made.push(m);
       }
-      p.drop.forEach(function (d) { bak.appendRow(d.vals.concat(p.extraVals)); });
+      var heads = reqBakHeads_(bak, p.head.map(function (h) { return h === null || h === undefined ? '' : String(h); }).concat(p.extraHead));
+      p.drop.forEach(function (d) { bak.appendRow(reqBakRow_(heads, p.head, d.vals, p.extraHead, d.extraVals || p.extraVals)); });
     });
     SpreadsheetApp.flush();
     plans.forEach(function (p) {
       if (!p || !p.drop.length) return;
-      var gone = [];
-      undo.push(function () { for (var i = gone.length - 1; i >= 0; i--) p.sh.appendRow(gone[i]); });   // 刪的時候由下往上，補回時倒過來＝原本的先後
-      for (var j = p.drop.length - 1; j >= 0; j--) { p.sh.deleteRow(p.drop[j].row); gone.push(p.drop[j].vals); }
+      var x = { p: p, gone: [], lost: Object.create(null) };      // gone＝確定刪掉的、lost＝原表沒有它的（都記 drop 的索引）
+      removed.push(x);
+      for (var j = p.drop.length - 1; j >= 0; j--) {
+        try { p.sh.deleteRow(p.drop[j].row); }
+        catch (eDel) { if (!reqRowStill_(p, p.drop[j], p.drop.slice(0, j + 1))) x.lost[j] = true; throw eDel; }
+        x.gone.push(j);
+      }
     });
     SpreadsheetApp.flush();
   } catch (e) {
-    for (var u = undo.length - 1; u >= 0; u--) { try { undo[u](); } catch (e2) { console.log('打回倒回失敗：' + e2); } }
-    try { SpreadsheetApp.flush(); } catch (e3) {}
-    throw e;
+    // 先把確定刪掉的原列補回（刪的時候由下往上，補回時倒過來＝原本的先後），再收本次寫的留底；補不回的那幾列留底不收
+    removed.forEach(function (x) {
+      for (var i = x.gone.length - 1; i >= 0; i--) {
+        try { x.p.sh.appendRow(x.p.drop[x.gone[i]].vals); } catch (e1) { x.lost[x.gone[i]] = true; console.log('打回倒回失敗（原列沒補回）：' + e1); }
+      }
+    });
+    try { SpreadsheetApp.flush(); }
+    catch (e3) { removed.forEach(function (x) { x.gone.forEach(function (j) { x.lost[j] = true; }); }); }
+    // 有留底要保留＝只做了一部分：先記記號再收拾（收拾途中被 Google 中斷也已經擋住重送）
+    var lostDays = [];
+    removed.forEach(function (x) { Object.keys(x.lost).forEach(function (j) { var d = x.p.drop[j].day; if (d) lostDays.push(d); }); });
+    if (lostDays.length) reqPartMark_(lostDays, from);
+    var nLost = 0;
+    for (var u = made.length - 1; u >= 0; u--) {
+      try {
+        var w = made[u], keep = Object.create(null), n = 0;
+        removed.forEach(function (x) { if (x.p === w.p) keep = x.lost; });
+        n = Object.keys(keep).length;
+        nLost += n;
+        if (w.isNew && !n && typeof ss.deleteSheet === 'function') { ss.deleteSheet(w.bak); continue; }
+        var floor = w.isNew && !n ? 0 : w.floor;
+        for (var r = w.bak.getLastRow(); r > floor; r--) {
+          if (keep[r - w.floor - 1]) continue;      // 本次寫的第 k 列（floor 之後）＝ drop[k]
+          try { w.bak.deleteRow(r); } catch (e4) { console.log('打回倒回失敗（留底沒收掉）：' + e4); }
+        }
+      } catch (e2) { console.log('打回倒回失敗：' + e2); }
+    }
+    try { SpreadsheetApp.flush(); } catch (e5) {}
+    if (!nLost) throw e;
+    console.log('打回只做了一部分，保留留底 ' + nLost + ' 列：' + e);
+    var part = new Error(REQ_MOVE_PARTIAL_MSG_);
+    part.userMessage = REQ_MOVE_PARTIAL_MSG_; part.revokeCode = 'revoke_partial';
+    throw part;
   }
   return plans.map(function (p) { return p ? p.drop.length : 0; });
 }
@@ -2317,9 +2534,15 @@ function reqRevokeFinal_(ss, emp, name, date, why, opt) {
     var im = h.indexOf('mirror_src');      // 總部從央廚抄來的假別登記（Mirror.gs 加 mirror_src）跟鏡像核定一樣不動（2026-11-26 獨立審查第 2 項）
     return normCellDate(row[h.indexOf('日期')]) === date && String(row[h.indexOf('姓名')] || '').trim() === name && !(im >= 0 && String(row[im] || '').trim());
   }, [emp, now, why]);
-  var n = reqMoveApply_(ss, [pa, pl]);
+  // 部分失敗記號（2027-01-02）：總記號存在時（呼叫端讀過、放在 partMemo），要搬走的假別列姓名撞到同一天任何記號＝整個不搬
+  if (opt && opt.partMemo && opt.partMemo.any && pl && pl.drop.length) {
+    var hit = reqPartNameHit_(date, name);
+    if (hit) { var hitErr = new Error(reqPartMsg_(hit)); hitErr.userMessage = reqPartMsg_(hit); hitErr.revokeCode = 'revoke_partial'; throw hitErr; }
+  }
+  [pa, pl].forEach(function (p) { if (p) p.drop.forEach(function (d) { d.day = { date: date, emp: emp, name: name }; }); });
+  var n = reqMoveApply_(ss, [pa, pl], opt && opt.from);
   if (!detail) return { approved: n[0], leave: n[1] };
-  var objs = function (p) { return !p ? [] : p.drop.map(function (d) { var o = {}; p.head.forEach(function (k, c) { o[k] = d.vals[c]; }); return o; }); };
+  var objs = function (p) { return !p ? [] : p.drop.map(function (d) { var o = Object.create(null); p.head.forEach(function (k, c) { o[k] = d.vals[c]; }); return o; }); };
   var apRows = objs(pa), lvRows = objs(pl);
   // before＝被搬走的最新一筆核定摘要（第 3 題 A 的說明行用）；沒有搬到核定列＝null
   var last = null;
@@ -2389,12 +2612,19 @@ function handleFinalOrphanScan_(body) {
     if (miniBlock) return miniBlock;
     var items = finalOrphanScan_(ss, from, to), byKey = {}, done = [], skipped = [];
     items.forEach(function (it) { byKey[it.key] = it; });
+    var partMemo = {}, partNow = {};      // 部分失敗記號（2027-01-02）：總記號整批只讀一次；partNow＝這次呼叫裡才出事的
     keys.forEach(function (k) {
+      var cut = k.indexOf('|'), kDate = cut < 0 ? k : k.slice(0, cut), kEmp = cut < 0 ? '' : k.slice(cut + 1);      // 只拆第一個 |，工號整段保留
       var it = byKey[k];
+      // 清單裡可能已經沒有這一天（列搬走了），所以先看記號；清單裡有、但日期認不得的也擋
+      var pw = partNow[k] ? 'part' : it && reqPartDateBad_(it.date) ? 'date' : reqPartDateBad_(kDate) ? '' : reqPartBlocked_(kDate, kEmp, partMemo);
+      if (pw) { skipped.push({ key: k, reason: reqPartMsg_(pw), error: 'revoke_partial' }); return; }
       if (!it || /^\?/.test(it.emp_id)) { skipped.push({ key: k, reason: it ? '姓名對不到名冊' : '不在這次清單裡（可能已經處理過）' }); return; }
       var payLock = reqPayLock_(it.date, false, ss);   // 薪資鎖月後不可以再動（2026-11-15）：鎖定月的人日略過，要清先到薪資頁解鎖
       if (payLock) { skipped.push({ key: k, reason: payLock.message, error: payLock.error }); return; }
-      var r = reqRevokeFinal_(ss, it.emp_id, it.name, it.date, '舊資料清理（' + it.probs.join('、') + '）');
+      var r;
+      try { r = reqRevokeFinal_(ss, it.emp_id, it.name, it.date, '舊資料清理（' + it.probs.join('、') + '）', { from: 'final_orphan_scan', partMemo: partMemo }); }
+      catch (errO) { if (!errO || !errO.userMessage) throw errO; if (errO.revokeCode) { partNow[k] = true; partMemo.any = true; } skipped.push({ key: k, reason: errO.userMessage, error: errO.revokeCode || 'revoke_failed' }); return; }      // 會丟值的那一天略過、其他照做
       done.push({ key: k, moved: r });
     });
     return { ok: true, apply: true, from: from, to: to, done: done, skipped: skipped };
@@ -2425,6 +2655,8 @@ function handleMgrReqDecideBatch_(body, viaAuth) {
     var reopenOn = null, reopenMemo = { reqs: Object.keys(byId).map(function (k) { return byId[k]; }) }, dayOkItems = [], oks = [];   // 補單核准後打回（2026-11-26）；okIds＝這一批已核准的（申請列是批次開頭讀的）
     var upc = reqMgrActing_(mgr, body) ? null : reqUpperCache_(ss);
     var blind = reqKeyBlind_(mgr, ss);   // 這把鑰匙對不到名冊上的人：加班、請假、出差不給核（2026-11-15）
+    var partMemo = {}, partNow = {};      // 部分失敗記號（2027-01-02）：總記號整批只讀一次；partNow＝這一批裡才出事的人日
+    var partKey = function (r) { return String(r.date || '').slice(0, 10) + '|' + String(r.emp_id); };
     ids.forEach(function (id) {
       var r = byId[id];
       if (!sh || !r) { skipped.push({ id: id, reason: '找不到這筆申請' }); return; }
@@ -2436,6 +2668,8 @@ function handleMgrReqDecideBatch_(body, viaAuth) {
       var why = (upc && !r.proxy_by) ? reqUpperWhy_(r.emp_id, ss, upc) : '';
       if (why) { skipped.push({ id: id, reason: why === 'mgr' ? '值班主管本人的申請，送上層審核' : '支援同仁的申請，由原單位主管審核' }); return; }
       if (blind && !r.proxy_by && !reqIsMiss_(r)) { skipped.push({ id: id, reason: '這把主管鑰匙對不到名冊上的人，請在管理系統審核' }); return; }
+      var pw = reqPartBlocked_(r.date, r.emp_id, partMemo);
+      if (pw) { skipped.push({ id: id, reason: reqPartMsg_(pw), error: 'revoke_partial' }); return; }
       if (reqNeedsProof_(r)) { skipped.push({ id: id, reason: r.leave_type + '還沒附證明' }); return; }
       if (reqIsAnnual_(r)) {   // 1113 紅燈 d3：同一人只查一次
         var ek = String(r.emp_id);
@@ -2471,15 +2705,21 @@ function handleMgrReqDecideBatch_(body, viaAuth) {
         if (latest) g.act = g.items.every(function (it) { return reqDayCovers_(ss, it.r, latest, memoG, reqReopenCtx_(body, mgr, it.r)); }) ? 'covered' : 'reopen';
         else g.act = rows.some(function (x) { return normCellDate(x.date) === date && String(x.emp_id) === emp; }) ? 'old_warn' : 'none';
         judgedG = true;
-        if (g.act === 'reopen') g.revoked = reqReopenDay_(ss, first, actor, g.items.map(function (it) { return it.r; }));
+        if (g.act === 'reopen') g.revoked = reqReopenDay_(ss, first, actor, g.items.map(function (it) { return it.r; }), partMemo);
       } catch (errB) {
         console.log('mgr_req_decide_batch 打回核定失敗：' + errB);
-        g.items.forEach(function (it) { failIds[it.id] = true; skipped.push({ id: it.id, reason: judgedG ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_ }); });
+        if (errB.revokeCode) { partNow[k] = true; partMemo.any = true; }      // 同人日不在打回組裡的單（忘打卡）也不核准；剛留下記號，後面的同名者要比指紋
+        g.items.forEach(function (it) {
+          var sk = { id: it.id, reason: errB.userMessage || (judgedG ? REQ_REOPEN_FAIL_MSG_ : REQ_REOPEN_READ_MSG_) };
+          if (errB.revokeCode) sk.error = errB.revokeCode;      // 只搬了一部分才帶錯誤碼
+          failIds[it.id] = true; skipped.push(sk);
+        });
       }
     });
     oks.forEach(function (it) {
       var id = it.id, r = it.r;
       if (failIds[id]) return;
+      if (partNow[partKey(r)]) { skipped.push({ id: id, reason: REQ_PART_BLOCK_MSG_, error: 'revoke_partial' }); return; }
       reqSetCells_(sh, r.__rowIndex, { status: 'approved', decided_at: now, decided_by: actor, reject_reason: '' });
       done.push(id);
       if (it.g) {
@@ -4314,7 +4554,23 @@ function bindRevokeRun_(from, to, cand, apply) {
     var miniBlock = reqRevokeMiniBlock_();   // 2026-11-21：店切 mini 後不套用（見 reqRevokeMiniBlock_）
     if (miniBlock) return miniBlock;
     var scan = bindRevokeScan_(ss, from, to, cand);   // 鎖內重算，避免剛好有人重送核定
+    // 部分失敗記號（2027-01-02）：有記號的人日不搬。列可能已經搬走、掃不到，所以照範圍（ft8＝候選）列記號，回應標明
+    var partial = [];
+    if (reqPartRead_(REQ_PART_ANY_)) {
+      try { partial = reqPartList_().filter(function (m) { return cand ? !!cand[m.key] : m.date >= from && m.date <= to; }); }
+      catch (eL) { console.log('部分失敗記號讀不到：' + eL); }
+    }
+    var odd = scan.items.filter(function (it) { return reqPartDateBad_(it.date); });      // 日期認不得的也不搬
+    partial = partial.concat(odd.map(function (it) { return { key: it.date + '|' + it.emp_id, date: it.date, emp_id: it.emp_id, why: 'date' }; }));
+    var partOut = null;
+    if (partial.length) {
+      var partKeys = {};
+      partial.forEach(function (m) { partKeys[m.key] = true; });
+      scan.items = scan.items.filter(function (it) { return !partKeys[it.date + '|' + it.emp_id]; });
+      partOut = { partial: partial.map(function (m) { return { date: m.date, emp_id: m.emp_id, error: 'revoke_partial', message: reqPartMsg_(m.why) }; }) };
+    }
     var lockedItems = scan.items.filter(isLocked);
+    if (partOut && scan.items.length === lockedItems.length) return Object.assign(reqPartRes_(partial[0].why), partOut);      // 沒有別筆可搬＝整個回部分失敗
     if (lockedItems.length) {
       scan.items = scan.items.filter(function (it) { return !isLocked(it); });
       var lockedOut = { pay_locked: lockedItems.map(function (it) { return { date: it.date, emp_id: it.emp_id, name: it.name }; }), message: payLockedMgrMsg_(lockedItems[0].date) };
@@ -4327,20 +4583,22 @@ function bindRevokeRun_(from, to, cand, apply) {
     var vals = sh.getDataRange().getValues(), head = vals[0];
     var iDate = head.indexOf('date'), iEmp = head.indexOf('emp_id');
     if (iDate < 0 || iEmp < 0) return { ok: false, error: 'bad_sheet' };
-    var bak = ss.getSheetByName(BIND_REVOKE_SHEET_);
-    if (!bak) { bak = ss.insertSheet(BIND_REVOKE_SHEET_); bak.appendRow(head.concat(['revoked_at', 'revoke_reason'])); }
-    var now = nowTaipeiIso(), drop = [];
-    for (var i = vals.length - 1; i >= 1; i--) {
+    var now = nowTaipeiIso(), drop = [], ownsName = Object.create(null);
+    var owned = function (it) {      // 記號要存的姓名（只存指紋）：這人是那個姓名假別列的歸屬人才帶
+      var nm = String(it.name || '').trim(), k = it.emp_id + '|' + nm;
+      if (!(k in ownsName)) ownsName[k] = nm && reqLeaveOwner_(ss, String(it.emp_id), nm) ? nm : '';
+      return ownsName[k];
+    };
+    for (var i = 1; i < vals.length; i++) {
       var it = hit[normCellDate(vals[i][iDate]) + '|' + String(vals[i][iEmp])];
       if (!it) continue;
       var keep = vals[i].slice(0, head.length); while (keep.length < head.length) keep.push('');   // 留底欄位對齊表頭
-      drop.push({ row: i + 1, vals: keep, reason: it.probs.join('；') });
+      drop.push({ row: i + 1, vals: keep, extraVals: [now, it.probs.join('；')], day: { date: it.date, emp: it.emp_id, name: owned(it) } });
     }
-    drop.slice().reverse().forEach(function (d) { bak.appendRow(d.vals.concat([now, d.reason])); });
-    SpreadsheetApp.flush();
-    drop.forEach(function (d) { sh.deleteRow(d.row); });   // 由下往上刪，列號不會跑掉
-    SpreadsheetApp.flush();
-    return Object.assign({ ok: true, apply: true, from: from, to: to, scanned: scan.scanned, items: scan.items, moved: drop.length }, lockedOut || {});
+    // 跟作廢、補單打回走同一條（2026-12-31）：照欄名寫留底，中途失敗整批倒回
+    try { reqMoveApply_(ss, [{ sh: sh, bakName: BIND_REVOKE_SHEET_, head: head, extraHead: ['revoked_at', 'revoke_reason'], drop: drop }], cand ? 'ft8_revoke' : 'bind_revoke'); }
+    catch (errL) { if (!errL || !errL.userMessage) throw errL; return { ok: false, error: errL.revokeCode || 'revoke_failed', message: errL.userMessage }; }
+    return Object.assign({ ok: true, apply: true, from: from, to: to, scanned: scan.scanned, items: scan.items, moved: drop.length }, lockedOut || {}, partOut || {});
   } finally { lock.releaseLock(); }
 }
 /** {action:'approve_strict_preview', admin_key, from, to}：用核定加嚴的同一支判斷試算已存在的核定，只讀不寫（班表在 Mac mini，這裡一律當查不到＝一般日）。 */

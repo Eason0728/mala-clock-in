@@ -175,10 +175,13 @@ if (baseSrc) {
   };
   for (const [tag, props] of [['A', {}], ['B', MINI]]) {
     const a = run(true, props), b = run(false, props);
-    a.out.forEach((x, i) => check('S' + tag + String(i + 1).padStart(2, '0'), (tag === 'B' ? '［mini＋金鑰］' : '') + x[0] + '：回應與屬性讀取次數逐字相同', b.out[i], x));
+    // 2027-01-02 部分失敗記號：真的會寫入的補附（這兩筆）寫入前多讀 1 次總記號，其餘逐字相同
+    const plus1 = (x) => (x[0] === '補證明（本人）' || x[0] === '再補一張' ? [x[0], x[1], x[2] + 1] : x);
+    a.out.forEach((x, i) => check('S' + tag + String(i + 1).padStart(2, '0'), (tag === 'B' ? '［mini＋金鑰］' : '') + x[0] + '：回應相同、屬性讀取次數相同（成功補附多 1 次總記號）', b.out[i], plus1(x)));
     check('S' + tag + '90', '試算表最後內容相同（全部分頁）', b.sheets, a.sheets);
     check('S' + tag + '91', '暫存區鍵相同（沒帶簽名＝不留 dwb: 記號）', b.cacheKeys, a.cacheKeys);
-    check('S' + tag + '92', '屬性讀取總次數相同', b.reads, a.reads);
+    // 2027-01-02 部分失敗記號：本人取消、補附寫入前各多讀 1 次總記號 REVPART_ANY（語料裡成功取消 1 次、成功補附 2 次）
+    check('S' + tag + '92', '屬性讀取總次數：只比改版前多成功取消 1 次＋成功補附 2 次', b.reads, a.reads + 3);
     check('S' + tag + '93', '對照組有效：語料裡有成功補附、也有被規則擋', [a.out.some((x) => x[0] === '補證明（本人）' && x[1].ok === true), a.out.some((x) => x[1].error === 'not_leave'), a.out.some((x) => x[1].error === 'not_pending')], [true, true, true]);
   }
 }
