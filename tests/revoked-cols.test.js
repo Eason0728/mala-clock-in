@@ -879,7 +879,7 @@ console.log('\n══ 十三、部分失敗記號的四個漏洞（2027-01-02 �
     check('fp/no-leave', '同名但這次不會動到任何假別列 → 不誤擋', [a.ok, rowsOf(m, 'E01')], [true, 1], JSON.stringify(a));
   }
 
-  /* ── 記號讀取拋錯：一律擋、回忙線，不寫 ── */
+  /* ── 記號讀取拋錯＝當成沒有記號、照常寫入、不丟例外（已知例外：屬性服務一壞不可以連核定都吞掉） ── */
   const THROWS = { all: () => true, any: (k) => k === 'REVPART_ANY', one: (k) => k !== 'REVPART_ANY' };
   /* list＝逐筆讀得到、整份列（getProperties）讀不到：從讀過記號之後才丟（之前的整份讀是別的設定用的） */
   const breakReads = (m, mode) => { const ps0 = m.sb.PropertiesService.getScriptProperties; let seen = false;
@@ -894,25 +894,29 @@ console.log('\n══ 十三、部分失敗記號的四個漏洞（2027-01-02 �
     ['補附證明', attachWorld, ATT, D],
   ];
   const ALL = partCases.map(([label, mk, act, date]) => [label, () => mk(SHAPES.less2), act, date]).concat(MORE);
+  const safe = (act, m) => { try { return act(m); } catch (e) { return { ok: false, thrown: String(e) }; } };
+  /* 跟「沒有任何記號、讀取正常」的對照組比：回應與各分頁逐格相同 */
+  const likeClean = (tag, title, mk, act, date, mode) => {
+    const ref = mk(), m = mk(), fresh = snap(m);
+    setMark(m, date, 'E01');      // 要寫的那一人日本來有記號
+    breakReads(m, mode);
+    const r0 = safe(act, ref), r = safe(act, m);
+    check(tag, title, [!r.thrown, JSON.stringify(r) === JSON.stringify(r0), snap(m) === snap(ref), snap(ref) !== fresh], [true, true, true, true], JSON.stringify([r, r0]));
+  };
   ALL.forEach(([label, mk, act, date]) => {
     Object.keys(THROWS).forEach((mode) => {
-      const m = mk(); setMark(m, date, 'E09');      // 有總記號（別人的），個別記號那次讀取才走得到
-      breakReads(m, mode);
-      const before = snap(m), r = act(m), txt = JSON.stringify(r);
-      // bind／ft8 是整份列記號（不逐筆讀），只壞逐筆讀取時照常判斷＝沒有它的記號，可以寫
+      // bind／ft8 是整份列記號（不逐筆讀），只壞逐筆讀取時照樣列得到它的記號，不屬於這一類
       if (mode === 'one' && /revoke$/.test(label)) return;
-      check('throw/' + mode + '/' + label, label + '（記號讀取拋錯：' + mode + '）→ 回忙線、不寫', [txt.indexOf('"busy"') >= 0, txt.indexOf('revoke_partial') < 0, snap(m) === before], [true, true, true], txt);
+      likeClean('throw/' + mode + '/' + label, label + '（記號讀取拋錯：' + mode + '）→ 照常寫入、不丟例外', mk, act, date, mode);
     });
   });
   partCases.filter(([label]) => /revoke$/.test(label)).forEach(([label, mk, act, date]) => {
-    const m = mk(SHAPES.less2); setMark(m, date, 'E09'); breakReads(m, 'list');
-    const before = snap(m), r = act(m);
-    check('throw/list/' + label, label + '（記號清單讀取拋錯）→ 回忙線、不寫', [r.error, snap(m) === before], ['busy', true], JSON.stringify(r));
+    likeClean('throw/list/' + label, label + '（記號清單讀取拋錯）→ 照常寫入、不丟例外', () => mk(SHAPES.less2), act, date, 'list');
   });
   {
     const { m } = failVoid(); addPerson(m, 'E03', '測試乙'); breakReads(m, 'list');
-    const before = snap(m), r = approve(m, 'E03', [{ type: '事假', hours: 4 }]);
-    check('throw/list/name', '同名指紋要列記號時拋錯 → 回忙線、不寫', [r.error, snap(m) === before], ['busy', true], JSON.stringify(r));
+    const r = approve(m, 'E03', [{ type: '事假', hours: 4 }]);
+    check('throw/list/name', '同名指紋要列記號時拋錯 → 照常核定、不丟例外', [r.ok, r.thrown, lv(m)], [true, undefined, [[D, '測試乙', '事假', 4]]], JSON.stringify(r));
   }
   {
     const m = world(), keep = m.sb.PropertiesService;

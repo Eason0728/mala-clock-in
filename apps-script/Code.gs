@@ -4332,7 +4332,7 @@ function recheckPendingApprovalStatuses() {
       if (r.newStatusText === statusText) return; // 還是沒打卡，維持原樣，下次再檢查
       const partWhy = typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';
       if (partWhy) {
-        partSkipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText, reason: reqPartMsg_(partWhy), error: reqPartCode_(partWhy) });
+        partSkipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText, reason: reqPartMsg_(partWhy), error: 'revoke_partial' });
         console.log('系統重算略過（部分失敗記號）：' + date + ' ' + empId + ' ' + partWhy);
         return;
       }
@@ -4459,7 +4459,7 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
       const partWhy = apply === true && typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';
       if (partWhy) {
         skipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,
-                       reason: reqPartMsg_(partWhy), error: reqPartCode_(partWhy) });
+                       reason: reqPartMsg_(partWhy), error: 'revoke_partial' });
         return;
       }
       hits.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,

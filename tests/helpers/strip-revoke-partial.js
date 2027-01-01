@@ -11,11 +11,11 @@ const HUNKS = [
   [", KZ_REVOKE_WHY_ + '（' + actor + '）', { from: 'mgr_approve_kz_revoke' });\n", ", KZ_REVOKE_WHY_ + '（' + actor + '）');\n"],
   // 系統重算（recheckPendingApprovalStatuses）與少刷回填（backfillMissingPunchGroups）遇記號略過
   ["  const partMemo = {}, partSkipped = [];   // 部分失敗記號（2027-01-02）：有記號的人日不追加列；總記號整趟只讀一次\n", ""],
-  ["      const partWhy = typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';\n      if (partWhy) {\n        partSkipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText, reason: reqPartMsg_(partWhy), error: reqPartCode_(partWhy) });\n        console.log('系統重算略過（部分失敗記號）：' + date + ' ' + empId + ' ' + partWhy);\n        return;\n      }\n", ""],
+  ["      const partWhy = typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';\n      if (partWhy) {\n        partSkipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText, reason: reqPartMsg_(partWhy), error: 'revoke_partial' });\n        console.log('系統重算略過（部分失敗記號）：' + date + ' ' + empId + ' ' + partWhy);\n        return;\n      }\n", ""],
   ["  if (partSkipped.length) out.skipped = partSkipped;\n", ""],
   ["  if (result.skipped) out.skipped = result.skipped;   // 部分失敗記號略過的人日（有才帶）\n", ""],
   ["  const partMemo = {};   // 部分失敗記號（2027-01-02）：套用時總記號整趟只讀一次\n", ""],
-  ["      const partWhy = apply === true && typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';\n      if (partWhy) {\n        skipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,\n                       reason: reqPartMsg_(partWhy), error: reqPartCode_(partWhy) });\n        return;\n      }\n", ""],
+  ["      const partWhy = apply === true && typeof reqPartBlocked_ === 'function' ? reqPartBlocked_(date, empId, partMemo) : '';\n      if (partWhy) {\n        skipped.push({ date: date, emp_id: empId, name: r.name, from: statusText, to: r.newStatusText,\n                       reason: reqPartMsg_(partWhy), error: 'revoke_partial' });\n        return;\n      }\n", ""],
 ];
 const LOCK = [
   ["  // A1：正本旗標的核定一定拿鎖（防重複的查記號＋寫＋放記號要同一把）。撤銷認定曠職也一定拿鎖（2027-01-02，REQ_PEND_BLOCK=off 時也是）：\n  // 它會搬列到留底，中途失敗的倒回（Requests.gs reqMoveApply_）要靠鎖保證不會收掉別人剛搬過去的列。\n  const pendLock = pendOn || verLock || mSeq || kzRevoke ? LockService.getScriptLock() : null;\n",
