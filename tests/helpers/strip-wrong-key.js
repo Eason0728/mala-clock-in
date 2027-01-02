@@ -5,11 +5,11 @@ const die = (a) => { throw new Error('改動前的版本做不出來：' + a.sli
 const cut = (s, a, b) => { const i = s.indexOf(a), j = s.indexOf(b, i); if (i < 0 || j < 0 || s.indexOf(a, i + 1) >= 0) die(a); return s.slice(0, i) + s.slice(j); };
 const swap = (s, a, b) => { if (s.split(a).length !== 2) die(a); return s.replace(a, () => b); };
 function requests(s) {
-  s = swap(s, "type, bk) { var c = { ts:", "type) { out.push({ ts:");
-  s = swap(s, "status: 'ok', __virtual: true }; if (bk) c.__bk = bk; out.push(c); };", "status: 'ok', __virtual: true }); };");
-  s = swap(s, "card(d, en, 'out', r); card(reqMin_(st) < reqMin_(en) ? reqNextDate_(d) : d, st, 'in', r); }      // 帶著是哪張單：回來時按錯成下班（reqWrongKeyHits_）要看\n", "card(d, en, 'out'); card(reqMin_(st) < reqMin_(en) ? reqNextDate_(d) : d, st, 'in'); }\n");
-  s = swap(s, "e.__virtual === true, bk: e.__bk || null,", "e.__virtual === true,");
-  s = cut(s, "  var wk = reqWrongKeyApply_(counted);", "  var segs = [], openIns = []");
+  s = swap(s, "  var row = null, card = function (d, hm, type) {", "  var card = function (d, hm, type) {");
+  s = swap(s, "status: 'ok', __virtual: true, __row: row }); };      // __row：哪張單補的（reqWrongKeyApply_ 要看）\n", "status: 'ok', __virtual: true }); };\n");
+  s = swap(s, "mt = String(r.miss_type || '');\n    row = r;\n", "mt = String(r.miss_type || '');\n");
+  s = swap(s, "e.__virtual === true, row: e.__row || null,", "e.__virtual === true,");
+  s = cut(s, "  var wk = reqWrongKeyApply_(counted, events, empId);", "  var segs = [], openIns = []");
   s = swap(s, "mineOuts.indexOf(p) >= 0\n        || wk.hits.some(function (h) { return (h.wrongCard === p || h.nextCard === p) && h.date === date; }))) show.push(p);", "mineOuts.indexOf(p) >= 0)) show.push(p);");
   s = cut(s, "/* ── 休息回來時「上班」按錯成「下班」（2027-01-02）──", "/* ── 同仁：身分 ── */");
   s = cut(s, "        if (bk0.error) {\n          // 回來時「上班」按錯", "      if (diff === 0 && (bk.next");
@@ -21,9 +21,27 @@ function requests(s) {
   s = swap(s, "r.status !== 'approved' || used.indexOf(r) >= 0) return;", "r.status !== 'approved') return;");
   s = swap(s, "tripCut = false, cardSegs = segs || [];", "tripCut = false;");
   s = cut(s, "    // 休息回來時按錯成下班（2027-01-02）：那張卡已核准的休息單", "    // 出差單蓋住卡差（2026-12-07 主管）：差距");
+  s = swap(s, "var y = { in: x.in, out: x.out, inMs: x.inMs, outMs: x.outMs }; if (x.wk_ok === true) y.wk_ok = true; return y; });", "return { in: x.in, out: x.out, inMs: x.inMs, outMs: x.outMs }; });");
+  const seg = "punchDay.segments.map(function (x) { return reqSegMs_(x, date); }) : [];";
+  if (s.split(seg).length !== 3) die(seg);      // 看板與單日檢查各一處
+  s = s.split(seg).join("punchDay.segments.map(function (x) {\n        return { inMs: x.in ? reqHmMs_(date, x.in) : null, outMs: x.out ? reqHmMs_(x.cross ? addDaysStr(date, 1) : date, x.out) : null };\n      }) : [];");
   return swap(s, "reqCardDiffs_(periods, cardSegs, reqLateGiven_(opt.late_min), tcPos, tcDay)", "reqCardDiffs_(periods, segs || [], reqLateGiven_(opt.late_min), tcPos, tcDay)");
 }
 function code(s) {
+  // 打卡段上的標記 wk_ok（wrongKeyMark_）與帶標記的換單位
+  s = swap(s, "  wrongKeyMark_(segments, paired, evs, dateStr);\n", "");
+  s = cut(s, "/**\n * 「休息回來時上班按錯成下班」（2027-01-02", "/**\n * 判斷某天參考時數是否該留白（A3：");
+  s = swap(s, "return wrongKeyKeep_({ in: s.in, out: s.out, inMs:", "return { in: s.in, out: s.out, inMs:");
+  s = swap(s, "hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null }, s);", "hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null };");
+  ["      ", "    "].forEach((p) => {
+    s = swap(s, "\n" + p + "return wrongKeyKeep_({\n", "\n" + p + "return {\n");
+    s = swap(s, "\n" + p + "}, s);\n", "\n" + p + "};\n");
+  });
+  // 申請表讀取失敗＝跳過並記筆數
+  s = cut(s, "  let reqReadFailed = 0;", "  dates.forEach(function (date) {\n    const dayMap = approvedMap[date];\n    if (!dayMap) return;\n    // 薪資鎖月後不可以再動（2026-11-15）：系統重算");
+  s = swap(s, "      if (r.skip === 'req_read_failed') reqReadFailed++;\n", "");
+  s = cut(s, "  if (reqReadFailed) out.req_read_failed", "  return out;\n}\n\n// 一次性回填的最大天數區間");
+  s = cut(s, "      if (r.skip === 'req_read_failed') skipped.push(", "      if (r.skip) return;\n      if (r.manual_late) {");
   s = cut(s, "      // 休息回來時按錯成下班、休息單已核准（2027-01-02", "      let st = computeApprovalStatus(periods, typeof reqWrongKeyStatusSegs_");
   s = swap(s, "computeApprovalStatus(periods, typeof reqWrongKeyStatusSegs_ === 'function' ? reqWrongKeyStatusSegs_(stSegs, reqRowsAll, body.emp_id, date, periods) : stSegs,", "computeApprovalStatus(periods, ll ? llSegsMs : punchWithMs,");
   s = cut(s, "  // 休息回來時按錯成下班（2027-01-02）：跟核定當下同一支判斷", "  // 名冊的名字優先（有人改過名時");

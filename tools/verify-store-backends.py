@@ -57,6 +57,8 @@ EXACT = {
     # 2027-01-02 休息回來時上班按錯成下班：只換 Requests.js 漏換 程式碼.js＝按錯的卡晚於第二段開始時誤寫「早退N分」、會扣薪 → 兩個檔一定要同一批換
     '休息回來按錯成下班：核定狀態不誤寫早退': "typeof reqWrongKeyStatusSegs_ === 'function' ? reqWrongKeyStatusSegs_(stSegs, reqRowsAll, body.emp_id, date, periods) : stSegs,",
     '休息回來按錯成下班：每天重算同一個判斷': 'const casArgs = [periods, wkFix(punchWithMs),',
+    '休息回來按錯成下班：打卡段標記（Requests.js 只認這個，漏換程式碼.js＝整條不啟用）': "lone.forEach(function (s) {\n    if (!wait.some(function (e) { return hm16(e) <= at(s)",
+    '休息回來按錯成下班：申請表讀不到就不改狀態': "return { skip: 'req_read_failed' };",
     '出差在假別白名單':                      "'出差'",
     '名冊有 shift_in／shift_out':            "'shift_in', 'shift_out'",
     '名冊有 created_at／created_by':         "'created_at', 'created_by'",
@@ -89,6 +91,8 @@ EXACT = {
 # 各店 Requests.js 必須有的精確片段（2026-11-26 驗收第 4 項：只換 程式碼.js、漏換 Requests.js 時，上午整段沒到改算遲到會靜默不啟用）
 REQ_EXACT = {
     '休息回來按錯成下班：共用判斷（2027-01-02）': 'function reqWrongKeyHits_(cards, breaks) {',
+    '休息回來按錯成下班：回來要在當天、休息滿 30 分': 'var fits = e < d0 + D && e - s - inBand(s, e, x.d) >= REQ_STRICT_DIFF_MIN * M;',
+    '休息回來按錯成下班：只認打卡端的標記': 'n.virtual || n.ok !== true ||',
     '休息回來按錯成下班：之後又補按到上班就照舊（⑥）': "return c.type === 'in' && !c.virtual && c.t < d0 + D; })) continue;      // ⑥",
     '休息回來按錯成下班：核定狀態用的打卡段':  'function reqWrongKeyStatusSegs_(segs, rows, empId, date, periods) {',
     '上午整段沒到改算遲到：生效日常數':       "var REQ_LATE_LEAD_FROM_ = '2026-11-01';",

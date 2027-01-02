@@ -68,7 +68,7 @@ for (const st of ['pending', 'approved']) {
 }
 {
   const m = world(WRONG()); inn(m); const r = brk(m);
-  const seg = (rows) => m.sb.reqSegsWithMiss_([{ inMs: T(D + 'T10:00:00'), outMs: T(D + 'T17:59:00') }, { inMs: null, outMs: T(D + 'T22:02:00') }], rows, D).map((x) => [x.inMs, x.outMs].map((t) => (t == null ? '？' : m.sb.reqOtPunchHm_(t))).join('–')).join('、');
+  const seg = (rows) => m.sb.reqSegsWithMiss_([{ inMs: T(D + 'T10:00:00'), outMs: T(D + 'T17:59:00') }, { inMs: null, outMs: T(D + 'T22:02:00'), wk_ok: true }], rows, D).map((x) => [x.inMs, x.outMs].map((t) => (t == null ? '？' : m.sb.reqOtPunchHm_(t))).join('–')).join('、');
   const a = { kind: 'miss', miss_type: 'in', start: '18:00', end: '', status: 'approved' }, b = { kind: 'miss', miss_type: 'break', start: '18:00', end: '14:30', status: 'approved' };
   check('B06', '核定用的打卡段：單子的先後順序不影響', [seg([b]), seg([a, b]), seg([b, a]), seg([a])], ['10:00–14:30、18:00–22:02', '10:00–14:30、18:00–22:02', '10:00–14:30、18:00–22:02', '10:00–17:59、18:00–22:02']);
   check('B07', '取消上班那張，休息那張自己就補得齊', (() => { m.advance(1000); const id = m.sb.reqRows_(m.self)[0].id; const c = m.sb.handleReqCancel_({ id_token: 'TOK_U1', id }); return [res(c), info(m).spans]; })(), ['ok', '10:00–14:30、18:00–22:02']);
@@ -124,19 +124,15 @@ no('E11', '後面那張下班卡是隔天早上 07:00（算隔天的）→ 擋',
 no('E12', '中間那張卡在別人身上 → 不算', [[D + 'T10:00:00', 'E01', 'in'], [D + 'T17:59:00', 'E01', 'out'], [D + 'T22:02:00', 'E02', 'out']], '14:30', '18:00', 'bad_time｜休息時間要在 10:00 上班到 17:59 下班之間');
 no('E13', '休息整段在班裡（一直打到 22:02）→ 照舊收', cards('10:00 in', '22:02 out'), '14:30', '18:00', 'ok');
 
-console.log('\n════ F 跨夜班 ════');
+console.log('\n════ F 跨夜班：回來要在當天 24:00 以前 ════');
 {
-  const N = (w, z) => cards('18:00 in', w + ' out - ' + D1, z + ' out - ' + D1);
-  const m = world(N('00:01:30', '04:00'));
-  check('F01', '18:00 上班、22:00 下班漏打、00:00 回來按錯、04:00 下班 → 收，當天狀態標隔天', [res(brk(m, '22:00', '00:00')), info(m)], ['ok', { opts: 'break,both', spans: '18:00–22:00', punches: '18:00 in、00:01(+1) out、04:00(+1) out' }]);
-  const reg = world(cards('18:00 in', '04:00 out - ' + D1)); brk(reg, '22:00', '00:00');
-  check('F01b', '午夜後回來那段歸隔天＝跟一般跨夜休息單同一套（兩天的狀態都一樣）', [info(m).opts, info(m).spans, info(m, D1).opts, info(m, D1).spans], [info(reg).opts, info(reg).spans, info(reg, D1).opts, info(reg, D1).spans]);
-  setSt(m, null, 'approved');
-  check('F02', '核定 18:00–22:00：按錯的 00:01 不用原因，只問 04:00 那張（一般跨夜休息單也要問）', verdict(appr(m, P('18:00-22:00'), { sched_spans: P('18:00-04:00') })), 'need_diff_reason out04:00/22:00/360');
-  const n = world(N('02:01', '05:30'));
-  check('F03', '休息開始也在午夜後（00:30–02:00）→ 收', [res(brk(n, '00:30', '02:00')), info(n).spans, info(n, D1).spans], ['ok', '18:00–00:30(+1)', '02:00–05:30']);
-  const k = world(cards('18:00 in', '23:58 out', '07:00 out - ' + D1));
-  check('F04', '最後下班 07:00（過 06:00 算隔天的卡）→ 照舊擋', res(brk(k, '22:00', '00:00')), 'bad_time');
+  const N = (w, z) => cards('18:00 in', w, z + ' out - ' + D1), nx = (hm) => hm + ' out - ' + D1;
+  check('F01', '22:00 下班漏打、00:00 回來按錯 23:58、04:00 下班 → 照舊擋（回來已經是隔天，核定時段寫不出隔天）', res(brk(world(N('23:58 out', '04:00')), '22:00', '00:00')), 'bad_time');
+  check('F02', '休息開始也在午夜後（00:30–02:00、01:59 按錯、05:30 下班）→ 照舊擋', res(brk(world(N(nx('01:59'), '05:30')), '00:30', '02:00')), 'bad_time');
+  const w = (z, b) => { const m = world(N('23:48 out', z)); return [res(brk(m, '22:00', b || '23:50')), info(m).spans]; };
+  check('F03', '23:50 回來、隔天 04:00 下班 → 收', w('04:00'), ['ok', '18:00–22:00、23:50–04:00(+1)']);
+  check('F04', '23:59 回來 → 收；00:00 → 擋', [w('04:00', '23:59')[0], w('04:00', '00:00')[0]], ['ok', 'bad_time']);
+  check('F05', '最後下班 06:00（算前一天）→ 收；06:01（算隔天）→ 擋', [w('06:00'), w('06:01')[0]], [['ok', '18:00–22:00、23:50–06:00(+1)'], 'bad_time']);
 }
 
 console.log('\n════ G 跨店、一天兩次按錯 ════');
@@ -144,7 +140,7 @@ console.log('\n════ G 跨店、一天兩次按錯 ════');
   // 按錯的卡在別店：這家只有 10:00 上班＋22:02 下班，本來就在一段裡；別店那家自己沒有上班卡，都不是這種日子
   const a = world(cards('10:00 in'), { peers: { PB: { roster: [ME], events: cards('17:59:53 out', '22:02 out') } } });
   check('G01', '按錯的卡在別店 → 這家照舊（只有上班卡，休息收；狀態不合併別店的卡）', [res(brk(a)), info(a).spans], ['ok', '10:00–14:30、18:00–？']);
-  const m = ready(), pr = (start, end, peer) => m.sb.reqOtPunchProbs_(D, [{ start, end }], [{ inMs: T(D + 'T10:00:00'), outMs: T(D + 'T18:03:00') }, { inMs: null, outMs: T(D + 'T22:02:00') }],
+  const m = ready(), pr = (start, end, peer) => m.sb.reqOtPunchProbs_(D, [{ start, end }], [{ inMs: T(D + 'T10:00:00'), outMs: T(D + 'T18:03:00') }, { inMs: null, outMs: T(D + 'T22:02:00'), wk_ok: true }],
     [{ kind: 'miss', miss_type: 'break', start: '18:00', end: '14:30', status: 'approved' }], '測試一', peer || []).length;
   check('G02', '加班佐證：本店 14:00–14:30、21:30–22:00 有打卡；休息中 15:00–16:00 沒有', [pr('14:00', '14:30'), pr('21:30', '22:00'), pr('15:00', '16:00')], [0, 0, 1]);
   const ev = (...x) => x.map(([hm, type]) => ({ ts: D + 'T' + hm + ':00+08:00', type, status: 'ok', store: 'PB' }));
@@ -156,10 +152,10 @@ console.log('\n════ G 跨店、一天兩次按錯 ════');
 console.log('\n════ H 按錯那張不可以變成早退、遲到（早退會扣薪）════');
 /* 手算（休息單都已核准；括號是誤寫的樣子）：
  *   H01 班 10–12／13–16（央廚 12–13 不打卡），12:12 才到、12:56 出去、13:56 回來按錯 14:07、20:47 走 → 第一段沒上到，沒有早退（誤寫：遲到132分、早退180分）
- *   H02 班 10–19 一段，14:00 出去、14:10 回來按錯 14:08、19:00 走 → 正常（誤寫：早退292分）
+ *   H02 班 10–19 一段，14:00 出去、14:40 回來按錯 14:38、19:00 走 → 正常（誤寫：早退262分）
  *   H03 同 H02、18:40 就走 → 早退20分（真的早退照寫）
  *   H04 同 H02、10:25 才到 → 遲到25分（真的遲到照寫）
- *   H05 班 09–12／13–18（央廚），13:58 出去、14:18 回來按錯 14:10 → 正常（誤寫：早退230分）
+ *   H05 班 09–12／13–18（央廚），13:58 出去、14:38 回來按錯 14:30 → 正常（誤寫：早退210分）
  *   H06 班 10:00–14:30／18:00–22:00，18:01 按錯、21:40 走 → 早退20分、第二段上班忘刷卡 */
 {
   const sb = world([]).sb, DD = '2026-12-10', ms = (h) => T(DD + 'T' + h + ':00');
@@ -167,16 +163,16 @@ console.log('\n════ H 按錯那張不可以變成早退、遲到（早�
   const bwOf = (b) => (b ? { startMs: ms(b.start), endMs: ms(b.end) } : null);
   const status = (per, punches, brk, b) => {
     const pms = per.map((p) => ({ start: p.start, end: p.end, startMs: ms(p.start), endMs: ms(p.end) }));
-    const segs = punches.map(([i, o]) => ({ in: i, out: o, inMs: i ? ms(i) : null, outMs: o ? ms(o) : null }));
+    const segs = punches.map(([i, o]) => Object.assign({ in: i, out: o, inMs: i ? ms(i) : null, outMs: o ? ms(o) : null }, i ? null : { wk_ok: true }));      // wk_ok＝Code.gs wrongKeyMark_ 標的
     const rows = brk ? [{ emp_id: 'E01', date: DD, kind: 'miss', miss_type: 'break', start: brk[1], end: brk[0], status: 'approved' }] : [];
     return sb.computeApprovalStatus(pms, typeof sb.reqWrongKeyStatusSegs_ === 'function' ? sb.reqWrongKeyStatusSegs_(segs, rows, 'E01', DD, pms) : segs, false, false, bwOf(b), false, false);
   };
   const wrongDay = (per, a, o, b, w, n, rest) => status(per, [[a, w], [null, n]], [o, b], rest);
   check('H01', '第一段整段沒上到：不寫早退', wrongDay(P('10:00-12:00', '13:00-16:00'), '12:12', '12:56', '13:56', '14:07', '20:47', KB), '第一段上班無打卡、第一段下班無打卡');
-  check('H02', '同一段班裡休息又按錯：正常', wrongDay(P('10:00-19:00'), '10:00', '14:00', '14:10', '14:08', '19:00'), '正常');
-  check('H03', '同上但 18:40 就走：真的早退照寫', wrongDay(P('10:00-19:00'), '10:00', '14:00', '14:10', '14:08', '18:40'), '早退20分');
-  check('H04', '同上但 10:25 才到：真的遲到照寫', wrongDay(P('10:00-19:00'), '10:25', '14:00', '14:10', '14:08', '19:00'), '遲到25分');
-  check('H05', '央廚：下午那段中間休息又按錯', wrongDay(P('09:00-12:00', '13:00-18:00'), '09:00', '13:58', '14:18', '14:10', '18:00', KB), '正常');
+  check('H02', '同一段班裡休息又按錯：正常', wrongDay(P('10:00-19:00'), '10:00', '14:00', '14:40', '14:38', '19:00'), '正常');
+  check('H03', '同上但 18:40 就走：真的早退照寫', wrongDay(P('10:00-19:00'), '10:00', '14:00', '14:40', '14:38', '18:40'), '早退20分');
+  check('H04', '同上但 10:25 才到：真的遲到照寫', wrongDay(P('10:00-19:00'), '10:25', '14:00', '14:40', '14:38', '19:00'), '遲到25分');
+  check('H05', '央廚：下午那段中間休息又按錯', wrongDay(P('09:00-12:00', '13:00-18:00'), '09:00', '13:58', '14:38', '14:30', '18:00', KB), '正常');
   check('H06', '18:01 按錯、21:40 走：只寫真的早退', wrongDay(CORE, '10:00', '14:30', '18:00', '18:01', '21:40'), '早退20分、第二段上班忘刷卡');
   // 隨機：早退、遲到的分鐘數一定落在兩個對照之間——B 四張卡都按對、C 只有頭尾兩張卡＋同一張休息單（既有算法）。多＝誤扣，少＝把真的早退遲到藏起來
   let s = 20270103; const R = () => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return s / 0x7fffffff; }, pk = (a) => a[Math.floor(R() * a.length)], ri = (a, b) => a + Math.floor(R() * (b - a + 1));
@@ -185,8 +181,9 @@ console.log('\n════ H 按錯那張不可以變成早退、遲到（早�
   const bad = { 早退多: [], 早退少: [], 遲到多: [], 遲到少: [] }; let n = 0, fixed = 0;
   for (let i = 0; i < 40000 && n < 10000; i++) {
     const rest = pk([KB, HB, null]), S = pk([480, 540, 600, 660]), E = pk([1020, 1080, 1140, 1200, 1320]);
-    const o = ri(S + 30, E - 120), b = o + pk([10, 20, 30, 60, 120, 210]), w = b + ri(-15, 15), last = E + pk([0, 0, 5, 20, -20, -60]), a = S + pk([0, 0, -5, 10, 40, o - S - 15]);
+    const o = ri(S + 30, E - 120), b = o + pk([30, 31, 45, 60, 120, 210]), w = b + ri(-15, 15), last = E + pk([0, 0, 5, 20, -20, -60]), a = S + pk([0, 0, -5, 10, 40, o - S - 15]);
     if (!(a < o && o < w && b < last && w < last)) continue;
+    if (rest && b - o - Math.max(0, Math.min(b, (+rest.end.slice(0, 2)) * 60) - Math.max(o, (+rest.start.slice(0, 2)) * 60)) < 30) continue;      // 扣掉不打卡的休息帶不滿 30 分＝不算這種日子（⑧）
     const k = pk(['two', 'two', 'rest', 'one', 'near']), rs = rest && (+rest.start.slice(0, 2)) * 60, x = k === 'near' ? [ri(-10, 10), ri(-10, 10)] : [0, 0];
     const pr = k === 'one' ? [[S, E]] : k === 'rest' ? [[S, rs], [rs + 60, E]] : [[S, o + x[0]], [b + x[1], E]];
     if (k === 'rest' && !rest || pr.some((p) => !(p[0] < p[1])) || (pr[1] && !(pr[0][1] < pr[1][0] && pr[1][0] < last))) continue;      // 第二段還沒開始人就走了＝不比（對照寫整段沒打卡，這裡寫早退，兩個都講得通）
@@ -220,6 +217,138 @@ console.log('\n════ I 按錯之後又補按到真的「上班」→ 上�
   check('I06', '最後一張是上班卡（22:02 下、22:10 上）→ 照舊擋', res(brk(world(WRONG().concat(cards('22:10 in'))))), 'bad_time');
   check('I07', '補按的上班沒成功（被擋）→ 還是缺上班卡，收', res(brk(world(WRONG().concat(cards('18:02 in rejected_out_of_range', '22:10 in rejected_duplicate'))))), 'ok');
   check('I08', '隔天的上班卡不算這天的 → 收', res(brk(world(WRONG().concat([[D1 + 'T10:00:00', 'E01', 'in', 'ok']])))), 'ok');
+  check('I10', '跨夜班隔天 02:07 有真的上班卡（02:07–02:12 算隔天的）、04:40 又下班 → 不是連兩張下班，照舊擋', res(brk(world(cards('17:35 in', '23:02 out', '02:07 in - ' + D1, '02:12 out - ' + D1, '04:40 out - ' + D1)), '19:38', '23:03')), 'bad_time');
   check('I09', '按錯之前的上班卡不影響（早上正常休息過一次）→ 收', res(brk(world(cards('08:00 in', '09:30 out', '10:00 in', '17:59 out', '22:02 out')))), 'ok');
+}
+
+/* ════ J–N：外部審查（2027-01-02）四項，每項走完「送單 → 核准 → 營運系統預填 → 核定 → 隔天 05:00 重算」 ════
+ * 營運系統預填＝mgr_day 回的打卡段餵給凍結副本 fixtures/storeops-core-calc.js（跟 mala-store-ops 釘同一個雜湊）。 */
+const Core = require('./fixtures/storeops-core-calc.js');
+const AP = (m) => { const v = m.self.sh.requests ? m.self.sh.requests.values : [[]], h = v[0]; return v.slice(1).filter((r) => r[h.indexOf('status')] === 'approved').map((r) => h.reduce((o, k, i) => Object.assign(o, { [k]: r[i] }), {})); };
+const prefill = (m, plan, band) => {
+  m.advance(1000);
+  const e = m.sb.handleMgrDay({ mgr_key: 'AK', date: D }).employees.filter((x) => x.emp_id === 'E01')[0];
+  return Core.corePeriods({ segs: e.segments, plan: { work: true, segs: plan, date: D }, reqs: AP(m).map((r) => ({ kind: r.kind, miss_type: r.miss_type, start: r.start, end: r.end, hours: r.hours, status: 'approved' })), brk: band || { start: '', end: '' }, date: D }).periods;
+};
+const ptxt = (ps) => ps.map((p) => p.start + '-' + p.end).join('、');
+const nextDay = (m, d) => { m.setNow((d || '2027-01-03') + 'T05:00:00'); const r = m.sb.recheckPendingApprovalStatuses(); return [m.approved().slice(-1)[0][5], r.fixed]; };
+const setCard = (m, hm, st, d) => { const v = m.self.sh.events.values; v.filter((r) => String(r[0]).indexOf((d || D) + 'T' + hm) === 0).forEach((r) => { r[9] = st; }); m.advance(700000); };
+/** 送休息單（＋加班單）→ 核准 → 預填 → 照預填核定 → 隔天重算；回 [送單, 預填, 核定結果, 重算後狀態＋改了幾筆] */
+const flow = (m, plan, o) => {
+  o = Object.assign({ a: '14:30', b: '18:00', ot: true }, o);
+  const s1 = res(brk(m, o.a, o.b)); if (o.ot) ot(m);
+  if (m.self.sh.requests) setSt(m, null, 'approved');
+  const per = prefill(m, plan, o.band), v = verdict(appr(m, per, { sched_spans: plan, diff_reason: o.why || '' }));
+  return [s1, ptxt(per), v].concat(/^ok/.test(v) ? [nextDay(m)] : []);
+};
+
+console.log('\n════ J 跨午夜：完整流程 ════');
+{
+  const plan = P('18:00-22:00', '23:30-03:30'), NN = (w, z) => world(cards('18:00 in', w, z + ' out - ' + D1));
+  const late = (o) => Object.assign({ a: '22:00', b: '23:30', ot: false }, o);
+  check('J01', '23:30 回來、23:32 按錯、隔天 03:30 下班：預填 18–22、23:30–03:30，8 小時，重算不變', flow(NN('23:32 out', '03:30'), plan, late()), ['ok', '18:00-22:00、23:30-03:30', 'ok 8 第二段上班忘刷卡', ['第二段上班忘刷卡', 0]]);
+  const six = P('18:00-20:00', '23:30-05:30'), v = (z) => flow(NN('23:32 out', z), six, late({ a: '20:00' }));
+  check('J02', '最後下班 06:00：同上', v('06:00'), ['ok', '18:00-20:00、23:30-05:30', 'ok 8 第二段上班忘刷卡', ['第二段上班忘刷卡', 0]]);
+  check('J03', '最後下班 06:01（算隔天的卡）：不收；這天只剩 18:00–23:28 那段可核，照原本的規則', (() => { const x = flow(NN('23:28 out', '06:01'), six, late({ a: '20:00' })); return x; })(), ['bad_time', '18:00-23:15', 'ok 5.25 正常', ['正常', 0]]);
+  const past = flow(NN('01:59 out - ' + D1, '05:30'), P('18:00-00:30', '02:00-05:30'), { a: '00:30', b: '02:00', ot: false });
+  check('J04', '隔天 02:00 才回來：不收，不會預填成「隔天的時段」還核得過', [past[0], /^ok/.test(past[2])], ['bad_time', false]);
+}
+
+console.log('\n════ K 新手機待核准：三張卡各自待核准 → 核准／拒絕 ════');
+{
+  const plan = P('10:00-14:00', '18:00-22:00'), HM = ['10:00', '17:59', '22:02'], name = ['上班', '按錯', '最後下班'];
+  const want = ['ok', '10:00-14:30、18:00-22:00', 'ok 8.5 第二段上班忘刷卡', ['第二段上班忘刷卡', 0]];
+  for (let k = 0; k < 3; k++) for (const fin of ['ok', 'rejected_device']) {
+    const st = ['', '', '']; st[k] = ' pending_device_approval';
+    const m = world(cards('10:00:34 in' + st[0], '17:59:53 out' + st[1], '22:02:09 out' + st[2]));
+    const before = [res(brk(m)), /^ok/.test(verdict(appr(m)))];
+    setCard(m, HM[k], fin);
+    const after = flow(m, plan);
+    check('K0' + (k + 1) + '-' + fin, name[k] + '那張待核准時：不收、也核不過；' + (fin === 'ok' ? '核准後：收、核得過、重算不變' : ['拒絕後：沒有上班卡，不收、核不過', '拒絕後：只剩頭尾兩張卡，就是一般休息單，收、核得過', '拒絕後：後面沒有下班卡，不收、核不過'][k]),
+      [before, fin === 'ok' ? after : [after[0], /^ok/.test(after[2])]], [['bad_time', false], fin === 'ok' ? want : [['not_missing', false], ['ok', true], ['bad_time', false]][k]]);
+  }
+  const more = (c, fin, d) => { const m = world(WRONG('18:01').concat(cards(c))); const a = res(brk(m, '14:30', '18:10')); setCard(m, c.slice(0, 5), fin, d); return [a, res(brk(m, '14:30', '18:10'))]; };
+  check('K04', '後面還有一張待核准的「上班」（22:40）→ 擋（從寬算有）；核准後照舊擋、拒絕後收', [more('22:40 in pending_device_approval', 'ok'), more('22:40 in pending_device_approval', 'rejected_device')], [['bad_time', 'bad_time'], ['bad_time', 'ok']]);
+  check('K05', '後面待核准的「下班」（22:40）不影響 → 收', more('22:40 out pending_device_approval', 'ok')[0], 'ok');
+  // 先送單核准核定完，之後才多出一張卡：重算不可以改成「早退」
+  for (const [c, d, tag] of [['23:10 in pending_device_approval', D, '同一天待核准的上班'], ['23:10 in', D, '同一天又按了上班'], ['05:50 in pending_device_approval - ' + D1, D1, '隔天早班待核准的上班'], ['00:30 out pending_device_approval - ' + D1, D1, '隔天凌晨待核准的下班']]) {
+    const m = make({ now: T(D + 'T22:05:00'), self: { roster: [ME], events: WRONG('18:01:10') } });
+    brk(m); ot(m); m.self.sh.requests.values.slice(1).forEach((r) => { r[m.self.sh.requests.values[0].indexOf('status')] = 'approved'; }); m.advance(600000);
+    const v = verdict(appr(m)), [hm, type, st] = c.split(' '), row = m.self.sh.events.values[1].slice();
+    row[0] = d + 'T' + hm + ':00+08:00'; row[2] = type; row[9] = st && st !== '-' ? st : 'ok'; m.self.sh.events.values.push(row);
+    const a = nextDay(m, '2027-01-02'); row[9] = row[9] === 'ok' ? 'ok' : 'ok'; const b = nextDay(m, '2027-01-03');
+    check('K06-' + tag, '核定後才多出來的卡（' + tag + '）：當晚與核准後重算都不變', [v, a, b], ['ok 8.5 第二段上班忘刷卡', ['第二段上班忘刷卡', 0], ['第二段上班忘刷卡', 0]]);
+  }
+}
+
+console.log('\n════ L 休息要滿 30 分：已核准的休息一定受核定檢查 ════');
+{
+  const plan = P('10:00-18:00'), hm = (n) => '14:' + String(n).padStart(2, '0');
+  const day = (n, o) => { const m = world(cards('10:00 in', hm(n - 1) + ' out', '18:00 out'), o); const s1 = res(brk(m, '14:00', hm(n))); if (m.self.sh.requests) setSt(m, null, 'approved'); const r = appr(m, plan, { sched_spans: plan, diff_reason: '測試' }); return [s1, r.ok ? 'ok' : (r.probs || []).map((p) => p.rule).join(), r.need ? r.need.over_min : 0]; };
+  for (const n of [10, 20, 29]) check('L' + n, n + ' 分：不收；整段當上班核定也照舊擋（按錯後面那段沒有上班卡）', day(n), ['bad_time', 'over_credit', 241 - n]);
+  for (const n of [30, 31]) {
+    check('L' + n, n + ' 分：收；整段當上班 → 擋，剛好多 ' + n + ' 分', day(n), ['ok', 'over_credit', n]);
+    const m = world(cards('10:00 in', hm(n - 1) + ' out', '18:00 out'));
+    check('L' + n + 'b', n + ' 分：照休息扣掉核定 → 過、重算不變', flow(m, P('10:00-14:00', hm(30) + '-18:00'), { a: '14:00', b: hm(n), ot: false }), ['ok', '10:00-14:00、14:30-18:00', 'ok 7.5 ' + (n === 30 ? '第二段上班忘刷卡' : '第二段上班忘刷卡'), ['第二段上班忘刷卡', 0]]);
+  }
+  const plain = (n) => { const m = world(cards('10:00 in', '18:00 out')); brk(m, '14:00', hm(n)); setSt(m, null, 'approved'); const r = appr(m, plan, { sched_spans: plan, diff_reason: '測試' }); return r.ok ? 'ok' : r.need.over_min; };
+  check('L0', '（對照）沒按錯的一般休息單：29 分以下本來就不擋、30 分起擋（既有規則，沒動）', [10, 20, 29, 30, 31].map(plain), ['ok', 'ok', 'ok', 30, 31]);
+  const band = { config: { NO_PUNCH_BREAK_START: '14:00', NO_PUNCH_BREAK_END: '15:00' } }, bd = (a, b) => res(brk(world(cards('10:00 in', b + ' out', '19:00 out'), band), a, b));
+  check('L9', '跟不打卡的休息帶（14–15）重疊的不算：14:00–15:29（29 分）擋、14:00–15:30（30 分）收', [bd('14:00', '15:29'), bd('14:00', '15:30')], ['bad_time', 'ok']);
+}
+
+console.log('\n════ M 每天重算時申請表讀不到 ════');
+{
+  const two = [ME, { emp_id: 'E02', name: '測試二', key: 'K2', device_id: 'D2', active: 'TRUE', line_user_id: 'U2' }];
+  const m = make({ now: T(NOW), self: { roster: two, events: WRONG('18:01:10').concat([[D + 'T10:00:00', 'E02', 'in', 'ok']]) } });
+  brk(m); ot(m); setSt(m, null, 'approved');
+  check('M01', '核定', verdict(appr(m)), 'ok 8.5 第二段上班忘刷卡');
+  m.advance(1000); m.sb.handleMgrApprove({ mgr_key: 'AK', acting_name: '店長甲', date: D, emp_id: 'E02', periods: P('10:00-14:00'), sched_spans: [], sched_day: 'W', diff_reason: '測試' });
+  const ap = m.self.sh.approved.values;      // 測試二：狀態故意放舊的，重算要照常改
+  ap.push([D, 'E02', '測試二', '10:00-14:00', 4, '該段無打卡', '店長甲', '2027-01-02T23:30:00+08:00']);
+  const st = (id) => m.approved().filter((r) => String(r[1]) === id).slice(-1)[0][5], logs = [];
+  m.sb.console = { log() {}, warn: (x) => logs.push(x), error: (x) => logs.push(x) };
+  const sheet = m.self.sh.requests, keep = {}; ['getDataRange', 'getRange', 'getLastRow'].forEach((k) => { keep[k] = sheet[k]; sheet[k] = () => { throw new Error('模擬讀表逾時'); }; });
+  m.setNow('2027-01-03T05:00:00'); const r1 = m.sb.recheckPendingApprovalStatuses();
+  check('M02', '讀不到：按錯那天原狀態不動、回報 1 筆沒重算、留一筆記錄；別人照算照改', [st('E01'), r1.req_read_failed, logs.length, /2027-01-01 E01/.test(logs[0]), st('E02') !== '該段無打卡', r1.fixed], ['第二段上班忘刷卡', 1, 1, true, true, 1]);
+  const last1 = ap.filter((r) => String(r[1]) === 'E01').slice(-1)[0], old1 = last1[5]; last1[5] = '正常';      // 回填只看還沒有「第N段…」字樣的列
+  const bf = m.sb.backfillMissingPunchGroups(D, D, false);
+  check('M03', '回填工具：同樣跳過、列在 skipped', bf && bf.ok !== false ? (bf.skipped || []).filter((x) => x.emp_id === 'E01').map((x) => /申請表讀取失敗/.test(x.reason)) : bf, [true]);
+  last1[5] = old1;
+  let threw = null; try { m.advance(1000); threw = appr(m).ok ? '核過了' : '擋'; } catch (e) { threw = '丟例外'; }
+  check('M04', '核定當下讀不到：不會寫入', [threw !== '核過了', st('E01')], [true, '第二段上班忘刷卡']);
+  Object.keys(keep).forEach((k) => { sheet[k] = keep[k]; });
+  m.setNow('2027-01-04T05:00:00'); const r2 = m.sb.recheckPendingApprovalStatuses();
+  check('M05', '下一次讀得到：照常算、狀態一樣', [st('E01'), r2.req_read_failed || 0], ['第二段上班忘刷卡', 0]);
+  // 讀到但沒有單：照常算（跟改動前一樣），不是跳過
+  m.self.sh.requests.values.length = 1; Object.keys(m.cache).forEach((k) => delete m.cache[k]);
+  m.setNow('2027-01-05T05:00:00'); const r3 = m.sb.recheckPendingApprovalStatuses();
+  check('M06', '讀得到、但沒有單：照常算（不跳過）', [r3.req_read_failed || 0, r3.fixed, /早退/.test(st('E01'))], [0, 1, true]);
+}
+{
+  // 共用快取：別條規則先讀失敗把 cache.rows 記成 null，不可以當成「沒有單」
+  const m = ready('18:01:10'); appr(m);
+  const ev = m.sb.readSheetAsObjects(m.self.sh.events).rows.map((e) => { e.ts = m.sb.normCellTs(e.ts); return e; }), rec = m.sb.readSheetAsObjects(m.self.sh.approved).rows.slice(-1)[0], ro = m.sb.readSheetAsObjects(m.self.sh.roster).rows;
+  const c = { rows: null }, x = m.sb.recomputeApprovalStatusOf(m.self, ev, ro, D, 'E01', rec, c);
+  check('M07', '同批快取先被記成「讀失敗」：這裡自己再讀一次，狀態正確，也把快取補好', [x.newStatusText, Array.isArray(c.rows)], ['第二段上班忘刷卡', true]);
+}
+
+console.log('\n════ N 兩個 Apps Script 檔新舊交錯 ════');
+{
+  // 子行程：把其中一個檔換成改動前的（strip-wrong-key 還原＝c06eacb），跑同一個流程
+  const { execFileSync } = require('child_process'), strip = require('./helpers/strip-wrong-key');
+  const mix = (oldFiles) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wk-mix-'));
+    fs.cpSync(path.join(ROOT, 'apps-script'), path.join(dir, 'apps-script'), { recursive: true });
+    for (const [f, k] of [['Requests.gs', 'requests'], ['Code.gs', 'code']]) if (oldFiles.includes(f)) fs.writeFileSync(path.join(dir, 'apps-script', f), strip[k](fs.readFileSync(path.join(ROOT, 'apps-script', f), 'utf8')));
+    const o = execFileSync(process.execPath, [path.join(__dirname, 'helpers', 'wrong-key-mix-run.js')], { env: Object.assign({}, process.env, { GS_ROOT: dir }), encoding: 'utf8' });
+    fs.rmSync(dir, { recursive: true, force: true });
+    return JSON.parse(o);
+  };
+  const old = mix(['Requests.gs', 'Code.gs']), all = mix([]);
+  check('N01', '兩個都新：按錯 17:59、18:01 都收、核得過、沒有早退', all.map((x) => [x.sub, x.ok, /早退/.test(x.st)]), [['ok', true, false], ['ok', true, false]]);
+  check('N02', 'Requests.js 新、程式碼.js 舊：整條自動不啟用，跟改動前逐字一樣', mix(['Code.gs']), old);
+  check('N03', 'Requests.js 舊、程式碼.js 新：跟改動前逐字一樣', mix(['Requests.gs']), old);
+  check('N04', '（對照）改動前：核不過，所以不會寫出早退', old.map((x) => x.ok), [false, false]);
 }
 done();

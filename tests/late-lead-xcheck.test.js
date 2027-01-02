@@ -22,7 +22,7 @@ const fs = require('fs'), os = require('os'), path = require('path'), crypto = r
 const { execFileSync, spawn } = require('child_process');
 const { check, show, done, ROOT, T } = require('./helpers/gs-sandbox');
 
-const FROZEN_SHA = 'f3b1f3f1928f47dd09be26d2b3fabfe5932155eeb106764fc918d697e0dd8a74';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
+const FROZEN_SHA = '0d50e151f44b38649611e99dc981e1d298453d87ab6cefc5dce19464280287a8';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
 const SO = process.env.STOREOPS_ROOT;
 const newPath = SO ? path.join(SO, 'web', 'modules', 'duty', 'core-calc.js') : path.join(__dirname, 'fixtures', 'storeops-core-calc.js');
 const oldPath = SO ? path.join(SO, 'test', 'fixtures', 'core-calc-before-latelead.mjs') : path.join(__dirname, 'fixtures', 'storeops-core-calc-before.mjs');
@@ -41,8 +41,10 @@ const toM = (x) => Number(String(x).slice(0, 2)) * 60 + Number(String(x).slice(3
 const lateSum = (st) => String(st || '').split('、').reduce((a, n) => { const g = /^遲到(\d+)分/.exec(n); return a + (g ? Number(g[1]) : 0); }, 0);
 const earlySum = (st) => String(st || '').split('、').reduce((x, n) => { const g = /^早退(\d+)分/.exec(n); return x + (g ? Number(g[1]) : 0); }, 0);
 // 2027-01-02「休息回來時上班按錯成下班」的日子（照規則白話另外寫，不叫程式裡的判斷）：休息單（end 出去、start 回來）的回來時間離某段的下班卡 15 分以內，
-//   緊接著又是一張孤單的下班卡、晚於回來時間；那段的上班卡（真的，或別張忘打卡單補的）早於出去；缺的上班卡沒有人用別的時間補；之後當天沒有別的真的上班卡。
+//   緊接著又是一張孤單的下班卡、晚於回來時間；那段的上班卡（真的，或別張忘打卡單補的）早於出去；缺的上班卡沒有人用別的時間補；之後當天沒有別的真的上班卡；休息滿 30 分。
 // 回「按對的那天」的三種寫法（不是這種日子＝null）：[四張卡都真的打、下班真的＋上班補單、只有頭尾兩張卡＋同一張休息單]；每一種都不再有按錯的卡
+// 打卡端 mgr_day 給的打卡段：連兩張下班卡、後面那張缺上班卡的段帶 wk_ok（Code.gs wrongKeyMark_；這份對照沒有待核准的卡）
+const marked = (P) => P.map((x, i) => (x && !x.in && x.out && i > 0 && P[i - 1] && P[i - 1].out ? Object.assign({}, x, { wk_ok: true }) : x));
 function rightDays(c) {
   const miss = c.reqs.filter((r) => r.kind === 'miss'), P = c.punches;
   for (const b of miss.filter((r) => r.miss_type === 'break')) {
@@ -50,11 +52,12 @@ function rightDays(c) {
     for (let i = 0; i + 1 < P.length; i++) {
       const p = P[i], q = P[i + 1];
       if (!p.out || q.in || !q.out || Math.abs(toM(p.out) - back) > 15 || !(out < toM(p.out)) || !(back < toM(q.out)) || P.slice(i + 2).some((x) => x.in)) continue;
+      if (back - out - Math.max(0, Math.min(back, toM(c.brk.end)) - Math.max(out, toM(c.brk.start))) < 30) continue;      // 扣掉不打卡的休息帶要滿 30 分
       const ins = p.in ? [toM(p.in)] : miss.filter((r) => r !== b && r.miss_type !== 'out').map((r) => toM(r.start));
       if (!ins.some((t) => t < out)) continue;
       const fills = miss.filter((r) => r.miss_type === 'in' || r.miss_type === 'both').filter((r) => toM(r.start) > toM(p.out) && toM(r.start) < toM(q.out));
       if (fills.some((r) => toM(r.start) !== back)) continue;
-      const rest = c.reqs.filter((r) => r !== b), put = (...x) => P.slice(0, i).concat(x, P.slice(i + 2));
+      const rest = c.reqs.filter((r) => r !== b), put = (...x) => marked(P.slice(0, i).concat(x, P.slice(i + 2)).map((y) => ({ in: y.in, out: y.out })));
       return [{ punches: put({ in: p.in, out: b.end }, { in: b.start, out: q.out }), reqs: rest.filter((r) => !(r.miss_type === 'in' && toM(r.start) === back)) },
         { punches: put({ in: p.in, out: b.end }, { in: null, out: q.out }), reqs: rest.filter((r) => !(r.miss_type === 'in' && toM(r.start) === back)).concat([MI(back)]) },
         { punches: put({ in: p.in, out: q.out }), reqs: c.reqs }].map((x) => Object.assign({}, c, x));
@@ -74,7 +77,7 @@ const MBRK = (out, back) => ({ kind: 'miss', miss_type: 'break', start: hm(back)
 function scen(brk, date, planKind, S, E, punches, reqs, lateKind, tag, now, openAt) {
   const [bs, be] = brk;
   const plan = planKind === 'one' ? [{ start: hm(S), end: hm(E), break_min: 60 }] : planKind === 'one0' ? [{ start: hm(S), end: hm(E) }] : [{ start: hm(S), end: hm(bs) }, { start: hm(be), end: hm(E) }];
-  return { tag, now: now || '2026-12-20T10:00:00', openAt: openAt || null, brk: { start: hm(bs), end: hm(be) }, date, plan, punches: punches.map(([a, b]) => ({ in: a == null ? null : hm(a), out: b == null ? null : hm(b) })), reqs, lateKind };
+  return { tag, now: now || '2026-12-20T10:00:00', openAt: openAt || null, brk: { start: hm(bs), end: hm(be) }, date, plan, punches: marked(punches.map(([a, b]) => ({ in: a == null ? null : hm(a), out: b == null ? null : hm(b) }))), reqs, lateKind };
 }
 const list = [];
 // 格點

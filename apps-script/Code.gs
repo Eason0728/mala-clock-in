@@ -2516,11 +2516,11 @@ function handleMgrApprove(body) {
     const punch = dayPunchSegments(dropDupIgnored_(eventRows, ign), body.emp_id, date);
     const punchWithMs = punch.segments.map(function (s) {
       const outDate = s.cross ? addDaysStr(date, 1) : date;
-      return {
+      return wrongKeyKeep_({
         in: s.in, out: s.out,
         inMs: s.in ? hmToMs(date, s.in) : null,
         outMs: s.out ? hmToMs(outDate, s.out) : null,
-      };
+      }, s);
     });
     markWorkingSeg_(punch, date, punchWithMs);   // B34：還在上班的那張上班卡（16 小時內）不算忘刷、不算少一張
     const unresolved = unresolvedAttemptCount_(eventRows, body.emp_id, date) > 0;
@@ -3119,8 +3119,38 @@ function dayPunchSegments(eventRows, empId, dateStr) {
 
   segments.sort(function (a, b) { return a.sortMs - b.sortMs; });
   segments.forEach(function (s) { delete s.sortMs; });
+  wrongKeyMark_(segments, paired, evs, dateStr);
   return { segments: segments, reference: Math.round(reference * 100) / 100, open_in_ts: openInTs };
 }
+
+/**
+ * 「休息回來時上班按錯成下班」（2027-01-02，Requests.gs reqWrongKeyHits_）的佐證標記：連兩張下班卡、後面那張缺上班卡的段加 wk_ok:true。
+ * 申請頁送單、核定、每天重算、營運系統預填（mgr_day 的 segments）都只認這個標記，三邊用的卡才會一樣；沒有標記＝不算這種日子、照改之前。
+ *   ‧新手機待核准的卡：在後面那張下班卡之前（休息那段的上班卡、按錯的、或夾在中間的），或當天之後還有一張待核准的上班卡 → 不標：
+ *     核定還沒採計那張，核准或拒絕後再重新判斷。後面那張之後才有的待核准下班卡不影響。
+ *   ‧配對用到「被擋的重複上班卡」當起點（pairShifts）→ 不標：那張不是成功的卡。
+ *   ‧Requests.js 先換、程式碼.js 還沒換＝沒有標記＝新規則整條不啟用，不會出現「收了單、狀態卻寫早退」。
+ */
+function wrongKeyMark_(segments, paired, evs, dateStr) {
+  if (!segments.some(function (s) { return s.in === null; })) return;
+  const at = function (s) { return (s.cross ? addDaysStr(dateStr, 1) : dateStr) + 'T' + s.out; }, hm16 = function (e) { return String(e.ts).slice(0, 16); };
+  // 前一張成功的卡要剛好是前一段的下班卡：中間有別的上班卡（例：隔天 02:07 上、02:12 下，那段算隔天的）就不是連兩張下班
+  const good = evs.filter(function (e) { return String(e.status) === 'ok'; }).sort(function (a, b) { return tsMs(a.ts) - tsMs(b.ts); });
+  const lone = segments.filter(function (s, i) {
+    if (s.in !== null || i === 0 || segments[i - 1].out === null) return false;
+    const k = good.findIndex(function (e) { return e.type === 'out' && hm16(e) === at(s); });
+    return k > 0 && good[k - 1].type === 'out' && hm16(good[k - 1]) === at(segments[i - 1]);
+  });
+  if (!lone.length) return;
+  const ins = paired.shifts.map(function (s) { return String(s.in_ts); }).concat(paired.unmatchedIns.map(function (e) { return String(e.ts); }));
+  if (ins.some(function (ts) { return tsDateStr(ts) === dateStr && !evs.some(function (e) { return String(e.ts) === ts && e.type === 'in' && String(e.status) === 'ok'; }); })) return;
+  const wait = evs.filter(function (e) { const st = String(e.status); return st !== 'ok' && st.indexOf('rejected_') !== 0 && tsDateStr(e.ts) >= dateStr; });
+  lone.forEach(function (s) {
+    if (!wait.some(function (e) { return hm16(e) <= at(s) || (e.type === 'in' && tsDateStr(e.ts) === dateStr); })) s.wk_ok = true;
+  });
+}
+/** 打卡段換成毫秒時把上面的標記一起帶著（沒有標記＝物件跟改之前一樣） */
+function wrongKeyKeep_(to, from) { if (from.wk_ok === true) to.wk_ok = true; return to; }
 
 /**
  * 判斷某天參考時數是否該留白（A3：與出勤月表「當天只要有任一筆忘刷卡→整天留空白」同一規則，
@@ -4200,7 +4230,7 @@ function lateLeadDataAt_(eventRows, empId, date, apprAt, reqRows, drop_) {
   const ev = (eventRows || []).filter(function (e) { return tsMs(e.ts) <= t && !(drop_ && drop_.indexOf(e) !== -1); });
   const punch = dayPunchSegments(ev, empId, date);
   const segs = punch.segments.map(function (s) {
-    return { in: s.in, out: s.out, inMs: s.in ? hmToMs(date, s.in) : null, outMs: s.out ? hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null };
+    return wrongKeyKeep_({ in: s.in, out: s.out, inMs: s.in ? hmToMs(date, s.in) : null, outMs: s.out ? hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null }, s);
   });
   // segsW：同一份卡、用核定時間當「現在」標上班中（核定當下照主線算狀態時用的段；lateLeadFitsSt0_ 用）
   const segsW = markWorkingSeg_(punch, date, segs.map(function (x) { return Object.assign({}, x); }), t);
@@ -4236,19 +4266,35 @@ function recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, 
   const punch = dayPunchSegments(eventRows, empId, date);
   const punchWithMs = punch.segments.map(function (s) {
     const outDate = s.cross ? addDaysStr(date, 1) : date;
-    return {
+    return wrongKeyKeep_({
       in: s.in, out: s.out,
       inMs: s.in ? hmToMs(date, s.in) : null,
       outMs: s.out ? hmToMs(outDate, s.out) : null,
-    };
+    }, s);
   });
   markWorkingSeg_(punch, date, punchWithMs);   // B34：重算當下人還在上班（16 小時內）→ 不寫成下班忘刷卡
-  // 休息回來時按錯成下班（2027-01-02）：跟核定當下同一支判斷，重算才不會把狀態改成「早退」；申請表只在打卡像那種日子時才讀（整批共用一次）
+  // 休息回來時按錯成下班（2027-01-02）：跟核定當下同一支判斷，重算才不會把狀態改成「早退」；申請表只在打卡像那種日子時才讀（整批共用一次）。
+  // 申請表讀不到（丟錯）≠ 沒有單：沒有單照常算；讀不到就不知道那張是不是按錯，硬算會把已經對的狀態改成「早退」→ 這一天跳過、原狀態不動，留一筆記錄，下次重算再補。
+  //   失敗不放進共用快取（下一位需要時自己再讀一次）；cache.rows＝null 是別條規則（lateLeadReqRows_）讀失敗留下的，這裡不拿來當「沒有單」
+  // 核定當下是這種日子、之後多了一張卡（例：22:05 核定，22:10 又按到「上班」，或那張還在待核准）才變成不是 → 也不改原狀態（硬算一樣會寫成「早退」）；要改由主管重新核定
   let wkRows = null;
-  if (typeof reqWrongKeyMaybe_ === 'function' && reqWrongKeyMaybe_(punchWithMs, periods)) {
-    const wkCache = reqCache || {};
-    if (wkCache.rows === undefined) { try { wkCache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) { wkCache.rows = null; } }
-    wkRows = wkCache.rows;
+  const wkCache = reqCache || {};
+  const wkAt = typeof reqWrongKeyMaybe_ === 'function' && punchWithMs.some(function (x) { return x.in === null && x.out !== null; })
+    ? lateLeadDataAt_(eventRows, empId, date, wkCache.apprAt ? wkCache.apprAt[date + '|' + String(empId)] : normCellTs(rec.entered_at), null) : null;
+  if (typeof reqWrongKeyMaybe_ === 'function' && (reqWrongKeyMaybe_(punchWithMs, periods) || (wkAt && reqWrongKeyMaybe_(wkAt.segs, periods)))) {
+    wkRows = wkCache.rows || null;
+    if (!wkRows) {
+      try { wkRows = reqRows_(ss); } catch (e) {
+        try { console.error('核定狀態重算跳過（申請表讀取失敗，原狀態不動）：' + date + ' ' + empId + '：' + String(e && e.message || e).slice(0, 200)); } catch (e2) {}
+        return { skip: 'req_read_failed' };
+      }
+      wkCache.rows = wkRows;
+    }
+    const wkOn = function (segs) { return reqWrongKeyStatusSegs_(segs, wkRows, empId, date, periods) !== segs; };
+    if (wkAt && !wkOn(punchWithMs) && wkOn(wkAt.segs)) {
+      try { console.warn('核定狀態重算跳過（休息回來按錯成下班的日子，核定後又多了卡，原狀態不動，要改請主管重新核定）：' + date + ' ' + empId); } catch (e) {}
+      return { skip: 'wrong_key_changed' };
+    }
   }
   const wkFix = function (segs) { return wkRows ? reqWrongKeyStatusSegs_(segs, wkRows, empId, date, periods) : segs; };
   // 名冊的名字優先（有人改過名時 approved 上是舊名），查不到才退回 approved 那筆的 name。
@@ -4311,6 +4357,7 @@ function recheckPendingApprovalStatuses() {
   let checked = 0;
   let fixed = 0;
   let payLockedDays = 0;
+  let reqReadFailed = 0;      // 申請表讀不到、原狀態不動的幾筆（2027-01-02）
   dates.forEach(function (date) {
     const dayMap = approvedMap[date];
     if (!dayMap) return;
@@ -4328,6 +4375,7 @@ function recheckPendingApprovalStatuses() {
       const r = recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, reqCache);
       if (r.skip === 'no_periods') return;
       checked++;
+      if (r.skip === 'req_read_failed') reqReadFailed++;
       if (r.skip) return;
       if (r.newStatusText === statusText) return; // 還是沒打卡，維持原樣，下次再檢查
 
@@ -4341,6 +4389,7 @@ function recheckPendingApprovalStatuses() {
   });
   const out = { checked: checked, fixed: fixed };
   if (payLockedDays) out.pay_locked = payLockedDays;   // 因為薪資鎖月略過幾天（有才帶）
+  if (reqReadFailed) out.req_read_failed = reqReadFailed;   // 申請表讀取失敗、跳過沒改的筆數（有才帶）
   return out;
 }
 
@@ -4431,6 +4480,7 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
       scanned++;
 
       const r = recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, reqCache);
+      if (r.skip === 'req_read_failed') skipped.push({ date: date, emp_id: empId, name: rec.name, from: statusText, reason: '申請表讀取失敗，沒有重算，請再跑一次' });
       if (r.skip) return;
       if (r.manual_late) {   // 回填只補「少刷」字樣，主管認定過的日子照舊不自動改
         skipped.push({ date: date, emp_id: empId, name: rec.name, from: statusText, reason: '主管手動認定，不自動改' });
