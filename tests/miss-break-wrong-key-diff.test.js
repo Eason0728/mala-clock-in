@@ -47,7 +47,7 @@ function engine(old) {
       if ((k === 'requests' ? a.slice(0, p) + a.slice(q) : a.slice(0, mk) + a.slice(me)) !== b) throw new Error(f + '：有別的地方也改了，這份對照要跟著補');
       FNS[k].forEach((n) => vm.runInContext(body(src, n), m.sb));
     }
-    vm.runInContext('reqWrongKeyHits_ = reqWrongKeyApply_ = reqWrongKeySubmit_ = reqWrongKeySegHits_ = reqWrongKeyStatusSegs_ = reqWrongKeyMaybe_ = reqWrongKeyWhy_ = wrongKeyMark_ = undefined;', m.sb);
+    vm.runInContext('reqWrongKeyHits_ = reqWrongKeyApply_ = reqWrongKeySubmit_ = reqWrongKeySegHits_ = reqWrongKeyStatusSegs_ = reqWrongKeyMaybe_ = reqWrongKeyWhy_ = reqWrongKeyWaitMsg_ = wrongKeyMark_ = undefined;', m.sb);
   }
   const ev0 = m.self.sh.events.values[0].slice(), ap0 = m.self.sh.approved.values[0].slice(), pv0 = m.peers.PB.sh.events.values[0].slice();
   const row = (id, e) => [iso(e.t), id, e.type, 24.78, 121.01, 5, true, 'D1', true, e.st || 'ok', 10];

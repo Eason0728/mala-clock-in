@@ -95,7 +95,7 @@ REQ_EXACT = {
     '休息回來按錯成下班：回來要在當天、休息滿 30 分': 'var fits = e < d0 + D && e - s - inBand(s, e, x.d) >= REQ_STRICT_DIFF_MIN * M;',
     '休息回來按錯成下班：只認打卡端的標記': 'n.virtual || n.ok !== true ||',
     '休息回來按錯成下班：之後又補按到上班就照舊（⑥）': "return c.type === 'in' && !c.virtual && c.t < d0 + D; })) continue;      // ⑥",
-    '休息回來按錯成下班：收不下時講得出原因':  'function reqWrongKeyWhy_(events, empId, date, out, inn, canIn) {',
+    '休息回來按錯成下班：收不下時講得出原因':  'function reqWrongKeyWhy_(events, empId, date, out, inn, canIn, existing) {',
     '休息回來按錯成下班：核定狀態用的打卡段':  'function reqWrongKeyStatusSegs_(segs, rows, empId, date, periods) {',
     '上午整段沒到改算遲到：生效日常數':       "var REQ_LATE_LEAD_FROM_ = '2026-11-01';",
     # 換版時間（2026-11-26 第三輪之二）：＝九店換版那一晚的 01:00；換版改期要跟 Requests.gs 那一行一起改（bughunt-t02 拿這裡對 repo 的 Requests.gs）
