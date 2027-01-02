@@ -22,7 +22,7 @@ const fs = require('fs'), os = require('os'), path = require('path'), crypto = r
 const { execFileSync, spawn } = require('child_process');
 const { check, show, done, ROOT, T } = require('./helpers/gs-sandbox');
 
-const FROZEN_SHA = '0d50e151f44b38649611e99dc981e1d298453d87ab6cefc5dce19464280287a8';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
+const FROZEN_SHA = '765f01c04cb139891b4927f96c5c1d66dc3ecfbdb527fbc000bbcdbc06870882';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
 const SO = process.env.STOREOPS_ROOT;
 const newPath = SO ? path.join(SO, 'web', 'modules', 'duty', 'core-calc.js') : path.join(__dirname, 'fixtures', 'storeops-core-calc.js');
 const oldPath = SO ? path.join(SO, 'test', 'fixtures', 'core-calc-before-latelead.mjs') : path.join(__dirname, 'fixtures', 'storeops-core-calc-before.mjs');

@@ -12,6 +12,8 @@ function requests(s) {
   s = cut(s, "  var wk = reqWrongKeyApply_(counted, events, empId);", "  var segs = [], openIns = []");
   s = swap(s, "mineOuts.indexOf(p) >= 0\n        || wk.hits.some(function (h) { return (h.wrongCard === p || h.nextCard === p) && h.date === date; }))) show.push(p);", "mineOuts.indexOf(p) >= 0)) show.push(p);");
   s = cut(s, "/* ── 休息回來時「上班」按錯成「下班」（2027-01-02）──", "/* ── 同仁：身分 ── */");
+  s = swap(s, "function reqValidate_(b, me, events, today, existing, proxy, dry) {", "function reqValidate_(b, me, events, today, existing, proxy) {");
+  s = swap(s, "期限（呼叫端自己限）；dry：只試收不收得下，不找白話訊息（reqWrongKeyTry_）\n", "期限（呼叫端自己限）\n");
   s = cut(s, "        if (bk0.error) {\n          // 回來時「上班」按錯", "      if (diff === 0 && (bk.next");
   s = swap(s, "      if (diff === 0 && (bk.next", "        if (bk0.error) return bk;\n        bk = bk0; row.__taken = true;\n      }\n      if (diff === 0 && (bk.next");
   s = cut(s, "  // 休息回來時按錯成下班（2027-01-02，reqWrongKeyHits_）：10:00", "  (okRows || []).filter(function (r) { return r.kind === 'miss' && used.indexOf(r) < 0; })");
@@ -42,7 +44,7 @@ function code(s) {
   });
   // 申請表讀取失敗＝跳過並記筆數
   s = cut(s, "  let reqReadFailed = 0;", "  dates.forEach(function (date) {\n    const dayMap = approvedMap[date];\n    if (!dayMap) return;\n    // 薪資鎖月後不可以再動（2026-11-15）：系統重算");
-  s = swap(s, "      if (r.skip === 'req_read_failed') reqReadFailed++;\n", "");
+  s = swap(s, "      if (r.skip === 'req_read_failed') reqReadFailed++;\n      if (r.skip === 'wrong_key_changed') wkChanged.push({ date: date, emp_id: empId, name: rec.name });\n", "");
   s = cut(s, "  if (reqReadFailed) out.req_read_failed", "  return out;\n}\n\n// 一次性回填的最大天數區間");
   s = cut(s, "      if (r.skip === 'req_read_failed') skipped.push(", "      if (r.skip) return;\n      if (r.manual_late) {");
   s = cut(s, "      // 休息回來時按錯成下班、休息單已核准（2027-01-02", "      let st = computeApprovalStatus(periods, typeof reqWrongKeyStatusSegs_");

@@ -366,14 +366,17 @@ function clockMissCards(ps, segs, bw) {                                   // Req
  *  segs＝[{in,out,wk_ok?}]（從那天 00:00 起的分鐘，隔天＝1440 以上；缺卡＝null）；reqs＝這天的申請（只看忘打卡單，要不要含待審由呼叫端決定）。
  *  回 null（不是這種日子，呼叫端照原本走）或 { segs:同順序、只有改到的兩段換新物件, used:這裡用掉的單（呼叫端不要再補一次） } */
 export function wrongKeyMiss(segs, reqs, brk) {
-  const bs = toMin(brk && brk.start), be = toMin(brk && brk.end), inBrk = (a, b) => (bs == null || be == null ? 0 : Math.max(0, Math.min(b, be) - Math.max(a, bs)));
+  // 不打卡的休息帶照抄 Code.gs noPunchBreakWindow：缺一邊＝沒有；結束不晚於開始（跨午夜、或起訖相同）＝結束算隔天（2027-01-02 外部審查第 2 輪 B4）
+  const bs = toMin(brk && brk.start), b0 = toMin(brk && brk.end), be = bs != null && b0 != null && b0 <= bs ? b0 + 1440 : b0;
+  const inBrk = (a, b) => (bs == null || be == null ? 0 : Math.max(0, Math.min(b, be) - Math.max(a, bs)));
   const miss = (reqs || []).filter((r) => r && r.kind === 'miss');
   const breaks = miss.filter((r) => r.miss_type === 'break').map((r) => ({ r, s: toMin(r.end), a: toMin(r.start) }))
     .filter((x) => x.s != null && x.a != null && x.a !== x.s).map((x) => ({ r: x.r, s: x.s, len: (x.a - x.s + 1440) % 1440 })).sort((x, y) => x.s - y.s);
   if (!breaks.length || !(segs || []).some((x) => x.in == null && x.out != null && x.wk_ok === true)) return null;
-  const order = (a, b) => a.t - b.t || (a.isIn === b.isIn ? 0 : a.isIn ? 1 : -1);      // 同一分鐘下班卡排前面
+  // 同一分鐘：下班卡排前面；同一段的上班、下班在同一分鐘（誤按兩下；有的呼叫處換算成隔天＝差 1440）＝先上班再下班，那段到此為止
+  const rank = (x) => (x.isIn ? 1 : x.zero ? 2 : 0), order = (a, b) => a.t - b.t || rank(a) - rank(b);
   let list = [];
-  for (const x of segs) { if (x.in != null) list.push({ t: x.in, isIn: true }); if (x.out != null) list.push({ t: x.out, isIn: false, mark: x.wk_ok === true }); }
+  for (const x of segs) { if (x.in != null) list.push({ t: x.in, isIn: true }); const zero = x.in != null && x.out != null && (x.out - x.in) % 1440 === 0; if (x.out != null) list.push({ t: zero ? x.in : x.out, isIn: false, mark: x.wk_ok === true, zero }); }
   for (const r of miss) {
     const a = toMin(r.start), b = toMin(r.end), t = String(r.miss_type || '');
     if ((t === 'in' || t === 'both') && a != null) list.push({ t: a, isIn: true, virtual: true, row: r });
@@ -499,17 +502,17 @@ function clockKeepAny(c, segs0, reqs, date, strictNew) {
   // 方案 B（主管「可以，照推薦」：同仁還沒打下班卡就核定的日子照現行算法、下班後重新核定才算遲到）：還沒下班（clockOpen）＝打卡端不套、整份照主線
   //   （Requests.gs reqLateLeadOpen_ 同一條）。2026-11-27 第九輪：不看現在時間、不看 16 小時——第八輪用「上班中 16 小時」，開卡與送出各看各的現在，界線前後卡片≠寫入。
   //   新規則那條路徑也不算「上班中那張卡打到現在／當 16 小時」（打卡端 reqLateLeadSegs_ 同樣拿掉 working），所以整條判斷跟現在幾點無關
-  if (clockOpen(segs, ok)) return false;
+  if (clockOpen(segs, ok, bw)) return false;
   // 2026-11-27 第十輪：只看新規則那兩條判不判得過（Requests.gs reqLateLeadKeep_ 同步拿掉「兩邊都判不過也套新規則」；strictNew 現在跟一般版一樣）
   return clockCoreOk(date, ps, segs, bw, ok, lead);
 }
 /** 還沒下班（照抄 Requests.gs reqLateLeadOpen_，2026-11-27 第九輪）：這天最後一張卡（照時間）是沒配對的上班卡，而且已核准的忘打卡單補不上那張下班卡
  *  （clockSegsWithMiss 補完那一段仍沒有下班時間）。segs＝分鐘的打卡段；ok＝已核准申請。不看現在時間。 */
-function clockOpen(segs, ok) {
+function clockOpen(segs, ok, bw) {
   let k = -1, last = null;
   segs.forEach((x, i) => { const t = x.out != null ? x.out : x.in; if (t != null && (last === null || t >= last)) { last = t; k = i; } });
   if (k < 0 || segs[k].in == null || segs[k].out != null) return false;
-  const filled = clockSegsWithMiss(segs, ok);
+  const filled = clockSegsWithMiss(segs, ok, bw);
   return !filled[k] || filled[k].out == null;
 }
 /** 其餘段的遲到分鐘，照 Code.gs computeApprovalStatus（新規則那條用其餘段比、不併休息帶、沒有中途離開比照遲到）：
@@ -622,11 +625,12 @@ function corePass(o, pin, tieOn) {
   const gapOf = (i, t, cross) => { const d = t + (cross ? 1440 : 0) - i; return d > 0 ? d : (d + 1440 < 720 ? d + 1440 : null); };
   const pick = (list, f) => list.map((x) => [x, f(x)]).filter((y) => y[1] != null).sort((x, y) => x[1] - y[1]).map((y) => y[0])[0];
   // 休息回來時按錯成下班（見 wrongKeyMiss）：那兩段先照休息單改好，用掉的單下面不再補一次
-  const abs = raw.map((x) => wkKeep({ in: x.in, out: x.out == null ? null : x.out + (x.cross || (x.in != null && x.out < x.in) ? 1440 : 0) }, x));
+  //   這裡用 all（含同一分鐘誤按的那段）：打卡端判斷時也看得到那兩張卡
+  const abs = all.map((x) => wkKeep({ in: x.in, out: x.out == null ? null : x.out + (x.cross || (x.in != null && x.out < x.in) ? 1440 : 0) }, x));
   const wk = wrongKeyMiss(abs, reqs, o.brk);
   if (wk) wk.segs.forEach((y, i) => {
     if (y === abs[i]) return;
-    const x = raw[i];
+    const x = all[i];
     if (y.out !== abs[i].out) x.fromReq.out = true;
     if (y.in !== abs[i].in) x.fromReq.in = true;
     x.in = y.in; x.out = y.out; x.cross = false;

@@ -283,6 +283,22 @@ console.log('\n════ K 新手機待核准：三張卡各自待核准 → 
   }
 }
 
+{
+  // K07 核定後又多了卡、每天重算不動的那種：回報筆數與名單（格式比照申請表讀不到），不寫表、不發通知；回填工具列在 skipped
+  const m = make({ now: T(D + 'T22:05:00'), self: { roster: [ME], events: WRONG('18:01:10') } });
+  brk(m); ot(m); m.self.sh.requests.values.slice(1).forEach((r) => { r[m.self.sh.requests.values[0].indexOf('status')] = 'approved'; }); m.advance(600000);
+  appr(m); const row = m.self.sh.events.values[1].slice(); row[0] = D + 'T23:10:00+08:00'; row[2] = 'in'; m.self.sh.events.values.push(row);
+  const size = () => Object.keys(m.self.sh).map((k) => k + m.self.sh[k].values.length).join(), logs = [];
+  m.sb.console = { log() {}, warn: (x) => logs.push(x), error: (x) => logs.push(x) };
+  m.setNow('2027-01-02T05:00:00'); const z0 = size(), r = m.sb.recheckPendingApprovalStatuses();
+  check('K07', '每天重算：1 筆要主管重新核定，名單有日期、工號、姓名；一筆記錄；表都沒動', [r.wrong_key_changed, r.wrong_key_changed_list, r.req_read_failed, r.fixed, logs.length, size() === z0], [1, [{ date: D, emp_id: 'E01', name: '測試一' }], undefined, 0, 1, true]);
+  m.self.sh.approved.values.slice(-1)[0][5] = '正常';      // 回填只看還沒有「第N段…」字樣的列
+  const bf = m.sb.backfillMissingPunchGroups(D, D, true);
+  check('K08', '回填工具：列在 skipped、沒有寫', [(bf.skipped || []).map((x) => [x.date, x.emp_id, /主管重新核定/.test(x.reason)]), bf.fixed, size() === z0], [[[D, 'E01', true]], 0, true]);
+  m.self.sh.events.values.pop(); m.self.sh.approved.values.slice(-1)[0][5] = '第二段上班忘刷卡'; m.advance(700000); const r2 = m.sb.recheckPendingApprovalStatuses();
+  check('K09', '沒有這種情形：回應沒有這兩個欄位（跟原本一樣）', ['wrong_key_changed' in r2, 'wrong_key_changed_list' in r2], [false, false]);
+}
+
 console.log('\n════ L 休息要滿 30 分：已核准的休息一定受核定檢查 ════');
 {
   const plan = P('10:00-18:00'), hm = (n) => '14:' + String(n).padStart(2, '0');
@@ -308,13 +324,19 @@ console.log('\n════ O 收不下時，訊息講得出原因與下一步�
     [S + '10:00 那張上班卡的手機還沒核准，請先請店長核准手機，再送一次', S + '22:02 那張下班卡的手機還沒核准，請先請店長核准手機，再送一次', S + '13:00 那張下班卡的手機還沒核准，' + NO.slice(0, -1) + '，請告訴店長處理']);
   check('O03', '休息不滿 30 分；跟不打卡的休息帶重疊的不算', [say(WRONG(), '17:40', '18:00'), say(cards('10:00 in', '15:29 out', '19:00 out'), '14:00', '15:29', { w: { config: { NO_PUNCH_BREAK_START: '14:00', NO_PUNCH_BREAK_END: '15:00' } } })],
     [S + '休息 17:40 到 18:00 不滿 30 分鐘，' + NO + THEN('18:00'), S + '休息 14:00 到 15:29 扣掉不用打卡的休息時間後不滿 30 分鐘，' + NO + THEN('15:29')]);
+  const TELLM = '請把休息時間告訴店長，由店長處理';      // 18:11 那組：補 18:00 收得下，但店長照 18:00 核定會多記遲到 11 分（拿 18:11 那張比），所以不叫他補
   check('O04', '後面已經有別的上班卡', [say(cards('10:00 in', '17:59 out', '18:10 out', '18:11 in', '22:02 out'), '14:30', '18:00'), say(WRONG().concat(cards('22:30 in', '23:30 out')), '14:30', '18:00')],
-    [S + '18:11 已經有一張上班卡，' + NO + THEN('18:00'), S + '22:30 已經有一張上班卡，' + NO + THEN('18:00')]);
+    [S + '18:11 已經有一張上班卡，' + NO + TELLM, S + '22:30 已經有一張上班卡，' + NO + THEN('18:00')]);
   check('O05', '回來已經過半夜', [say(cards('15:00 in', '23:58 out', '03:00 out - ' + D1), '20:00', '00:05'), say(cards('15:00 in', '00:03 out - ' + D1, '03:00 out - ' + D1), '20:00', '00:05')],
     ['回來上班已經過半夜 12 點，中間休息送不出去，請把休息時間告訴店長，由店長處理', '回來上班已經過半夜 12 點，中間休息送不出去，請把休息時間告訴店長，由店長處理'].map((x) => S + x));
-  check('O06', '同時差太多、又有卡待核准：先講會一直擋的那個', say(cards('10:00 in', '17:59 out ' + PD, '22:02 out'), '14:30', '20:00'), S + '回來上班 20:00 跟 17:59 那張下班卡差超過 15 分鐘，' + NO + THEN('20:00'));
+  check('O06', '同時差太多、又有卡待核准：先講會一直擋的那個', say(cards('10:00 in', '17:59 out ' + PD, '22:02 out'), '14:30', '20:00'), S + '回來上班 20:00 跟 17:59 那張下班卡差超過 15 分鐘，' + NO + THEN('20:00') + '（17:59 那張下班卡的手機也要請店長先核准）');
   check('O07', '上班卡已經有申請：不叫他再送一次', say(WRONG(), '17:40', '18:00', { pre: (m) => inn(m, '18:00') }), S + '休息 17:40 到 18:00 不滿 30 分鐘，' + NO + '上班卡已經有申請了，請店長核定時把休息時間扣掉');
   check('O08', '回來比休息開始早：照原本的訊息', say(WRONG(), '14:30', '12:00'), S + '回來上班時間要比休息開始晚');
+  // 外部審查第 2 輪 m5：補上班卡根本收不下的，不可以叫他補
+  check('O10', '回來時間跟後面那張上班卡只差幾分、又晚過前一張下班（18:11）：補 18:11 收不下，不叫他補；卡其實夠，店長扣掉休息就核得過', [say(cards('10:00 in', '17:59 out', '18:10 out', '18:11 in', '22:02 out'), '14:30', '18:11'), (() => { const m = world(cards('10:00 in', '17:59 out', '18:10 out', '18:11 in', '22:02 out')); return [res(inn(m, '18:11')), appr(m, P('10:00-14:30', '18:11-21:30'), { diff_reason: '測試' }).status_text]; })()],
+    [S + '18:11 已經有一張上班卡，' + NO + '請店長核定時把休息時間扣掉', ['bad_time', '正常']]);
+  check('O11', '已送的上班卡單時間不一樣：照填一樣的收得下、才叫他照填', [say(WRONG(), '14:30', '18:05', { pre: (m) => inn(m, '18:00') })],
+    [S + '你已經送出上班卡 18:00 的忘打卡申請，回來上班時間請填一樣的 18:00（時間要改請先取消那一筆，已核准的請找你的主管作廢）']);
   // 下一步真的走得通：改補上班卡 → 核准 → 店長核定時扣掉休息
   const way = (ev, t, periods, o) => { const m = world(ev); const s = res(inn(m, t)); setSt(m, null, 'approved'); return [s, verdict(appr(m, periods, Object.assign({ diff_reason: '測試' }, o)))]; };
   check('O09', '照訊息做：差 121 分、不滿 30 分、後面已有上班卡 → 上班卡收、核得過', [way(WRONG(), '20:00', P('10:00-14:30', '20:00-22:00')), way(WRONG(), '18:00', P('13:00-17:30', '18:00-21:00')), way(cards('10:00 in', '17:59 out', '18:10 out', '18:11 in', '22:02 out'), '18:00', P('10:00-14:00', '18:15-22:00'))].map((x) => [x[0], /^ok/.test(x[1]), x[1]]).map((x) => x.slice(0, 2)), [['ok', true], ['ok', true], ['ok', true]]);
@@ -339,7 +361,7 @@ console.log('\n════ Q 有卡待手機核准：照訊息做真的走得�
     ['休息中多一張下班', put('16:00 out ' + PD), TELL('16:00 那張下班卡'), false, true],
     ['回來後又按到上班（18:05）', put('18:05 in ' + PD), DONE, false, true],
     ['晚很多才有上班（20:00）', put('20:00 in ' + PD), TELL('20:00 那張上班卡'), false, true],
-    ['回來後又按一次下班（18:05）', put('18:05 out ' + PD), SEND('18:05 那張下班卡'), true, true],
+    ['回來後又按一次下班（18:05）', put('18:05 out ' + PD), TELL('18:05 那張下班卡'), true, true],      // 核准後收得下，但還少一張 18:05 之後的上班卡，店長核不過（Q06）→ 不叫他照做
     ['最後又有上班（22:10）', put('22:10 in ' + PD), IN, false, true],
   ];
   for (const [nm, ev, msg, okSend, noSend] of T1) {
@@ -353,16 +375,16 @@ console.log('\n════ Q 有卡待手機核准：照訊息做真的走得�
   check('Q04', '「改補上班卡」（22:10）：先補，之後手機核准或拒絕 → 都核得過', ['ok', 'rejected_device'].map((st) => end(put('22:10 in ' + PD), st, (m) => inn(m, '18:00'))), [['', 8], ['', 8]]);
   check('Q05', '「改補上班卡」（22:10）而且上班卡已經送過：不叫他再送', (() => { const m = world(cards(...put('22:10 in ' + PD))); inn(m, '18:00'); return say(brk(m)); })(), S + '22:10 已經有一張上班卡，中間休息送不出去。上班卡已經有申請了，請店長核定時把休息時間扣掉');
   check('Q06', '又按一次下班（18:05）核准後：休息單收，再補後面那張上班卡 18:06 → 核得過', end(put('18:05 out ' + PD), 'ok', null, (m) => { const r = brk(m); return r.ok ? inn(m, '18:06') : r; }), ['ok', 8]);
-  // 隨機：講「核准手機，再送一次」⇔ 核准後真的收得下
+  // 隨機：講「核准手機，再送一次」→ 核准後真的收得下（收得下也要核得過、反過來也驗：miss-break-wrong-key-say.test.js）
   let s = 20270102, n = 0, send = 0; const bad = [], rnd = (k) => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return Math.floor(s / 4294967296 * k); }, h2 = (x) => String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0');
   for (let i = 0; i < 400; i++) {
     const ev = B.map((x) => (rnd(5) === 0 ? x + ' ' + PD : x)); for (let k = rnd(3); k >= 0; k--) ev.push(h2(540 + rnd(890)) + ' ' + ['in', 'out'][rnd(2)] + ' ' + (rnd(3) ? PD : 'ok'));
     ev.sort(); const m = world(cards(...ev)); if (rnd(4) === 0) inn(m, pick18(rnd)); const r = brk(m);
     if (r.ok || !/手機還沒核准/.test(r.message)) continue;
     n++; const says = /再送一次$/.test(r.message); if (says) send++; flip(m, 'ok'); const r2 = brk(m);
-    if (says !== !!r2.ok) bad.push([ev, r.message, say(r2)]);
+    if (says && !r2.ok) bad.push([ev, r.message, say(r2)]);
   }
-  check('Q07', '隨機 ' + n + ' 組有卡待核准（叫他再送的 ' + send + ' 組）：叫他再送的，核准後都收得下；收得下的，都有叫他再送', [n > 60, send > 20, send < n, bad.slice(0, 2)], [true, true, true, []]);
+  check('Q07', '隨機 ' + n + ' 組有卡待核准（叫他再送的 ' + send + ' 組）：叫他再送的，核准後都收得下', [n > 60, send > 0, send < n, bad.slice(0, 2)], [true, true, true, []]);
 }
 
 console.log('\n════ M 每天重算時申請表讀不到 ════');

@@ -60,6 +60,7 @@ EXACT = {
     '休息回來按錯成下班：打卡段標記（Requests.js 只認這個，漏換程式碼.js＝整條不啟用）': "if (typeof wrongKeyMark_ === 'function') wrongKeyMark_(segments, paired, evs, dateStr);",
     '休息回來按錯成下班：標記不進版本號（不然換版有先後時核定一直被退「資料有變動」）': "if (s.wk_ok === true) { delete s.wk_ok; marked.push(s); }",
     '休息回來按錯成下班：申請表讀不到就不改狀態': "return { skip: 'req_read_failed' };",
+    '休息回來按錯成下班：核定後又多了卡，每天重算留名單': "out.wrong_key_changed_list = wkChanged; }",
     '出差在假別白名單':                      "'出差'",
     '名冊有 shift_in／shift_out':            "'shift_in', 'shift_out'",
     '名冊有 created_at／created_by':         "'created_at', 'created_by'",
@@ -95,7 +96,8 @@ REQ_EXACT = {
     '休息回來按錯成下班：回來要在當天、休息滿 30 分': 'var fits = e < d0 + D && e - s - inBand(s, e, x.d) >= REQ_STRICT_DIFF_MIN * M;',
     '休息回來按錯成下班：只認打卡端的標記': 'n.virtual || n.ok !== true ||',
     '休息回來按錯成下班：之後又補按到上班就照舊（⑥）': "return c.type === 'in' && !c.virtual && c.t < d0 + D; })) continue;      // ⑥",
-    '休息回來按錯成下班：收不下時講得出原因':  'function reqWrongKeyWhy_(events, empId, date, out, inn, canIn, existing) {',
+    '休息回來按錯成下班：收不下時講得出原因':  'function reqWrongKeyWhy_(c, date, out, inn, other) {',
+    '休息回來按錯成下班：叫人做的事先試過才講':  'function reqWrongKeyTry_(c, date, b, out, back) {',
     '休息回來按錯成下班：核定狀態用的打卡段':  'function reqWrongKeyStatusSegs_(segs, rows, empId, date, periods) {',
     '上午整段沒到改算遲到：生效日常數':       "var REQ_LATE_LEAD_FROM_ = '2026-11-01';",
     # 換版時間（2026-11-26 第三輪之二）：＝九店換版那一晚的 01:00；換版改期要跟 Requests.gs 那一行一起改（bughunt-t02 拿這裡對 repo 的 Requests.gs）

@@ -4364,6 +4364,7 @@ function recheckPendingApprovalStatuses() {
   let fixed = 0;
   let payLockedDays = 0;
   let reqReadFailed = 0;      // 申請表讀不到、原狀態不動的幾筆（2027-01-02）
+  const wkChanged = [];       // 休息回來按錯成下班、核定後又多了卡：原狀態不動，要主管重新核定的名單（2027-01-02）
   dates.forEach(function (date) {
     const dayMap = approvedMap[date];
     if (!dayMap) return;
@@ -4382,6 +4383,7 @@ function recheckPendingApprovalStatuses() {
       if (r.skip === 'no_periods') return;
       checked++;
       if (r.skip === 'req_read_failed') reqReadFailed++;
+      if (r.skip === 'wrong_key_changed') wkChanged.push({ date: date, emp_id: empId, name: rec.name });
       if (r.skip) return;
       if (r.newStatusText === statusText) return; // 還是沒打卡，維持原樣，下次再檢查
 
@@ -4396,6 +4398,7 @@ function recheckPendingApprovalStatuses() {
   const out = { checked: checked, fixed: fixed };
   if (payLockedDays) out.pay_locked = payLockedDays;   // 因為薪資鎖月略過幾天（有才帶）
   if (reqReadFailed) out.req_read_failed = reqReadFailed;   // 申請表讀取失敗、跳過沒改的筆數（有才帶）
+  if (wkChanged.length) { out.wrong_key_changed = wkChanged.length; out.wrong_key_changed_list = wkChanged; }   // 同上，另附要人工處理的名單（有才帶；不發通知、不寫表）
   return out;
 }
 
@@ -4487,6 +4490,7 @@ function backfillMissingPunchGroups(fromDate, toDate, apply) {
 
       const r = recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, reqCache);
       if (r.skip === 'req_read_failed') skipped.push({ date: date, emp_id: empId, name: rec.name, from: statusText, reason: '申請表讀取失敗，沒有重算，請再跑一次' });
+      if (r.skip === 'wrong_key_changed') skipped.push({ date: date, emp_id: empId, name: rec.name, from: statusText, reason: '休息回來按錯成下班的日子，核定後又多了卡，沒有重算，請主管重新核定' });
       if (r.skip) return;
       if (r.manual_late) {   // 回填只補「少刷」字樣，主管認定過的日子照舊不自動改
         skipped.push({ date: date, emp_id: empId, name: rec.name, from: statusText, reason: '主管手動認定，不自動改' });
