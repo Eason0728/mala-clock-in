@@ -215,7 +215,7 @@ function caseOf(ev, steps, brk) {
 }
 
 const now = engine(false), was = engine(true);
-const st = { n: 0, same: 0, diff: 0, caseN: 0, badN: 0, bad: [], hoursBad: [], truthN: 0, truthBad: [], byKind: {}, was2ok: 0, okBoth: 0, ex: [0, 0, 0, 0], more: [], night: [], keepN: 0, failN: 0, paid: [], rightN: 0, right: [] };
+const st = { n: 0, same: 0, diff: 0, caseN: 0, badN: 0, bad: [], hoursBad: [], truthN: 0, truthBad: [], byKind: {}, was2ok: 0, okBoth: 0, ex: [0, 0, 0, 0], more: [], night: [], keepN: 0, failN: 0, hid: 0, paid: [], rightN: 0, right: [] };
 const overlap = (per, r) => per.reduce((t, c0) => { const s0 = mn(c0.start), e0 = mn(c0.end) + (mn(c0.end) <= s0 ? 1440 : 0), s1 = mn(r.end), e1 = s1 + ((mn(r.start) - s1 + 1440) % 1440); return t + Math.max(0, Math.min(e0, e1) - Math.max(s0, s1), Math.min(e0, e1 + 1440) - Math.max(s0, s1 + 1440)); }, 0);
 const minSum = (s, k) => String(s || '').split('、').reduce((a, n) => { const g = new RegExp('^' + k + '(\\d+)分').exec(n); return a + (g ? +g[1] : 0); }, 0);
 const overlapBand = (per, r, b) => { const x = [Math.max(mn(r.end), mn(b[0])), Math.min(mn(r.end) + ((mn(r.start) - mn(r.end) + 1440) % 1440), mn(b[1]))]; return x[1] > x[0] ? overlap(per, { end: hm(x[0]), start: hm(x[1]) }) : 0; };      // 核定時段蓋到「休息裡、又在不打卡休息帶裡」的分鐘：核定檢查本來就不看
@@ -240,6 +240,8 @@ for (let i = 0; i < N; i++) {
     if (failed) { st.failN++; if (s0 !== s1) st.night.push([i, '讀不到卻改了', evTxt(w), s0, s1]); }
     else if (!c && s1 !== a.rec[q][1]) st.night.push([i, '不是這種日子卻不同', evTxt(w), s0, s1, a.rec[q]]);
     if (c) st.keepN++;
+    // 核定當下有卡待核准＝狀態只寫「打卡未入帳」、分鐘看不到；核准後重算才寫出真的（例：19:55 下班、核定到 20:00＝早退5分）。這種只查「有沒有拿按錯那張去算早退」
+    if (/打卡未入帳/.test(s0) && w.fin) { st.hid++; if (w.appr.some((ap) => ap.periods.some((pp) => { const e = mn(pp.end) + (mn(pp.end) <= mn(pp.start) ? 1440 : 0); return e > w.W && minSum(s2, '早退') === e - w.W && a.rec[q][2] !== s2; }))) st.night.push([i, '拿按錯那張算早退', evTxt(w), s0, s2]); return; }
     if (Math.max(earlyLate(s1), earlyLate(s2)) > earlyLate(s0) && a.rec[q][2] !== s2) st.night.push([i, w.kind, evTxt(w), w.fin, w.steps, w.steps2, w.appr, s0, s1, s2]);
   });
   // D8：只有照實的休息單（＋加班單）、沒有待核准 → 拿「四張卡都按對、沒有休息單」的那天比
@@ -285,7 +287,7 @@ check('D1', '不同的世界全部是這種日子（不是這種日子卻不同�
 check('D2', '這種日子、不是這種日子都抽得夠多；而且真的有不同', [st.caseN / N > 0.1, (st.n - st.caseN) / N > 0.4, st.diff / N > 0.05], [true, true, true]);
 check('D3', '標準樣子照實送休息單：改動後全部收（' + st.truthN + ' 組）', [st.truthN / N > 0.03, st.truthBad.slice(0, 3)], [true, []]);
 check('D4', '改動前核得過的，改動後也核得過、時數一樣（不合的 ' + st.hoursBad.length + ' 次）', st.hoursBad.slice(0, 3), []);
-check('D6', '核定後每天重算（申請表讀不到一次、讀得到一次）：早退、遲到沒有比核定當下多（這種日子 ' + st.keepN + ' 次、讀不到而跳過 ' + st.failN + ' 次；不合的 ' + st.night.length + ' 次）', [st.keepN > 0, st.failN > 0, st.night.slice(0, 3)], [true, true, []]);
+check('D6', '核定後每天重算（申請表讀不到一次、讀得到一次）：早退、遲到沒有比核定當下多（這種日子 ' + st.keepN + ' 次、讀不到而跳過 ' + st.failN + ' 次、核定時有卡待核准 ' + st.hid + ' 次；不合的 ' + st.night.length + ' 次）', [st.keepN > 0, st.failN > 0, st.night.slice(0, 3)], [true, true, []]);
 check('D7', '改動前擋、改動後核得過的：沒有把已核准的休息算成上班 30 分以上（不合的 ' + st.paid.length + ' 次）', st.paid.slice(0, 3), []);
 check('D8', '按錯＋照實休息單核得過的（' + st.rightN + ' 次）：四張卡都按對的那天也核得過、時數一樣、早退遲到不比它多（不合的 ' + st.right.length + ' 次）', [st.rightN > 0, st.right.slice(0, 3)], [true, []]);
 check('D9', '打卡端與營運系統同一份打卡段、同一批單：認定逐段相同（比 ' + two.n + ' 次，其中是這種日子 ' + two.hit + ' 次；不同 ' + two.bad.length + ' 次）', [two.hit > N / 50, two.bad.slice(0, 3)], [true, []]);
