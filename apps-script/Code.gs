@@ -2537,7 +2537,9 @@ function handleMgrApprove(body) {
     if (lateLead && typeof reqLateLeadKeep_ === 'function'
         && !reqLateLeadKeep_(date, periods, llSegsMs, noPunchBreakWindow(date), lateLeadDayRows_(reqRowsAll, body.emp_id, date), '')) lateLead = false;      // 第十輪：遲到欄一律當空白判（跟營運系統預填當下一樣；主管填的遲到另由綁單第 4 題規則管）
     statusFor = function (ll) {
-      let st = computeApprovalStatus(periods, ll ? llSegsMs : punchWithMs,
+      // 休息回來時按錯成下班、休息單已核准（2027-01-02，Requests.gs reqWrongKeyStatusSegs_）：按錯那張不拿來比第二段，不然誤寫「早退」；不是那種日子＝原本的段
+      const stSegs = ll ? llSegsMs : punchWithMs;
+      let st = computeApprovalStatus(periods, typeof reqWrongKeyStatusSegs_ === 'function' ? reqWrongKeyStatusSegs_(stSegs, reqRowsAll, body.emp_id, date, periods) : stSegs,
         unresolved,
         hasTrip,
         noPunchBreakWindow(date),
@@ -4241,6 +4243,14 @@ function recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, 
     };
   });
   markWorkingSeg_(punch, date, punchWithMs);   // B34：重算當下人還在上班（16 小時內）→ 不寫成下班忘刷卡
+  // 休息回來時按錯成下班（2027-01-02）：跟核定當下同一支判斷，重算才不會把狀態改成「早退」；申請表只在打卡像那種日子時才讀（整批共用一次）
+  let wkRows = null;
+  if (typeof reqWrongKeyMaybe_ === 'function' && reqWrongKeyMaybe_(punchWithMs, periods)) {
+    const wkCache = reqCache || {};
+    if (wkCache.rows === undefined) { try { wkCache.rows = typeof reqRows_ === 'function' ? reqRows_(ss) : null; } catch (e) { wkCache.rows = null; } }
+    wkRows = wkCache.rows;
+  }
+  const wkFix = function (segs) { return wkRows ? reqWrongKeyStatusSegs_(segs, wkRows, empId, date, periods) : segs; };
   // 名冊的名字優先（有人改過名時 approved 上是舊名），查不到才退回 approved 那筆的 name。
   const rosterNow = findRosterByEmpId(rosterRows, empId);
   // ⚠ 主管手動認定的遲到不能被重算洗掉。2026-11-11（B06）以前是「原狀態帶認定就整筆跳過」，
@@ -4248,7 +4258,7 @@ function recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, 
   //   再把主管認定的那一項（遲到N分(認定)／主管認定不計遲到）原樣放回去，系統算的遲到照舊被它取代。
   const st0 = String(rec.status_text || '');
   const manualNote = st0.split('、').filter(function (x) { return x.indexOf(MANUAL_LATE_MARK) !== -1 || x === NO_LATE_NOTE; })[0] || '';
-  const casArgs = [periods, punchWithMs,
+  const casArgs = [periods, wkFix(punchWithMs),
     unresolvedAttemptCount_(eventRows, empId, date) > 0,
     isTripDay(ss, date, rosterNow ? rosterNow.name : rec.name),
     noPunchBreakWindow(date),
@@ -4266,7 +4276,7 @@ function recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, 
   const atData = llAfter ? lateLeadDataAt_(eventRows, empId, date, apprAt, null) : null;
   const llRows = atData ? lateLeadReqRows_(ss, reqCache, date, periods, atData.segs) : null;
   const llMode = llRows ? lateLeadRecheck_(date, st0, periods, llRows, String(empId), eventRows, apprAt, casArgs.slice(2)) : 'off';
-  const casNew = [periods, llSegs].concat(casArgs.slice(2));
+  const casNew = [periods, wkFix(llSegs)].concat(casArgs.slice(2));
   let st = computeApprovalStatus.apply(null, llMode === 'on' ? casNew.concat([true]) : casArgs.concat([false]));
   if (manualNote) {
     const kept = st.split('、').filter(function (x) { return x && x !== '正常' && x.indexOf('遲到') !== 0; });

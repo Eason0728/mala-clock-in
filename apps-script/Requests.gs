@@ -347,7 +347,7 @@ var REQ_EARLY_OUT_HM = '06:00';
 function reqPunchObj_(e) {
   var ts = String(e.ts);
   return { type: String(e.type), hm: ts.slice(11, 16), status: String(e.status), date: ts.slice(0, 10), t: new Date(ts).getTime(),
-           virtual: e.__virtual === true,
+           virtual: e.__virtual === true, bk: e.__bk || null,
            distance_m: e.distance_m === '' || e.distance_m === undefined ? null : Number(e.distance_m),
            accuracy_m: e.accuracy_m === '' || e.accuracy_m === undefined ? null : Number(e.accuracy_m) };
 }
@@ -359,7 +359,7 @@ function reqNextDate_(d) { var x = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5,
  *  break＝休息開始的下班卡＋回來的上班卡。同一分鐘時下班卡排在上班卡前面（上班卡記在那一分鐘的最後一秒）。 */
 function reqMissVirtual_(rows, events, empId, date) {
   var lo = reqPrevDate_(date), hi = reqNextDate_(date), out = [];
-  var card = function (d, hm, type) { out.push({ ts: d + 'T' + hm + (type === 'in' ? ':59' : ':00') + '+08:00', emp_id: empId, type: type, status: 'ok', __virtual: true }); };
+  var card = function (d, hm, type, bk) { var c = { ts: d + 'T' + hm + (type === 'in' ? ':59' : ':00') + '+08:00', emp_id: empId, type: type, status: 'ok', __virtual: true }; if (bk) c.__bk = bk; out.push(c); };
   (rows || []).forEach(function (r) {
     if (String(r.emp_id) !== String(empId) || r.kind !== 'miss' || (r.status !== 'pending' && r.status !== 'approved')) return;
     var d = String(r.date).slice(0, 10);
@@ -375,7 +375,7 @@ function reqMissVirtual_(rows, events, empId, date) {
       card(next ? reqNextDate_(d) : d, en, 'out');
     }
     if (mt === 'both' && st && en) { card(d, st, 'in'); card(reqMin_(en) < reqMin_(st) ? reqNextDate_(d) : d, en, 'out'); }
-    if (mt === 'break' && st && en) { card(d, en, 'out'); card(reqMin_(st) < reqMin_(en) ? reqNextDate_(d) : d, st, 'in'); }
+    if (mt === 'break' && st && en) { card(d, en, 'out', r); card(reqMin_(st) < reqMin_(en) ? reqNextDate_(d) : d, st, 'in', r); }      // 帶著是哪張單：回來時按錯成下班（reqWrongKeyHits_）要看
   });
   return out;
 }
@@ -389,6 +389,8 @@ function reqDayInfo_(events, empId, date, virtual) {
   }).concat(virtual || []).map(reqPunchObj_).filter(function (p) { return !isNaN(p.t); })
     .sort(function (a, b) { return a.t - b.t || (a.type === b.type ? 0 : a.type === 'out' ? -1 : 1); });
   var counted = all.filter(function (p) { return p.status.indexOf('rejected_') !== 0; });
+  var wk = reqWrongKeyApply_(counted);      // 休息回來時按錯成下班（2027-01-02）：那張按錯的卡不配對；沒有這種日子＝counted 原樣
+  counted = wk.cards;
   var segs = [], openIns = [], loneOuts = [], open = null;
   counted.forEach(function (p) {
     if (p.type === 'in') { if (open) openIns.push(open); open = p; return; }
@@ -404,7 +406,8 @@ function reqDayInfo_(events, empId, date, virtual) {
   // 顯示：那天的所有卡（含被擋的），加上歸到那天的隔天凌晨下班卡（標 +1）
   var show = all.filter(function (p) { return p.date === date && !p.virtual; });
   all.forEach(function (p) {
-    if (p.date === hi && !p.virtual && (mineSegs.some(function (x) { return x.outp === p; }) || mineOuts.indexOf(p) >= 0)) show.push(p);
+    if (p.date === hi && !p.virtual && (mineSegs.some(function (x) { return x.outp === p; }) || mineOuts.indexOf(p) >= 0
+        || wk.hits.some(function (h) { return (h.wrongCard === p || h.nextCard === p) && h.date === date; }))) show.push(p);
   });
   var punches = show.map(function (p) {
     return { type: p.type, hm: p.hm + (p.date !== date ? '(+1)' : ''), status: p.status, distance_m: p.distance_m, accuracy_m: p.accuracy_m };
@@ -444,6 +447,144 @@ function reqBreakSpan_(spans, out, inn) {
     return { error: 'bad_time', message: '休息時間要在 ' + s0.in + (s0.out ? ' 上班到 ' + s0.out + ' 下班之間' : ' 上班之後') };
   }
   return { error: 'bad_time', message: '休息時間要在當天其中一段班之內（上班卡之後、下班卡之前）' };
+}
+
+/* ── 休息回來時「上班」按錯成「下班」（2027-01-02）──
+   現場：10:00 上班、14:30 下班忘了打、18:00 回來按錯成「下班」（17:59）、22:02 下班。當天的卡＝10:00–17:59、？–22:02。
+   原本「中間休息沒打卡 14:30–18:00」送不出去（休息要整段在同一段班裡），14:30 沒有地方補。
+   改成：一張中間休息單（end＝14:30、start＝18:00）＝補 14:30 下班＋18:00 上班，那張按錯的 17:59 不再當下班卡配對
+   → 10:00–14:30、18:00–22:02。打卡紀錄本身不動，只在配對時跳過；單子取消、退回、作廢＝自動恢復原狀。
+   全部成立才算（缺一條＝照改之前）：
+     ① 休息開始在某段班的上班卡之後、下班卡（＝按錯的那張）之前；
+     ② 那張下班卡後面緊接著的又是一張下班卡（缺上班卡的那段），而且歸在同一天（凌晨 06:00 前算前一天，同 reqDayInfo_）；
+     ③ 回來上班的時間跟按錯的那張卡差 REQ_STRICT_TOL_MIN（15 分）以內，同「加班單跟打卡前後可差 15 分鐘」——
+        17:59 真的下班、20:00 才又回來的人差 121 分，進不來；
+     ④ 回來上班早於後面那張下班卡，而且兩張在 16 小時配對窗內；
+     ⑤ 那段缺的上班卡還沒有人補，或補的就是同一個時間（先送「上班 18:00」再送休息＝同一張卡，只算一次）。
+        已經有別的時間的上班卡單（例 20:00）＝前面那張是真的下班，不算。
+   送單（reqValidate_）、還缺哪張卡（reqDayInfo_）、核定（reqSegsWithMiss_、reqOtPunchCards_）、核定狀態（reqWrongKeyStatusSegs_）都用這一支，不各寫一套。
+   cards：[{t(ms), type, virtual}]，不含休息單自己補的卡；breaks：休息單 [{start,end,date}]。
+   回 [{row, date, out:休息開始, in:回來, wrong:按錯那張, next:後面那張下班（都是 ms）, wrongCard, nextCard, fill:同一時間的上班卡單補的卡或 null}] */
+function reqWrongKeyHits_(cards, breaks) {
+  var M = 60000, D = 86400000, hits = [];
+  var mi = function (t) { return Math.floor(t / M); };
+  var dayMs = function (d) { return Date.parse(d + 'T00:00:00+08:00'); };
+  var inOut = function (a, b) { return a.t - b.t || (a.type === b.type ? 0 : a.type === 'out' ? -1 : 1); };
+  var list = cards.slice().sort(inOut);
+  var bs = (breaks || []).map(function (r) {
+    var b = reqMin_(reqHm_(r.end)), a = reqMin_(reqHm_(r.start)), d = String(r.date).slice(0, 10);
+    return b === null || a === null || a === b ? null : { row: r, d: d, s: dayMs(d) + b * M, len: (a - b + 1440) % 1440 * M };
+  }).filter(function (x) { return x && !isNaN(x.s); }).sort(function (x, y) { return x.s - y.s; });
+  bs.forEach(function (x) {
+    var d0 = dayMs(x.d), hit = null;
+    [0, D].forEach(function (k) {      // 休息開始在午夜後＝隔天（單上只有時鐘時間）
+      if (hit) return;
+      var s = x.s + k, e = s + x.len, open = null;
+      for (var i = 0; i < list.length && !hit; i++) {
+        var w = list[i];
+        if (w.type === 'in') { open = w; continue; }
+        var inp = open; open = null;
+        if (!inp || w.virtual || w.t - inp.t > REQ_PAIR_MS) continue;
+        if (!(inp.t >= d0 && inp.t < d0 + D)) continue;                                   // 段落歸上班卡那天
+        if (!(mi(inp.t) < mi(s) && mi(s) < mi(w.t))) continue;                            // ①
+        if (Math.abs(mi(w.t) - mi(e)) > REQ_STRICT_TOL_MIN) continue;                     // ③
+        var j = i + 1, fill = null;
+        if (list[j] && list[j].type === 'in' && list[j].virtual && mi(list[j].t) === mi(e)) fill = list[j++];      // ⑤
+        var n = list[j];
+        if (!n || n.type !== 'out' || n.virtual || !(mi(n.t) > mi(e)) || n.t - e > REQ_PAIR_MS) continue;            // ②④
+        var nd = reqOtPunchHm_(n.t) <= REQ_EARLY_OUT_HM ? n.t - D : n.t;
+        if (!(nd >= d0 && nd < d0 + D)) continue;                                         // ② 同一天
+        hit = { row: x.row, date: x.d, out: s, 'in': e, wrong: w.t, next: n.t, wrongCard: w, nextCard: n, fill: fill };
+      }
+    });
+    var put = hit ? [hit.out, hit['in']] : [x.s, x.s + x.len];
+    if (hit) { hits.push(hit); list = list.filter(function (c) { return c !== hit.wrongCard && c !== hit.fill; }); }
+    list = list.concat([{ t: put[0], type: 'out', virtual: true }, { t: put[1], type: 'in', virtual: true }]).sort(inOut);
+  });
+  return hits;
+}
+/** 算數的卡（reqPunchObj_ 的樣子，含已送出申請的虛擬卡）→ {cards, hits}：碰到上面那種日子，拿掉按錯的那張、重複的上班卡，休息那兩張放到對的時間；沒碰到＝cards 原樣回 */
+function reqWrongKeyApply_(counted) {
+  var breaks = [];
+  counted.forEach(function (p) { if (p.bk && breaks.indexOf(p.bk) < 0) breaks.push(p.bk); });
+  if (!breaks.length) return { cards: counted, hits: [] };
+  var hits = reqWrongKeyHits_(counted.filter(function (p) { return !p.bk; }), breaks);
+  if (!hits.length) return { cards: counted, hits: hits };
+  var cards = counted.filter(function (p) { return !hits.some(function (h) { return p === h.wrongCard || p === h.fill || (p.bk && p.bk === h.row); }); });
+  hits.forEach(function (h) {
+    [['out', h.out], ['in', h['in'] + 59000]].forEach(function (x) {      // 秒數同 reqMissVirtual_：上班卡記在那一分鐘的最後一秒
+      cards.push({ type: x[0], hm: reqOtPunchHm_(x[1]), status: 'ok', date: new Date(x[1] + 8 * 3600000).toISOString().slice(0, 10), t: x[1], virtual: true, bk: h.row, distance_m: null, accuracy_m: null });
+    });
+  });
+  cards.sort(function (a, b) { return a.t - b.t || (a.type === b.type ? 0 : a.type === 'out' ? -1 : 1); });
+  return { cards: cards, hits: hits };
+}
+/** 送「中間休息」時，休息不在同一段班裡 → 是不是上面那種「回來時按錯成下班」。
+ *  回 null（不是，照原本的訊息擋）、{next}（收）、{taken:true}（同一段時間已經有休息單）、{error, message}（已送的上班卡單時間不一樣） */
+function reqWrongKeySubmit_(events, empId, date, existing, virt, out, inn) {
+  var mine = { emp_id: empId, kind: 'miss', status: 'pending', date: date, miss_type: 'break', start: inn, end: out };
+  var hitsOf = function (vs) {
+    var lo = reqPrevDate_(date), hi = reqNextDate_(date);
+    return reqWrongKeyApply_(events.filter(function (e) {
+      var d = String(e.ts).slice(0, 10);
+      return String(e.emp_id) === String(empId) && d >= lo && d <= hi && String(e.status).indexOf('rejected_') !== 0;
+    }).concat(vs).map(reqPunchObj_).filter(function (p) { return !isNaN(p.t); })
+      .sort(function (a, b) { return a.t - b.t || (a.type === b.type ? 0 : a.type === 'out' ? -1 : 1); })).hits;
+  };
+  var own = reqMissVirtual_([mine], events, empId, date);
+  var isMine = function (h) { return h.row === mine; };
+  var before = hitsOf(virt), after = hitsOf(virt.concat(own)), hit = after.filter(isMine)[0];
+  if (hit && after.length === before.length + 1) return { next: hit['in'] >= Date.parse(date + 'T00:00:00+08:00') + 86400000 };
+  var h0 = hitsOf(own).filter(isMine)[0];      // 只看真的卡：樣子對，是被已送出的單擋住的
+  if (!h0) return null;
+  var live = (existing || []).filter(function (r) {
+    return String(r.emp_id) === String(empId) && r.kind === 'miss' && (r.status === 'pending' || r.status === 'approved') && String(r.date).slice(0, 10) === date;
+  });
+  if (live.some(function (r) { return r.miss_type === 'break' && reqSameThing_('miss', r, mine); })) return { taken: true };
+  var wrongMin = reqMin_(reqOtPunchHm_(h0.wrong));
+  var other = live.filter(function (r) { return r.miss_type === 'in' && reqHm_(r.start) && Math.abs(reqMin_(reqHm_(r.start)) - wrongMin) <= REQ_STRICT_TOL_MIN; })[0];
+  if (other) return { error: 'bad_time', message: '你已經送出上班卡 ' + reqHm_(other.start) + ' 的忘打卡申請，回來上班時間請填一樣的 ' + reqHm_(other.start) + '（時間要改請先取消那一筆，已核准的請找你的主管作廢）' };
+  return null;
+}
+/** 核定用：打卡段（inMs／outMs）＋那天已核准的申請 → reqWrongKeyHits_ 的結果。沒有「缺上班卡的段」或沒有休息單＝[] */
+function reqWrongKeySegHits_(segs, okRows, date) {
+  var ok = (okRows || []).filter(function (r) { return r.kind === 'miss'; });
+  var breaks = ok.filter(function (r) { return String(r.miss_type || '') === 'break' && reqHm_(r.start) && reqHm_(r.end); });
+  if (!breaks.length || !(segs || []).some(function (x) { return x.inMs == null && x.outMs != null; })) return [];
+  var cards = [];
+  segs.forEach(function (x) {
+    if (x.inMs != null) cards.push({ t: x.inMs, type: 'in' });
+    if (x.outMs != null) cards.push({ t: x.outMs, type: 'out' });
+  });
+  ok.forEach(function (r) {
+    var st = reqHm_(r.start), en = reqHm_(r.end), mt = String(r.miss_type || '');
+    if ((mt === 'in' || mt === 'both') && st) cards.push({ t: reqHmMs_(date, st), type: 'in', virtual: true, row: r });
+    if ((mt === 'out' || mt === 'both') && en) cards.push({ t: reqHmMs_(date, en) + (mt === 'both' && st && reqMin_(en) < reqMin_(st) ? 86400000 : 0), type: 'out', virtual: true, row: r });
+  });
+  return reqWrongKeyHits_(cards, breaks.map(function (r) { return { start: reqHm_(r.start), end: reqHm_(r.end), date: date, src: r }; }));
+}
+/** 核定狀態（Code.gs computeApprovalStatus）用的打卡段：按錯的那張下班卡比第二段核定開始還晚幾分鐘時（例 18:00 的班 18:01 按錯），
+ *  10:00–18:01 會被拿去比 18:00–22:00，寫成「早退239分」、薪資照扣。已核准的休息單說明了那張是按錯 → 那一段只算到第二段核定開始，
+ *  第二段照只有下班卡的那段比（＝「第二段上班忘刷卡」，跟 17:59 按錯時一樣）。
+ *  rows＝申請表；不是這種日子＝原本的 segs 原樣回。 */
+function reqWrongKeyStatusSegs_(segs, rows, empId, date, periods) {
+  if (!reqWrongKeyMaybe_(segs, periods)) return segs;
+  var hits = reqWrongKeySegHits_(segs, (rows || []).filter(function (r) { return String(r.emp_id) === String(empId) && String(r.date).slice(0, 10) === String(date) && r.status === 'approved'; }), date);
+  if (!hits.length) return segs;
+  return segs.map(function (x) {
+    var h = x.outMs == null ? null : hits.filter(function (y) { return y.wrong === x.outMs && (x.inMs == null || x.inMs < y.out); })[0];
+    if (!h) return x;
+    var cut = (periods || []).reduce(function (a, p) { return p.startMs >= h.out && p.startMs < h.wrong && (a === null || p.startMs < a) ? p.startMs : a; }, null);
+    if (cut === null) return x;
+    var y = Object.assign({}, x);
+    y.outMs = cut;
+    return y;
+  });
+}
+/** 值不值得去讀申請表（每天重算用，省讀表）：有缺上班卡的段，而且有核定時段從某段打卡的中間開始 */
+function reqWrongKeyMaybe_(segs, periods) {
+  return (segs || []).some(function (x) { return x.inMs == null && x.outMs != null; })
+    && (segs || []).some(function (x) { return x.inMs != null && x.outMs != null && (periods || []).some(function (p) { return p.startMs > x.inMs && p.startMs < x.outMs; }); });
 }
 
 /* ── 同仁：身分 ── */
@@ -689,8 +830,14 @@ function reqValidate_(b, me, events, today, existing, proxy) {   // proxy：主�
       if (bk.error) {
         // 真的卡配得上、只是那段時間已經被送出的忘打卡申請佔掉＝重複申請（訊息在下面的重複檢查給），不是時間填錯
         var bk0 = virt.length ? reqBreakSpan_(info0.spans, row.end, row.start) : bk;
-        if (bk0.error) return bk;
-        bk = bk0; row.__taken = true;
+        if (bk0.error) {
+          // 回來時「上班」按錯成「下班」（2027-01-02，見 reqWrongKeyHits_）：一張休息單補齊下班＋上班；不是那種日子照原本的訊息擋
+          bk0 = reqWrongKeySubmit_(events, me.emp_id, date, existing, virt, row.end, row.start);
+          if (!bk0) return bk;
+          if (bk0.error) return bk0;
+          if (bk0.taken) row.__taken = true;
+          bk = bk0;
+        } else { bk = bk0; row.__taken = true; }
       }
       if (diff === 0 && (bk.next || reqMin_(row.start) > reqMin_(nowTaipeiIso().slice(11, 16)))) return { error: 'bad_time', message: '不能補登還沒到的時間' };
       if (!reason) return { error: 'need_reason', message: '請選原因' };
@@ -3037,7 +3184,16 @@ function reqPunchDiffMin_(periods, segs, breakWindow) {
 function reqSegsWithMiss_(segs, okRows, date) {
   var ms = function (hm) { var m = /^(\d{1,2}):(\d{2})$/.exec(String(hm || '')); return m ? Date.parse(date + 'T' + ('0' + m[1]).slice(-2) + ':' + m[2] + ':00+08:00') : null; };
   var out = (segs || []).map(function (x) { return { inMs: x.inMs == null ? null : x.inMs, outMs: x.outMs == null ? null : x.outMs }; });
-  (okRows || []).filter(function (r) { return r.kind === 'miss'; }).forEach(function (r) {
+  // 休息回來時按錯成下班（2027-01-02，reqWrongKeyHits_）：10:00–17:59、？–22:02＋休息 14:30–18:00 → 10:00–14:30、18:00–22:02；用掉的單下面不再補一次
+  var used = [];
+  reqWrongKeySegHits_(out, okRows, date).forEach(function (h) {
+    var sw = out.filter(function (x) { return x.outMs === h.wrong && (x.inMs == null || x.inMs < h.out); })[0];
+    var sn = out.filter(function (x) { return x.inMs == null && x.outMs === h.next; })[0];
+    if (!sw || !sn) return;
+    sw.outMs = h.out; sn.inMs = h['in'];
+    used.push(h.row.src); if (h.fill) used.push(h.fill.row);
+  });
+  (okRows || []).filter(function (r) { return r.kind === 'miss' && used.indexOf(r) < 0; }).forEach(function (r) {
     var a = ms(r.start), b = ms(r.end), t = String(r.miss_type || '');
     if (t === 'both' && a != null && b != null) out.push({ inMs: a, outMs: b > a ? b : b + 86400000 });
     else if (t === 'in' && a != null) { var si = out.filter(function (x) { return x.inMs == null; })[0]; if (si) si.inMs = a; }
@@ -3862,9 +4018,14 @@ function reqOtPunchCards_(date, segs, okRows) {
     if (x.inMs != null) cards.push({ t: x.inMs, type: 'in' });
     if (x.outMs != null) cards.push({ t: x.outMs, type: 'out' });
   });
-  var D = 86400000, virt = [];
+  var D = 86400000, virt = [], used = [];
+  reqWrongKeySegHits_(segs, (okRows || []).filter(function (r) { return r.status === 'approved'; }), date).forEach(function (h) {      // 休息回來時按錯成下班：那張不算，換成休息單的兩張（同 reqSegsWithMiss_）
+    cards = cards.filter(function (c) { return !(c.type === 'out' && c.t === h.wrong); });
+    cards.push({ t: h.out, type: 'out' }, { t: h['in'], type: 'in' });
+    used.push(h.row.src); if (h.fill) used.push(h.fill.row);
+  });
   (okRows || []).forEach(function (r) {
-    if (r.kind !== 'miss' || r.status !== 'approved') return;
+    if (r.kind !== 'miss' || r.status !== 'approved' || used.indexOf(r) >= 0) return;
     var st = reqHm_(r.start), en = reqHm_(r.end), mt = String(r.miss_type || '');
     if (mt === 'in' && st) virt.push({ t: reqHmMs_(date, st), type: 'in' });
     if (mt === 'out' && en) virt.push({ t: reqHmMs_(date, en), type: 'out', early: en <= REQ_EARLY_OUT_HM });
@@ -4062,11 +4223,20 @@ function reqBindCheck_(ss, empId, date, approvedHours, periods, segs, breakWindo
   // 取代 11/14「不再寫原因」：缺單照上面擋（寫原因不能代替補單），單都齊了才看這條。原因存 approved 的 diff_reason
   var cardFrom = reqCardReasonFrom_();
   if (from && cardFrom && date >= cardFrom && periods.length) {
-    var cards = reqCardDiffs_(periods, segs || [], reqLateGiven_(opt.late_min)), tripCut = false;
+    var cards = reqCardDiffs_(periods, segs || [], reqLateGiven_(opt.late_min)), tripCut = false, cardSegs = segs || [];
+    // 休息回來時按錯成下班（2027-01-02）：那張卡已核准的休息單說明過了，不再問一次原因（核定跟單上的下班時間 14:30 差 30 分以內才免；差更多照舊問）。其他卡不動
+    if (cards.length && !reqCleanDiffReason_(opt.diff_reason)) {
+      var wkHits = reqWrongKeySegHits_(cardSegs, ok, date);
+      if (wkHits.length) {
+        var wkSegs = cardSegs.map(function (x) { var h = wkHits.filter(function (y) { return x.outMs === y.wrong && (x.inMs == null || x.inMs < y.out); })[0]; return h ? { inMs: x.inMs, outMs: h.out } : x; });
+        var wkCards = reqCardDiffs_(periods, wkSegs, reqLateGiven_(opt.late_min));
+        if (wkCards.length < cards.length) { cards = wkCards; cardSegs = wkSegs; }
+      }
+    }
     // 出差單蓋住卡差（2026-12-07 主管）：差距整段落在已核准出差單（本店或別家）時段裡的卡不用原因；只免選原因，核定時數、遲到早退、加班、滿 8 小時一概不動
     if (cards.length && !reqCleanDiffReason_(opt.diff_reason) && reqTripCoverOn_()) {
       var tcPos = [], tcDay = Date.parse(date + 'T00:00:00+08:00'), tcPrev = new Date(tcDay + 8 * 3600000 - 86400000).toISOString().slice(0, 10);
-      var tcCards = reqCardDiffs_(periods, segs || [], reqLateGiven_(opt.late_min), tcPos, tcDay);      // 同一份卡，多算實際位置
+      var tcCards = reqCardDiffs_(periods, cardSegs, reqLateGiven_(opt.late_min), tcPos, tcDay);      // 同一份卡，多算實際位置
       var tcPrevRows = allRows.filter(function (r) { return String(r.emp_id) === String(empId) && String(r.date) === tcPrev && r.status === 'approved' && r.kind === 'trip'; });
       var tcLeft = reqTripCoverCards_(tcCards, tcPos, ok, tcPrevRows, String(opt.name || (rows[0] || {}).name || ''), date);
       tripCut = tcLeft.length < cards.length;
