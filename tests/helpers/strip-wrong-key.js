@@ -49,8 +49,32 @@ function code(s) {
   s = cut(s, "      if (r.skip === 'req_read_failed') skipped.push(", "      if (r.skip) return;\n      if (r.manual_late) {");
   s = cut(s, "      // 休息回來時按錯成下班、休息單已核准（2027-01-02", "      let st = computeApprovalStatus(periods, typeof reqWrongKeyStatusSegs_");
   s = swap(s, "computeApprovalStatus(periods, typeof reqWrongKeyStatusSegs_ === 'function' ? reqWrongKeyStatusSegs_(stSegs, reqRowsAll, body.emp_id, date, periods) : stSegs,", "computeApprovalStatus(periods, ll ? llSegsMs : punchWithMs,");
-  s = cut(s, "  // 休息回來時按錯成下班（2027-01-02）：跟核定當下同一支判斷", "  // 名冊的名字優先（有人改過名時");
+  s = cut(s, "/* 休息回來時按錯成下班的日子，每天重算的規則（2027-01-02", "function recomputeApprovalStatusOf(");
+  s = cut(s, "  // 休息回來時按錯成下班（2027-01-02）：核定當時是、現在不是", "  // 名冊的名字優先（有人改過名時");
+  s = cut(s, "  // 休息回來時按錯成下班：核定後那天的卡被改過或晚補進來", "  return {\n    name: rosterNow ? rosterNow.name : rec.name,\n    newStatusText:");
+  s = cut(s, "  eventRows = dayEventsOf_(eventRows, empId, date);", "  const punch = dayPunchSegments(eventRows, empId, date);\n  const punchWithMs = punch.segments.map(function (s) {\n    const outDate = s.cross ? addDaysStr(date, 1) : date;\n    return ");
+  if (s.split(", apprSt: wrongKeyApprSt_(approvedRowsAll) };").length !== 3) die("apprSt");      // 每天重算與回填各一處
+  s = s.split(", apprSt: wrongKeyApprSt_(approvedRowsAll) };").join(" };");
   s = swap(s, "[periods, wkFix(punchWithMs),", "[periods, punchWithMs,");
   return swap(s, "[periods, wkFix(llSegs)].concat", "[periods, llSegs].concat");
 }
-module.exports = { requests, code };
+/* 把一個 gs-sandbox 換成改動前的程式：兩版的差別全部在函式裡（這裡逐字確認），所以只把有改的那幾支換回去，不整檔重載（const 不能重複宣告）。
+ * 多改了別支函式＝丟錯，要把名字補進 FNS。 */
+const FNS = { requests: ['reqMissVirtual_', 'reqPunchObj_', 'reqDayInfo_', 'reqValidate_', 'reqSegsWithMiss_', 'reqOtPunchCards_', 'reqBindCheck_', 'reqLateLeadSegs_', 'bindRevokeScan_', 'handleApproveStrictPreview_'],
+  code: ['handleMgrDay', 'handleMgrApprove', 'dayPunchSegments', 'lateLeadDataAt_', 'recomputeApprovalStatusOf', 'recheckPendingApprovalStatuses', 'backfillMissingPunchGroups'] };
+const ADDED = { requests: [['/* ── 休息回來時「上班」按錯成「下班」', '/* ── 同仁：身分 ── */']],
+  code: [['/**\n * 「休息回來時上班按錯成下班」（2027-01-02', '/**\n * 判斷某天參考時數是否該留白（A3：'], ['/* 休息回來時按錯成下班的日子，每天重算的規則（2027-01-02', 'function recomputeApprovalStatusOf(']] };
+function revert(sb) {
+  const fs = require('fs'), path = require('path'), vm = require('vm'), root = process.env.GS_ROOT || path.join(__dirname, '..', '..');
+  for (const [f, k] of [['Requests.gs', 'requests'], ['Code.gs', 'code']]) {
+    const cur = fs.readFileSync(path.join(root, 'apps-script', f), 'utf8'), src = module.exports[k](cur);
+    const body = (s, n) => { const i = s.indexOf('\nfunction ' + n + '('), j = s.indexOf('\n}\n', i); if (i < 0 || j < 0) throw new Error(n); return s.slice(i, j + 2); };
+    const rest = (s) => FNS[k].reduce((a, n) => a.replace(body(a, n), () => ''), s);
+    let a = cur;
+    ADDED[k].forEach(([p, q]) => { const i = a.indexOf(p), j = a.indexOf(q, i); if (i < 0 || j < 0) die(p); a = a.slice(0, i) + a.slice(j); });
+    if (rest(a) !== rest(src)) throw new Error(f + '：有別的地方也改了，這份對照要跟著補');
+    FNS[k].forEach((n) => vm.runInContext(body(src, n), sb));
+    (cur.match(/^function \w+/gm) || []).map((x) => x.slice(9)).filter((n) => !src.includes('\nfunction ' + n + '(')).forEach((n) => vm.runInContext(n + ' = undefined;', sb));      // 新加的函式＝沒有
+  }
+}
+module.exports = { requests, code, revert };

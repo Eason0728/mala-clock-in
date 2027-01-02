@@ -39,23 +39,9 @@ const anyBand = (B) => { const r = (s, n) => [hm(s), hm(s + n)]; return pick([()
 
 const two = { n: 0, hit: 0, bad: [] };      // D9 兩端對照
 /* ── 一個沙盒重複用：每組清空打卡、申請、核定、請假、快取 ── */
-const FNS = { requests: ['reqMissVirtual_', 'reqPunchObj_', 'reqDayInfo_', 'reqValidate_', 'reqSegsWithMiss_', 'reqOtPunchCards_', 'reqBindCheck_', 'reqLateLeadSegs_', 'bindRevokeScan_', 'handleApproveStrictPreview_'],
-  code: ['handleMgrDay', 'handleMgrApprove', 'dayPunchSegments', 'lateLeadDataAt_', 'recomputeApprovalStatusOf', 'recheckPendingApprovalStatuses', 'backfillMissingPunchGroups'] };
 function engine(old) {
   const m = make({ now: T('2027-01-07T12:00:00'), self: { roster: [{ emp_id: 'E01', name: '測試一', key: 'K1', device_id: 'D1', active: 'TRUE', line_user_id: 'U1' }] }, peers: { PB: { roster: [{ emp_id: 'P01', name: '測試一', key: 'K1', active: 'TRUE' }] } } });
-  if (old) {
-    for (const [f, k] of [['Requests.gs', 'requests'], ['Code.gs', 'code']]) {
-      // 兩版的差別全部在函式裡（下面逐字確認），所以只把這幾支換回改動前的，不整檔重載（const 不能重複宣告）
-      const cur = fs.readFileSync(path.join(ROOT, 'apps-script', f), 'utf8'), src = strip[k](cur);
-      const body = (s, n) => { const i = s.indexOf('\nfunction ' + n + '('), j = s.indexOf('\n}\n', i); if (i < 0 || j < 0) throw new Error(n); return s.slice(i, j + 2); };
-      const rest = (s) => FNS[k].reduce((a, n) => a.replace(body(a, n), () => ''), s);
-      const a = rest(cur), b = rest(src), p = a.indexOf('/* ── 休息回來時「上班」按錯成「下班」'), q = a.indexOf('/* ── 同仁：身分 ── */');
-      const mk = a.indexOf('/**\n * 「休息回來時上班按錯成下班」（2027-01-02'), me = a.indexOf('/**\n * 判斷某天參考時數是否該留白（A3：');      // Code.gs 新加的那支（標記）
-      if ((k === 'requests' ? a.slice(0, p) + a.slice(q) : a.slice(0, mk) + a.slice(me)) !== b) throw new Error(f + '：有別的地方也改了，這份對照要跟著補');
-      FNS[k].forEach((n) => vm.runInContext(body(src, n), m.sb));
-    }
-    vm.runInContext('reqWrongKeyHits_ = reqWrongKeyApply_ = reqWrongKeySubmit_ = reqWrongKeySegHits_ = reqWrongKeyStatusSegs_ = reqWrongKeyMaybe_ = reqWrongKeyWhy_ = reqWrongKeyWaitMsg_ = reqWrongKeyThen_ = reqWrongKeyTry_ = reqWrongKeyCoreOk_ = reqWrongKeyLive_ = reqWrongKeyPhone_ = reqWrongKeyPhoneOk_ = wrongKeyMark_ = undefined;', m.sb);
-  }
+  if (old) strip.revert(m.sb);      // 改動前的程式（逐字還原成 c06eacb 的那幾支）
   const ev0 = m.self.sh.events.values[0].slice(), ap0 = m.self.sh.approved.values[0].slice(), pv0 = m.peers.PB.sh.events.values[0].slice();
   const row = (id, e) => [iso(e.t), id, e.type, 24.78, 121.01, 5, true, 'D1', true, e.st || 'ok', 10];
   let down = false;      // 申請表讀取失敗

@@ -284,7 +284,7 @@ console.log('\n════ K 新手機待核准：三張卡各自待核准 → 
 }
 
 {
-  // K07 核定後又多了卡、每天重算不動的那種：回報筆數與名單（格式比照申請表讀不到），不寫表、不發通知；回填工具列在 skipped
+  // K07 核定後打卡或單子變了、每天重算不動的那種：回報筆數與名單（格式比照申請表讀不到），不寫表、不發通知；回填工具列在 skipped
   const m = make({ now: T(D + 'T22:05:00'), self: { roster: [ME], events: WRONG('18:01:10') } });
   brk(m); ot(m); m.self.sh.requests.values.slice(1).forEach((r) => { r[m.self.sh.requests.values[0].indexOf('status')] = 'approved'; }); m.advance(600000);
   appr(m); const row = m.self.sh.events.values[1].slice(); row[0] = D + 'T23:10:00+08:00'; row[2] = 'in'; m.self.sh.events.values.push(row);

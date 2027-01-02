@@ -714,7 +714,6 @@ function reqWrongKeySegHits_(segs, okRows, date) {
  *      ＝只有頭尾兩張卡、送一張休息單的日子（既有算法）。
  *  rows＝申請表；不是這種日子＝原本的 segs 原樣回。 */
 function reqWrongKeyStatusSegs_(segs, rows, empId, date, periods) {
-  if (!reqWrongKeyMaybe_(segs, periods)) return segs;
   var hits = reqWrongKeySegHits_(segs, (rows || []).filter(function (r) { return String(r.emp_id) === String(empId) && String(r.date).slice(0, 10) === String(date) && r.status === 'approved'; }), date);
   var list = segs;
   hits.forEach(function (h) {
@@ -730,12 +729,6 @@ function reqWrongKeyStatusSegs_(segs, rows, empId, date, periods) {
   });
   return list;
 }
-/** 值不值得去讀申請表（每天重算用，省讀表）：有缺上班卡的段，而且有一段打卡的下班卡落在某段核定時段中間 */
-function reqWrongKeyMaybe_(segs, periods) {
-  return (segs || []).some(function (x) { return x.inMs == null && x.outMs != null && x.wk_ok === true; })
-    && (segs || []).some(function (x) { return x.inMs != null && x.outMs != null && (periods || []).some(function (p) { return p.startMs < x.outMs && p.endMs > x.outMs; }); });
-}
-
 /* ── 同仁：身分 ── */
 function reqStaff_(body) {
   if (liffSiteThrottled_()) return { error: 'too_many' };
