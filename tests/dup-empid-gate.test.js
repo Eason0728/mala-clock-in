@@ -8,7 +8,8 @@
 //      姓名和到職日一起改、或那位已離職（有離職日或已停用）、或把姓名清空 → 擋。全形半形、空白不算不同。
 //   R3 主檔沒有的編號（或那一列沒有姓名）：看這個編號在這家店留下的東西是誰的（payEmpHist_）——
 //      薪資紀錄、假別登記、打卡名冊、打卡核定，任何一類有別人 → 擋（本人在同一類或別類也有紀錄，不能抵銷）；
-//      只有工時、手動明細、獎金、匯款帳戶，查不到是誰 → 問（工時、明細、獎金的那個月有本人的薪資列＝是他的，不問）。
+//      只有工時、手動明細、獎金、匯款帳戶，查不到是誰 → 問（工時、明細、獎金的那個月有本人的薪資列＝是他的，不問）；
+//      打卡對照掛在別的同仁工號（B12）→ 自動同步知道這位的同仁工號，不同就擋、相同照帶；存主檔、名冊建立不知道，有別家店支援帳號（時數會帶進來）才問。
 //      存主檔、從打卡名冊建立、自動同步、整批夾帶別家店都一樣，而且在寫鎖內、用鎖內重讀的資料判斷。既有的列（姓名沒變）不查。
 //   R4 同一個月名單真的有兩列同編號（或有人編號空白）：整家店不試算、不能鎖、每日重算列失敗、損益估算回 NO_DATA；薪資列與明細一格不動。
 //   R5 自動同步、重新啟用：主檔那一列是另一個人 → 什麼都不動、列待確認／不給按鈕。
@@ -534,13 +535,95 @@ sec('B10 讀表次數：沒有新編號的存檔跟改動前完全一樣；要�
   const [a, b] = both('handlePayrollMasterSet', { master: [Object.assign({}, P1, { wage: 210 })] });
   eq([a, a[1]], [b, ['*master']], '一般存檔（改時薪）：讀的表、順序、寫入跟改動前相同');
   const [c, d] = both('handlePayrollMasterSet', { master: [P1, pt({ emp_id: 'P2', name: '測試乙' })] });
-  eq([c[0], c[1], d[1]], [true, ['*master', '*store', '*open:x', '*打卡.roster', '*打卡.approved', '*run', '*leave_span', '*leave_event', '*hol_emp', '*input', '*bonus', '*item'], ['*master']], '有新編號的存檔：多讀 10 張表（打卡表開 1 次），都在鎖內、各 1 次');
+  eq([c[0], c[1], d[1]], [true, ['*master', '*store', '*open:x', '*打卡.roster', '*打卡.approved', '*run', '*leave_span', '*leave_event', '*hol_emp', '*input', '*bonus', '*item', '*xmap'], ['*master']], '有新編號的存檔：多讀 11 張表（打卡表開 1 次），都在鎖內、各 1 次');
   const [e, f] = both('handlePayrollBootstrap', {}, { clock: { roster: ro } });
   eq([e, e[1].filter((x) => x[0] === '*')], [f, []], '從名冊建立、沒有人要加：跟改動前相同、不進鎖');
   const [g, h] = both('handlePayrollMasterSet', staffP({}));
   eq(g, h, '自動同步、沒有要改：跟改動前相同');
   const [i, j] = both('handlePayrollMasterSet', staffP({ last_day: '2027-03-31' })), cut = i[1].slice(); cut.splice(cut.indexOf('*store'), 1);
   eq([i[0], cut, i[2]], [true, j[1], j[2]], '自動同步、只改離職日：鎖內多讀 1 次門市設定，其他相同');
+});
+/* ══ 外部審查第 3 輪（2027-01-02）B12：打卡對照 ══
+ * 手算：舊人只在央廚支援過 2/3 一天、核定 8 小時；時薪 200 → 對照還掛在舊人身上時，把 X 給新人＝新人領 8×200＝1,600，應該是 0。 */
+const xm = (no, acct, id, o) => Object.assign({ emp_no: no, pay_store: ST, acct_store: acct, emp_id: id, not_support: '', synced_at: '2027-02-20T00:00:00+08:00', state: 'confirmed', acct_only: '' }, o);
+const pair = (no, o) => [xm(no, ST, 'X'), xm(no, 'CF', 'C9', o)];   // 本店帳號 X＋央廚支援帳號 C9
+const xwOn = (s, xmap, who) => {
+  s.__DATA.store[0].support_group = 'sxl';
+  s.__DATA.store.push({ code: 'CF', name: '央廚', clock_ss_id: 'cf', emp_prefix: '', support_group: 'sxl', active: 'true' }, { code: 'HQB', name: '別品牌', clock_ss_id: 'hqb', emp_prefix: '', support_group: 'other', active: 'true' },
+    { code: 'TWIN', name: '同一份打卡表', clock_ss_id: 'x', emp_prefix: '', support_group: 'sxl', active: 'true' });
+  const book = (a) => ({ roster: [], approved: a, events: [], requests: [], leave: [] });
+  s.BOOK.cf = book(ap('C9', who || EX, FEB, [3], 8)); s.BOOK.hqb = book([]);
+  ['events', 'requests', 'leave', 'approved'].forEach((k) => { s.BOOK.x[k] = s.BOOK.x[k] || []; });
+  s.__DATA.xmap = J(xmap); return s;
+};
+sec('B12 打卡對照掛在誰身上（三個入口 × 對照是舊人的／新人自己的／沒有）', () => {
+  const go = (en, xmap, f) => { const s = xwOn(fresh(en), xmap); if (f) f(s); const r = ENTRY[en](s); return [r, s.__DATA.master.length]; };
+  const OK = ['ok', 1], ASK = ['ask', 0], BLOCK = ['block', 0];
+  const T = [   // [情況, 對照, 手動存檔／名冊建立（不知道同仁工號）, 自動同步（知道是 N2）]
+    ['沒有對照', [], OK, OK],
+    ['對照是舊人 E1 的、有央廚支援帳號', pair('E1'), ASK, BLOCK],
+    ['對照是舊人 E1 的、沒有支援帳號（不會帶錢進來）', [xm('E1', ST, 'X')], OK, BLOCK],
+    ['對照是新人 N2 自己的、沒有支援帳號（一般人）', [xm('N2', ST, 'X')], OK, OK],
+    ['對照是新人 N2 自己的、有支援帳號（正常新人）', pair('N2'), ASK, OK],
+    ['E1、N2 都掛在 X', pair('E1').concat(pair('N2')), ASK, BLOCK],
+    ['別人 E1 的對照，跟 X 無關', [xm('E1', ST, 'Y'), xm('E1', 'CF', 'C9')], OK, OK],
+    ['別家店也有編號 X（E1 的央廚帳號剛好叫 X）', [xm('E1', ST, 'Y'), xm('E1', 'CF', 'X')], OK, OK],
+    ['新人自己的，支援帳號是總部鏡像／個人例外（not_support）', pair('N2', { not_support: 'true' }), OK, OK],
+    ['新人自己的，另一個帳號在共用同一份打卡表的門市', [xm('N2', ST, 'X'), xm('N2', 'TWIN', 'X')], OK, OK],
+    ['新人自己的，支援帳號還沒確認（suggested）', pair('N2', { state: 'suggested' }), OK, OK],
+    ['舊人的，只是給打卡店看的提醒列（acct_only）', pair('E1').map((r) => Object.assign(r, { acct_only: 'true' })), OK, OK],
+    ['舊人的，支援帳號在別品牌', [xm('E1', ST, 'X'), xm('E1', 'HQB', 'H1')], ASK, BLOCK],
+    ['新人自己的，工號大小寫、前後空白不同', pair(' n2 '), ASK, OK],
+  ];
+  T.forEach(([t, xmap, m, a]) => eq([go('手動存檔', xmap), go('從名冊建立', xmap), go('自動同步', xmap)], [m, m, a], t));
+  Object.keys(ENTRY).forEach((en) => {
+    const wait = (f, xmap) => go(en, xmap || [], (s) => { s.WAIT = () => f(s); }), hit = en === '自動同步' ? BLOCK : ASK;
+    eq(wait((s) => { s.__DATA.xmap = J(pair('E1')); }), hit, en + '｜等寫鎖時對照才同步進來（舊人的）→ 看新的那份');
+    eq(go(en, pair('E1'), (s) => { NAMED.打卡核定(s, [EX]); }), BLOCK, en + '｜本店核定也是舊人的 → 照舊擋（對照不會把擋變成問）');
+  });
+  eq(wait2(), [['ok', 1], ['block', 0]], '手動存檔、名冊建立：等寫鎖時對照拿掉了 → 照存；自動同步在鎖外就看到是別人的 → 這次不帶入，下次開頁再試');
+  function wait2() { const f = (s) => { s.WAIT = () => { s.__DATA.xmap = []; }; }; return [go('手動存檔', pair('E1'), f), go('自動同步', pair('E1'), f)]; }
+  eq((() => { const s = xwOn(live([pt({ name: '', hire_date: '' })]), pair('E1')); return [s.go('handlePayrollMasterSet', { master: [nwH()] }).error, xwOn(live([]), pair('E1')).go('handlePayrollMasterSet', { master: [nwH({ name: '' })] }).error]; })(), ['rename_confirm', 'emp_reused'], '主檔那一列沒有姓名、這次填上 → 問；新編號沒填姓名 → 擋');
+});
+sec('B12 問過之後、訊息、操作紀錄、金額', () => {
+  const s = xwOn(live([]), pair('E1')), r = s.go('handlePayrollMasterSet', { master: [nwH()], operator: '會計甲' });
+  eq([r.error, r.list.map((x) => x.why), /編號 X「新人」：打卡對照裡這個編號是同仁工號 E1（另有 央廚 的支援帳號）.*請對一下這位的同仁工號/.test(r.message), s.__DATA.master.length, s.__DATA.audit.length], ['rename_confirm', ['xmap'], true, 0, 0], '手動存檔：問的話寫出同仁工號與哪一家店，主檔沒動');
+  s.__DATA.xmap = J(pair('E3'));
+  eq(s.go('handlePayrollMasterSet', { master: [nwH()], confirm_rename: r.sig }).error, 'rename_confirm', '問完之後對照換成掛在 E3 → 舊的確認不算數，再問一次');
+  s.__DATA.xmap = J(pair('E1'));
+  const r2 = s.go('handlePayrollMasterSet', { master: [nwH()], confirm_rename: r.sig, operator: '會計甲' });
+  eq([r2.ok, s.__DATA.master.length, s.__DATA.audit.map((a) => [a.action, a.operator, /同仁工號 E1/.test(a.reason)])], [true, 1, [['master_rename', '會計甲', true]]], '確認是同一個人 → 存、留紀錄寫出同仁工號');
+  eq(s.go('handlePayrollCalc', { ym: FEB }).results.map((x) => [x.name, x.support_hours, x.net]), [['新人', 8, 1600]], '確認之後（真的是同一個人）支援 8 小時照帶：8×200＝1,600');
+  const n = xwOn(live([]), pair('E1')); n.go('handlePayrollMasterSet', { master: [nwH()] });
+  eq([n.__DATA.master.length, (n.go('handlePayrollCalc', { ym: FEB }).results || []).length], [0, 0], '沒有確認 → 沒有人領到那 8 小時（973ab21：新人 1,600）');
+  const two = xwOn(live([], { data: { input: inpX } }), pair('E1')).go('handlePayrollMasterSet', { master: [nwH()] });
+  eq([two.error, two.list.map((x) => x.why)], ['rename_confirm', ['input', 'xmap']], '工時查不到是誰、對照又是 E1 → 一次問完兩項');
+  const a = xwOn(fresh('自動同步'), pair('E1')).go('handlePayrollMasterSet', { mode: 'autosync', roster: { store: ST, staff: [{ emp_id: 'X', emp_no: 'N2', name: NEW, state: 'active', title: 'pt', hire_date: '2027-02-15', last_day: '' }] } }).autosync;
+  eq([a.flags.map((f) => f.code), /編號 X 是同仁工號 E1（另有 央廚 的支援帳號），這位的同仁工號是 N2：換人請給新工號/.test(a.flags[0].msg)], [['new_blocked'], true], '自動同步：列待確認、寫出兩個同仁工號');
+});
+sec('B12 已經存進去的（改動前存的，或存了之後對照才確認）：金額照舊、開頁提醒；沒有問題的人回應與讀表都不變', () => {
+  const BASE = require('./helpers/strip-dup-empid')(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Payroll.gs'), 'utf8'));
+  const run = (xmap, who, src) => { const s = xwOn(live([nwH()], { src }), xmap, who); const c = s.go('handlePayrollCalc', { ym: FEB }), cl = s.LOG.slice(), m = s.go('handlePayrollMonth', { ym: FEB }), ml = s.LOG.slice(); const f = lockAll(s, FEB); return { c, cl, m, ml, f, net: s.__DATA.run.map((x) => [x.name, x.net, x.status]) }; };
+  const o = run(pair('E1'), EX), o0 = run(pair('E1'), EX, BASE);
+  eq([o.net, o.f.ok, o.m.emp_name_diff, o0.net], [[['新人', 1600, 'final']], true, [{ emp_id: 'X', name: NEW, seen: ['舊人（央廚 支援）'] }], [['新人', 1600, 'final']]], '試算、鎖定照舊（只提醒、不擋）；開頁列出「舊人（央廚 支援）」');
+  eq([o.ml, o.cl], [o0.ml, o0.cl], '有提醒的那次：開頁、試算讀的表跟改動前相同（提醒不多讀）');
+  [['支援帳號是他自己的', pair('N2'), NEW], ['姓名只差全形空白', pair('N2'), '新　人'], ['沒有對照', [], EX], ['not_support（沒有帶時數進來）', pair('N2', { not_support: 'true' }), EX]].forEach(([t, xmap, who]) => {
+    const a = run(xmap, who), b = run(xmap, who, BASE);
+    eq([JSON.stringify(a.m) === JSON.stringify(b.m), JSON.stringify(a.c) === JSON.stringify(b.c), a.net, a.ml, 'emp_name_diff' in a.m], [true, true, b.net, b.ml, false], t + '：試算、開頁的回應、金額、讀表跟改動前逐字相同，沒有提醒');
+  });
+});
+sec('B12 對照證據跟「時數真的帶給誰」同一套判斷：隨機對照 2,000 組，會帶時數給 X 的一定認得出來', () => {
+  let sd = 20270102; const rnd = (k) => { sd = (sd * 1103515245 + 12345) % 2147483648; return Math.floor(sd / 65536) % k; }, pk = (a) => a[rnd(a.length)];
+  const s = xwOn(live([nwH()]), []); let paidN = 0, miss = 0, quiet = 0;
+  for (let i = 0; i < 2000; i++) {
+    const rows = []; for (let j = 0, n = 2 + rnd(5); j < n; j++) rows.push(xm(pk(['E1', 'E1', 'N2']), pk([ST, ST, 'CF', 'CF', 'TWIN', 'HQB']), pk(['X', 'X', 'C9', 'Y']), { pay_store: pk([ST, ST, ST, 'CF']), state: pk(['confirmed', 'confirmed', '', 'suggested']), not_support: pk(['', '', 'true']), acct_only: pk(['', '', '', 'true']) }));
+    s.__DATA.xmap = rows; s.BOOK.cf.approved = ap('C9', EX, FEB, [3], 8).concat(ap('X', EX, FEB, [4], 8), ap('Y', EX, FEB, [5], 8));
+    vm.runInContext('PAY_READ_CACHE={}; PAY_RAW_CACHE={}; PAY_SS_CACHE={}; PAY_CLOCK_CACHE={}; PAY_CLOCK_MISSING={};', s);
+    const ent = s.call('paySupportAuto_', FEB, ST, false).byEmp.X, h = ent ? ent.stores.reduce((t, x) => t + x.hours, 0) : 0;
+    const ev = J(s.call('payEmpXmapOf_', ST, 'X')).some((x) => x.sup.length);
+    if (h > 0) { paidN++; if (!ev) miss++; } else if (!ev) quiet++;
+  }
+  eq([miss, paidN > 50, quiet > 50], [0, true, true], '會帶時數（' + paidN + ' 組）漏認 0；不會帶、也不會問的 ' + quiet + ' 組');
 });
 sec('N7 試算：算的時候名單才變成兩列同編號 → 不寫草稿', () => {
   [['2026-09', '2026-10-05'], ['2026-11', '2026-12-05'], ['2026-12', '2027-01-05'], [FEB, '2027-03-05']].forEach(([ym, today]) => {   // 2026-11 以前那把鎖原本不重讀主檔

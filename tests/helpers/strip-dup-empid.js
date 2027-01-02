@@ -76,10 +76,11 @@ const PAIRS = [
    "  function addNew(p, id, nm, hire, last) {\n" +
     "    const why = [];\n"],
   ["    if (!why.length) {   // 前面都過了才查（要多讀幾張表）：這個編號在本店留下的東西是誰的（跟存主檔同一支 payEmpHist_；到職月當月的也算，同一個月也可能換人）\n" +
-    "      const h = o.hist(id, nm);\n" +
+    "      const h = o.hist(id, nm, String(p.emp_no == null ? '' : p.emp_no).trim());\n" +
     "      if (h.err) why.push(h.err);\n" +
     "      else if (h.both) why.push(payEmpBothMsg_(id, nm, h.both));\n" +
     "      else if (h.other) why.push('編號 ' + id + ' 在本店的' + ({ run: '薪資紀錄', leave: '假別登記', clock: '打卡名冊', approved: '打卡核定' })[h.from] + '是「' + h.other + '」的，換人請給新工號。' + payEmpClockTip_(id));   // 走到這裡名冊上一定已經是這個人（上面對過姓名）\n" +
+    "      else if (h.xmap.length) why.push('打卡對照裡編號 ' + id + ' 是' + h.xmap.map(payEmpXmapTxt_).join('、') + '，這位的同仁工號是 ' + (p.emp_no || '（空白）') + '：換人請給新工號；同一個人、或對照剛改過，請先確認管理系統的打卡對照，再按「帶入」');\n" +
     "      else if (h.anon) why.push('編號 ' + id + ' 已經有工時、獎金或加扣資料、查不到是誰的，請確認是不是同一個人（換人請給新工號；同一個人請按「帶入」）');\n" +
     "    }\n", ""],
   ["    const clk = typeof o.clock === 'function' ? o.clock() : o.clock;   // 鎖內＝要加人時才重讀名冊\n" +
@@ -97,10 +98,10 @@ const PAIRS = [
     "    rows.forEach(function (r) { const k = String(r && r.emp_id != null ? r.emp_id : '').trim(); if (k) clock[k] = r; });\n"],
   ["  let clockSy;   // 認人要看的打卡端：真的要加人時才讀；進寫鎖後（freshSy）重讀一次\n" +
     "  const clockOfSy = function () { if (clockSy === undefined) clockSy = payEmpClockOf_(st); return clockSy; };\n" +
-    "  const hist = function (id, nm) {\n" +
+    "  const hist = function (id, nm, no) {\n" +
     "    const c = clockOfSy(), bad = { err: '讀不到本店的打卡名冊、核定或薪資資料，這次沒辦法確認編號有沒有別人用過' };\n" +
     "    if (c && c.ok === false) return bad;\n" +
-    "    try { return payEmpHist_(st, id, nm, c); } catch (e) { return bad; }\n" +
+    "    try { return payEmpHist_(st, id, nm, c, no); } catch (e) { return bad; }\n" +
     "  };\n" +
     "  const freshSy = function () {   // 鎖外讀的名冊、核定、編號前綴都不用了；只有停用、改離職日的那次不會去讀打卡端\n" +
     "    payEmpClockForget_(st);\n" +
@@ -158,7 +159,7 @@ const PAIRS = [
   ["  if (!run || run.status !== 'final') {   // 草稿月份才看、有才帶（回應形狀不變）\n" +
     "    const de = payDupEmp_(masterM.filter(function (m) { return payInRoster_(m, stM, ym); }));\n" +
     "    if (de.length) { const dr = payDupEmpErr_(de); resM.master_dup = { list: dr.list, message: dr.message }; }   // 上面的自動重算都會被擋下：把原因帶到畫面\n" +
-    "    const nd = payApprovedNameDiff_(stM, ym, masterM);\n" +
+    "    const nd = payApprovedNameDiff_(stM, ym, masterM, inputs);\n" +
     "    if (nd.length) resM.emp_name_diff = nd;   // 只提醒：這個月打卡核定的姓名跟主檔不同\n" +
     "  }\n" +
     "  if (carryRecalc) resM.carry_recalc = true;   // 這次開頁因沿用值不同重算過草稿\n",
