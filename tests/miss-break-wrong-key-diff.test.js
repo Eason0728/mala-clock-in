@@ -33,7 +33,7 @@ const mn = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
 const two = { n: 0, hit: 0, bad: [] };      // D9 兩端對照
 /* ── 一個沙盒重複用：每組清空打卡、申請、核定、請假、快取 ── */
 const FNS = { requests: ['reqMissVirtual_', 'reqPunchObj_', 'reqDayInfo_', 'reqValidate_', 'reqSegsWithMiss_', 'reqOtPunchCards_', 'reqBindCheck_', 'reqLateLeadSegs_', 'bindRevokeScan_', 'handleApproveStrictPreview_'],
-  code: ['handleMgrApprove', 'dayPunchSegments', 'lateLeadDataAt_', 'recomputeApprovalStatusOf', 'recheckPendingApprovalStatuses', 'backfillMissingPunchGroups'] };
+  code: ['handleMgrDay', 'handleMgrApprove', 'dayPunchSegments', 'lateLeadDataAt_', 'recomputeApprovalStatusOf', 'recheckPendingApprovalStatuses', 'backfillMissingPunchGroups'] };
 function engine(old) {
   const m = make({ now: T('2027-01-07T12:00:00'), self: { roster: [{ emp_id: 'E01', name: '測試一', key: 'K1', device_id: 'D1', active: 'TRUE', line_user_id: 'U1' }] }, peers: { PB: { roster: [{ emp_id: 'P01', name: '測試一', key: 'K1', active: 'TRUE' }] } } });
   if (old) {
@@ -47,7 +47,7 @@ function engine(old) {
       if ((k === 'requests' ? a.slice(0, p) + a.slice(q) : a.slice(0, mk) + a.slice(me)) !== b) throw new Error(f + '：有別的地方也改了，這份對照要跟著補');
       FNS[k].forEach((n) => vm.runInContext(body(src, n), m.sb));
     }
-    vm.runInContext('reqWrongKeyHits_ = reqWrongKeyApply_ = reqWrongKeySubmit_ = reqWrongKeySegHits_ = reqWrongKeyStatusSegs_ = reqWrongKeyMaybe_ = wrongKeyMark_ = undefined;', m.sb);
+    vm.runInContext('reqWrongKeyHits_ = reqWrongKeyApply_ = reqWrongKeySubmit_ = reqWrongKeySegHits_ = reqWrongKeyStatusSegs_ = reqWrongKeyMaybe_ = reqWrongKeyWhy_ = wrongKeyMark_ = undefined;', m.sb);
   }
   const ev0 = m.self.sh.events.values[0].slice(), ap0 = m.self.sh.approved.values[0].slice(), pv0 = m.peers.PB.sh.events.values[0].slice();
   const row = (id, e) => [iso(e.t), id, e.type, 24.78, 121.01, 5, true, 'D1', true, e.st || 'ok', 10];
@@ -221,8 +221,20 @@ const minSum = (s, k) => String(s || '').split('、').reduce((a, n) => { const g
 const overlapBand = (per, r, b) => { const x = [Math.max(mn(r.end), mn(b[0])), Math.min(mn(r.end) + ((mn(r.start) - mn(r.end) + 1440) % 1440), mn(b[1]))]; return x[1] > x[0] ? overlap(per, { end: hm(x[0]), start: hm(x[1]) }) : 0; };      // 核定時段蓋到「休息裡、又在不打卡休息帶裡」的分鐘：核定檢查本來就不看
 const earlyLate = (s) => minSum(s, '早退') + minSum(s, '遲到');
 const evTxt = (w) => w.ev.map((e) => iso(e.t).slice(5, 16) + e.type + (e.st ? '(' + e.st + ')' : ''));
+/* 收不下時換成白話的訊息（reqWrongKeyWhy_）：只准換字——兩版都是 bad_time；而且那天真的有連著兩張下班卡、前面一張上班卡。換回原句再比，其他照舊逐字比 */
+const WHY = /"error":"bad_time","message":"[^"]*(中間休息送不出去|的手機還沒核准，請先請店長核准手機)/, why = { n: 0, bad: [], kinds: {} };
+const outOut = (w) => [(e) => !/^rejected_/.test(e.st || ''), (e) => !e.st || e.st === 'ok'].some((f) => { const l = w.ev.filter(f); return l.some((e, i) => e.type === 'in' && l[i + 1] && l[i + 1].type === 'out' && l[i + 2] && l[i + 2].type === 'out'); });
+function unword(w, a, b) {
+  b.out = b.out.map((x, j) => {
+    if (x === a.out[j] || !WHY.test(x)) return x;
+    why.n++; const k = /手機還沒核准/.test(x) ? '待核准' : /半夜/.test(x) ? '過半夜' : /已經有一張上班卡/.test(x) ? '已有上班卡' : /差超過/.test(x) ? '差超過15分' : '不滿30分'; why.kinds[k] = (why.kinds[k] || 0) + 1;
+    if (!/"error":"bad_time"/.test(a.out[j]) || !(outOut(w) || (w.fin && outOut(Object.assign({}, w, { ev: w.ev.map((e) => (e.st === PEND ? Object.assign({}, e, { st: w.fin }) : e)) }))))) { why.bad.push([evTxt(w), a.out[j], x]); return x; }
+    return a.out[j];
+  });
+}
 for (let i = 0; i < N; i++) {
-  const w = gen(), a = was(w), b = now(w), c = isCase(w), same = JSON.stringify(a.out) === JSON.stringify(b.out);
+  const w = gen(), a = was(w), b = now(w), c = isCase(w); unword(w, a, b);
+  const same = JSON.stringify(a.out) === JSON.stringify(b.out);
   const k = st.byKind[w.kind] = st.byKind[w.kind] || { 組: 0, 這種日子: 0, 不同: 0 };
   st.n++; k.組++;
   if (c) { st.caseN++; k.這種日子++; }
@@ -291,5 +303,26 @@ check('D6', '核定後每天重算（申請表讀不到一次、讀得到一次�
 check('D7', '改動前擋、改動後核得過的：沒有把已核准的休息算成上班 30 分以上（不合的 ' + st.paid.length + ' 次）', st.paid.slice(0, 3), []);
 check('D8', '按錯＋照實休息單核得過的（' + st.rightN + ' 次）：四張卡都按對的那天也核得過、時數一樣、早退遲到不比它多（不合的 ' + st.right.length + ' 次）', [st.rightN > 0, st.right.slice(0, 3)], [true, []]);
 check('D9', '打卡端與營運系統同一份打卡段、同一批單：認定逐段相同（比 ' + two.n + ' 次，其中是這種日子 ' + two.hit + ' 次；不同 ' + two.bad.length + ' 次）', [two.hit > N / 50, two.bad.slice(0, 3)], [true, []]);
+check('D10', '收不下時換成白話的訊息（' + why.n + ' 次）：只換字，錯誤碼一樣、都是上班後連兩張下班卡的日子；五種原因都抽到', [why.bad.slice(0, 3), Object.keys(why.kinds).length, why.kinds], [[], 5, why.kinds]);
+{
+  // D11 主管把時段切成首尾相接兩段、蓋過已核准的休息（2027-01-02 驗收）：只有頭尾兩張卡的一般休息日，改動前就核得過（班表也是首尾相接兩段時）。
+  //   這裡確認：①一般休息日兩版逐字相同（沒有動到）；②按錯的日子不會比一般休息日寬（核得過的，一般休息日改動前也核得過、時數一樣）
+  const r15 = (x) => Math.round(x / 15) * 15, seg = (x, y) => ({ start: hm(x), end: hm(y) }), t = { n: 0, two: 0, three: 0, diff: [], wide: [] };
+  const at = (m, type) => ({ t: D0 + m * 60000 + 30000, type }), M = Math.max(150, Math.round(N / 10));
+  for (let i = 0; i <= M; i++) {
+    let A = ri(480, 720), B = A + ri(90, 240), C = B + ri(30, 180), Z = C + ri(60, 200), W = C + ri(-15, 15), cut = pick([r15(C), r15(C), r15(B), r15((B + C) / 2), r15(W)]);
+    if (i === M) [A, B, C, Z, W, cut] = [720, 946, 1006, 1176, 1009, 1005];      // 驗收那一組：12:00 進、16:49 出、19:36 出，休 15:46–16:46，核 12:00–16:45＋16:45–19:30
+    if (W <= B || W >= Z || Z >= 1440) continue;
+    const z = i === M ? 1170 : r15(Z), per = [seg(r15(A), cut), seg(cut, z)], truth = { kind: 'miss', date: D, miss_type: 'break', end: hm(B), start: hm(C) };
+    const world = (ev) => ({ ev, peer: [], fin: null, brk: null, steps: [{ op: 'sub', b: truth }, { op: 'approved', k: 0 }], steps2: null,
+      appr: [{ periods: per, sched_spans: per }, { periods: per, sched_spans: per, diff_reason: '測試' }, { periods: per, sched_spans: [seg(r15(A), r15(B)), seg(r15(C), z)], diff_reason: '測試' }] });
+    const w2 = world([at(A, 'in'), at(Z, 'out')]), w3 = world([at(A, 'in'), at(W, 'out'), at(Z, 'out')]), a = was(w2), b = now(w2), c = now(w3);
+    t.n++;
+    if (JSON.stringify(a.out) !== JSON.stringify(b.out)) t.diff.push([evTxt(w2), truth, per]);
+    c.aps.forEach((y, q) => { const x = a.aps[q]; if (x.ok) t.two++; if (y.ok) { t.three++; if (!x.ok || x.approved_hours !== y.approved_hours) t.wide.push([evTxt(w3), truth, w3.appr[q], y.status_text, x.error || x.approved_hours]); } });
+    if (i === M) check('D11a', '驗收那一組：一般休息日改動前就核得過 7.5（改動後逐字一樣）；按錯的日子結果相同', [a, b, c].map((r) => r.aps[0].ok && r.aps[0].approved_hours), [7.5, 7.5, 7.5]);
+  }
+  check('D11', '首尾相接兩段蓋過休息（' + t.n + ' 組；一般休息日改動前核得過 ' + t.two + ' 次、按錯的日子 ' + t.three + ' 次）：一般休息日兩版相同；按錯的日子沒有比較寬', [t.two > 0, t.diff.slice(0, 2), t.wide.length, t.wide.slice(0, 2)], [true, [], 0, []]);
+}
 check('D5', '兩版都核得過的：遲到、早退沒有比改動前多（多的 ' + st.more.length + ' 次）', st.more.slice(0, 3), []);
 done();

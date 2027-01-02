@@ -14,7 +14,7 @@ const out=(s)=>new Promise((res)=>process.stdout.write(s+'\n',()=>res()));
     const t0=Date.now();
     // --no-concurrent-marking：避開 node v24.21 偶發 SIGSEGV（V8 垃圾回收掃 Sparkplug frame 時崩，exit 139；payroll-shadow-export、xstore-lock-flow 都實測崩過，2026-11-28）。只關 GC 並行標記，不改 JS 語意與斷言。
     try{ await out(execFileSync('node',['--no-concurrent-marking',path.join(dir,f)],{encoding:'utf8'})); }
-    catch(e){ fail++; bad.push(f); await out(e.stdout||''); console.error(e.stderr||''); }
+    catch(e){ fail++; bad.push(f); await out(e.stdout||''); console.error(e.stderr||''); if(e.signal) await out('⚠ '+f+'：node 被系統訊號 '+e.signal+' 中止（不是斷言失敗），上面的輸出可能不完整，請單獨重跑這一支'); }
     await out('（' + f + '：' + ((Date.now()-t0)/1000).toFixed(1) + ' 秒）');
   }
   await out('\n' + (fail? `❌ ${fail}/${files.length} 個測試檔失敗：${bad.join('、')}` : `✅ ${files.length} 個測試檔全部通過`));

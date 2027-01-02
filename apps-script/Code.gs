@@ -1933,7 +1933,15 @@ function handleMgrDay(body) {
 
   const res = { ok: true, date: date, employees: employees, add_redirect: staffMasterAddRedirect_() };
   // with_ver（2026-11-14，DutyFeed.gs）：Mac mini 考勤副本讀取時帶，每人多一格 ver，核定時拿來比對
-  if (body.with_ver === true && typeof dutyAttachVer_ === 'function') return dutyAttachVer_(res, date);
+  if (body.with_ver === true && typeof dutyAttachVer_ === 'function') {
+    // wk_ok（wrongKeyMark_）是從打卡算出來的標記，不是資料：算版本前先收起來、算完放回。版本號跟沒有標記時逐字相同，
+    // 畫面的副本、快速通道引擎、Google 換版有先後時，核定才不會一直被當成「資料有變動」退回（2027-01-02）
+    const marked = [];
+    employees.forEach(function (e) { e.segments.forEach(function (s) { if (s.wk_ok === true) { delete s.wk_ok; marked.push(s); } }); });
+    const withVer = dutyAttachVer_(res, date);
+    marked.forEach(function (s) { s.wk_ok = true; });
+    return withVer;
+  }
   return res;
 }
 

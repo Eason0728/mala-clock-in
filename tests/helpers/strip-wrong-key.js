@@ -31,6 +31,9 @@ function code(s) {
   // 打卡段上的標記 wk_ok（wrongKeyMark_）與帶標記的換單位
   s = swap(s, "  if (typeof wrongKeyMark_ === 'function') wrongKeyMark_(segments, paired, evs, dateStr);\n", "");
   s = cut(s, "/**\n * 「休息回來時上班按錯成下班」（2027-01-02", "/**\n * 判斷某天參考時數是否該留白（A3：");
+  // 算版本前把標記收起來（mgr_day with_ver）
+  s = cut(s, "  if (body.with_ver === true && typeof dutyAttachVer_ === 'function') {\n    // wk_ok（wrongKeyMark_）", "  return res;\n}\n\n/**\n * API：{action:'mgr_approve', mgr_key, date, emp_id, periods");
+  s = swap(s, "核定時拿來比對\n  return res;\n}\n\n/**\n * API：{action:'mgr_approve'", "核定時拿來比對\n  if (body.with_ver === true && typeof dutyAttachVer_ === 'function') return dutyAttachVer_(res, date);\n  return res;\n}\n\n/**\n * API：{action:'mgr_approve'");
   s = swap(s, "return Object.assign({ in: s.in, out: s.out, inMs:", "return { in: s.in, out: s.out, inMs:");
   s = swap(s, "hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null }, s.wk_ok === true ? { wk_ok: true } : null);", "hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null };");
   ["      ", "    "].forEach((p) => {

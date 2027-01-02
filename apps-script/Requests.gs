@@ -569,6 +569,41 @@ function reqWrongKeySubmit_(events, empId, date, existing, virt, out, inn) {
   if (other) return { error: 'bad_time', message: '你已經送出上班卡 ' + reqHm_(other.start) + ' 的忘打卡申請，回來上班時間請填一樣的 ' + reqHm_(other.start) + '（時間要改請先取消那一筆，已核准的請找你的主管作廢）' };
   return null;
 }
+/** 這種日子（上班、按錯的下班、又一張下班）卻收不下時，用白話講原因與下一步（2027-01-02）；只換文字，收不收、錯誤碼都不變。不是這種日子＝null（照原本的訊息）。
+ *  會一直擋的先講（過半夜、後面已有上班卡、差超過 15 分、不滿 30 分），最後才講手機待核准：核准後再送就不會又被另一個原因擋。
+ *  下一步寫「改補上班卡」：少的那張卡沒有單，店長核定那關也過不了（少了 1 張打卡）。canIn＝還能補上班卡 */
+function reqWrongKeyWhy_(events, empId, date, out, inn, canIn) {
+  if (typeof wrongKeyMark_ !== 'function') return null;      // 程式碼.js 還沒換：整條不啟用
+  var M = 60000, D = 86400000, d0 = Date.parse(date + 'T00:00:00+08:00'), hi = reqNextDate_(date);
+  var mi = function (t) { return Math.floor(t / M); };
+  var all = events.filter(function (e) {
+    var d = String(e.ts).slice(0, 10);
+    return String(e.emp_id) === String(empId) && (d === date || d === hi) && String(e.status).indexOf('rejected_') !== 0;
+  }).map(reqPunchObj_).filter(function (p) { return !isNaN(p.t); }).sort(function (a, b) { return a.t - b.t || (a.type === b.type ? 0 : a.type === 'out' ? -1 : 1); });
+  var good = all.filter(function (p) { return p.status === 'ok'; });
+  var then = canIn ? '請改補「上班卡」' + inn + '，再請店長核定時把休息時間扣掉' : '上班卡已經有申請了，請店長核定時把休息時間扣掉';
+  var why = function (list) {
+    for (var i = 0; i + 2 < list.length; i++) {
+      var p = list[i], w = list[i + 1], n = list[i + 2];
+      if (p.type !== 'in' || p.date !== date || w.type !== 'out' || n.type !== 'out' || w.t - p.t > REQ_PAIR_MS) continue;
+      if (!((n.hm <= REQ_EARLY_OUT_HM ? n.t - D : n.t) < d0 + D)) continue;      // 後面那張要歸在同一天
+      var from = function (hm) { return mi(p.t) + (reqMin_(hm) - reqMin_(p.hm) + 1440) % 1440; }, s = from(out), e = from(inn);
+      if (!(mi(p.t) < s && s < mi(w.t) && s < e)) continue;
+      var later = good.filter(function (c) { return c.type === 'in' && c.date === date && c.t > w.t; })[0];
+      if (later && (e < mi(n.t) || Math.abs(e - mi(later.t)) <= REQ_STRICT_TOL_MIN)) return later.hm + ' 已經有一張上班卡，中間休息送不出去。' + then;
+      if (!(e < mi(n.t))) continue;
+      if (e >= mi(d0 + D)) return '回來上班已經過半夜 12 點，中間休息送不出去，請把休息時間告訴店長，由店長處理';
+      if (Math.abs(e - mi(w.t)) > REQ_STRICT_TOL_MIN) return '回來上班 ' + inn + ' 跟 ' + w.hm + ' 那張下班卡差超過 ' + REQ_STRICT_TOL_MIN + ' 分鐘，中間休息送不出去。' + then;
+      var bw = typeof noPunchBreakWindow === 'function' ? noPunchBreakWindow(date) : null;
+      var cut = bw ? Math.max(0, Math.min(e, mi(bw.endMs)) - Math.max(s, mi(bw.startMs))) : 0;
+      if (e - s - cut < REQ_STRICT_DIFF_MIN) return '休息 ' + out + ' 到 ' + inn + (cut ? ' 扣掉不用打卡的休息時間後' : ' ') + '不滿 ' + REQ_STRICT_DIFF_MIN + ' 分鐘，中間休息送不出去。' + then;
+      var wait = all.filter(function (c) { return c.status !== 'ok' && (mi(c.t) <= mi(n.t) || (c.type === 'in' && c.date === date)); })[0];      // 同 Code.gs wrongKeyMark_
+      if (wait) return wait.hm + ' 那張' + (wait.type === 'in' ? '上' : '下') + '班卡的手機還沒核准，請先請店長核准手機，再送一次';
+    }
+    return null;
+  };
+  return why(all) || why(good);      // 先連待核准的一起看；待核准的卡夾在中間看不出來時，只看成功的卡再看一次
+}
 /** 核定用：打卡段（inMs／outMs）＋那天已核准的申請 → reqWrongKeyHits_ 的結果。沒有「缺上班卡的段」或沒有休息單＝[] */
 function reqWrongKeySegHits_(segs, okRows, date) {
   var ok = (okRows || []).filter(function (r) { return r.kind === 'miss'; });
@@ -863,7 +898,10 @@ function reqValidate_(b, me, events, today, existing, proxy) {   // proxy：主�
         if (bk0.error) {
           // 回來時「上班」按錯成「下班」（2027-01-02，見 reqWrongKeyHits_）：一張休息單補齊下班＋上班；不是那種日子照原本的訊息擋
           bk0 = reqWrongKeySubmit_(events, me.emp_id, date, existing, virt, row.end, row.start);
-          if (!bk0) return bk;
+          if (!bk0) {
+            var why = reqWrongKeyWhy_(events, me.emp_id, date, row.end, row.start, info.options.indexOf('in') >= 0);
+            return why ? { error: bk.error, message: why } : bk;
+          }
           if (bk0.error) return bk0;
           if (bk0.taken) row.__taken = true;
           bk = bk0;
