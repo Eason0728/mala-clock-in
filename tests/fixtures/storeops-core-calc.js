@@ -356,10 +356,70 @@ function clockMissCards(ps, segs, bw) {                                   // Req
   ordered.forEach((x) => { if (maxEnd !== null && x.p.s > maxEnd && x.idx !== -1 && x.idx === prevIdx && !gapByBrk(maxEnd, x.p.s, bw)) n += 2; if (maxEnd === null || x.p.e > maxEnd) maxEnd = x.p.e; prevIdx = x.idx; });
   return n;
 }
+/** 休息回來時「上班」按錯成「下班」（2027-01-02）。照抄打卡端 Requests.gs reqWrongKeyHits_／reqWrongKeySegHits_／reqSegsWithMiss_，條件以那邊為準，改了要兩邊一起改。
+ *  現場：卡＝10:00–17:59、？–22:02＋「中間休息」忘打卡單 14:30–18:00（end＝休息開始、start＝回來）→ 10:00–14:30、18:00–22:02，按錯的 17:59 不配對。
+ *  全部成立才算：① 休息開始在某段的上班卡之後、下班卡（按錯那張）之前；② 下一張卡又是下班卡，且歸在同一天（06:00 前算前一天）；
+ *  ③ 回來上班跟按錯那張差 15 分內；④ 回來早於後面那張下班卡、在 16 小時內；⑤ 缺的上班卡沒人補，或補的就是同一個時間；
+ *  ⑥ 後面那張下班卡之後，當天沒有別的真的上班卡（例 16:01 下、16:14 下、16:15 上＝已經補按成功；申請單補的、隔天的不算）。
+ *  segs＝[{in,out}]（從那天 00:00 起的分鐘，隔天＝1440 以上；缺卡＝null）；reqs＝這天的申請（只看忘打卡單，要不要含待審由呼叫端決定）。
+ *  回 null（不是這種日子，呼叫端照原本走）或 { segs:同順序、只有改到的兩段換新物件, used:這裡用掉的單（呼叫端不要再補一次） } */
+export function wrongKeyMiss(segs, reqs) {
+  const miss = (reqs || []).filter((r) => r && r.kind === 'miss');
+  const breaks = miss.filter((r) => r.miss_type === 'break').map((r) => ({ r, s: toMin(r.end), a: toMin(r.start) }))
+    .filter((x) => x.s != null && x.a != null && x.a !== x.s).map((x) => ({ r: x.r, s: x.s, len: (x.a - x.s + 1440) % 1440 })).sort((x, y) => x.s - y.s);
+  if (!breaks.length || !(segs || []).some((x) => x.in == null && x.out != null)) return null;
+  const order = (a, b) => a.t - b.t || (a.isIn === b.isIn ? 0 : a.isIn ? 1 : -1);      // 同一分鐘下班卡排前面
+  let list = [];
+  for (const x of segs) { if (x.in != null) list.push({ t: x.in, isIn: true }); if (x.out != null) list.push({ t: x.out, isIn: false }); }
+  for (const r of miss) {
+    const a = toMin(r.start), b = toMin(r.end), t = String(r.miss_type || '');
+    if ((t === 'in' || t === 'both') && a != null) list.push({ t: a, isIn: true, virtual: true, row: r });
+    if ((t === 'out' || t === 'both') && b != null) list.push({ t: b + (t === 'both' && a != null && b < a ? 1440 : 0), isIn: false, virtual: true, row: r });
+  }
+  list.sort(order);
+  const out = segs.slice(), used = new Set();
+  for (const x of breaks) {
+    let hit = null;
+    for (const k of [0, 1440]) {      // 休息開始在午夜後＝隔天（單上只有時鐘時間）
+      const s = x.s + k, e = s + x.len;
+      let open = null;
+      for (let i = 0; i < list.length && !hit; i++) {
+        const w = list[i];
+        if (w.isIn) { open = w; continue; }
+        const inp = open;
+        open = null;
+        if (!inp || w.virtual || w.t - inp.t > 960 || !(inp.t >= 0 && inp.t < 1440)) continue;      // 段落歸上班卡那天
+        if (!(inp.t < s && s < w.t) || Math.abs(w.t - e) > 15) continue;                            // ①③
+        let j = i + 1, fill = null;
+        if (list[j] && list[j].isIn && list[j].virtual && list[j].t === e) fill = list[j++];         // ⑤
+        const n = list[j];
+        if (!n || n.isIn || n.virtual || !(n.t > e) || n.t - e > 960) continue;                     // ②④
+        const nd = ((n.t % 1440) + 1440) % 1440 <= 360 ? n.t - 1440 : n.t;
+        if (!(nd >= 0 && nd < 1440)) continue;                                                      // ② 同一天
+        if (list.slice(j + 1).some((c) => c.isIn && !c.virtual && c.t < 1440)) continue;            // ⑥
+        hit = { out: s, in: e, wrong: w, next: n, fill };
+      }
+      if (hit) break;
+    }
+    const put = hit ? [hit.out, hit.in] : [x.s, x.s + x.len];
+    if (hit) list = list.filter((c) => c !== hit.wrong && c !== hit.fill);
+    list = list.concat([{ t: put[0], isIn: false, virtual: true }, { t: put[1], isIn: true, virtual: true }]).sort(order);
+    if (!hit) continue;
+    const i = out.findIndex((y) => y.out === hit.wrong.t && (y.in == null || y.in < hit.out));
+    const j = out.findIndex((y) => y.in == null && y.out === hit.next.t);
+    if (i < 0 || j < 0) continue;
+    out[i] = { in: out[i].in, out: hit.out };
+    out[j] = { in: hit.in, out: out[j].out };
+    used.add(x.r);
+    if (hit.fill) used.add(hit.fill.row);
+  }
+  return used.size ? { segs: out, used } : null;
+}
 function clockSegsWithMiss(segs, ok) {                                    // Requests.gs reqSegsWithMiss_
-  const out = segs.map((x) => ({ in: x.in, out: x.out }));
+  const wk = wrongKeyMiss(segs, ok);
+  const out = (wk ? wk.segs : segs).map((x) => ({ in: x.in, out: x.out }));
   for (const r of ok) {
-    if (r.kind !== 'miss') continue;
+    if (r.kind !== 'miss' || (wk && wk.used.has(r))) continue;
     const a = toMin(r.start), b = toMin(r.end), t = String(r.miss_type || '');
     if (t === 'both' && a != null && b != null) out.push({ in: a, out: b > a ? b : b + 1440 });
     else if (t === 'in' && a != null) { const x = out.find((y) => y.in == null); if (x) x.in = a; }
@@ -561,7 +621,17 @@ function corePass(o, pin, tieOn) {
   //   （打卡 12:48–16:01、?–17:23、?–21:30＋補上班 17:30 被接成 17:30→隔天 17:23）。下班在午夜後（跨夜）＝隔天，12 小時內才算接得上；都接不上就不接。
   const gapOf = (i, t, cross) => { const d = t + (cross ? 1440 : 0) - i; return d > 0 ? d : (d + 1440 < 720 ? d + 1440 : null); };
   const pick = (list, f) => list.map((x) => [x, f(x)]).filter((y) => y[1] != null).sort((x, y) => x[1] - y[1]).map((y) => y[0])[0];
-  for (const r of reqs.filter((x) => x.kind === 'miss')) {
+  // 休息回來時按錯成下班（見 wrongKeyMiss）：那兩段先照休息單改好，用掉的單下面不再補一次
+  const abs = raw.map((x) => ({ in: x.in, out: x.out == null ? null : x.out + (x.cross || (x.in != null && x.out < x.in) ? 1440 : 0) }));
+  const wk = wrongKeyMiss(abs, reqs);
+  if (wk) wk.segs.forEach((y, i) => {
+    if (y === abs[i]) return;
+    const x = raw[i];
+    if (y.out !== abs[i].out) x.fromReq.out = true;
+    if (y.in !== abs[i].in) x.fromReq.in = true;
+    x.in = y.in; x.out = y.out; x.cross = false;
+  });
+  for (const r of reqs.filter((x) => x.kind === 'miss' && !(wk && wk.used.has(x)))) {
     const a = toMin(r.start), b = toMin(r.end);
     if (r.miss_type === 'both' && a != null && b != null) raw.push({ in: a, out: b, fromReq: { in: true, out: true } });
     else if (r.miss_type === 'in' && a != null) { const s = pick(raw.filter((x) => x.in == null && x.out != null), (x) => gapOf(a, x.out, x.cross)); if (s) { s.in = a; s.fromReq.in = true; } }
@@ -881,4 +951,4 @@ function overUnits(list, bounds) {
   return out;
 }
 
-export const _t = { toMin, toHm, merge, intersect, minus };
+export const _t = { toMin, toHm, merge, intersect, minus, clockSegsWithMiss };
