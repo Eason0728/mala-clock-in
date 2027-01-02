@@ -40,7 +40,7 @@ function one(c) {
   const pms = c.periods.map((p) => { const s = sb.hmToMs(D, p.start); let e = sb.hmToMs(D, p.end); if (e <= s) e += 86400000; return { start: p.start, end: p.end, startMs: s, endMs: e }; });
   const ev = sb.readSheetAsObjects(m.self.getSheetByName('events')).rows.map((e) => { e.ts = sb.normCellTs(e.ts); return e; });
   const punch = sb.dayPunchSegments(ev, 'E01', D);
-  const segs = punch.segments.map((s) => ({ in: s.in, out: s.out, inMs: s.in ? sb.hmToMs(D, s.in) : null, outMs: s.out ? sb.hmToMs(D, s.out) : null }));
+  const segs = punch.segments.map((s) => Object.assign({ in: s.in, out: s.out, inMs: s.in ? sb.hmToMs(D, s.in) : null, outMs: s.out ? sb.hmToMs(D, s.out) : null }, s.wk_ok ? { wk_ok: true } : null));
   sb.markWorkingSeg_(punch, D, segs);      // 同 handleMgrApprove：還在上班那張卡（第八輪方案 B：上班中＝不套）
   const bw = sb.noPunchBreakWindow(D);
   const hasTrip = (c.leaves || []).some((x) => x.type === '出差');

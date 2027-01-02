@@ -22,7 +22,7 @@ const fs = require('fs'), os = require('os'), path = require('path'), crypto = r
 const { execFileSync, spawn } = require('child_process');
 const { check, show, done, ROOT, T } = require('./helpers/gs-sandbox');
 
-const FROZEN_SHA = '9f7e1ee2574d9bda3dab8a9c15933d74ef20b91bec3d1b85594da3bfd00a1e41';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
+const FROZEN_SHA = '765f01c04cb139891b4927f96c5c1d66dc3ecfbdb527fbc000bbcdbc06870882';      // fixtures/storeops-core-calc.js（＝mala-store-ops web/modules/duty/core-calc.js）
 const SO = process.env.STOREOPS_ROOT;
 const newPath = SO ? path.join(SO, 'web', 'modules', 'duty', 'core-calc.js') : path.join(__dirname, 'fixtures', 'storeops-core-calc.js');
 const oldPath = SO ? path.join(SO, 'test', 'fixtures', 'core-calc-before-latelead.mjs') : path.join(__dirname, 'fixtures', 'storeops-core-calc-before.mjs');
@@ -39,6 +39,34 @@ fs.cpSync(path.join(ROOT, 'apps-script'), path.join(base, 'apps-script'), { recu
 const hm = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 const toM = (x) => Number(String(x).slice(0, 2)) * 60 + Number(String(x).slice(3, 5));
 const lateSum = (st) => String(st || '').split('、').reduce((a, n) => { const g = /^遲到(\d+)分/.exec(n); return a + (g ? Number(g[1]) : 0); }, 0);
+const earlySum = (st) => String(st || '').split('、').reduce((x, n) => { const g = /^早退(\d+)分/.exec(n); return x + (g ? Number(g[1]) : 0); }, 0);
+// 2027-01-02「休息回來時上班按錯成下班」的日子（照規則白話另外寫，不叫程式裡的判斷）：休息單（end 出去、start 回來）的回來時間離某段的下班卡 15 分以內，
+//   緊接著又是一張孤單的下班卡、晚於回來時間；那段的上班卡（真的，或別張忘打卡單補的）早於出去；缺的上班卡沒有人用別的時間補；之後當天沒有別的真的上班卡；休息滿 30 分。
+// 回「按對的那天」的三種寫法（不是這種日子＝null）：[四張卡都真的打、下班真的＋上班補單、只有頭尾兩張卡＋同一張休息單]；每一種都不再有按錯的卡
+// 打卡端 mgr_day 給的打卡段：連兩張下班卡、後面那張缺上班卡的段帶 wk_ok（Code.gs wrongKeyMark_；這份對照沒有待核准的卡）
+const marked = (P) => P.map((x, i) => (x && !x.in && x.out && i > 0 && P[i - 1] && P[i - 1].out ? Object.assign({}, x, { wk_ok: true }) : x));
+function rightDays(c) {
+  const miss = c.reqs.filter((r) => r.kind === 'miss'), P = c.punches;
+  for (const b of miss.filter((r) => r.miss_type === 'break')) {
+    const out = toM(b.end), back = toM(b.start);
+    for (let i = 0; i + 1 < P.length; i++) {
+      const p = P[i], q = P[i + 1];
+      if (!p.out || q.in || !q.out || Math.abs(toM(p.out) - back) > 15 || !(out < toM(p.out)) || !(back < toM(q.out)) || P.slice(i + 2).some((x) => x.in)) continue;
+      if (back - out - Math.max(0, Math.min(back, toM(c.brk.end)) - Math.max(out, toM(c.brk.start))) < 30) continue;      // 扣掉不打卡的休息帶要滿 30 分
+      const ins = p.in ? [toM(p.in)] : miss.filter((r) => r !== b && r.miss_type !== 'out').map((r) => toM(r.start));
+      if (!ins.some((t) => t < out)) continue;
+      const fills = miss.filter((r) => r.miss_type === 'in' || r.miss_type === 'both').filter((r) => toM(r.start) > toM(p.out) && toM(r.start) < toM(q.out));
+      if (fills.some((r) => toM(r.start) !== back)) continue;
+      const rest = c.reqs.filter((r) => r !== b), put = (...x) => marked(P.slice(0, i).concat(x, P.slice(i + 2)).map((y) => ({ in: y.in, out: y.out })));
+      return [{ punches: put({ in: p.in, out: b.end }, { in: b.start, out: q.out }), reqs: rest.filter((r) => !(r.miss_type === 'in' && toM(r.start) === back)) },
+        { punches: put({ in: p.in, out: b.end }, { in: null, out: q.out }), reqs: rest.filter((r) => !(r.miss_type === 'in' && toM(r.start) === back)).concat([MI(back)]) },
+        { punches: put({ in: p.in, out: q.out }), reqs: c.reqs }].map((x) => Object.assign({}, c, x));
+    }
+  }
+  return null;
+}
+const wrongKeyDay = (c) => rightDays(c) !== null;
+const notMore = (x, y) => earlySum(x) <= earlySum(y) && lateSum(x) <= lateSum(y);
 const ps = (r) => (r ? r.periods.map((p) => p.start + '-' + p.end).join(',') : '');
 const L = (a, b, t) => ({ kind: 'leave', leave_type: t || '事假', start: hm(a), end: hm(b), hours: Math.round((b - a) / 60 * 100) / 100 });
 const TRIP = (a, b) => ({ kind: 'trip', start: hm(a), end: hm(b), hours: Math.round((b - a) / 60 * 100) / 100 });
@@ -49,7 +77,7 @@ const MBRK = (out, back) => ({ kind: 'miss', miss_type: 'break', start: hm(back)
 function scen(brk, date, planKind, S, E, punches, reqs, lateKind, tag, now, openAt) {
   const [bs, be] = brk;
   const plan = planKind === 'one' ? [{ start: hm(S), end: hm(E), break_min: 60 }] : planKind === 'one0' ? [{ start: hm(S), end: hm(E) }] : [{ start: hm(S), end: hm(bs) }, { start: hm(be), end: hm(E) }];
-  return { tag, now: now || '2026-12-20T10:00:00', openAt: openAt || null, brk: { start: hm(bs), end: hm(be) }, date, plan, punches: punches.map(([a, b]) => ({ in: a == null ? null : hm(a), out: b == null ? null : hm(b) })), reqs, lateKind };
+  return { tag, now: now || '2026-12-20T10:00:00', openAt: openAt || null, brk: { start: hm(bs), end: hm(be) }, date, plan, punches: marked(punches.map(([a, b]) => ({ in: a == null ? null : hm(a), out: b == null ? null : hm(b) }))), reqs, lateKind };
 }
 const list = [];
 // 格點
@@ -158,6 +186,7 @@ const leavesOf = (reqs) => reqs.filter((r) => r.kind === 'leave' || r.kind === '
 const PREV = process.env.LATE_XCHECK_PREV ? require(process.env.LATE_XCHECK_PREV) : null, narrow = { prev: 0, gone: 0 };
 const gate = { grid: { would: 0, gated: 0 }, rnd: { would: 0, gated: 0 } };      // 新規則會套的日子裡，被總閘擋回主線的有幾組
 const thrown = [];      // 營運系統算預填丟例外（新版丟、改動前不丟＝新問題）
+const prefill = (F, c) => { try { return F.corePeriods({ segs: c.punches.map((x) => Object.assign({ cross: false }, x)), plan: { work: true, segs: c.plan, date: c.date }, reqs: c.reqs.map((x) => Object.assign({}, x)), brk: c.brk, now: T(c.openAt || c.now) }); } catch (e) { return { throw: String(e && e.message || e).slice(0, 80) }; } };      // 卡片在開卡時刻算
 const fe = list.map((c) => {
   const o = () => ({ segs: c.punches.map((x) => Object.assign({ cross: false }, x)), plan: { work: true, segs: c.plan, date: c.date }, reqs: c.reqs.map((x) => Object.assign({}, x)), brk: c.brk, now: T(c.openAt || c.now) });      // 第八輪：卡片在開卡時刻算
   const tryIt = (F) => { try { return F.corePeriods(o()); } catch (e) { return { throw: String(e && e.message || e).slice(0, 80) }; } };
@@ -213,27 +242,33 @@ async function runCI(root, items, b1Off) {
   const ciN = await runCI(ROOT, fe.map((x) => x.inN)), ciM = await runCI(base, fe.map((x) => x.inM));
   const ciD = await runCI(ROOT, fe.map((x) => x.inM), true);      // (d) 主線前端的預填直接送這一版打卡端（模擬主管用舊畫面或手動填）；(e) 跟主線逐字比＝B1 關掉（見 runPart）
   fs.rmSync(base, { recursive: true, force: true });
-  const bad = { a: [], b: [], c: [], d: [], e: [] }, cnt = { all: list.length, grid: nGrid, trig: 0, trigOk: 0, nt: 0, otLong: 0, seeds: {}, drift: 0, d16: 0 };
+  const bad = { a: [], b: [], c: [], d: [], e: [] }, cnt = { all: list.length, grid: nGrid, trig: 0, trigOk: 0, nt: 0, otLong: 0, seeds: {}, drift: 0, d16: 0, wk: [], wkA: [], wkC: [] };
   list.forEach((c, i) => {
     const f = fe[i], yn = f.inN ? ciN[i] : null, ym = f.inM ? ciM[i] : null, sk = c.tag.split(':')[0];
     const fail = (k, x) => { bad[k].push(x); if (/^s\d/.test(sk)) cnt.seeds[sk] = (cnt.seeds[sk] || 0) + 1; };
     const yd = f.inM ? ciD[i] : null;
     if (yd && ym && ym.ok && !yd.ok && !((yd.trig && (c.lateKind === '0' || c.lateKind === 'less')) || (yd.rules === 'ot_hours' && schedMin(c) > 480))) fail('d', [c.tag, ps(f.m) + ' 新版打卡端 ' + yd.error + ':' + yd.rules, '主線打卡端 ok']);
     // (e) 同一份（主線前端的預填）兩版打卡端都過、這一版沒套新規則 → 狀態字逐字相同（只有確認頁定案要套新規則的才會不同）
-    if (yd && ym && ym.ok && yd.ok && !yd.trig && yd.st !== ym.st) fail('e', [c.tag, ps(f.m), '主線 ' + ym.st, '這一版 ' + yd.st]);
-    if (!yn) { if (ps(f.n) !== ps(f.m)) fail('c', [c.tag, ps(f.n), ps(f.m)]); return; }
+    // 2027-01-02：休息單已核准、回來時上班按錯成下班（Requests.gs reqWrongKeyHits_）的日子狀態字本來就會改；只放過這種，而且不可以比主線多早退、遲到
+    if (yd && ym && ym.ok && yd.ok && !yd.trig && yd.st !== ym.st) { if (wrongKeyDay(c) && notMore(yd.st, ym.st)) cnt.wk.push([c.tag, '主線 ' + ym.st, '這一版 ' + yd.st]); else fail('e', [c.tag, ps(f.m), '主線 ' + ym.st, '這一版 ' + yd.st]); }
+    // 2027-01-02：營運系統照打卡端把按錯的日子配對好之後，預填會跟改動前不同。只放過：是這種日子、預填（時段、遲到）跟「按對的那天」其中一種寫法一樣、核定狀態不比主線多早退遲到
+    const wkPre = () => { const rd = rightDays(c); return !!rd && !!f.n && !(yn && yn.ok && ym && !notMore(yn.st, ym.st)) && rd.some((x) => { const t = prefill(NEW, x); return !t.throw && ps(t) === ps(f.n) && t.late === f.n.late; }); };
+    if (!yn) { if (ps(f.n) !== ps(f.m)) { if (wkPre()) cnt.wkC.push(c.tag); else fail('c', [c.tag, ps(f.n), ps(f.m)]); } return; }
     if (yn.trig) { cnt.trig++; if (yn.ok) cnt.trigOk++; } else cnt.nt++;
     const otLong = yn.rules === 'ot_hours' && f.n.hours > 8 && schedMin(c) > 480;              // 班表本身超過 8 小時：新規則核滿班表＝超過 8 小時要加班單（第 8 題照現行）
     const sanctioned = (yn.trig && (c.lateKind === '0' || c.lateKind === 'less')) || otLong;      // 第 4 題：填得比系統少，免掉的那段要有單
     if (!yn.ok && ym && ym.ok && otLong) cnt.otLong++;
     // 2026-11-26 第六輪（Codex 第三輪殘餘風險）：拿掉「預填跟主線相同、只因打卡端新規則被擋」的豁免——主線能核、新版照預填核不了，一律算失敗
-    if (!yn.ok && ym && ym.ok && !sanctioned) fail('a', [c.tag, ps(f.n) + ' ' + yn.error + ':' + yn.rules, ps(f.m) + ' ok']);
+    if (!yn.ok && ym && ym.ok && !sanctioned && wkPre()) cnt.wkA.push([c, f.n, yn.rules, ps(f.m)]);      // 按對的那天也要被同樣的規則擋（下面 XCa2）
+    else if (!yn.ok && ym && ym.ok && !sanctioned) fail('a', [c.tag, ps(f.n) + ' ' + yn.error + ':' + yn.rules, ps(f.m) + ' ok']);
     if (c.openAt) { cnt.drift++; if (yn.wOpen === true && yn.wNow === false) cnt.d16++; }      // d16：開卡時還在 16 小時內、送出時已過（第八輪出事的那類）
     if (yn.trig && yn.ok && c.lateKind === '' && lateSum(yn.st) !== f.n.late) fail('b', [c.tag, ps(f.n), '卡片 ' + f.n.late, '打卡端 ' + yn.st]);
     // 6.1#9（主線既有）：非整數分鐘假單讓預填時段帶小數（例 17:00–17:0.1999…）→ 打卡端 bad_periods、什麼都不寫；時段跟主線一樣、只差卡片遲到分鐘＝不比（計數）
     if (!yn.trig && yn.error === 'bad_periods' && ps(f.n) === ps(f.m) && JSON.stringify(f.n) !== JSON.stringify(f.m)) { cnt.badPer = (cnt.badPer || 0) + 1; return; }
-    if (!yn.trig && JSON.stringify(f.n) !== JSON.stringify(f.m)) fail('c', [c.tag, ps(f.n) + ' late ' + (f.n && f.n.late), ps(f.m) + ' late ' + (f.m && f.m.late)]);
+    if (!yn.trig && JSON.stringify(f.n) !== JSON.stringify(f.m)) if (wkPre()) cnt.wkC.push([c.tag, ps(f.n) + ' late ' + f.n.late, ps(f.m) + ' late ' + (f.m && f.m.late)]); else fail('c', [c.tag, ps(f.n) + ' late ' + (f.n && f.n.late), ps(f.m) + ' late ' + (f.m && f.m.late)]);
   });
+  const wkA = await runCI(ROOT, cnt.wkA.map(([c, n]) => { const x = rightDays(c)[0]; return { now: c.now, date: c.date, brk: c.brk, punches: x.punches, reqs: x.reqs, leaves: leavesOf(c.reqs), periods: n.periods, late_min: '', sched_spans: c.plan }; }));
+  const wkAbad = cnt.wkA.filter((x, k) => wkA[k].ok || wkA[k].rules !== x[2]).map((x) => [x[0].tag, ps(x[1]), x[2]]);
   if (process.env.LATE_XCHECK_DUMP) { const tags = new Set([].concat(bad.a, bad.b, bad.c, bad.d, bad.e).map((x) => x[0])); fs.writeFileSync(process.env.LATE_XCHECK_DUMP, JSON.stringify(Object.assign({ sc: list.filter((c) => tags.has(c.tag)) }, bad), null, 1)); }      // 除錯用：整份不一致清單
   show('XC1', '組數：全部／其中格點／打卡端套新規則／其中過了／沒套／（不算擋項）班表超過 8 小時、新規則核滿班表要加班單、主線不用；種子 ' + SEEDS.join(',') + ' × ' + NPER, [cnt.all, cnt.grid, cnt.trig, cnt.trigOk, cnt.nt, cnt.otLong]);
   show('XC1g', '總閘（lateLeadShapeOk）：不開閘時新規則會套的組數／其中被閘擋回主線的（格點、亂數）', gate);
@@ -251,5 +286,9 @@ async function runCI(root, items, b1Off) {
   check('XCv9', '驗收員第九輪 2 組（v9:repro-i2-a／b）：(a)(b)(c)(d)(e) 都沒有它們', [].concat(bad.a, bad.b, bad.c, bad.d, bad.e).filter((x) => /^v9:/.test(x[0])).map((x) => x[0]), []);
   check('XCd', '(d) 主線前端的預填直接送這一版打卡端：主線打卡端過、這一版不過（主管填得比系統少、班表超過 8 小時除外）：' + bad.d.length + ' 組', bad.d.slice(0, 6), []);
   check('XCe', '(e) 同一份預填兩版打卡端都過、這一版最後沒套新規則：狀態字跟主線逐字相同：不同 ' + bad.e.length + ' 組', bad.e.slice(0, 6), []);
+  check('XCa2', '（2027-01-02）按錯的日子預填送出去被擋、主線不擋（' + cnt.wkA.length + ' 組）：四張卡都按對的那天，同一份一樣被同樣的規則擋；不是的 ' + wkAbad.length + ' 組', wkAbad.slice(0, 6), []);
+  show('XCa3', '同上清單', cnt.wkA.map((x) => [x[0].tag, '預填 ' + ps(x[1]), '擋 ' + x[2], '主線預填 ' + x[3]]));
+  show('XCc2', '（2027-01-02）按錯的日子預填跟改動前不同、但跟「按對的那天」一樣的組數（不算不一致）', cnt.wkC);
+  show('XCe2', '（2027-01-02）休息回來按錯成下班、休息單已核准：狀態字跟主線不同、沒有多出早退遲到的組數（不算不一致）', cnt.wk);
   done();
 })().catch((e) => { console.error(e); process.exit(1); });
