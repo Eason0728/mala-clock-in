@@ -153,4 +153,52 @@ console.log('\n════ G 跨店、一天兩次按錯 ════');
   const w = world(cards('09:00 in', '14:01 out', '17:58 out', '21:00 out'));
   check('G05', '一天按錯兩次：照時間一張一張送都收', [res(brk(w, '12:00', '14:00')), res(brk(w, '16:00', '18:00')), info(w)], ['ok', 'ok', { opts: 'break,both', spans: '09:00–12:00、14:00–16:00、18:00–21:00', punches: '09:00 in、14:01 out、17:58 out、21:00 out' }]);
 }
+console.log('\n════ H 按錯那張不可以變成早退、遲到（早退會扣薪）════');
+/* 手算（休息單都已核准；括號是誤寫的樣子）：
+ *   H01 班 10–12／13–16（央廚 12–13 不打卡），12:12 才到、12:56 出去、13:56 回來按錯 14:07、20:47 走 → 第一段沒上到，沒有早退（誤寫：遲到132分、早退180分）
+ *   H02 班 10–19 一段，14:00 出去、14:10 回來按錯 14:08、19:00 走 → 正常（誤寫：早退292分）
+ *   H03 同 H02、18:40 就走 → 早退20分（真的早退照寫）
+ *   H04 同 H02、10:25 才到 → 遲到25分（真的遲到照寫）
+ *   H05 班 09–12／13–18（央廚），13:58 出去、14:18 回來按錯 14:10 → 正常（誤寫：早退230分）
+ *   H06 班 10:00–14:30／18:00–22:00，18:01 按錯、21:40 走 → 早退20分、第二段上班忘刷卡 */
+{
+  const sb = world([]).sb, DD = '2026-12-10', ms = (h) => T(DD + 'T' + h + ':00');
+  const KB = { start: '12:00', end: '13:00' }, HB = { start: '14:00', end: '15:00' };
+  const bwOf = (b) => (b ? { startMs: ms(b.start), endMs: ms(b.end) } : null);
+  const status = (per, punches, brk, b) => {
+    const pms = per.map((p) => ({ start: p.start, end: p.end, startMs: ms(p.start), endMs: ms(p.end) }));
+    const segs = punches.map(([i, o]) => ({ in: i, out: o, inMs: i ? ms(i) : null, outMs: o ? ms(o) : null }));
+    const rows = brk ? [{ emp_id: 'E01', date: DD, kind: 'miss', miss_type: 'break', start: brk[1], end: brk[0], status: 'approved' }] : [];
+    return sb.computeApprovalStatus(pms, typeof sb.reqWrongKeyStatusSegs_ === 'function' ? sb.reqWrongKeyStatusSegs_(segs, rows, 'E01', DD, pms) : segs, false, false, bwOf(b), false, false);
+  };
+  const wrongDay = (per, a, o, b, w, n, rest) => status(per, [[a, w], [null, n]], [o, b], rest);
+  check('H01', '第一段整段沒上到：不寫早退', wrongDay(P('10:00-12:00', '13:00-16:00'), '12:12', '12:56', '13:56', '14:07', '20:47', KB), '第一段上班無打卡、第一段下班無打卡');
+  check('H02', '同一段班裡休息又按錯：正常', wrongDay(P('10:00-19:00'), '10:00', '14:00', '14:10', '14:08', '19:00'), '正常');
+  check('H03', '同上但 18:40 就走：真的早退照寫', wrongDay(P('10:00-19:00'), '10:00', '14:00', '14:10', '14:08', '18:40'), '早退20分');
+  check('H04', '同上但 10:25 才到：真的遲到照寫', wrongDay(P('10:00-19:00'), '10:25', '14:00', '14:10', '14:08', '19:00'), '遲到25分');
+  check('H05', '央廚：下午那段中間休息又按錯', wrongDay(P('09:00-12:00', '13:00-18:00'), '09:00', '13:58', '14:18', '14:10', '18:00', KB), '正常');
+  check('H06', '18:01 按錯、21:40 走：只寫真的早退', wrongDay(CORE, '10:00', '14:30', '18:00', '18:01', '21:40'), '早退20分、第二段上班忘刷卡');
+  // 隨機：早退、遲到的分鐘數一定落在兩個對照之間——B 四張卡都按對、C 只有頭尾兩張卡＋同一張休息單（既有算法）。多＝誤扣，少＝把真的早退遲到藏起來
+  let s = 20270103; const R = () => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return s / 0x7fffffff; }, pk = (a) => a[Math.floor(R() * a.length)], ri = (a, b) => a + Math.floor(R() * (b - a + 1));
+  const hm = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  const sum = (st, k) => st.split('、').reduce((a, n) => { const g = new RegExp('^' + k + '(\\d+)分').exec(n); return a + (g ? +g[1] : 0); }, 0);
+  const bad = { 早退多: [], 早退少: [], 遲到多: [], 遲到少: [] }; let n = 0, fixed = 0;
+  for (let i = 0; i < 40000 && n < 10000; i++) {
+    const rest = pk([KB, HB, null]), S = pk([480, 540, 600, 660]), E = pk([1020, 1080, 1140, 1200, 1320]);
+    const o = ri(S + 30, E - 120), b = o + pk([10, 20, 30, 60, 120, 210]), w = b + ri(-15, 15), last = E + pk([0, 0, 5, 20, -20, -60]), a = S + pk([0, 0, -5, 10, 40, o - S - 15]);
+    if (!(a < o && o < w && b < last && w < last)) continue;
+    const k = pk(['two', 'two', 'rest', 'one', 'near']), rs = rest && (+rest.start.slice(0, 2)) * 60, x = k === 'near' ? [ri(-10, 10), ri(-10, 10)] : [0, 0];
+    const pr = k === 'one' ? [[S, E]] : k === 'rest' ? [[S, rs], [rs + 60, E]] : [[S, o + x[0]], [b + x[1], E]];
+    if (k === 'rest' && !rest || pr.some((p) => !(p[0] < p[1])) || (pr[1] && !(pr[0][1] < pr[1][0] && pr[1][0] < last))) continue;      // 第二段還沒開始人就走了＝不比（對照寫整段沒打卡，這裡寫早退，兩個都講得通）
+    n++;
+    const per = pr.map((p) => ({ start: hm(p[0]), end: hm(p[1]) })), h = [a, o, b, w, last].map(hm);
+    const A = wrongDay(per, ...h, rest), B = status(per, [[h[0], h[1]], [h[2], h[4]]], null, rest), C = status(per, [[h[0], h[4]]], [h[1], h[2]], rest);
+    if (A !== status(per, [[h[0], h[3]], [null, h[4]]], null, rest)) fixed++;
+    for (const y of ['早退', '遲到']) {
+      const v = sum(A, y), lo = Math.min(sum(B, y), sum(C, y)), hi = Math.max(sum(B, y), sum(C, y));
+      if (v > hi || v < lo) bad[y + (v > hi ? '多' : '少')].push([per.map((p) => p.start + '-' + p.end).join(','), h.join(' '), rest ? rest.start : '-', 'A ' + A, 'B ' + B, 'C ' + C].join(' | '));
+    }
+  }
+  check('H07', '隨機 ' + n + ' 組（其中 ' + fixed + ' 組照原樣比會寫錯）：早退、遲到分鐘跟「按對的日子」一致', [n >= 10000, fixed > 1000].concat(Object.keys(bad).map((k) => [k, bad[k].length].concat(bad[k].slice(0, 3)))), [true, true, ['早退多', 0], ['早退少', 0], ['遲到多', 0], ['遲到少', 0]]);
+}
 done();

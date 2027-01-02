@@ -563,28 +563,35 @@ function reqWrongKeySegHits_(segs, okRows, date) {
   });
   return reqWrongKeyHits_(cards, breaks.map(function (r) { return { start: reqHm_(r.start), end: reqHm_(r.end), date: date, src: r }; }));
 }
-/** 核定狀態（Code.gs computeApprovalStatus）用的打卡段：按錯的那張下班卡比第二段核定開始還晚幾分鐘時（例 18:00 的班 18:01 按錯），
- *  10:00–18:01 會被拿去比 18:00–22:00，寫成「早退239分」、薪資照扣。已核准的休息單說明了那張是按錯 → 那一段只算到第二段核定開始，
- *  第二段照只有下班卡的那段比（＝「第二段上班忘刷卡」，跟 17:59 按錯時一樣）。
+/** 核定狀態（Code.gs computeApprovalStatus）用的打卡段：按錯的那張下班卡落在某段核定時段中間時，照原樣比會誤寫「早退」、薪資照扣。
+ *  已核准的休息單說明了那張是按錯，所以不拿它記早退：
+ *   甲 按錯的卡不在任何核定時段中間（10:00–14:30／18:00–22:00、17:59 按錯）→ 原樣（＝「第二段上班忘刷卡」）。
+ *   乙 第二段核定在休息開始之後、按錯之前開始（18:00 的班 18:01 按錯，照原樣比會寫「早退239分」），而且前面那段有上到班
+ *      → 前面那段只算到第二段核定開始，第二段照只有下班卡比，結果同甲。
+ *   丙 其他（休息跟按錯都在同一段核定時段裡；或來得太晚、第一段整段沒上到）→ 拿掉按錯的那張，前後接成一段，
+ *      ＝只有頭尾兩張卡、送一張休息單的日子（既有算法）。
  *  rows＝申請表；不是這種日子＝原本的 segs 原樣回。 */
 function reqWrongKeyStatusSegs_(segs, rows, empId, date, periods) {
   if (!reqWrongKeyMaybe_(segs, periods)) return segs;
   var hits = reqWrongKeySegHits_(segs, (rows || []).filter(function (r) { return String(r.emp_id) === String(empId) && String(r.date).slice(0, 10) === String(date) && r.status === 'approved'; }), date);
-  if (!hits.length) return segs;
-  return segs.map(function (x) {
-    var h = x.outMs == null ? null : hits.filter(function (y) { return y.wrong === x.outMs && (x.inMs == null || x.inMs < y.out); })[0];
-    if (!h) return x;
-    var cut = (periods || []).reduce(function (a, p) { return p.startMs >= h.out && p.startMs < h.wrong && (a === null || p.startMs < a) ? p.startMs : a; }, null);
-    if (cut === null) return x;
-    var y = Object.assign({}, x);
-    y.outMs = cut;
-    return y;
+  var list = segs;
+  hits.forEach(function (h) {
+    var x = list.filter(function (s) { return s.inMs != null && s.outMs === h.wrong && s.inMs < h.out; })[0];
+    var y = list.filter(function (s) { return s.inMs == null && s.outMs === h.next; })[0];
+    var mid = (periods || []).filter(function (p) { return p.startMs < h.wrong && p.endMs > h.wrong; });
+    if (!x || !y || !mid.length) return;                                                   // 甲
+    var cut = Math.min.apply(null, mid.map(function (p) { return p.startMs; }));
+    var split = cut >= h.out && periods.some(function (p) { return p.startMs < cut && p.endMs > x.inMs; });      // 乙
+    var z = Object.assign({}, x);
+    if (split) z.outMs = cut; else { z.out = y.out; z.outMs = y.outMs; }                    // 乙／丙
+    list = list.filter(function (s) { return split || s !== y; }).map(function (s) { return s === x ? z : s; });
   });
+  return list;
 }
-/** 值不值得去讀申請表（每天重算用，省讀表）：有缺上班卡的段，而且有核定時段從某段打卡的中間開始 */
+/** 值不值得去讀申請表（每天重算用，省讀表）：有缺上班卡的段，而且有一段打卡的下班卡落在某段核定時段中間 */
 function reqWrongKeyMaybe_(segs, periods) {
   return (segs || []).some(function (x) { return x.inMs == null && x.outMs != null; })
-    && (segs || []).some(function (x) { return x.inMs != null && x.outMs != null && (periods || []).some(function (p) { return p.startMs > x.inMs && p.startMs < x.outMs; }); });
+    && (segs || []).some(function (x) { return x.inMs != null && x.outMs != null && (periods || []).some(function (p) { return p.startMs < x.outMs && p.endMs > x.outMs; }); });
 }
 
 /* ── 同仁：身分 ── */
