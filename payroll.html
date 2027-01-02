@@ -222,6 +222,25 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px;borde
 .qz-sect{font-size:calc(11.5px * var(--fz));font-weight:800;color:var(--muted);padding:14px 0 4px}
 .lnk{font:inherit;font-size:calc(11.5px * var(--fz));font-weight:800;border:0;background:none;padding:2px 0;
   color:var(--red);cursor:pointer;text-decoration:underline}
+/* 出勤資料：改了還沒儲存（2027-01）。底部提醒條＋格子橘框。z-index 30：低於員工編輯抽屜（39／40）、各種對話框（50／60）與 #msg（99） */
+#attBar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:10px 16px;background:#ffe27a;color:var(--ink);border-top:2px solid #d9a400;box-shadow:0 -4px 16px rgba(35,24,21,.16);font-weight:800;font-size:calc(14px * var(--fz));line-height:1.5}
+#attBar[hidden],#attBar .btn[hidden]{display:none}
+#attBar .btn{padding:9px 24px;white-space:nowrap}
+@media(min-width:861px){html:not(.embed) #attBar{left:252px;padding-left:30px}}
+@media(max-width:860px){#attBar{flex-wrap:nowrap;gap:10px;padding:8px 12px;font-size:calc(13px * var(--fz))}#attBarTxt{flex:1;min-width:0}#attBar .btn{padding:9px 14px}}
+html.att-bar-on{scroll-padding-bottom:calc(var(--att-bar-h,0px) * 1.25)}
+html.att-bar-on .main-wrap{padding-bottom:var(--att-bar-h,0px)}
+html.att-bar-on #msg{bottom:calc(var(--att-bar-h,0px) + 12px)}
+#attTbl td.att-unsaved{position:relative;box-shadow:inset 0 0 0 2px var(--orange)}
+#attTbl td.att-unsaved::after,#supList tr.att-unsaved td:first-child::after{content:'未儲存';position:absolute;right:6px;bottom:5px;font-size:calc(11px * var(--fz));line-height:1;font-weight:800;color:#a85600;white-space:nowrap}
+/* 格子下緣固定留給「未儲存」的位置（標不標都一樣高，改值時列不會跳動，也不壓到「手填・打卡」小字） */
+#attTbl tbody td,#supList .scroll>table>tbody>tr>td{padding-top:6px;padding-bottom:calc(9px + 11px * var(--fz))}
+/* 存檔中（送出到重算結束）出勤資料整頁鎖住 */
+#p-att.att-saving{pointer-events:none;cursor:progress}
+body:not(.loading) #p-att.att-saving{opacity:.55}
+#supList tr.att-unsaved td:first-child{position:relative}
+#supList tr.att-unsaved input,#supList tr.att-unsaved select{box-shadow:0 0 0 2px var(--orange)}
+@media print{#attBar{display:none!important}html.att-bar-on .main-wrap{padding-bottom:0!important}}
 /* 出勤資料：手填的格子（2026-12-01，存檔不凍結） */
 #attTbl td.att-man input{background:#fff6d6;border-color:#d9a400}
 .att-pn{font-size:calc(11px * var(--fz));line-height:1.3;color:#8a6200;white-space:nowrap;margin-top:2px}
@@ -473,6 +492,7 @@ tr.emprow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 .emp-back{display:none}
 .emp-card{grid-column:2;grid-row:1 / span 2;position:sticky;top:8px;display:flex;flex-direction:column;padding:0;margin-bottom:18px;max-height:calc(100vh / 1.25 - 16px);overflow:hidden;background:#fff}
 .emp-card[hidden]{display:none}
+html.att-bar-on .emp-card{z-index:31;max-height:calc(100vh / 1.25 - 16px - var(--att-bar-h,0px))}
 .ec-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:calc(14px * var(--fz)) calc(18px * var(--fz)) 4px;flex:none}
 .ec-t{min-width:0}
 .ec-t b{font-size:calc(17px * var(--fz));font-weight:900}
@@ -824,7 +844,7 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
   <div id="supWarn"></div>
   <div class="card">
     <h2>工時（從打卡系統歸集）</h2>
-    <p class="hint" data-short="數字預設跟著打卡系統自動更新；改過的格子變成手填（黃底）。">
+    <p class="hint" data-short="數字預設跟著打卡系統自動更新；改過的格子變成手填（黃底）。改完要按「儲存工時」。">
       這些數字預設跟著打卡系統（主管核定、請假）自動更新。<br>
       直接改某一格再按「<b>儲存工時</b>」，只有改過的那一格變成<b>手填</b>（黃底，下面寫打卡現在是多少），之後不再跟打卡更新；沒改的格子照樣跟打卡走。
       填自訂加薪、扣款、時薪、宿舍費或勾選，不會讓時數變成手填。<br>
@@ -1036,6 +1056,7 @@ html.steps-on .emp-tbl th:last-child,html.steps-on .emp-tbl td:last-child{paddin
   </div>
 </div>
 <div id="msg"></div>
+<div id="attBar" class="noprint" hidden><span id="attBarTxt" role="status"></span><button type="button" class="btn" id="attBarBtn" onclick="saveAtt()">儲存工時</button></div>
 
 <script>
 /* API 依環境自動判斷：本機(localhost)留空＝打同一台 mock；正式站打 Apps Script Web App。
@@ -1345,18 +1366,23 @@ async function autoCalc(){
  * 但下方的試算金額**不需要存檔就會即時更新**，很容易「看到數字對了就以為存好了」，
  * 然後切月份或關頁面，東西就沒了。這一段就是擋那個。 */
 let ATT_DIRTY = false;
+/* 只給「未儲存」橘框用（2027-01）：ATT_SAVED＝上次讀到／存好的工時（不用 ATT0：「改回打卡」會把 ATT0 換成還沒存的值）；
+   ATT_ROWS／ATT_SUP＝出勤表、跨店支援明細目前畫出來的同仁（依畫面順序）。 */
+let ATT_SAVED={}, ATT_ROWS=[], ATT_SUP=[];
 /* 「儲存工時 ●」（2026-11-23 修）：原本已經是未存狀態就整段跳過，存檔失敗時按鈕被改回「儲存工時」後再編輯，圓點就不回來。
    改成每次編輯都補上圓點；按鈕停用中（存取中…、✓ 存檔完成）不動字，等 attBtnIdle 放開時依 ATT_DIRTY 決定要不要有圓點。 */
 function markAttDirty(){
   ATT_DIRTY = true;
   const b=$('saveAttBtn');
   if(b&&!b.disabled&&b.textContent.indexOf('●')<0){ b.classList.remove('done'); b.textContent='儲存工時 ●'; b.title='有尚未儲存的變更'; }
+  if(typeof attDirtyUi==='function') attDirtyUi();
 }
 /* 儲存工時鈕回到可按：有未存編輯就帶圓點（存檔失敗、存好後 1.8 秒內又編輯都會走這裡） */
 function attBtnIdle(b){
   if(!b) return;
   b.disabled=false; b.classList.remove('done');
   b.textContent=ATT_DIRTY?'儲存工時 ●':'儲存工時'; b.title=ATT_DIRTY?'有尚未儲存的變更':'';
+  if(typeof attDirtyUi==='function') attDirtyUi();
 }
 /* 出勤表單是哪個店月的（2026-11-23，讀取失敗後存到錯月份）：ATT 只在讀取成功時換掉，切月份／切門市讀取失敗時 ATT 還是上一次成功讀到的店月。
    ATT_KEY＝ATT 是哪個「店|月」讀來的；跟畫面上的店月不同（attForeign）→ 不能存（saveAtt）、重算與鎖定不送這份表單（CALC_INPUTS）、整個出勤表單收起來（attGuardUi）。
@@ -1451,6 +1477,7 @@ function clearAttDirty(){
   ATT_DIRTY = false;
   const b=$('saveAttBtn');
   if(b && b.textContent.indexOf('●')>=0){ b.textContent='儲存工時'; b.title=''; }
+  if(typeof attDirtyUi==='function') attDirtyUi();
 }
 /* 重算要送什麼工時？（2026-09-03 修，Eason 授權）
  * 出勤資料在兩個地方：試算表是正本，這個分頁開啟時抓了一份影本（ATT）。
@@ -1521,7 +1548,7 @@ function attSendable(A){
 const ATT_PUNCH_COLS=['hours','personal_h','sick_h','menstrual_h','disaster_h','annual_h','deduct_days','work_days','holiday_h'];
 let ATT0={}, ATT_FMT=0, ATT_VER='';   // ATT0＝讀進來當下的工時（判斷哪幾格改過）；ATT_FMT＝2：後端看得懂逐欄手填；ATT_VER＝工時列版本
 function attClone(o){ return JSON.parse(JSON.stringify(o||{})); }
-function attFmtFrom(r){ ATT_FMT=(r&&r.att_fmt===2)?2:0; ATT_VER=String((r&&r.att_ver)||''); ATT0=attClone(ATT); }
+function attFmtFrom(r){ ATT_FMT=(r&&r.att_fmt===2)?2:0; ATT_VER=String((r&&r.att_ver)||''); ATT0=attClone(ATT); if(typeof attSavedSet==='function') attSavedSet(ATT); }
 function attFw(){ return ATT_FMT===2; }
 /** 舊格式整列手填（改版前存的、或舊版頁面存的）：所有打卡欄位都是手填 */
 function attLegacyRow(A){ return !!(A&&A._manual&&A._fmt!==2); }
@@ -1662,6 +1689,13 @@ async function saveAtt(){
   if(supCrossBlock('儲存')) return;
   if(STATUS==='final'){ toast(ym()+' 已鎖定，請先解鎖再修改工時',true); return; }   // 已鎖定月份不送出（薪酬挑錯第 1 項）
   b.disabled=true; b.classList.remove('done'); b.textContent='存取中…';
+  if(typeof attDirtyUi==='function') attDirtyUi();
+  /* 送出到重算結束鎖住出勤資料（2027-01）：這段時間改的值不會存到，存完旗標又會清掉，等於無聲消失。
+     不論成功、失敗、提早 return、丟例外都在 finally 解鎖。 */
+  const lock=typeof attLock==='function'?attLock:()=>{};
+  lock(true);
+  try{
+  const shown=typeof attSavedSet==='function'?JSON.stringify(ATT||{}):'';   // 送出這一刻畫面上的值：存成功後拿它當「已儲存」的底（途中又改的照樣算沒存）
   /* 有負責門市範圍時只送本店主檔的人：ATT 也含只打卡、未建主檔或別店的編號（計薪只看主檔，不送不影響本店），
      後端會擋 emp_out_of_scope（payroll-scope final review I2）。系統管理者／非嵌入照舊全送。 */
   let sendAtt=ATT;
@@ -1679,6 +1713,7 @@ async function saveAtt(){
   if(cu&&r.error==='att_ver_bad') customConflict(wk);   // 後端已經不是這一版（退回舊版）：它整包拒收、一格沒寫；這張表單不能再用
   if(!r.ok){attBtnIdle(b);if(cu&&(r.error==='att_conflict'||r.error==='page_old')) customConflict(wk);toast('儲存失敗：'+(r.message||r.error||''),true);return}
   writeFence(wk);   // 寫入柵欄（成功時）   // 沒存成：編輯還在，圓點跟著回來（2026-11-23）
+  if(shown&&STORE+'|'+ym()===wk) attSavedSet(JSON.parse(shown));
   if(fw&&STORE+'|'+ym()===wk){ attAfterSave(sendAtt,r.att_ver); if(!cu) renderAtt(); ATT_DIRTY=false; }   // 畫面標示跟著存好的內容（哪幾格是手填）；試算表已是正本→存後重算送 {}（CALC_INPUTS），沒手填的格子用最新打卡、不拿畫面上開頁時的值蓋掉（外部審查第一輪觀察 2）
   let late=[];
   if(cu&&STORE+'|'+ym()===wk){   // 自訂加薪／扣款：一律照後端存完重讀的值與新指紋重畫，不留存檔前的畫面；等回應時又改的那幾格沒存到，要講
@@ -1689,11 +1724,15 @@ async function saveAtt(){
   calcPend(wk);   // 重算成功前不顯示舊金額
   const calced=await doCalc(undefined,true);   // 存完用新工時重算帶出數字（true＝工時已存：這個月讀取失敗時重算後可以重新載入）
   ATT_DIRTY=false;   // 存好了，解除未儲存提醒
+  if(typeof attDirtyUi==='function') attDirtyUi();
   if(calcFailed(wk,calced)){ attBtnIdle(b); toast(wm+' 工時已儲存，但薪資重新計算沒有完成，金額還是舊的所以先不顯示。請按「重新計算」，成功後才能匯出、列印或鎖定',true); return; }
   b.classList.add('done'); b.textContent='✓ 存檔完成';
+  if(typeof attDirtyUi==='function') attDirtyUi();
   if(late.length) toast(wm+' 工時已儲存。但 '+late.join('、')+' 的自訂加薪／扣款在儲存途中又改過，那次修改沒有存到，請看過畫面上的數字，要改再改一次',true);
   else toast(wm+' 工時已儲存'+(cu&&!r.count?'':'（'+r.count+' 人）'));   // 只按「本月不沿用」這類：沒有工時列要算人數
   setTimeout(()=>attBtnIdle(b),1800);
+  }catch(e){ attBtnIdle(b); throw e; }   // 丟例外：按鈕放開讓他能再按
+  finally{ lock(false); }
 }
 function attClearConfirm(m){ return '清除 '+m+' 這家門市全部的手填資料？\n\n會一起刪掉：手填的時數與假別、自訂加薪、自訂扣款、本月時薪、本月宿舍費、全勤津貼與餐費勾選、手填的跨店支援。時數會還原成打卡歸集的值。\n\n2026-12 起：清除後，自訂加薪、扣款會回到「沿用上個月」，不是變成 0。要讓某位同仁這個月沒有，請按他那一格的「本月不沿用」。\n\n只想讓某位同仁的時數跟回打卡，請改按該同仁的「改回打卡」。\n（只影響目前門市，其他門市不受影響）'; }
 async function clearAtt(){
@@ -3045,9 +3084,12 @@ function renderAtt(){
     +'<th>剩餘特休<br><span style="font-weight:400;color:var(--muted)">勞基法自動算</span></th></tr></thead><tbody>';
   // 已停用但這個月有自訂加薪／扣款的人（例：月中離職、沿用上個月）也列出來，不然沒有地方可以按「本月不沿用」
   const listYm=rosterYm(ATT_KEY);
+  const rows=[];   // 畫出來的同仁（依順序），給「未儲存」橘框對列用
+  if(typeof attMarkCells==='function') ATT_ROWS=rows;
   MASTER.filter(e=>elecInRoster(e,listYm)||(customOn()&&CUST0.by[e.emp_id])).forEach(e=>{
     const A=ATT[e.emp_id]=ATT[e.emp_id]||{};
     A.support=A.support||[];
+    rows.push(e);
     const sh=A.support.reduce((a,s)=>a+(s&&s.cross===true?0:n(s.hours)),0);   // 跨品牌列後端不計（2026-11 起），這裡也不加
     // 姓名底下掛「假別額度」——點了才去抓（Apps Script 每次往返約 2 秒，不放進 loadMonth 拖慢切月份）
     const left=leftNote(e);
@@ -4407,6 +4449,7 @@ function renderSup(){
         <tbody>${rows}</tbody></table></div>
     </div>`;
   }).join(''):'<div style="color:var(--muted);font-size:calc(13px * var(--fz));padding:6px 2px">本月尚無跨店支援，用上方「＋ 新增支援」加入。</div>');
+  if(typeof attMarkCells==='function'){ ATT_SUP=withSup; attMarkCells(); }
 }
 
 /* ═════ 員工設定 ═════ */
@@ -6093,6 +6136,66 @@ async function exportOplogExcel(){
   toast('已匯出 Excel（'+list.length+' 筆）');
 }
 
+/* ═════ 出勤資料「改了還沒儲存」的畫面提醒（2027-01）：底部提醒條＋格子橘框。
+   只改畫面：不決定 ATT_DIRTY 何時為真假、不動送出內容與金額。橘框只在 ATT_DIRTY 時畫（不會有「有橘框卻沒提醒條」）。 */
+function attSavedSet(o){ ATT_SAVED=attClone(o); }
+function attLock(on){ const p=$('p-att'); if(!p) return; p.inert=on; p.classList.toggle('att-saving',on); }
+function attSupManual(A){ return ((A&&A.support)||[]).filter(s=>s&&!supIsAuto(s)); }
+function attSupSig(s){ return JSON.stringify([String(s.code||''),String(s.store||''),n(s.hours),n(s.rate),s.amount===''||s.amount==null?'':n(s.amount)]); }
+/** 手填支援列逐列跟已儲存的配對：回每一列是不是新加或改過 */
+function attSupNew(id){
+  const left=attSupManual(ATT_SAVED[id]).map(attSupSig);
+  return attSupManual(ATT[id]).map(s=>{ const i=left.indexOf(attSupSig(s)); if(i<0) return true; left.splice(i,1); return false; });
+}
+/** 2026-11 以前的月份：自訂加薪／扣款存在工時列裡 */
+function attOwnCustomSig(A,g){
+  const L=g==='ded'?[[A.custom_ded_label,A.custom_ded_amt]]:[[A.custom_add_label,A.custom_add_amt]].concat((A.custom_add_more||[]).map(x=>[x.label,x.amt]));
+  return JSON.stringify(L.map(x=>[String(x[0]||'').trim(),n(x[1])]).filter(x=>x[0]||x[1]));
+}
+/** 出勤表的這一格跟上次讀到／存好的不一樣嗎 */
+function attCellChanged(id,k){
+  const A=ATT[id]||{}, B=ATT_SAVED[id]||{};
+  if(k==='custom_add'||k==='custom_ded'){ const g=k==='custom_ded'?'ded':'add'; return customOn()?customChanged(id,g):attOwnCustomSig(A,g)!==attOwnCustomSig(B,g); }
+  if(k==='support') return attSupNew(id).some(x=>x)||attSupManual(A).length!==attSupManual(B).length;
+  if(k==='full_attend'||k==='meal_on') return !!A[k]!==!!B[k];
+  if(k==='dorm_override'){ const v=x=>x===''||x==null?'':String(n(x)); return v(A[k])!==v(B[k]); }
+  return n(A[k])!==n(B[k]);
+}
+function attMarkCells(){
+  const tb=$('attTbl'), sl=$('supList');
+  if(!tb||!sl||!tb.querySelectorAll||!sl.querySelectorAll) return;
+  const cols=['','full_attend','meal_on','wage_override','holiday_h','work_days','dorm_override'].concat(AF.map(f=>f[0]),['support','custom_add','custom_ded','']);   // 順序同 renderAtt 的欄位
+  tb.querySelectorAll('tbody tr').forEach((tr,i)=>{
+    const e=ATT_ROWS[i]; if(!e) return;
+    Array.from(tr.children).forEach((td,j)=>{ const k=cols[j]; if(k) td.classList.toggle('att-unsaved',ATT_DIRTY&&(k==='support'||!!td.querySelector('input'))&&attCellChanged(e.emp_id,k)); });
+  });
+  Array.from(sl.querySelectorAll('.card')).slice(1).forEach((card,i)=>{   // 第一張是「新增支援」那一列
+    const e=ATT_SUP[i]; if(!e) return;
+    const isNew=attSupNew(e.emp_id);
+    Array.from(card.querySelectorAll('tbody tr')).filter(tr=>tr.querySelector('select')).forEach((tr,j)=>tr.classList.toggle('att-unsaved',ATT_DIRTY&&!!isNew[j]));
+  });
+}
+function attBarSync(){
+  const el=$('attBar'), btn=$('attBarBtn'), txt=$('attBarTxt');
+  if(!el||!btn||!txt) return;
+  const b=$('saveAttBtn'), busy=!!(b&&b.disabled), saving=busy&&!b.classList.contains('done');
+  const was=!el.hidden;
+  const show=!attForeign()&&(ATT_DIRTY||(saving&&was));   // 寫入成功後還在重算：留到「✓ 存檔完成」才收
+  const locked=STATUS==='final'&&!saving;   // 已鎖定：那顆鈕按了也存不進去，不放按鈕
+  const t=saving?'出勤資料儲存中…':locked?'出勤資料有修改還沒儲存。這個月已鎖定，不能儲存；要改請先解鎖。':'出勤資料有修改還沒儲存，按「儲存工時」才會算進薪資';
+  if(txt.textContent!==t) txt.textContent=t;
+  btn.hidden=locked; btn.disabled=busy; btn.textContent=saving?'存取中…':'儲存工時';
+  el.hidden=!show;
+  const root=document.documentElement;
+  root.classList.toggle('att-bar-on',show);
+  if(!show) return;
+  root.style.setProperty('--att-bar-h',el.offsetHeight+'px');
+  const a=document.activeElement;   // 提醒條剛冒出來、正在打字的格子被它蓋住 → 往上捲
+  if(!was&&a&&a.closest&&a.closest('#p-att')){ const over=a.getBoundingClientRect().bottom-el.getBoundingClientRect().top; if(over>-4) window.scrollBy(0,over+12); }
+}
+function attDirtyUi(){ attMarkCells(); attBarSync(); if(typeof topUiSoon==='function') topUiSoon(); }
+if(typeof ResizeObserver==='function'&&$('attBar')) new ResizeObserver(()=>{ const el=$('attBar'); if(!el.hidden) document.documentElement.style.setProperty('--att-bar-h',el.offsetHeight+'px'); }).observe($('attBar'));   // 換行、放大字級時高度會變
+
 let TOPUI_T=0;
 function topUiNow(){ if(TOPUI_T){ clearTimeout(TOPUI_T); TOPUI_T=0; } try{ topUiRender(); }catch(e){} }   // 立刻重畫（切店、換月用：資料的身分變了，這一刻起畫面不能再寫上一個店月的狀態字）
 function topUiSoon(){ if(TOPUI_T) return; TOPUI_T=setTimeout(()=>{ TOPUI_T=0; try{ topUiRender(); }catch(e){} },0); }   // 同一輪的多次通知合成一次重畫
@@ -6180,6 +6283,7 @@ function stepStates(S){
       if(k){ t=k+' 人要補'; c='wn'; tip='有 '+k+' 人的出勤還有要處理的提醒'; }
       else if(final){ t='已核定'; c='ok'; tip='這個月已鎖定'; }
     }
+    if(S.attDirty){ t='有修改沒存'; c='wn'; tip='出勤資料有修改還沒儲存：按「儲存工時」才會算進薪資'; }
     on.push(mk('att',t,c,tip)); }
   // ⑤ 獎金計算：記憶體裡有登記＝已登記 N 人（綠勾）；沒有＝還沒填
   { let t='',c='',tip='';
@@ -6214,11 +6318,13 @@ function stepsInput(){
     master: MASTER, results: RESULTS, bonus: BONUS, leaveMm: LEAVE_MM, supDiffs:(SUPA&&SUPA.diffs)||[],
     sync: (SYNC_ROSTER&&SYNC_CNT&&SYNC_CNT.key===SYNC_KEY&&SYNC_KEY===syncCurStore())?{ready:true,check:SYNC_CNT.check}:null,
     redDays: hv, cfgBad,
+    attDirty: typeof ATT_DIRTY!=='undefined'&&ATT_DIRTY&&!attForeign(),
     empDirty: (typeof empDirty==='function')&&((document.querySelector('#nav button.on')||{dataset:{}}).dataset.p||'')!=='emp'&&empDirty()   // 編輯欄有未存的修改、而且現在不在員工設定頁（在那頁編輯欄自己會寫「有未儲存的修改」）
   };
 }
 function topUiRender(){
   if(typeof document==='undefined') return;
+  if(typeof attBarSync==='function') attBarSync();   // 鎖定／解鎖、換店月、讀取結束都會走到這裡：提醒條跟著換
   const bar=$('stepBar'), lk=$('hdLinks'), lk2=$('hdLinks2');
   if(!bar||!lk) return;
   if(!EMBED||STEPS_CAN===null){ bar.hidden=true; lk.hidden=true; if(lk2) lk2.hidden=true; return; }
