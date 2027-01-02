@@ -201,4 +201,25 @@ console.log('\n════ H 按錯那張不可以變成早退、遲到（早�
   }
   check('H07', '隨機 ' + n + ' 組（其中 ' + fixed + ' 組照原樣比會寫錯）：早退、遲到分鐘跟「按對的日子」一致', [n >= 10000, fixed > 1000].concat(Object.keys(bad).map((k) => [k, bad[k].length].concat(bad[k].slice(0, 3)))), [true, true, ['早退多', 0], ['早退少', 0], ['遲到多', 0], ['遲到少', 0]]);
 }
+console.log('\n════ I 按錯之後又補按到真的「上班」→ 上班卡沒有缺，照舊（2027-01-02 驗收：原本多寫遲到15分）════');
+/* 手算（核定 10:30–14:15／16:00–16:30）：10:27 上、16:01 下、16:14 下、16:15 上、16:35 下＝改之前「正常」（16:01 到 16:15 差 14 分，接成一段）。
+ * 休息單 14:15–16:06 若照按錯算，第一段截到 16:00、第二段改拿 16:15 那段比＝誤寫「遲到15分」。 */
+{
+  const AP = P('10:30-14:15', '16:00-16:30'), ap = (m) => { if (m.self.sh.requests) setSt(m, null, 'approved'); const r = appr(m, AP, { sched_spans: AP, diff_reason: '測試' }); return r.ok ? r.status_text : res(r); };
+  const day = (...mid) => cards('10:27 in', ...mid);
+  const A = () => world(day('16:01 out', '16:14 out', '16:15 in', '16:35 out'));
+  let m = A();
+  check('I01', '補按上班成功 → 休息單照舊擋、核定「正常」', [res(brk(m, '14:15', '16:06')), ap(m)], ['bad_time', '正常']);
+  m = A();
+  check('I02', '同上、先送「上班 16:54」（晚於最後一張下班卡，本來就不收）', [res(inn(m, '16:54')), res(brk(m, '14:15', '16:06')), ap(m)], ['bad_time', 'bad_time', '正常']);
+  m = world(day('16:08 out', '16:14 out', '16:15 in', '16:35 out'));
+  check('I03', '按錯的卡晚於回來時間（休息單本來就收）→ 收，核定一樣沒有遲到', [res(brk(m, '14:15', '16:06')), ap(m)], ['ok', '正常']);
+  m = world(day('16:01 out', '16:03 out', '16:05 out', '16:10 in', '16:35 out'));
+  check('I04', '連按三次下班才按到上班 → 照舊擋、正常', [res(brk(m, '14:15', '16:06')), ap(m)], ['bad_time', '正常']);
+  check('I05', '隔很久才又有上班卡（20:00 下、20:30 上、22:00 下）→ 一樣照舊擋', res(brk(world(cards('10:00 in', '17:59 out', '20:00 out', '20:30 in', '22:00 out')))), 'bad_time');
+  check('I06', '最後一張是上班卡（22:02 下、22:10 上）→ 照舊擋', res(brk(world(WRONG().concat(cards('22:10 in'))))), 'bad_time');
+  check('I07', '補按的上班沒成功（被擋）→ 還是缺上班卡，收', res(brk(world(WRONG().concat(cards('18:02 in rejected_out_of_range', '22:10 in rejected_duplicate'))))), 'ok');
+  check('I08', '隔天的上班卡不算這天的 → 收', res(brk(world(WRONG().concat([[D1 + 'T10:00:00', 'E01', 'in', 'ok']])))), 'ok');
+  check('I09', '按錯之前的上班卡不影響（早上正常休息過一次）→ 收', res(brk(world(cards('08:00 in', '09:30 out', '10:00 in', '17:59 out', '22:02 out')))), 'ok');
+}
 done();

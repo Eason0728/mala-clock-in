@@ -461,7 +461,9 @@ function reqBreakSpan_(spans, out, inn) {
         17:59 真的下班、20:00 才又回來的人差 121 分，進不來；
      ④ 回來上班早於後面那張下班卡，而且兩張在 16 小時配對窗內；
      ⑤ 那段缺的上班卡還沒有人補，或補的就是同一個時間（先送「上班 18:00」再送休息＝同一張卡，只算一次）。
-        已經有別的時間的上班卡單（例 20:00）＝前面那張是真的下班，不算。
+        已經有別的時間的上班卡單（例 20:00）＝前面那張是真的下班，不算；
+     ⑥ 按錯那張之後，當天沒有別的真的上班卡（例 16:01 下、16:14 下、16:15 上＝已經補按成功，上班卡沒有缺）。
+        有的話照舊擋：後面那段是完整的一段，第二段核定會改拿它來比，狀態可能比改之前多寫遲到。申請單補的上班卡不算。
    送單（reqValidate_）、還缺哪張卡（reqDayInfo_）、核定（reqSegsWithMiss_、reqOtPunchCards_）、核定狀態（reqWrongKeyStatusSegs_）都用這一支，不各寫一套。
    cards：[{t(ms), type, virtual}]，不含休息單自己補的卡；breaks：休息單 [{start,end,date}]。
    回 [{row, date, out:休息開始, in:回來, wrong:按錯那張, next:後面那張下班（都是 ms）, wrongCard, nextCard, fill:同一時間的上班卡單補的卡或 null}] */
@@ -494,6 +496,7 @@ function reqWrongKeyHits_(cards, breaks) {
         if (!n || n.type !== 'out' || n.virtual || !(mi(n.t) > mi(e)) || n.t - e > REQ_PAIR_MS) continue;            // ②④
         var nd = reqOtPunchHm_(n.t) <= REQ_EARLY_OUT_HM ? n.t - D : n.t;
         if (!(nd >= d0 && nd < d0 + D)) continue;                                         // ② 同一天
+        if (list.slice(j + 1).some(function (c) { return c.type === 'in' && !c.virtual && c.t < d0 + D; })) continue;      // ⑥
         hit = { row: x.row, date: x.d, out: s, 'in': e, wrong: w.t, next: n.t, wrongCard: w, nextCard: n, fill: fill };
       }
     });

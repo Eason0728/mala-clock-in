@@ -8,6 +8,7 @@
  *      甲 改動後才收得下的休息單還在審（照規則不能核定）；
  *      乙 休息單已核准，主管卻把休息那段算成上班 30 分以上（擋「核定比打卡多」；加班單也開在休息那段時多一條「沒有打卡紀錄」；跨夜的休息改動前沒算到）；
  *      丙 休息單已經補齊，後面那張「上班」回重複；之後休息單又取消／退回／作廢，那張上班要再送一次。
+ *   D5 兩版都核得過的，遲到、早退分鐘都不可以比改動前多（多＝誤扣薪水）。
  * 組數 WK_N（預設 6000）、種子 WK_SEED（預設 20270102）。名字、工號一律假的。 */
 'use strict';
 const fs = require('fs'), vm = require('vm'), path = require('path');
@@ -81,7 +82,7 @@ function gen() {
   const night = rnd() < 0.12, A = night ? ri(1020, 1140) : ri(480, 660), B = A + ri(120, 300), C = B + ri(30, 240), Z = C + ri(60, 300);      // 上班 A、休息 B–C、下班 Z
   const at = (m, type, st) => ({ t: D0 + m * 60000 + ri(0, 59) * 1000, type, st });
   const off = pick([0, 0, 0, -1, 1, ri(-20, 20), ri(-20, 20)]), W = C + off;
-  const kind = pick(['wrong', 'wrong', 'wrong', 'wrong', 'full', 'long', 'two', 'realOff', 'noEnd', 'fixedLater', 'rejected', 'nextDay', 'noIn', 'twice', 'random']);
+  const kind = pick(['wrong', 'wrong', 'wrong', 'wrong', 'full', 'long', 'two', 'realOff', 'noEnd', 'fixedLater', 'rejected', 'nextDay', 'noIn', 'twice', 'random', 'repress', 'backAgain']);
   let ev;
   if (kind === 'wrong' || kind === 'realOff') ev = [at(A, 'in'), at(W, 'out'), at(Z, 'out')];
   else if (kind === 'full') ev = [at(A, 'in'), at(B, 'out'), at(C, 'in'), at(Z, 'out')];
@@ -93,6 +94,8 @@ function gen() {
   else if (kind === 'nextDay') ev = [at(A, 'in'), at(W, 'out'), at(1440 + ri(300, 480), 'out')];
   else if (kind === 'noIn') ev = [at(W, 'out'), at(Z, 'out')];
   else if (kind === 'twice') ev = [at(A, 'in'), at(W, 'out'), at(Z, 'out'), at(Z + ri(60, 180), 'out')];
+  else if (kind === 'repress') { const n1 = W + ri(1, 20), i1 = n1 + ri(1, 12); ev = [at(A, 'in'), at(W, 'out'), at(n1, 'out'), at(i1, 'in'), at(pick([i1 + 20, Z + 40]), 'out')]; }      // 又按一次下班，才按到上班
+  else if (kind === 'backAgain') ev = [at(A, 'in'), at(W, 'out'), at(C + 90, 'out'), at(C + 120, 'in'), at(Z + 120, 'out')];      // 回來後又正常休息一次
   else ev = Array.from({ length: ri(1, 5) }, () => at(ri(400, 1560), pick(['in', 'out', 'out'])));
   if (rnd() < 0.15) ev.push({ t: D0 + ri(-900, -60) * 60000, type: pick(['in', 'out']) });      // 前一天的卡
   const peer = rnd() < 0.15 ? [at(B + 5, 'in'), at(C - 5, 'out')] : [];
@@ -121,7 +124,7 @@ function gen() {
 
 /* ── 這一組裡有沒有「這種日子」：照規則白話另外寫（分鐘、只看真的卡＋送過的單），不叫程式的判斷 ──
  * 有一張送過的休息單 b→a，真的卡（沒被擋的）裡有緊接著的兩張下班卡 W、N：W 跟 a 差 15 分內、b 早於 W、a 早於 N、a 到 N 16 小時內；
- * W 之前有上班卡（真的，或送過的單補的）早於 b、跟單子同一天、而且中間沒有別的真的卡；N 歸同一天（06:00 前算前一天）。 */
+ * W 之前有上班卡（真的，或送過的單補的）早於 b、跟單子同一天、而且中間沒有別的真的卡；N 歸同一天（06:00 前算前一天）；N 之後那天沒有別的真的上班卡。 */
 function isCase(w) {
   const mins = (t) => Math.floor((t - D0) / 60000), real = w.ev.filter((e) => !/^rejected_/.test(e.st || '')).map((e) => ({ t: mins(e.t), type: e.type }));
   const subs = w.steps.filter((s) => s.op === 'sub' && s.b.kind === 'miss').map((s) => Object.assign({ off: (Date.parse(s.b.date) - Date.parse(D)) / 60000 }, s.b));
@@ -134,6 +137,7 @@ function isCase(w) {
       if (Math.abs(x.t - a) > 15 || b >= x.t || a >= n.t || n.t - a > 960) return false;
       const nd = Math.floor((((n.t % 1440) + 1440) % 1440 <= 360 ? n.t - 1440 : n.t) / 1440);
       if (nd !== s.off / 1440) return false;
+      if (real.slice(i + 2).some((c) => c.type === 'in' && c.t < s.off + 1440)) return false;
       const ins = (p && p.type === 'in' ? [p.t] : []).concat(asked.filter((t) => !p || t >= p.t));
       return ins.some((t) => t < b && x.t - t <= 960 && Math.floor(t / 1440) === s.off / 1440);
     });
@@ -141,7 +145,8 @@ function isCase(w) {
 }
 
 const now = engine(false), was = engine(true);
-const st = { n: 0, same: 0, diff: 0, caseN: 0, badN: 0, bad: [], hoursBad: [], truthN: 0, truthBad: [], byKind: {}, was2ok: 0, okBoth: 0, ex: [0, 0, 0] };
+const st = { n: 0, same: 0, diff: 0, caseN: 0, badN: 0, bad: [], hoursBad: [], truthN: 0, truthBad: [], byKind: {}, was2ok: 0, okBoth: 0, ex: [0, 0, 0], more: [] };
+const minSum = (s, k) => String(s || '').split('、').reduce((a, n) => { const g = new RegExp('^' + k + '(\\d+)分').exec(n); return a + (g ? +g[1] : 0); }, 0);
 const evTxt = (w) => w.ev.map((e) => iso(e.t).slice(5, 16) + e.type + (e.st ? '(' + e.st + ')' : ''));
 for (let i = 0; i < N; i++) {
   const w = gen(), a = was(w), b = now(w), c = isCase(w), same = JSON.stringify(a.out) === JSON.stringify(b.out);
@@ -169,6 +174,7 @@ for (let i = 0; i < N; i++) {
       if (/^(ot_punch,)?over_credit$/.test(rules) && brk.some((z) => isB(z) && last(z.e) === 'approved' && ov(z.b) >= 30)) { st.ex[1]++; return; }
       if (brk.some((z) => z.b.kind === 'miss' && z.was && !z.now) && brk.some((z) => isB(z) && last(z.e) !== 'approved')) { st.ex[2]++; return; }
     }
+    if (x.ok && y.ok) for (const t of ['遲到', '早退']) if (minSum(y.status_text, t) > minSum(x.status_text, t)) st.more.push([i, w.kind, evTxt(w), w.steps, w.appr[q], x.status_text, y.status_text]);
     if (x.ok && (!y.ok || x.approved_hours !== y.approved_hours)) st.hoursBad.push([i, w.kind, evTxt(w), w.steps, w.appr[q], x.status_text, y.error || y.approved_hours, y.message]);
   });
 }
@@ -179,4 +185,5 @@ check('D1', '不同的世界全部是這種日子（不是這種日子卻不同�
 check('D2', '這種日子、不是這種日子都抽得夠多；而且真的有不同', [st.caseN / N > 0.1, (st.n - st.caseN) / N > 0.4, st.diff / N > 0.05], [true, true, true]);
 check('D3', '標準樣子照實送休息單：改動後全部收（' + st.truthN + ' 組）', [st.truthN / N > 0.03, st.truthBad.slice(0, 3)], [true, []]);
 check('D4', '改動前核得過的，改動後也核得過、時數一樣（不合的 ' + st.hoursBad.length + ' 次）', st.hoursBad.slice(0, 3), []);
+check('D5', '兩版都核得過的：遲到、早退沒有比改動前多（多的 ' + st.more.length + ' 次）', st.more.slice(0, 3), []);
 done();
