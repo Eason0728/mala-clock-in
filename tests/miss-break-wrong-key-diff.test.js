@@ -43,11 +43,11 @@ function engine(old) {
       const body = (s, n) => { const i = s.indexOf('\nfunction ' + n + '('), j = s.indexOf('\n}\n', i); if (i < 0 || j < 0) throw new Error(n); return s.slice(i, j + 2); };
       const rest = (s) => FNS[k].reduce((a, n) => a.replace(body(a, n), () => ''), s);
       const a = rest(cur), b = rest(src), p = a.indexOf('/* ── 休息回來時「上班」按錯成「下班」'), q = a.indexOf('/* ── 同仁：身分 ── */');
-      const mk = a.indexOf('/**\n * 「休息回來時上班按錯成下班」（2027-01-02'), me = a.indexOf('/**\n * 判斷某天參考時數是否該留白（A3：');      // Code.gs 新加的兩支（標記）
+      const mk = a.indexOf('/**\n * 「休息回來時上班按錯成下班」（2027-01-02'), me = a.indexOf('/**\n * 判斷某天參考時數是否該留白（A3：');      // Code.gs 新加的那支（標記）
       if ((k === 'requests' ? a.slice(0, p) + a.slice(q) : a.slice(0, mk) + a.slice(me)) !== b) throw new Error(f + '：有別的地方也改了，這份對照要跟著補');
       FNS[k].forEach((n) => vm.runInContext(body(src, n), m.sb));
     }
-    vm.runInContext('reqWrongKeyHits_ = reqWrongKeyApply_ = reqWrongKeySubmit_ = reqWrongKeySegHits_ = reqWrongKeyStatusSegs_ = reqWrongKeyMaybe_ = wrongKeyMark_ = wrongKeyKeep_ = undefined;', m.sb);
+    vm.runInContext('reqWrongKeyHits_ = reqWrongKeyApply_ = reqWrongKeySubmit_ = reqWrongKeySegHits_ = reqWrongKeyStatusSegs_ = reqWrongKeyMaybe_ = wrongKeyMark_ = undefined;', m.sb);
   }
   const ev0 = m.self.sh.events.values[0].slice(), ap0 = m.self.sh.approved.values[0].slice(), pv0 = m.peers.PB.sh.events.values[0].slice();
   const row = (id, e) => [iso(e.t), id, e.type, 24.78, 121.01, 5, true, 'D1', true, e.st || 'ok', 10];

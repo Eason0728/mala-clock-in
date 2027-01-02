@@ -29,13 +29,13 @@ function requests(s) {
 }
 function code(s) {
   // 打卡段上的標記 wk_ok（wrongKeyMark_）與帶標記的換單位
-  s = swap(s, "  wrongKeyMark_(segments, paired, evs, dateStr);\n", "");
+  s = swap(s, "  if (typeof wrongKeyMark_ === 'function') wrongKeyMark_(segments, paired, evs, dateStr);\n", "");
   s = cut(s, "/**\n * 「休息回來時上班按錯成下班」（2027-01-02", "/**\n * 判斷某天參考時數是否該留白（A3：");
-  s = swap(s, "return wrongKeyKeep_({ in: s.in, out: s.out, inMs:", "return { in: s.in, out: s.out, inMs:");
-  s = swap(s, "hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null }, s);", "hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null };");
+  s = swap(s, "return Object.assign({ in: s.in, out: s.out, inMs:", "return { in: s.in, out: s.out, inMs:");
+  s = swap(s, "hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null }, s.wk_ok === true ? { wk_ok: true } : null);", "hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null };");
   ["      ", "    "].forEach((p) => {
-    s = swap(s, "\n" + p + "return wrongKeyKeep_({\n", "\n" + p + "return {\n");
-    s = swap(s, "\n" + p + "}, s);\n", "\n" + p + "};\n");
+    s = swap(s, "\n" + p + "return Object.assign({\n", "\n" + p + "return {\n");
+    s = swap(s, "\n" + p + "}, s.wk_ok === true ? { wk_ok: true } : null);" + (p.length > 4 ? "      // wk_ok：見 wrongKeyMark_" : "") + "\n", "\n" + p + "};\n");
   });
   // 申請表讀取失敗＝跳過並記筆數
   s = cut(s, "  let reqReadFailed = 0;", "  dates.forEach(function (date) {\n    const dayMap = approvedMap[date];\n    if (!dayMap) return;\n    // 薪資鎖月後不可以再動（2026-11-15）：系統重算");

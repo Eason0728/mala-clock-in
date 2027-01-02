@@ -2516,11 +2516,11 @@ function handleMgrApprove(body) {
     const punch = dayPunchSegments(dropDupIgnored_(eventRows, ign), body.emp_id, date);
     const punchWithMs = punch.segments.map(function (s) {
       const outDate = s.cross ? addDaysStr(date, 1) : date;
-      return wrongKeyKeep_({
+      return Object.assign({
         in: s.in, out: s.out,
         inMs: s.in ? hmToMs(date, s.in) : null,
         outMs: s.out ? hmToMs(outDate, s.out) : null,
-      }, s);
+      }, s.wk_ok === true ? { wk_ok: true } : null);      // wk_ok：見 wrongKeyMark_
     });
     markWorkingSeg_(punch, date, punchWithMs);   // B34：還在上班的那張上班卡（16 小時內）不算忘刷、不算少一張
     const unresolved = unresolvedAttemptCount_(eventRows, body.emp_id, date) > 0;
@@ -3119,7 +3119,7 @@ function dayPunchSegments(eventRows, empId, dateStr) {
 
   segments.sort(function (a, b) { return a.sortMs - b.sortMs; });
   segments.forEach(function (s) { delete s.sortMs; });
-  wrongKeyMark_(segments, paired, evs, dateStr);
+  if (typeof wrongKeyMark_ === 'function') wrongKeyMark_(segments, paired, evs, dateStr);
   return { segments: segments, reference: Math.round(reference * 100) / 100, open_in_ts: openInTs };
 }
 
@@ -3149,8 +3149,6 @@ function wrongKeyMark_(segments, paired, evs, dateStr) {
     if (!wait.some(function (e) { return hm16(e) <= at(s) || (e.type === 'in' && tsDateStr(e.ts) === dateStr); })) s.wk_ok = true;
   });
 }
-/** 打卡段換成毫秒時把上面的標記一起帶著（沒有標記＝物件跟改之前一樣） */
-function wrongKeyKeep_(to, from) { if (from.wk_ok === true) to.wk_ok = true; return to; }
 
 /**
  * 判斷某天參考時數是否該留白（A3：與出勤月表「當天只要有任一筆忘刷卡→整天留空白」同一規則，
@@ -4230,7 +4228,7 @@ function lateLeadDataAt_(eventRows, empId, date, apprAt, reqRows, drop_) {
   const ev = (eventRows || []).filter(function (e) { return tsMs(e.ts) <= t && !(drop_ && drop_.indexOf(e) !== -1); });
   const punch = dayPunchSegments(ev, empId, date);
   const segs = punch.segments.map(function (s) {
-    return wrongKeyKeep_({ in: s.in, out: s.out, inMs: s.in ? hmToMs(date, s.in) : null, outMs: s.out ? hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null }, s);
+    return Object.assign({ in: s.in, out: s.out, inMs: s.in ? hmToMs(date, s.in) : null, outMs: s.out ? hmToMs(s.cross ? addDaysStr(date, 1) : date, s.out) : null }, s.wk_ok === true ? { wk_ok: true } : null);
   });
   // segsW：同一份卡、用核定時間當「現在」標上班中（核定當下照主線算狀態時用的段；lateLeadFitsSt0_ 用）
   const segsW = markWorkingSeg_(punch, date, segs.map(function (x) { return Object.assign({}, x); }), t);
@@ -4266,11 +4264,11 @@ function recomputeApprovalStatusOf(ss, eventRows, rosterRows, date, empId, rec, 
   const punch = dayPunchSegments(eventRows, empId, date);
   const punchWithMs = punch.segments.map(function (s) {
     const outDate = s.cross ? addDaysStr(date, 1) : date;
-    return wrongKeyKeep_({
+    return Object.assign({
       in: s.in, out: s.out,
       inMs: s.in ? hmToMs(date, s.in) : null,
       outMs: s.out ? hmToMs(outDate, s.out) : null,
-    }, s);
+    }, s.wk_ok === true ? { wk_ok: true } : null);
   });
   markWorkingSeg_(punch, date, punchWithMs);   // B34：重算當下人還在上班（16 小時內）→ 不寫成下班忘刷卡
   // 休息回來時按錯成下班（2027-01-02）：跟核定當下同一支判斷，重算才不會把狀態改成「早退」；申請表只在打卡像那種日子時才讀（整批共用一次）。
