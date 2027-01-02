@@ -54,6 +54,9 @@ EXACT = {
     '上午整段沒到改算遲到：每天重算走同一個不變式判斷（核定時的資料）': "if (typeof reqLateLeadKeep_ === 'function' && !reqLateLeadKeep_(date, periods, d.segs, bw, d.ok, '')) return 'off';",
     '上午整段沒到改算遲到：換版前核定的列夜裡照舊（第三輪之二）': "const llAfter = typeof reqLateLeadAfterCutover_ === 'function' && reqLateLeadAfterCutover_(apprAt);",
     '上午整段沒到改算遲到：休息帶設定不完整不套': 'function lateLeadBreakOk_() {',
+    # 2027-01-02 休息回來時上班按錯成下班：只換 Requests.js 漏換 程式碼.js＝按錯的卡晚於第二段開始時誤寫「早退N分」、會扣薪 → 兩個檔一定要同一批換
+    '休息回來按錯成下班：核定狀態不誤寫早退': "typeof reqWrongKeyStatusSegs_ === 'function' ? reqWrongKeyStatusSegs_(stSegs, reqRowsAll, body.emp_id, date, periods) : stSegs,",
+    '休息回來按錯成下班：每天重算同一個判斷': 'const casArgs = [periods, wkFix(punchWithMs),',
     '出差在假別白名單':                      "'出差'",
     '名冊有 shift_in／shift_out':            "'shift_in', 'shift_out'",
     '名冊有 created_at／created_by':         "'created_at', 'created_by'",
@@ -85,6 +88,8 @@ EXACT = {
 
 # 各店 Requests.js 必須有的精確片段（2026-11-26 驗收第 4 項：只換 程式碼.js、漏換 Requests.js 時，上午整段沒到改算遲到會靜默不啟用）
 REQ_EXACT = {
+    '休息回來按錯成下班：共用判斷（2027-01-02）': 'function reqWrongKeyHits_(cards, breaks) {',
+    '休息回來按錯成下班：核定狀態用的打卡段':  'function reqWrongKeyStatusSegs_(segs, rows, empId, date, periods) {',
     '上午整段沒到改算遲到：生效日常數':       "var REQ_LATE_LEAD_FROM_ = '2026-11-01';",
     # 換版時間（2026-11-26 第三輪之二）：＝九店換版那一晚的 01:00；換版改期要跟 Requests.gs 那一行一起改（bughunt-t02 拿這裡對 repo 的 Requests.gs）
     '上午整段沒到改算遲到：換版時間常數':     "var REQ_LATE_LEAD_CUTOVER_ = '2026-11-30T01:00:00+08:00';",
