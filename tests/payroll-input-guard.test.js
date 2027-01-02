@@ -15,7 +15,7 @@ const KEY = 'test-admin-key';
 
 /* ── 1. 主檔存檔的編號格式 ── */
 function masterEnv() {
-  const s = load({ data: { master: [{ emp_id: 'E1', name: '甲', store: 'SSLGF', active: 'true' }], input: [] } });
+  const s = load({ data: { master: [{ emp_id: 'E1', name: '乙', store: 'SSLGF', active: 'true' }], input: [] } });
   vm.runInContext(`CONFIG.ADMIN_KEY = ${JSON.stringify(KEY)};`, s);
   return s;
 }

@@ -157,8 +157,8 @@ chk('leave_event_set 空白編號列（handler 本來就丟掉）不擋（ok:tru
 chk('master_set 新加別店主檔裡的人 → emp_out_of_scope', empOut(call('payroll_master_set', { store: 'CF', scope: L, master: [{ emp_id: 'T002', store: 'CF' }, { emp_id: 'T001', store: 'CF' }] })), true);
 chk('master_set 新加只出現在別店工時的人 → emp_out_of_scope', empOut(callDb('payroll_master_set', { store: 'CF', scope: L, master: [{ emp_id: 'T077', store: 'CF' }] },
   db => { db.input.push({ ym: '2026-09', emp_id: 'T077', store: 'SSLGF' }); }).r), true);
-chk('master_set 全新編號放行（ok:true、count 2）', [call('payroll_master_set', { store: 'CF', scope: L, master: [{ emp_id: 'T002', store: 'CF' }, { emp_id: 'N001', store: 'CF' }] })].map(r => [r.ok, r.count])[0], [true, 2]);
-chk('master_set 本店已有的人（別店也出現過）照常放行（ok:true）', passed(callDb('payroll_master_set', { store: 'CF', scope: L, master: [{ emp_id: 'T002', store: 'CF' }] },
+chk('master_set 全新編號放行（ok:true、count 2）', [call('payroll_master_set', { store: 'CF', scope: L, master: [{ emp_id: 'T002', name: '測試乙', store: 'CF' }, { emp_id: 'N001', store: 'CF' }] })].map(r => [r.ok, r.count])[0], [true, 2]);
+chk('master_set 本店已有的人（別店也出現過）照常放行（ok:true）', passed(callDb('payroll_master_set', { store: 'CF', scope: L, master: [{ emp_id: 'T002', name: '測試乙', store: 'CF' }] },
   db => { db.input.push({ ym: '2026-09', emp_id: 'T002', store: 'SSLGF' }); }).r), true);
 chk('master_set 新加負責範圍內另一家的人放行（ok:true）', passed(call('payroll_master_set', { store: 'CF', scope: ['CF', 'SSLGF'], master: [{ emp_id: 'T001', store: 'CF' }] })), true);
 chk("master_set scope '*' 不檢查（ok:true）", passed(call('payroll_master_set', { store: 'CF', scope: '*', master: [{ emp_id: 'T001', store: 'CF' }] })), true);

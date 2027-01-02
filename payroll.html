@@ -1181,6 +1181,8 @@ function calcFailed(key,done){ return done===false&&!!CALC_PEND[key]; }
 let DIR_WARN=[];   // 總監名單對不到唯一一位（payroll_month dir_warn，2026-12-01 總監排班第一包；只提示）
 let HOL_GAP=[];   // 班表排了國定假日假、薪資國定假日清單沒有的日子（payroll_month／payroll_calc 的 hol_sched_gap，2026-12 起；只提示）
 let LEAVE_MM=[];   // 請假單和請假登記對不上（payroll_calc 的 leave_mismatch，1113 紅燈 a1）：鎖定前要先處理
+let MASTER_DUP=null;   // 這個月名單裡有兩個人同一個編號：整家店不能試算、不能鎖（後端 master_dup_emp／payroll_month 的 master_dup，2027-01-02）
+let NAME_DIFF=[];   // 只提醒：打卡核定的姓名跟主檔不同（payroll_month 的 emp_name_diff，2027-01-02）
 let NOT_IN_PAY=[];   // 主檔已停用、離職日不在本月、本月卻有時數的人（payroll_month／payroll_calc 的 not_in_payroll，2026-11-11）
 let SUPA=null;   // 跨店支援自動帶入（2026-11 起後端 payroll_month 回的 support_auto；之前的月份是 null）
 /* 鎖完不重讀（2026-12-06 主管選甲）：畫面上這份月結是 payroll_month 直接從試算表讀出來的（後端回 run.fp）時記下：
@@ -1296,7 +1298,11 @@ async function bootstrapFromRoster(){
   if(typeof empLeaveAsk==='function'&&!empLeaveAsk('從打卡名冊建立')) return;   // 先問員工修改、再問建立；兩個都同意才真的放棄員工修改（外部審查小問題 4）
   if(!confirm('從打卡名冊建立主檔？\n\n會把打卡系統名冊裡、還沒在主檔的同仁自動加進來（含正確員工編號），金額欄位先給空白／0。\n已存在的人不會被覆蓋。\n\n建立後請逐一填上金額，再按「儲存主檔」。')) return;
   if(typeof empLeaveCommit==='function') empLeaveCommit(false);
-  const r=await wpost('payroll_bootstrap',{});
+  let r=await wpost('payroll_bootstrap',{});
+  if(!r.ok&&r.error==='rename_confirm'){   // 同 saveMaster：有人的編號以前就有資料、查不到是誰的，先問（2027-01-02）
+    if(!confirm(r.message+'\n\n按「確定」＝同一個人，照這樣建立；按「取消」＝先不建立。')){ toast('還沒確認是同一個人，沒有建立',true); return; }
+    r=await wpost('payroll_bootstrap',{confirm_rename:String(r.sig||'')});
+  }
   if(!r.ok){toast('建立失敗：'+(r.message||r.error||''),true);return}   // 同「儲存工時」：有後端說明（例：忙碌）就顯示說明，沒有才顯示代碼
   // 後端回 {added:<人數>, names:[姓名...]}（payroll-scope fix2-3 修正：以前當成陣列讀 r.added.length，永遠顯示「沒有新增」）
   const names=Array.isArray(r.names)?r.names:[], cnt=Number(r.added)||names.length;
@@ -1885,6 +1891,7 @@ async function loadMonth(pre,preSeq,preGen,opts){   // pre＝開頁時先發出�
     CARRY=r.custom_carry||null;
     if(r.carry_recalc) toast('自訂加薪／扣款改過，已自動重新計算');
     if(r.carry_stale) toast(CARRY_STALE_MSG,true);
+    MASTER_DUP=r.master_dup||null; NAME_DIFF=r.emp_name_diff||[]; if(MASTER_DUP) toast(MASTER_DUP.message,true);
     NOT_IN_PAY=r.not_in_payroll||[];
     ZERO_RATIO=r.zero_ratio_with_data||[];
     LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];
@@ -1976,6 +1983,7 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
       // 紅字天數那格空白／不是數字（F17，2026-11-19）：對話框講清楚哪個月、怎麼補，不只閃一下提示
       if(r.error==='red_days_blank'||r.error==='red_days_bad') alert(r.message);
       else if(r.message) toast(r.message,true);
+      if(r.error==='master_dup_emp'){ MASTER_DUP={message:r.message}; renderRun(); }   // 留在畫面上，不只閃一下
       return false;
     }
     if(typeof customOn==='function'&&customOn()&&typeof r.run_ver!=='string'){ customConflict(reqKey); toast(BACK_OLD_MSG,true); return false; }   // 後端已經不是這一版（退回舊版）：它不認得畫面上的自訂項，算出來的不套用
@@ -1986,7 +1994,7 @@ async function doCalc(pendSeq,inputsSaved,auto){   // 回 true＝重算成功並
     setResults(r.results,STORE);RESULTS.ver=r.run_ver||'';STATUS='draft';CFG=r.config||CFG;COST_SNAP=null;ELEC_STALE=false;CARRY_STALE=false;if(pend) calcDone(reqKey,pend);   // 上面已確認 STORE+'|'+ym() 仍是發出時的店月：這份結果屬於 STORE
     asofFromCalc(r);
     CARRY=r.custom_carry||null;
-    NOT_IN_PAY=r.not_in_payroll||[];
+    NOT_IN_PAY=r.not_in_payroll||[]; MASTER_DUP=null;   // 算得出來＝沒有同編號兩個人
     ZERO_RATIO=r.zero_ratio_with_data||[];
     LEAVE_MM=r.leave_mismatch||[];DUPX_ON=!!r.dup_xacct_on;HOL_GAP=r.hol_sched_gap||[];
     vClear();   // 重算後儀表板／集團總覽的數字會變
@@ -2651,6 +2659,9 @@ function renderOtInfo(t){
   const md=d=>String(d).slice(5).replace('-','/');
   const list=(a,max)=>{a=a||[];const s=a.slice(0,max||12).map(md).join('、');return a.length>(max||12)?s+` 等 ${a.length} 天`:s};
   const rows=[];
+  // 同一個編號兩個人：整家店不能試算、不能鎖，最先列（2027-01-02）
+  if(typeof MASTER_DUP!=='undefined'&&MASTER_DUP) rows.push(`<li class="bad"><b class="bad">員工編號重複</b>：${esc(MASTER_DUP.message)}</li>`);
+  (typeof NAME_DIFF!=='undefined'?NAME_DIFF:[]).forEach(x=>rows.push(`<li><b class="bad">${esc(x.name)}</b>（${esc(x.emp_id)}）：這個月的打卡核定裡，這個編號的姓名是「${(x.seen||[]).map(esc).join('、')}」，跟薪資主檔不同。換了人請給新工號；同一個人改姓名就不用處理</li>`));
   // 主檔工號對不到打卡名冊：打卡時數、班表都找不到這個人（正職會照領整月底薪），最先列
   ROSTER_MISS.forEach(x=>rows.push(`<li><b class="bad">${esc(x.name)}</b>：薪資主檔工號 ${esc(x.emp_id)} 在打卡名冊找不到，打卡時數和班表都對不到這個人`
     +(x.roster_ids&&x.roster_ids.length?`——名冊上同名的人是 <b>${x.roster_ids.map(esc).join('、')}</b>，請到「員工設定」把工號改成一樣`:'——請確認工號')+`</li>`));
@@ -4983,7 +4994,11 @@ async function saveMaster(btn){
        內容與以前逐字相同（JSON 序列化結果一樣）；成功後要記成「已存」的也是這一份，不是回應當下的畫面。 */
     const sent=JSON.parse(JSON.stringify(sentM));
     if(out){ out.sent=sent; out.rows=sentM.slice(); out.src=sentM; }
-    const r=await wpost('payroll_master_set',{master:sent});
+    let r=await wpost('payroll_master_set',{master:sent});
+    if(!r.ok&&r.error==='rename_confirm'){   // 只改了姓名：先問是不是同一個人（2027-01-02，主管題 2）；帶後端給的指紋重送同一份
+      if(typeof confirm!=='function'||!confirm(r.message+'\n\n按「確定」＝同一個人，照這樣儲存；按「取消」＝先不存。')){ toast('姓名還沒確認，這次沒有儲存',true); return false; }
+      r=await wpost('payroll_master_set',{master:sent,confirm_rename:String(r.sig||'')});
+    }
     // 健保兩欄存好後的值（後端 payHdepTokMap_，Codex 2026-12-11 擋項②）：換上，同一頁再存才不會被當成舊分頁；回應沒帶＝沒人填眷屬（或舊後端）→ 拿掉（送出的拷貝同步換，之後拿它當「已存」的基準）
     if(r.ok) sentM.forEach((e,i)=>{ if(!e) return; const t=r.hdep_v&&r.hdep_v[String(e.emp_id==null?'':e.emp_id).trim()], c=sent[i]; if(t) e.hdep_v=t; else delete e.hdep_v; if(c&&typeof c==='object'){ if(t) c.hdep_v=t; else delete c.hdep_v; } if(typeof HORIG!=='undefined') HORIG.delete(e); });   // 存好＝新的「讀出時的值」，下面 renderEmp 重記
     if(!r.ok){toast('儲存失敗：'+(r.message||r.error||''),true);return false}
@@ -5013,8 +5028,10 @@ function staffDiff(master,roster,store){
     const row=p.emp_id?byId[p.emp_id]:null;
     if(row&&(String(row.active)==='true'||row.active===true)) return;
     const same=act.filter(e=>syncNorm(e.name)&&syncNorm(e.name)===syncNorm(p.name)&&String(e.emp_id||'').trim()!==p.emp_id);
-    items.push({kind:row?'reactivate':'new',p,row,store,
-      block:!p.emp_id?'還沒有本店打卡帳號（打卡編號），等打卡名冊建好再帶入':
+    /* 停用的那一列是另一個人（總部把編號改對到新人）：不給「重新啟用」——按下去會把前一位的底薪、帳戶啟用給新人（2027-01-02）。比法同後端 payKzNm_（全形半形、空白不算不同） */
+    const kn=v=>syncNorm(String(v==null?'':v).normalize('NFKC')), reused=!!row&&!!kn(row.name)&&!!kn(p.name)&&kn(row.name)!==kn(p.name);
+    items.push({kind:row?'reactivate':'new',p,row,store,reused,
+      block:reused?'這個編號原本是「'+row.name+'」，換人請給新工號':!p.emp_id?'還沒有本店打卡帳號（打卡編號），等打卡名冊建好再帶入':
             (!row&&!String(p.title||'').trim()?'同仁名單沒有職稱，無法判斷正職／計時，請先到同仁名單補職稱':'')||
             (same.length?'主檔已有同名「'+same[0].name+'」（編號 '+same[0].emp_id+'），請先確認是不是同一人':'')});
   });
@@ -5157,7 +5174,7 @@ function renderStaffSync(){
       const main=`<b>${esc(p.name)}</b> <span style="color:var(--muted)">${esc(p.emp_no)}・${esc(p.unit_name)}・${esc(p.title_name)}・打卡編號 ${esc(p.emp_id||'—')}</span>`
         +(it.kind==='reactivate'?' <span class="tag">主檔裡是停用</span>':'')
         +(it.block?`<div class="bad" style="font-size:calc(12px * var(--fz))">${esc(it.block)}</div>`:'');
-      rowsNew.push(line(main,`<button class="btn" style="padding:5px 14px" ${it.block?'disabled':''} onclick="syncAdd(${i},this)">${it.kind==='reactivate'?'重新啟用':'帶入'}</button>`));
+      rowsNew.push(line(main,it.reused?'':`<button class="btn" style="padding:5px 14px" ${it.block?'disabled':''} onclick="syncAdd(${i},this)">${it.kind==='reactivate'?'重新啟用':'帶入'}</button>`));
     } else if(it.kind==='stop'){
       rowsStop.push(line(`<b>${esc(it.row.name)}</b> <span style="color:var(--muted)">編號 ${esc(it.row.emp_id||'—')}</span><div style="font-size:calc(12px * var(--fz))">${esc(it.why)}</div>`,
         `<button class="btn ghost" style="padding:5px 14px" onclick="syncStop(${i},this)">停用</button>`));
@@ -5196,7 +5213,12 @@ async function syncWrite(btn,label,st,mutate){
     const rows=g.master.map(e=>Object.assign({},e));
     const msg=mutate(rows); if(typeof msg!=='string'){ return; }
     const sk=STORE+'|'+ym(); writeFence(sk);   // 寫入柵欄（送出時，2026-11-23）
-    const r=await wpost('payroll_master_set',{store:st,master:rows});
+    let r=await wpost('payroll_master_set',{store:st,master:rows});
+    if(!r.ok&&r.error==='rename_confirm'){   // 同 saveMaster：帶入的編號以前有工時資料、查不到是誰的，先問
+      if(typeof confirm!=='function'||!confirm(r.message+'\n\n按「確定」＝同一個人，照這樣寫入；按「取消」＝先不寫入。')){ toast('還沒確認是同一個人，沒有寫入',true); return; }
+      if(!syncStoreGuard(st)) return;
+      r=await wpost('payroll_master_set',{store:st,master:rows,confirm_rename:String(r.sig||'')});
+    }
     if(!r.ok){ toast('寫入失敗：'+(r.message||r.error||''),true); return; }
     writeFence(sk);   // 寫入柵欄（成功時）
     if(st!==syncCurStore()){ toast(msg+'（已寫入 '+st+'；目前畫面是別家店）'); return; }
@@ -5228,6 +5250,8 @@ function syncAdd(i,btn){
     const ex=rows.find(e=>String(e.emp_id||'').trim()===p.emp_id);
     if(ex){
       if(String(ex.active)==='true'||ex.active===true){ toast('主檔已經有這個編號（可能別的分頁剛加過），沒有寫入',true); return null; }
+      const kn=v=>syncNorm(String(v==null?'':v).normalize('NFKC'));
+      if(kn(ex.name)&&kn(ex.name)!==kn(p.name)){ toast('編號 '+p.emp_id+' 原本是「'+ex.name+'」，換人請給新工號，沒有寫入',true); return null; }   // 用剛讀到的主檔再比一次
       const oldLeave=String(ex.leave_date||'').slice(0,10);
       if(backDay&&oldLeave&&backDay<=oldLeave){ toast('復職日要晚於舊的離職日 '+oldLeave+'，沒有寫入',true); return null; }
       ex.active='true'; if(backDay){ ex.hire_date=backDay; ex.leave_date=''; }
@@ -6083,7 +6107,7 @@ async function exportAttPDF(){
 
 /* ═════ 操作紀錄（唯讀，後端 payroll_audit_get） ═════ */
 const OPLOG_ACT={hol_emp_set:'選舉假名單',lock:'薪資定案',unlock:'解鎖',holiday_sync:'假日同步',leave_type_set:'假別設定',leave_span_set:'假別區間設定',
-  leave_event_set:'假別事件日設定',master_auto_add:'自動帶入新人',master_auto_leave:'自動填離職日',master_auto_stop:'自動停用',pnl_snapshot_fail:'損益快照失敗',pnl_snapshot_remove_fail:'損益快照移除失敗',pnl_key_locked:'損益金鑰鎖定'};
+  leave_event_set:'假別事件日設定',master_auto_add:'自動帶入新人',master_auto_leave:'自動填離職日',master_auto_stop:'自動停用',master_rename:'改姓名（已確認同一人）',pnl_snapshot_fail:'損益快照失敗',pnl_snapshot_remove_fail:'損益快照移除失敗',pnl_key_locked:'損益金鑰鎖定'};
 const oplogActName=a=>OPLOG_ACT[a]||a;
 const oplogReason=v=>String(v==null?'':v).replace(/\s*\[leave:[^\]]*\]/g,'');   // 自動同步寫給後端認的標記不顯示（2026-12-02）
 let OPLOG={key:'',data:null};

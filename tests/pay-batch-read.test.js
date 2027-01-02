@@ -21,6 +21,7 @@
 const path = require('path'), crypto = require('crypto'), cp = require('child_process'), vm = require('vm');
 const H = require('./helpers/gs-sandbox');
 const stripBR = require('./helpers/strip-batch-read');
+const cutRecheck = require('./helpers/dup-empid-recheck');
 
 let pass = 0, fail = 0;
 const eq = (got, want, m) => {
@@ -219,6 +220,28 @@ const diffIdx = (W, A, f) => W.map((x, i) => (f(x) === f(A[i]) ? '' : i + ' ' + 
 
 /* ── 一、關 ── */
 const A = run(mkWorld(BASE_SRC, {}));
+/* 2027-01-02 同店同工號擋：「10 月鎖定」、以及 10／11 月會試算寫草稿的六個步驟，寫鎖內各多重讀一次薪資主檔（找分頁、讀格子、開試算表各一次；2026-12 起的月份不多）。
+   只拿掉這三筆、各要剛好一次；其他步驟與其他讀取照舊逐字比。 */
+const CALC_RECHECK = { '10 月開頁（順便試算寫入）': 'run', '10 月重算': 'run', '10 月存完重算': 'run', '11 月開頁（月中草稿）': 'hol', '11 月重算': 'hol', '12/1 開 11 月（整月重算）': 'hol' };   // 值＝它前面那一筆是讀薪資列、還是看選舉假名單
+function dropRecheck(W, tag) {
+  const read = (t) => ['sheet:SELF:payroll_' + t, 'gdr:SELF:payroll_' + t, 'open:SELF'];
+  const seen = [], calc = [];
+  const out = W.map((x) => {
+    const prev = CALC_RECHECK[x.label];
+    if (prev) {
+      const log = x.log.slice();
+      calc.push(cutRecheck(log, prev === 'run' ? read('run') : ['sheet:SELF:payroll_hol_emp', 'open:SELF'], read('master'), ['sheet:SELF:payroll_run', 'open:SELF', 'sheet:SELF:payroll_item']));
+      return Object.assign({}, x, { log });
+    }
+    if (x.label !== '10 月鎖定') return x;
+    const log = x.log.slice();
+    seen.push(cutRecheck(log, read('run'), read('master'), ['sheet:SELF:payroll_run', 'open:SELF', 'sheet:SELF:payroll_audit']));
+    return Object.assign({}, x, { log });
+  });
+  eq(seen, [1], tag + '：10 月鎖定在寫鎖內、寫 final 前重讀薪資主檔剛好一次（0 次、兩次都算失敗）');
+  eq(calc, [1, 1, 1, 1, 1, 1], tag + '：10／11 月試算寫草稿前在寫鎖內重讀薪資主檔，六個步驟各剛好一次');
+  return out;
+}
 {
   const r = A.map((x) => { try { const j = JSON.parse(x.text); return j.ok === false ? j.error : 'ok'; } catch (e) { return 'bad'; } });
   console.log('  基準各步：' + r.join(' / '));
@@ -242,7 +265,7 @@ function sameAsBase(W, tag, opt) {
     }
   });
   const W = run(m);
-  sameAsBase(W, tag, { sameReads: true });
+  sameAsBase(dropRecheck(W, tag), tag, { sameReads: true });
   eq([fetched, W.some((x) => x.log.some((l) => /^cache\.put:PAY_BR_/.test(l))), Object.keys(m.props).filter((k) => /^PAY_BATCH_READ_/.test(k))], [0, false, []],
     tag + '：沒送 Sheets API、沒寫清單快取與暫存快取、沒寫比對紀錄（屬性一個都沒多）');
 });
@@ -277,10 +300,11 @@ let calls2;
 const m2 = mkWorld(NEW_SRC, { PAY_BATCH_READ: ' Compare ' }, (w) => { calls2 = fakeApi(w); });
 const C2 = run(m2);
 {
+  const R2 = dropRecheck(C2, '二 compare');
   eq(diffIdx(C2, A, (x) => x.text), [], '二 compare：回應逐字相同（計算用現行讀法）');
   eq(diffIdx(C2, A, (x) => x.snap), [], '二 compare：所有試算表格子相同');
-  eq(diffIdx(C2, A, (x) => JSON.stringify(sheetsOnly(x.log)) + JSON.stringify(opens(x.log))), [], '二 compare：找分頁、開試算表的順序與次數相同（新讀法不經 SpreadsheetApp）');
-  eq(diffIdx(C2, A, (x) => gdr(x.log)), [], '二 compare：現行讀法照樣每張都讀（getDataRange 次數相同）');
+  eq(diffIdx(R2, A, (x) => JSON.stringify(sheetsOnly(x.log)) + JSON.stringify(opens(x.log))), [], '二 compare：找分頁、開試算表的順序與次數相同（新讀法不經 SpreadsheetApp）');
+  eq(diffIdx(R2, A, (x) => gdr(x.log)), [], '二 compare：現行讀法照樣每張都讀（getDataRange 次數相同）');
   const S = stat(m2);
   console.log('  （參考）compare 合計：' + JSON.stringify(S.tot) + '；fb ' + JSON.stringify(S.fb) + '；批次呼叫 ' + calls2.length + ' 次');
   ok(S.tot.cmp >= 40 && S.tot.same === S.tot.cmp && S.tot.diff === 0 && S.tot.cells === 0 && !Object.keys(S.fail || {}).length, '二 compare：新讀法轉出來的值逐格相同（比了 ' + S.tot.cmp + ' 張次、0 張不同、0 次失敗）');
@@ -299,7 +323,7 @@ let calls3;
 const m3 = mkWorld(NEW_SRC, { PAY_BATCH_READ: 'ON' }, (w) => { calls3 = fakeApi(w); });
 const C3 = run(m3);
 {
-  sameAsBase(C3, '三 on');
+  sameAsBase(dropRecheck(C3, '三 on'), '三 on');
   const S = stat(m3);
   const gA = A.map((x) => gdr(x.log)), gC = C3.map((x) => gdr(x.log));
   console.log('  （參考）on 合計：' + JSON.stringify(S.tot) + '；照舊讀原因 ' + JSON.stringify(S.fb));

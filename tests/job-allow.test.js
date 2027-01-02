@@ -172,11 +172,12 @@ console.log('\n══ 2) 主檔讀寫往返 ══');
     const r5 = SET(F5, st5);
     chk('擋項4（第二輪）同店同工號兩列＋沒帶鍵 → master_dup_emp、一格不動', [r5.ok, r5.error, JSON.stringify(cellsOf(sh5)) === before5], [false, 'master_dup_emp', true]);
     const both = J(GET(F5).master); both[0].job_allow = ''; both[1].job_allow = 900;
-    chk('擋項4（第二輪）同樣兩列，但每列都帶鍵 → 照送來的存', [SET(F5, both).ok, GET(F5).master.map((x) => x.job_allow)], [true, [undefined, 900]]);
+    const r5b = SET(F5, both);   // 2027-01-02 起：同店同工號兩列一律不存（換人要給新工號，tests/dup-empid-gate.test.js）；以前會照送來的存
+    chk('擋項4（第二輪）同樣兩列，每列都帶鍵 → 2027-01-02 起也不存、一格不動', [r5b.ok, r5b.error, JSON.stringify(cellsOf(sh5)) === before5], [false, 'master_dup_emp', true]);
     const ss6 = createSpreadsheet({ defaultMaxCols: 30 });
     ss6.seed('payroll_master', [OLD_COLS.concat(['job_allow'])].concat([seedRows[0].concat([''])]).concat([seedRows[0].concat([''])]));
     const F6 = mk(NEW_GS, ss6);
-    chk('擋項4（第二輪）重複兩列但職務都空白 → 沒有要保留的值，照常存', SET(F6, GET(F6).master.map((x) => { const o = Object.assign({}, x); delete o.job_allow; return o; })).ok, true);
+    chk('擋項4（第二輪）重複兩列、職務都空白 → 2027-01-02 起也不存', SET(F6, GET(F6).master.map((x) => { const o = Object.assign({}, x); delete o.job_allow; return o; })).error, 'master_dup_emp');
   }
   // 第一輪擋項 2：AB 欄有別人的東西 → 沒填職務時存檔跟改版前逐格相同；填了 → 放 AC（AB 表頭非空，下一欄 AC 全空）
   const mkAB = (extra, asText) => { const ss = createSpreadsheet({ defaultMaxCols: 28 }); const sh = ss.seed('payroll_master', [OLD_COLS.concat(extra[0])].concat(seedRows.map((r, i) => r.concat(extra[i + 1]))), asText); return { ss, sh }; };
@@ -248,6 +249,7 @@ console.log('\n══ 2) 主檔讀寫往返 ══');
   }
   // 新分頁（格線只有預設 26 欄）也建得起來
   const ss3 = createSpreadsheet({});
+  ss3.seed('roster', [['emp_id', 'name', 'active']]);   // 2027-01-02 起新增編號會看本店打卡名冊；連名冊分頁都沒有＝讀不到、不存（tests/dup-empid-gate.test.js）
   const F3 = mk(NEW_GS, ss3);
   SET(F3, [{ emp_id: 'B01', name: '丙君', is_full_time: 'true', base: 30000, job_allow: 500, store: 'SSLGF' }]);
   chk('新分頁（預設 26 欄）存主檔：加到 29 欄（2026-12-07 起含健保眷屬人數）、讀回 500', [ss3.getSheetByName('payroll_master').getMaxColumns(), GET(F3).master[0].job_allow], [29, 500]);

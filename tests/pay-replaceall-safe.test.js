@@ -743,7 +743,7 @@ function runBootstrapTwoPhase(src) {
   {
     const lock = { held: false };
     const W = bsWorld(src, lock, ONE_NEW);
-    W.F.flushN = 0; W.F.flushThrowAt = 1;   // 帶入鎖內只有追加（不另外送出），第 1 次送出＝鎖尾那次
+    W.F.flushN = 0; W.F.flushThrowAt = 2;   // 第 1 次送出＝進鎖後、重讀認人資料之前（2027-01-02 同店同工號擋 N13）；追加本身不另外送出，第 2 次＝鎖尾那次
     let err = null;
     try { W.bs(); } catch (e) { err = e; }
     W.F.flushThrowAt = 0;
@@ -753,6 +753,18 @@ function runBootstrapTwoPhase(src) {
     sec('M 帶入兩段式', !!err && !lock.held, '有人要加、鎖尾送出失敗：錯誤往上丟、鎖有放掉');
     sec('M 帶入兩段式', ids1.join(',') === 'E0,E1,N9', '有人要加、鎖尾送出失敗：主檔是完整新內容（' + ids1.join(',') + '）');
     sec('M 帶入兩段式', r2.ok && r2.added === 0 && ids2.filter((x) => x === 'N9').length === 1, '再按一次：0 人、不重複');
+  }
+  // 進鎖後、還沒寫之前的那次送出失敗 → 主檔一格不動、鎖有放掉、再按一次照常加
+  {
+    const lock = { held: false };
+    const W = bsWorld(src, lock, ONE_NEW);
+    W.F.flushN = 0; W.F.flushThrowAt = 1;
+    let err = null;
+    try { W.bs(); } catch (e) { err = e; }
+    W.F.flushThrowAt = 0;
+    const ids1 = W.ids(), r2 = W.bs();
+    sec('M 帶入兩段式', !!err && !lock.held && ids1.join(',') === 'E0,E1' && r2.ok && r2.added === 1 && W.ids().join(',') === 'E0,E1,N9',
+        '有人要加、進鎖那次送出失敗：還沒寫、主檔不動（' + ids1.join(',') + '）、鎖有放掉，再按一次照常加 1 人');
   }
   // 兩台同時帶入：B 在鎖外判斷完（看到有人要加）、拿鎖之前，A 整個做完 → B 鎖內重讀後回 0 人，不重複
   {
