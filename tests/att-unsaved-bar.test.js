@@ -7,6 +7,7 @@
  *   3 已鎖定：提醒條說不能儲存、不放按鈕；表單不是這個店月（attForeign）：不顯示
  *   4 進度條第 4 格在有未存修改時寫「有修改沒存」
  *   5 格子「未儲存」的比對：跟上次讀到／存好的值比
+ *   6 存檔中（送出到重算結束）出勤資料整頁鎖住；成功、失敗、提早 return、丟例外都解鎖
  * 前端函式直接從 payroll.html 抓來跑，畫面用最小的假元素。資料全部虛構。
  */
 'use strict';
@@ -38,7 +39,7 @@ const defer = () => { let res; const p = new Promise((r) => { res = r; }); retur
 const tick = () => new Promise((r) => setImmediate(r));
 
 function page() {
-  const els = { saveAttBtn: el({ textContent: '儲存工時' }), attBar: el({ hidden: true }), attBarBtn: el(), attBarTxt: el(), attTbl: el(), supList: el() };
+  const els = { saveAttBtn: el({ textContent: '儲存工時' }), attBar: el({ hidden: true }), attBarBtn: el(), attBarTxt: el(), attTbl: el(), supList: el(), 'p-att': el({ inert: false }) };
   const vars = {};
   const root = el({ style: { setProperty: (k, v) => { vars[k] = v; } } });
   const ctx = {
@@ -60,12 +61,13 @@ function page() {
   ].concat([
     'function markAttDirty()', 'function attBtnIdle(b)', 'function clearAttDirty()', 'function attClone(o)', 'function attFmtFrom(r)', 'function attFw()',
     'async function loadAtt()', 'async function saveAtt()',
-    'function attSavedSet(o)', 'function attSupManual(A)', 'function attSupSig(s)', 'function attSupNew(id)', 'function attOwnCustomSig(A,g)',
+    'function attSavedSet(o)', 'function attLock(on)', 'function attSupManual(A)', 'function attSupSig(s)', 'function attSupNew(id)', 'function attOwnCustomSig(A,g)',
     'function attCellChanged(id,k)', 'function attMarkCells()', 'function attBarSync()', 'function attDirtyUi()',
   ].map(grabFn)).join('\n');
   vm.runInContext(src, ctx);
   const R = (code) => vm.runInContext(code, ctx);
   return { ctx, els, root, vars, R,
+    locked: () => [els['p-att'].inert, els['p-att'].classList.contains('att-saving')],
     bar: () => ({ show: !els.attBar.hidden, btn: els.attBarBtn.hidden ? null : els.attBarBtn.textContent, off: !!els.attBarBtn.disabled }),
     load: async (inputs) => { ctx.post = async () => ({ ok: true, inputs: JSON.parse(JSON.stringify(inputs)), att_fmt: 2, att_ver: 'v1' }); await R('loadAtt()'); },
     edit: (k, v) => { ctx.ATT.E1 = ctx.ATT.E1 || {}; ctx.ATT.E1[k] = v; R('markAttDirty()'); },
@@ -137,7 +139,43 @@ const ROW = { E1: { hours: 160, extra_ot: 0, wage_override: 0, dorm_override: ''
   p.ctx.customOn = () => true; p.ctx.customChanged = (id, g) => g === 'ded';
   eq([p.changed('custom_add'), p.changed('custom_ded')], [false, true], '2026-12 起自訂加扣用 customChanged 判斷');
 
-  /* 7 進度條第 4 格 */
+  /* 7 存檔中鎖住出勤資料 */
+  const ON = [true, true], OFF = [false, false];
+  p = page(); await p.load(ROW); p.edit('extra_ot', 2);
+  eq(p.locked(), OFF, '還沒按存檔：沒鎖');
+  const w2 = defer(), c2 = defer();
+  p.ctx.wpost = () => w2.p; p.ctx.doCalc = () => c2.p;
+  const done2 = p.R('saveAtt()');
+  eq(p.locked(), ON, '送出中：鎖住');
+  w2.res({ ok: true, count: 1 }); await tick();
+  eq(p.locked(), ON, '寫入成功、重算中：還鎖著');
+  c2.res(true); await done2;
+  eq(p.locked(), OFF, '存成功：解鎖');
+
+  p = page(); await p.load(ROW); p.edit('extra_ot', 2);
+  p.ctx.wpost = async () => ({ ok: false, message: '忙碌' }); await p.R('saveAtt()');
+  eq([p.locked(), p.bar().show], [OFF, true], '存失敗（提早 return）：解鎖、提醒條還在');
+
+  p = page(); await p.load(ROW); p.edit('extra_ot', 2);
+  p.ctx.wpost = async () => { throw new Error('斷線'); };
+  let err = ''; await p.R('saveAtt()').catch((e) => { err = e.message; });
+  eq([err, p.locked(), p.bar()], ['斷線', OFF, { show: true, btn: '儲存工時', off: false }], 'post 丟例外：例外照樣往外丟、解鎖、鈕可再按、提醒條還在');
+
+  p = page(); await p.load(ROW); p.edit('extra_ot', 2);
+  p.ctx.wpost = async () => ({ ok: true, count: 1 }); p.ctx.doCalc = async () => { throw new Error('重算壞了'); };
+  await p.R('saveAtt()').catch(() => {});
+  eq([p.locked(), p.els.saveAttBtn.disabled], [OFF, false], '重算丟例外：解鎖、鈕放開');
+
+  p = page(); await p.load(ROW); p.edit('extra_ot', 2);
+  p.ctx.attQtrList = () => ['林測一「額外加班 H」填 2.1']; p.ctx.wpost = async () => { throw new Error('不該送出'); };
+  await p.R('saveAtt()');
+  eq([p.locked(), p.bar().show], [OFF, true], '時數格式不合（鎖住之後才 return）：解鎖、提醒條還在');
+
+  /* 會改工時的入口都在被鎖的那一塊裡 */
+  const panel = HTML.slice(HTML.indexOf('<section class="panel" id="p-att">'), HTML.indexOf('<section class="panel" id="p-emp">'));
+  ok(['id="supWarn"', 'id="attTbl"', 'id="supList"', 'onclick="clearAtt()"', 'id="saveAttBtn"'].every((x) => panel.includes(x)), '表格、跨店支援、差異決定、清除鈕、儲存鈕都在出勤資料分頁裡');
+
+  /* 8 進度條第 4 格 */
   const s = vm.createContext({});
   vm.runInContext(grabFn('function stepStates(S)'), s);
   const att = (S) => { const x = s.stepStates(S).find((y) => y.id === 'att'); return [x.text, x.cls]; };
@@ -146,7 +184,7 @@ const ROW = { E1: { hours: 160, extra_ot: 0, wage_override: 0, dorm_override: ''
   eq(att({ fresh: true, status: 'final', attDirty: false }), ['已核定', 'ok'], '進度條：沒有未存修改照舊');
   ok(/attDirty:[^\n]*ATT_DIRTY/.test(grabFn('function stepsInput()')), '進度條的資料來源讀 ATT_DIRTY');
 
-  /* 8 版面 */
+  /* 9 版面 */
   ok(/id="attBar"[^>]*hidden/.test(HTML) && /id="attBarBtn" onclick="saveAtt\(\)"/.test(HTML), '提醒條預設收起、按鈕呼叫同一支 saveAtt');
   ok(/@media print\{#attBar\{display:none!important\}/.test(HTML), '列印時不印提醒條');
   ok(/html\.att-bar-on #msg\{bottom:calc\(var\(--att-bar-h/.test(HTML), '#msg 在提醒條上方');

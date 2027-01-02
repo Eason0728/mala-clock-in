@@ -232,7 +232,12 @@ html.att-bar-on{scroll-padding-bottom:calc(var(--att-bar-h,0px) * 1.25)}
 html.att-bar-on .main-wrap{padding-bottom:var(--att-bar-h,0px)}
 html.att-bar-on #msg{bottom:calc(var(--att-bar-h,0px) + 12px)}
 #attTbl td.att-unsaved{position:relative;box-shadow:inset 0 0 0 2px var(--orange)}
-#attTbl td.att-unsaved::after,#supList tr.att-unsaved td:first-child::after{content:'未儲存';position:absolute;right:4px;bottom:0;font-size:calc(9px * var(--fz));line-height:1.1;font-weight:800;color:#a85600;white-space:nowrap}
+#attTbl td.att-unsaved::after,#supList tr.att-unsaved td:first-child::after{content:'未儲存';position:absolute;right:6px;bottom:5px;font-size:calc(11px * var(--fz));line-height:1;font-weight:800;color:#a85600;white-space:nowrap}
+/* 格子下緣固定留給「未儲存」的位置（標不標都一樣高，改值時列不會跳動，也不壓到「手填・打卡」小字） */
+#attTbl tbody td,#supList .scroll>table>tbody>tr>td{padding-top:6px;padding-bottom:calc(9px + 11px * var(--fz))}
+/* 存檔中（送出到重算結束）出勤資料整頁鎖住 */
+#p-att.att-saving{pointer-events:none;cursor:progress}
+body:not(.loading) #p-att.att-saving{opacity:.55}
 #supList tr.att-unsaved td:first-child{position:relative}
 #supList tr.att-unsaved input,#supList tr.att-unsaved select{box-shadow:0 0 0 2px var(--orange)}
 @media print{#attBar{display:none!important}html.att-bar-on .main-wrap{padding-bottom:0!important}}
@@ -1685,6 +1690,11 @@ async function saveAtt(){
   if(STATUS==='final'){ toast(ym()+' 已鎖定，請先解鎖再修改工時',true); return; }   // 已鎖定月份不送出（薪酬挑錯第 1 項）
   b.disabled=true; b.classList.remove('done'); b.textContent='存取中…';
   if(typeof attDirtyUi==='function') attDirtyUi();
+  /* 送出到重算結束鎖住出勤資料（2027-01）：這段時間改的值不會存到，存完旗標又會清掉，等於無聲消失。
+     不論成功、失敗、提早 return、丟例外都在 finally 解鎖。 */
+  const lock=typeof attLock==='function'?attLock:()=>{};
+  lock(true);
+  try{
   const shown=typeof attSavedSet==='function'?JSON.stringify(ATT||{}):'';   // 送出這一刻畫面上的值：存成功後拿它當「已儲存」的底（途中又改的照樣算沒存）
   /* 有負責門市範圍時只送本店主檔的人：ATT 也含只打卡、未建主檔或別店的編號（計薪只看主檔，不送不影響本店），
      後端會擋 emp_out_of_scope（payroll-scope final review I2）。系統管理者／非嵌入照舊全送。 */
@@ -1721,6 +1731,8 @@ async function saveAtt(){
   if(late.length) toast(wm+' 工時已儲存。但 '+late.join('、')+' 的自訂加薪／扣款在儲存途中又改過，那次修改沒有存到，請看過畫面上的數字，要改再改一次',true);
   else toast(wm+' 工時已儲存'+(cu&&!r.count?'':'（'+r.count+' 人）'));   // 只按「本月不沿用」這類：沒有工時列要算人數
   setTimeout(()=>attBtnIdle(b),1800);
+  }catch(e){ attBtnIdle(b); throw e; }   // 丟例外：按鈕放開讓他能再按
+  finally{ lock(false); }
 }
 function attClearConfirm(m){ return '清除 '+m+' 這家門市全部的手填資料？\n\n會一起刪掉：手填的時數與假別、自訂加薪、自訂扣款、本月時薪、本月宿舍費、全勤津貼與餐費勾選、手填的跨店支援。時數會還原成打卡歸集的值。\n\n2026-12 起：清除後，自訂加薪、扣款會回到「沿用上個月」，不是變成 0。要讓某位同仁這個月沒有，請按他那一格的「本月不沿用」。\n\n只想讓某位同仁的時數跟回打卡，請改按該同仁的「改回打卡」。\n（只影響目前門市，其他門市不受影響）'; }
 async function clearAtt(){
@@ -6127,6 +6139,7 @@ async function exportOplogExcel(){
 /* ═════ 出勤資料「改了還沒儲存」的畫面提醒（2027-01）：底部提醒條＋格子橘框。
    只改畫面：不決定 ATT_DIRTY 何時為真假、不動送出內容與金額。橘框只在 ATT_DIRTY 時畫（不會有「有橘框卻沒提醒條」）。 */
 function attSavedSet(o){ ATT_SAVED=attClone(o); }
+function attLock(on){ const p=$('p-att'); if(!p) return; p.inert=on; p.classList.toggle('att-saving',on); }
 function attSupManual(A){ return ((A&&A.support)||[]).filter(s=>s&&!supIsAuto(s)); }
 function attSupSig(s){ return JSON.stringify([String(s.code||''),String(s.store||''),n(s.hours),n(s.rate),s.amount===''||s.amount==null?'':n(s.amount)]); }
 /** 手填支援列逐列跟已儲存的配對：回每一列是不是新加或改過 */
